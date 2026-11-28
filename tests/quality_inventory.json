@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 638,
-  "method_count": 19818,
+  "module_count": 639,
+  "method_count": 19824,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -222671,6 +222671,212 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Native Windows platform in a child process (no window shown), with the WM_SETTINGCHANGE ImmersiveColorSet notification sent to its own window: Dark and Light stay after it, System keeps the OS scheme.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/theme/test_theme_switch_keeps_selection.py": {
+      "sha256": "43f925b0b405c6ac239fceaec2c4983bb2a7c445f1e94d70eab8dfc60608d104",
+      "methods": [
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_the_main_page_combo_keeps_its_pages_and_requests_no_page_load",
+          "line": 93,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Mock",
+            "PageComboBox",
+            "_Recorder",
+            "_bid",
+            "combo.active_page_changed.connect",
+            "combo.currentIndex",
+            "combo.currentText",
+            "combo.load_bid",
+            "combo.page_selection_changed.connect",
+            "combo.restore_selection",
+            "self._folder_color",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Failed first (selected pages [] after each switch): a PageComboBox with a partly checked folder keeps ['p1'], the active page, current text and index through Dark, Light and System with an OS palette change; no combo or page signal and no call on the wired page-load handler; folder colour follows each palette in item and model data.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_a_fully_selected_folder_and_a_loose_page_survive_every_switch",
+          "line": 122,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Mock",
+            "PageComboBox",
+            "_bid",
+            "combo.active_page_changed.connect",
+            "combo.currentText",
+            "combo.load_bid",
+            "combo.page_selection_changed.connect",
+            "combo.restore_selection",
+            "self._folder_color",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: a fully checked folder plus a loose active page keep their selection and the '(+2)' text with no handler call.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_the_single_page_combo_keeps_its_page",
+          "line": 137,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "SinglePageComboBox",
+            "_Recorder",
+            "_bid",
+            "combo.currentText",
+            "combo.load_bid",
+            "combo.set_current_page_uid",
+            "self._folder_color",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: SinglePageComboBox keeps its page and text and emits nothing; folder colour follows each palette.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_a_detached_window_keeps_its_page",
+          "line": 159,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_DetachedPageViewManagerLifecycleFixture",
+            "_Recorder",
+            "_bid",
+            "combo.currentText",
+            "combo.load_bid",
+            "combo.set_current_page_uid",
+            "maker._make_toolbar_window",
+            "self._folder_color",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "set",
+            "window.cleanup",
+            "window.deleteLater",
+            "window.palette",
+            "window.palette().color",
+            "window.palette().color(QtGui.QPalette.ColorRole.Window).name"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: a detached ViewWindow's page combo keeps its page with no signal, and the window takes each palette.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_the_conditions_sidebar_keeps_its_selection_and_open_folders",
+          "line": 185,
+          "assertions": [
+            "self.assertIs",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "BidConditionFolder",
+            "Condition",
+            "ConditionsSidebar",
+            "_Recorder",
+            "folder.isExpanded",
+            "folder.setExpanded",
+            "item.text",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertTrue",
+            "self.subTest",
+            "sidebar._condition_items['c1'].foreground",
+            "sidebar._condition_items['c1'].foreground(0).color",
+            "sidebar._condition_items['c1'].foreground(0).color().name",
+            "sidebar.load_conditions",
+            "sidebar.tree.currentItem",
+            "sidebar.tree.selectedItems",
+            "sidebar.tree.setCurrentItem"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected condition, current item and expanded folder survive every switch with no selection or expand signal; the non-placeable condition follows the disabled colour.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSwitchKeepsSelectionTests.test_the_layers_list_keeps_its_selected_layer",
+          "line": 225,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "BidLayer",
+            "BidLayersSidebar",
+            "_Recorder",
+            "self._switches",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.subTest",
+            "sidebar._table.currentItem",
+            "sidebar._table.setCurrentItem",
+            "sidebar._table.topLevelItem",
+            "sidebar.load_layers",
+            "sidebar.selected_layer_uid"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected layer and current item survive every switch with no selection signal.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -502125,7 +502331,7 @@
     }
   },
   "discovery": {
-    "count": 19849,
+    "count": 19855,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

@@ -124,27 +124,17 @@ def _sync_folder_check_states(parent: QtGui.QStandardItem) -> tuple[int, int]:
     return checked, total
 
 
-def _recolor_folder_items(model: QtGui.QStandardItemModel) -> None:
-    pending = [model.invisibleRootItem()]
-    color = get_app_disabled_text_color()
-    while pending:
-        parent = pending.pop()
-        for row in range(parent.rowCount()):
-            child = parent.child(row)
-            if child.data(_ITEM_ROLE_KIND) == "folder":
-                child.setForeground(color)
-                pending.append(child)
+class _FolderItem(QtGui.QStandardItem):
+    def data(self, role=QtCore.Qt.ItemDataRole.UserRole + 1):
+        if role == QtCore.Qt.ItemDataRole.ForegroundRole:
+            return QtGui.QBrush(get_app_disabled_text_color())
+        return super().data(role)
 
 
 class PageComboBox(TreePopupComboBoxBase):
     page_selection_changed = QtCore.Signal(list)
     active_page_changed = QtCore.Signal(object)
     navigation_state_changed = QtCore.Signal()
-
-    def changeEvent(self, event: QtCore.QEvent) -> None:
-        if event.type() == QtCore.QEvent.Type.PaletteChange:
-            _recolor_folder_items(self._model)
-        super().changeEvent(event)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -247,7 +237,7 @@ class PageComboBox(TreePopupComboBoxBase):
         self._pages_with_takeoffs = target
 
     def _add_folder_item(self, parent: QtGui.QStandardItem, folder: Folder) -> None:
-        item = QtGui.QStandardItem(folder.name)
+        item = _FolderItem(folder.name)
         item.setData("folder", _ITEM_ROLE_KIND)
         item.setData(folder.uid, _ITEM_ROLE_UID)
         item.setEnabled(True)
@@ -255,7 +245,6 @@ class PageComboBox(TreePopupComboBoxBase):
         font = item.font()
         font.setBold(True)
         item.setFont(font)
-        item.setForeground(get_app_disabled_text_color())
         parent.appendRow(item)
         for subfolder in folder.subfolders.values():
             self._add_folder_item(item, subfolder)
@@ -568,11 +557,6 @@ class PageComboBox(TreePopupComboBoxBase):
 class SinglePageComboBox(TreePopupComboBoxBase):
     page_activated = QtCore.Signal(str)
 
-    def changeEvent(self, event: QtCore.QEvent) -> None:
-        if event.type() == QtCore.QEvent.Type.PaletteChange:
-            _recolor_folder_items(self._model)
-        super().changeEvent(event)
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self._line_edit_mouse_press_event = self.lineEdit().mousePressEvent
@@ -626,14 +610,13 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         )
 
     def _add_folder_item(self, parent: QtGui.QStandardItem, folder: Folder) -> None:
-        item = QtGui.QStandardItem(folder.name)
+        item = _FolderItem(folder.name)
         item.setData("folder", _ITEM_ROLE_KIND)
         item.setEditable(False)
         item.setSelectable(False)
         font = item.font()
         font.setBold(True)
         item.setFont(font)
-        item.setForeground(get_app_disabled_text_color())
         parent.appendRow(item)
         for subfolder in folder.subfolders.values():
             self._add_folder_item(item, subfolder)

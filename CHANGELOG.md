@@ -99,6 +99,9 @@
 
 ### Fixed
 
+- **Changing the theme keeps your page selection.** Switching View > Theme,
+  or a Windows theme change while System is chosen, no longer clears the
+  pages checked in the page list when they are inside a folder.
 - **Takeoffs no longer jump when you switch pages.** When the page you left
   needed scroll bars and the new one did not, or the other way round, the
   takeoffs and the drawing moved by about half a scroll bar right after the

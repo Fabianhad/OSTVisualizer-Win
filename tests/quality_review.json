@@ -2484,6 +2484,13 @@
       "proof": "test failed first (renamed rotation test and the stored-rotation variants of the stability test)",
       "fix": "the PDF placeholder keeps the source width and height for every rotation",
       "round": "2026-11-28 takeoff drift on page switch"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/page_combo.py",
+      "defect": "On a theme change PageComboBox.changeEvent re-coloured folder items with setForeground; the resulting itemChanged reached _on_item_changed, which took it as a folder check and applied the folder's partial or unchecked state to its pages, so the checked pages inside a folder were cleared and page_selection_changed([]) cleared the app's page selection (the combo text also flickered to the folder name)",
+      "proof": "test failed first (see the round notes)",
+      "fix": "folder items are _FolderItem, whose data(ForegroundRole) returns the palette's disabled text colour when asked; both combos dropped the palette-change recolour, so a theme change changes no model data",
+      "round": "2026-11-28 theme switch keeps the page selection"
     }
   ],
   "removed_tests": [
@@ -43305,6 +43312,17 @@
         "CompareDistTests.test_removed_added_and_resized_files_and_totals_are_reported": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: exact report lines for a removed plugin, an added file, a resized exe, the totals and the biggest files.",
         "CompareDistTests.test_the_command_line_refuses_a_missing_folder": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: main() returns 2 and names the missing folder."
       }
+    },
+    "tests/integration/theme/test_theme_switch_keeps_selection.py": {
+      "status": "added 2026-11-28 (2026-11-28 theme switch keeps the page selection); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ThemeSwitchKeepsSelectionTests.test_the_main_page_combo_keeps_its_pages_and_requests_no_page_load": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Failed first (selected pages [] after each switch): a PageComboBox with a partly checked folder keeps ['p1'], the active page, current text and index through Dark, Light and System with an OS palette change; no combo or page signal and no call on the wired page-load handler; folder colour follows each palette in item and model data.",
+        "ThemeSwitchKeepsSelectionTests.test_a_fully_selected_folder_and_a_loose_page_survive_every_switch": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: a fully checked folder plus a loose active page keep their selection and the '(+2)' text with no handler call.",
+        "ThemeSwitchKeepsSelectionTests.test_the_single_page_combo_keeps_its_page": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: SinglePageComboBox keeps its page and text and emits nothing; folder colour follows each palette.",
+        "ThemeSwitchKeepsSelectionTests.test_a_detached_window_keeps_its_page": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: a detached ViewWindow's page combo keeps its page with no signal, and the window takes each palette.",
+        "ThemeSwitchKeepsSelectionTests.test_the_conditions_sidebar_keeps_its_selection_and_open_folders": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected condition, current item and expanded folder survive every switch with no selection or expand signal; the non-placeable condition follows the disabled colour.",
+        "ThemeSwitchKeepsSelectionTests.test_the_layers_list_keeps_its_selected_layer": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected layer and current item survive every switch with no selection signal."
+      }
     }
   },
   "subsystems": {
@@ -44032,6 +44050,18 @@
         "tests_run": 19797,
         "skips": 47,
         "seconds": 856.752,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_theme_switch_selection": {
+      "scope": "A theme change (View > Theme or an OS change under System) cleared the checked pages inside a page-combo folder; every theme-dependent widget checked for the same pattern.",
+      "mutations": "5 in-memory mutants, 5 killed (old recolour on palette change, folder colour fixed at creation, no folder colour role, plain folder item in each combo)",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 19803,
+        "skips": 47,
+        "seconds": 802.381,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }
