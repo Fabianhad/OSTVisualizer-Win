@@ -170,14 +170,14 @@ class PageLoadStrategyTests(unittest.TestCase):
         self.assertFalse(strategy.load_main)
         self.assertFalse(strategy.load_overlay)
 
-    def test_pdf_placeholder_rotation_preserves_canonical_source_geometry(self):
+    def test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation(self):
         provider = FakePageSizeProvider({("rotated.PDF", 2): (900, 600)})
         service = PageLoadStrategyService(provider)
         for rotation, expected in (
             (0, (900, 600)),
-            (90, (600, 900)),
+            (90, (900, 600)),
             (180, (900, 600)),
-            (270, (600, 900)),
+            (270, (900, 600)),
         ):
             with self.subTest(rotation=rotation):
                 page = self._page(

@@ -96,6 +96,13 @@
 
 ### Fixed
 
+- **Takeoffs no longer jump when you switch pages.** When the page you left
+  needed scroll bars and the new one did not, or the other way round, the
+  takeoffs and the drawing moved by about half a scroll bar right after the
+  switch. They now stay in place from the first frame, also on the first
+  open, when you go back and forth, and after a Named View jump. Pages
+  stored at 90 or 270 degrees no longer jump when the drawing finishes
+  loading.
 - **Release notes in the update dialog.** The update dialog now shows each
   release note in full, with real bullets, bold text, code, links and
   headings, instead of only the first line of each item with the markdown

@@ -2470,6 +2470,20 @@
       "proof": "tests failed first (see the round notes); native child-process test for OS changes",
       "fix": "View > Theme (System, Dark, Light) saved in Config.theme, applied through QStyleHints.setColorScheme / unsetColorScheme from one theme module before the splash and on every options change; grey text from the palette and re-applied on PaletteChange; export starts in the forced theme",
       "round": "2026-11-28 View > Theme (System, Dark, Light)"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/plan_view/components/zoom_handler.py",
+      "defect": "restore_view_state scaled and centred the view before Qt showed or hid the scroll bars (queued _q_showOrHideScrollBars), so the first frame of a page switch was painted without the bars and the AnchorViewCenter resize then moved every takeoff by half a bar (7 px offscreen, about 8.5 px native) on each axis",
+      "proof": "tests failed first (16 paint-frame failures, 7,7 px each; see the round notes)",
+      "fix": "_settle_scroll_bars flushes the view's posted MetaCall events between scale and centerOn",
+      "round": "2026-11-28 takeoff drift on page switch"
+    },
+    {
+      "file": "ost_visualizer/application/services/page_load_strategy_service.py",
+      "defect": "_calculate_placeholder_size swapped width and height for a stored rotation of 90 or 270, while the PDF render keeps the source geometry, so the page transform pivot moved when the PDF replaced the placeholder and the takeoffs jumped",
+      "proof": "test failed first (renamed rotation test and the stored-rotation variants of the stability test)",
+      "fix": "the PDF placeholder keeps the source width and height for every rotation",
+      "round": "2026-11-28 takeoff drift on page switch"
     }
   ],
   "removed_tests": [
@@ -2636,6 +2650,10 @@
     {
       "test": "tests/presentation/dialogs/test_update_dialog.py::UpdateDialogTests.test_changelog_and_link_escape_remote_text_and_keep_section_order",
       "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: renamed to test_release_notes_and_link_escape_remote_text; section order no longer exists."
+    },
+    {
+      "test": "tests/application/services/test_page_load_strategy_service.py::PageLoadStrategyTests.test_pdf_placeholder_rotation_preserves_canonical_source_geometry",
+      "reason": "2026-11-28 takeoff drift on page switch: renamed to test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation; the old expectation (swapped placeholder at 90/270) was the defect, and the renamed test asserts the source geometry for all four rotations."
     }
   ],
   "evidence": [
@@ -18489,14 +18507,17 @@
         "PageLoadStrategyTests.test_overlay_only_raster_without_main_image_still_loads": "Strengthened source flags with exact native/logical scale and both placeholder dimensions; no hidden main-image assumption.",
         "PageLoadStrategyTests.test_overlay_only_mode_without_overlay_does_not_load_hidden_main": "Retained negative loading contract: all three source flags and async false, despite existing main PDF; explicit metadata fixture.",
         "PageLoadStrategyTests.test_show_both_strategy_uses_composite_layer": "Retained composite-versus-separate-source distinction; added async assertion. Moved into pure application test class; removed unnecessary QApplication setup.",
-        "PageLoadStrategyTests.test_pdf_placeholder_rotation_preserves_canonical_source_geometry": "Added all four right-angle rotations, uppercase PDF, nonzero page index, exact placeholder geometry and unchanged Page. Mutation witness: original6 pass disabled rotation; new test fails90/270.",
         "PageLoadStrategyTests.test_incomplete_pdf_metadata_uses_complete_stored_or_default_geometry": "Added zero/partial/negative returned metadata with stored, empty and partial stored geometry; exact source and fallback placeholder dimensions.",
         "PageLoadStrategyTests.test_raster_placeholder_uses_both_native_pixel_dimensions": "Added nonuniform native raster dimensions and nonzero page index; complete LoadStrategy equality catches logical/native confusion and aspect-ratio substitution.",
         "PageLoadStrategyTests.test_missing_raster_metadata_uses_logical_fallback": "Added missing raster metadata fallback geometry, native baseline and continued loading; no accidental zero placeholder.",
         "PageLoadStrategyTests.test_hidden_layer_disables_loading_without_discarding_source_geometry": "Added exact visible/hidden DTO comparison: only async admission changes, source selection and geometry retained.",
         "PageLoadStrategyTests.test_empty_page_has_canvas_without_metadata_reads_or_async_loading": "Added complete empty-Page strategy with zero metadata reads; default canvas geometry and no loading.",
-        "PageLoadStrategyTests.test_pending_data_retains_page_owner_and_captures_display_values": "Added exact pending dictionary for all display modes and absent overlay; exact Page owner, supplied dimensions and captured scalar values survive later Page/strategy changes."
-      }
+        "PageLoadStrategyTests.test_pending_data_retains_page_owner_and_captures_display_values": "Added exact pending dictionary for all display modes and absent overlay; exact Page owner, supplied dimensions and captured scalar values survive later Page/strategy changes.",
+        "PageLoadStrategyTests.test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation": "CHANGED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first against the 90/270 swap: the placeholder is 900x600 for rotations 0, 90, 180 and 270, uppercase PDF and nonzero page index, Page unchanged."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 takeoff drift on page switch: rotation test renamed and its 90/270 expectation changed to the source geometry; no assertion removed."
+      ]
     },
     "tests/application/services/test_visualization_service.py": {
       "status": "reviewed",
@@ -43245,6 +43266,21 @@
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
       ]
+    },
+    "tests/integration/pages/test_page_switch_takeoff_stability.py": {
+      "status": "added 2026-11-28 (2026-11-28 takeoff drift on page switch); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_when_the_pdf_replaces_the_placeholder": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first (7,7 px): a real TakeoffPlanView switches from a page that needs scroll bars to one that does not; every painted frame (placeholder and PDF) keeps each takeoff at the same viewport position and the scene positions never change.",
+        "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_at_other_zoom_levels": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: the same check at zoom 0.2, 0.45, 0.9 and 2.5.",
+        "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_for_other_page_geometry": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: generated PDFs with a CropBox offset, a MediaBox origin, PDF /Rotate 90/180/270, UserUnit 2, stored rotation 90/180/270, flip x and y, a stored size that differs, a small and a large page.",
+        "PageSwitchTakeoffStabilityTests.test_the_first_open_of_a_page_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: the first page opened in a fresh view keeps every frame stable.",
+        "PageSwitchTakeoffStabilityTests.test_switching_back_and_forth_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: switching to the second page, back and again keeps every frame stable.",
+        "PageSwitchTakeoffStabilityTests.test_a_named_view_jump_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: a Named View state set with set_view_state_for_next_load keeps every frame at the named centre.",
+        "PageSwitchTakeoffStabilityTests.test_rotating_flipping_or_rescaling_the_open_page_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: rotate, flip and page scale reloads of the open page keep every frame stable.",
+        "PageSwitchTakeoffStabilityTests.test_a_bid_reload_of_the_open_page_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: a bid reload of the open page keeps every frame stable.",
+        "PageSwitchTakeoffStabilityTests.test_a_page_opened_at_the_default_auto_zoom_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: a page opened at the default auto zoom keeps every frame stable.",
+        "PageSwitchTakeoffStabilityTests.test_a_small_viewport_where_both_pages_need_scroll_bars_stays_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: when both pages need scroll bars nothing moves."
+      }
     }
   },
   "subsystems": {
@@ -43946,6 +43982,18 @@
         "tests_run": 19773,
         "skips": 47,
         "seconds": 691.088,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_page_switch_takeoff_drift": {
+      "scope": "Takeoffs moved by half a scroll bar on the first frames after a page switch (reproduced on a scratch copy of the real Access database with the real app path); a second jump for pages stored at 90/270 degrees came from the swapped placeholder.",
+      "mutations": "5 in-memory mutants, 3 killed (settle a no-op, restore without settle, rotated placeholder swapped); settle after centerOn survived as equivalent (both orders flush before the first paint and AnchorViewCenter keeps the centre); removing a settle from the auto zoom path survived, so that settle was taken out of production",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding",
+      "full_suite": {
+        "tests_run": 19783,
+        "skips": 47,
+        "seconds": 764.935,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }

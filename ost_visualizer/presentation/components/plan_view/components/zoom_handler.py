@@ -1,6 +1,6 @@
 import math
 from typing import Optional, Tuple
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QGraphicsView
 from shiboken6 import isValid
@@ -114,6 +114,9 @@ class ZoomHandlerMixin:
         self._mark_user_view_changed_during_load()
         self.fit_to_page()
         self._publish_current_page_view_state(allow_pending_load=True)
+
+    def _settle_scroll_bars(self) -> None:
+        QCoreApplication.sendPostedEvents(self, QEvent.Type.MetaCall)
 
     def _fit_in_view_with_stable_scrollbars(self, target_rect: QRectF) -> None:
         h_scroll = self.horizontalScrollBar()
@@ -268,6 +271,7 @@ class ZoomHandlerMixin:
         original_v_scroll = self.verticalScrollBar().value()
         factor = target_m11 / current
         self.scale(factor, factor)
+        self._settle_scroll_bars()
         self.centerOn(center)
         if not self._restored_view_state_is_valid(center):
             self.setTransform(original_transform)

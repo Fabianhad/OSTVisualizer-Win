@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 635,
-  "method_count": 19794,
+  "module_count": 636,
+  "method_count": 19804,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -27101,7 +27101,7 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_page_load_strategy_service.py": {
-      "sha256": "2022898fe02c91f0e50e5424c04467157e639df7c6a31c58669dc2f2d00baca7",
+      "sha256": "5f3fef31c09841e688d55f75911f0e018f46c106c207e5d5a6c948245c228501",
       "methods": [
         {
           "name": "PageLoadStrategyTests.test_pdf_load_strategy_uses_native_geometry_when_stored_dimensions_differ",
@@ -27248,7 +27248,7 @@
           "second_pass_note": ""
         },
         {
-          "name": "PageLoadStrategyTests.test_pdf_placeholder_rotation_preserves_canonical_source_geometry",
+          "name": "PageLoadStrategyTests.test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation",
           "line": 173,
           "assertions": [
             "self.assertEqual",
@@ -27268,7 +27268,7 @@
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Added all four right-angle rotations, uppercase PDF, nonzero page index, exact placeholder geometry and unchanged Page. Mutation witness: original6 pass disabled rotation; new test fails90/270.",
+          "review_note": "CHANGED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first against the 90/270 swap: the placeholder is 900x600 for rotations 0, 90, 180 and 270, uppercase PDF and nonzero page index, Page unchanged.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
@@ -62660,7 +62660,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
-      "sha256": "c5277e4745d093f8ecf2c4603104ea8a40fe34048e80402cb3559dd58a1dcf19",
+      "sha256": "aa33a79a396dea405fb7376751eb886a4149618835abb597502d960dd3c3b3af",
       "methods": [
         {
           "name": "ConfigAggregateValidationTests.test_validation_constants_are_immutable_shared_state",
@@ -205157,6 +205157,216 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/integration/pages/test_page_switch_takeoff_stability.py": {
+      "sha256": "3a63e8929ac3e34204d47beeba85151fd7e6a179b0b9f9c95dc81e5017fe131f",
+      "methods": [
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_when_the_pdf_replaces_the_placeholder",
+          "line": 243,
+          "assertions": [],
+          "calls": [
+            "self._assert_stable",
+            "self._real_pages",
+            "self._switch_positions"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first (7,7 px): a real TakeoffPlanView switches from a page that needs scroll bars to one that does not; every painted frame (placeholder and PDF) keeps each takeoff at the same viewport position and the scene positions never change.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_at_other_zoom_levels",
+          "line": 247,
+          "assertions": [],
+          "calls": [
+            "self._assert_stable",
+            "self._real_pages",
+            "self._switch_positions",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: the same check at zoom 0.2, 0.45, 0.9 and 2.5.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_for_other_page_geometry",
+          "line": 255,
+          "assertions": [],
+          "calls": [
+            "cases.items",
+            "dict",
+            "self._assert_stable",
+            "self._real_pages",
+            "self._switch_positions",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: generated PDFs with a CropBox offset, a MediaBox origin, PDF /Rotate 90/180/270, UserUnit 2, stored rotation 90/180/270, flip x and y, a stored size that differs, a small and a large page.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_the_first_open_of_a_page_keeps_every_frame_stable",
+          "line": 333,
+          "assertions": [],
+          "calls": [
+            "_takeoffs",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._real_pages",
+            "self._release",
+            "self._view"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: the first page opened in a fresh view keeps every frame stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_switching_back_and_forth_keeps_every_frame_stable",
+          "line": 342,
+          "assertions": [],
+          "calls": [
+            "_takeoffs",
+            "range",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._pump",
+            "self._real_pages",
+            "self._release",
+            "self._view",
+            "self.subTest",
+            "view.load_page"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: switching to the second page, back and again keeps every frame stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_a_named_view_jump_keeps_every_frame_stable",
+          "line": 355,
+          "assertions": [
+            "self.assertGreater"
+          ],
+          "calls": [
+            "_takeoffs",
+            "len",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._pump",
+            "self._real_pages",
+            "self._release",
+            "self._view",
+            "self.assertGreater",
+            "view.load_page",
+            "view.set_view_state_for_next_load"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first: a Named View state set with set_view_state_for_next_load keeps every frame at the named centre.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_rotating_flipping_or_rescaling_the_open_page_keeps_every_frame_stable",
+          "line": 374,
+          "assertions": [],
+          "calls": [
+            "_takeoffs",
+            "cases.items",
+            "replace",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._pump",
+            "self._real_pages",
+            "self._release",
+            "self._view",
+            "self.subTest",
+            "view.load_page"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: rotate, flip and page scale reloads of the open page keep every frame stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_a_bid_reload_of_the_open_page_keeps_every_frame_stable",
+          "line": 398,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_takeoffs",
+            "replace",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._pump",
+            "self._real_pages",
+            "self._release",
+            "self._view",
+            "self.assertEqual",
+            "view.load_page",
+            "view.transform",
+            "view.transform().m11"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: a bid reload of the open page keeps every frame stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_a_page_opened_at_the_default_auto_zoom_keeps_every_frame_stable",
+          "line": 413,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_takeoffs",
+            "self._assert_stable",
+            "self._frames_for_load",
+            "self._pump",
+            "self._real_pages",
+            "self._release",
+            "self._view",
+            "self.assertTrue",
+            "view.horizontalScrollBar",
+            "view.horizontalScrollBar().isVisible",
+            "view.load_page",
+            "view.set_default_auto_zoom_level"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: a page opened at the default auto zoom keeps every frame stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PageSwitchTakeoffStabilityTests.test_a_small_viewport_where_both_pages_need_scroll_bars_stays_stable",
+          "line": 426,
+          "assertions": [],
+          "calls": [
+            "self._assert_stable",
+            "self._real_pages",
+            "self._switch_positions"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: when both pages need scroll bars nothing moves.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/integration/pages/test_set_scale_apply.py": {
       "sha256": "47e9ce32e3ecaf8a1d850da82619b169d034ab32ad1541ed77fabef8f34b18b6",
       "methods": [
@@ -222136,7 +222346,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/theme/test_theme_choice.py": {
-      "sha256": "405df11e41d1572230dc282c5aa4cd03fc3a57df884bb53e29c953006b8d2e4c",
+      "sha256": "e2ca4f21510a3591a2565f6bbf234cced5805e2656376dda4f033998e35001da",
       "methods": [
         {
           "name": "ThemeSourceTests.test_each_choice_drives_the_qt_colour_scheme_and_is_remembered",
@@ -293807,7 +294017,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/test_conditions_sidebar.py": {
-      "sha256": "b7c846c710e33f759676ce82c48802bd29c8efaa026581a72e9ec347aec0fa12",
+      "sha256": "eb6bdcb8367b486a27542891adda1345f318c2782fc8a8acf83d3c63be116298",
       "methods": [
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_assignment_context_submenus_use_compact_overflow_menus",
@@ -294634,7 +294844,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_layer_visibility_updates_only_matching_layer_rows",
-          "line": 646,
+          "line": 644,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294668,7 +294878,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_refreshes_restore_caller_owned_tree_state",
-          "line": 682,
+          "line": 680,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294702,7 +294912,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_rebuild_restores_tree_state_after_failure",
-          "line": 700,
+          "line": 698,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -294728,7 +294938,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_paste_to_root_and_folder_uses_structure_permission",
-          "line": 725,
+          "line": 723,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -294773,7 +294983,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_paste_permission_follows_clipboard_mode",
-          "line": 759,
+          "line": 757,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294821,7 +295031,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_clipboard_retains_unconfirmed_and_partial_sources",
-          "line": 802,
+          "line": 800,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -294857,7 +295067,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_older_condition_cut_completion_preserves_newer_cut_clipboard",
-          "line": 829,
+          "line": 827,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -294889,7 +295099,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_stale_condition_context_targets_are_rejected_after_tree_rebuild",
-          "line": 856,
+          "line": 854,
           "assertions": [
             "self.assertEqual",
             "self.assertNotEqual",
@@ -294924,7 +295134,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_drops_sources_deleted_by_remote_rebuild",
-          "line": 897,
+          "line": 895,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -294958,7 +295168,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_pastes_only_survivors_of_remote_rebuild",
-          "line": 921,
+          "line": 919,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294992,7 +295202,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_delete_keeps_original_selection_target",
-          "line": 952,
+          "line": 950,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295021,7 +295231,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_folder_delete_keeps_original_selection_target",
-          "line": 972,
+          "line": 970,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -295059,7 +295269,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_keeps_right_clicked_folder_target",
-          "line": 1014,
+          "line": 1012,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295091,7 +295301,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_folder_uses_clicked_target_and_root_is_top_level",
-          "line": 1042,
+          "line": 1040,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295128,7 +295338,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_actions_are_disabled_without_permission",
-          "line": 1078,
+          "line": 1076,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -295161,7 +295371,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_tree_rebuild_cancels_active_drag_identity",
-          "line": 1099,
+          "line": 1097,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -295180,7 +295390,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_drop_after_model_rebuild_is_ignored_without_mutation",
-          "line": 1110,
+          "line": 1108,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295211,7 +295421,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_drop_requests_move_only_for_valid_targets_and_permission",
-          "line": 1139,
+          "line": 1137,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295253,7 +295463,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_tree_rebuild_cancels_active_folder_editor",
-          "line": 1182,
+          "line": 1180,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertTrue",
@@ -295284,7 +295494,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_rename_reverts_when_structure_access_is_revoked",
-          "line": 1200,
+          "line": 1198,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295310,7 +295520,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_pending_condition_folder_edit_does_not_open_after_access_loss",
-          "line": 1216,
+          "line": 1214,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -295329,7 +295539,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_pending_condition_folder_edit_is_rejected_when_access_is_lost_before_rebuild",
-          "line": 1224,
+          "line": 1222,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -295359,7 +295569,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_rename_emits_trimmed_name_and_keeps_label_authoritative",
-          "line": 1254,
+          "line": 1252,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295391,7 +295601,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_delete_uses_structure_not_condition_delete",
-          "line": 1289,
+          "line": 1287,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -295423,7 +295633,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_nodes_use_folder_icon",
-          "line": 1312,
+          "line": 1310,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -295448,7 +295658,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_cdn_type_group_rows_are_bold",
-          "line": 1326,
+          "line": 1324,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -295485,7 +295695,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_groups_unassigned_conditions_before_named_types",
-          "line": 1353,
+          "line": 1351,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295513,7 +295723,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_group_by_type_toggle_rebuilds_tree_restores_selection_and_notifies",
-          "line": 1377,
+          "line": 1375,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -295555,7 +295765,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_invokes_condition_delete_for_tree_selection",
-          "line": 1444,
+          "line": 1442,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295576,7 +295786,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_respects_condition_and_folder_permissions",
-          "line": 1454,
+          "line": 1452,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295611,7 +295821,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_delete_shortcut_wins_over_enabled_window_action",
-          "line": 1484,
+          "line": 1482,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295647,7 +295857,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_duplicate_shortcut_wins_over_enabled_window_action",
-          "line": 1508,
+          "line": 1506,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295684,7 +295894,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_shortcut_owns_condition_clipboard",
-          "line": 1537,
+          "line": 1535,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -295709,7 +295919,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_copy_and_paste_shortcuts_own_condition_clipboard",
-          "line": 1555,
+          "line": 1553,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295744,7 +295954,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_cut_shortcut_without_structure_permission_leaves_clipboard_untouched",
-          "line": 1579,
+          "line": 1577,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -295767,7 +295977,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_shortcut_override_is_claimed_by_tree_unless_text_input_has_focus",
-          "line": 1591,
+          "line": 1589,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -295800,7 +296010,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_is_ignored_while_text_input_has_focus",
-          "line": 1618,
+          "line": 1616,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295824,7 +296034,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_non_name_condition_cell_requests_edit_dialog",
-          "line": 1631,
+          "line": 1629,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295846,7 +296056,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_edit_dialog_follows_properties_permission_and_placeability",
-          "line": 1640,
+          "line": 1638,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295876,7 +296086,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_name_condition_cell_keeps_inline_rename_behavior",
-          "line": 1670,
+          "line": 1668,
           "assertions": [
             "self.assertEqual",
             "edit_item.assert_called_once_with",
@@ -295904,7 +296114,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_inline_condition_rename_reverts_when_edit_access_is_revoked",
-          "line": 1686,
+          "line": 1684,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295927,7 +296137,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_inline_condition_rename_requests_trimmed_name_and_keeps_label_authoritative",
-          "line": 1698,
+          "line": 1696,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295963,7 +296173,7 @@
         },
         {
           "name": "ConditionFolderContinuationTests.test_pending_folder_editor_does_not_survive_owner_transition",
-          "line": 1741,
+          "line": 1739,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -295997,7 +296207,7 @@
         },
         {
           "name": "ConditionsSidebarReactivationTests.test_hidden_condition_refresh_preserves_valid_selection_and_current_row",
-          "line": 1804,
+          "line": 1802,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -296039,7 +296249,7 @@
         },
         {
           "name": "ConditionsSidebarReactivationTests.test_hidden_refresh_keeps_folder_current_without_losing_condition_selection",
-          "line": 1863,
+          "line": 1861,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -296074,7 +296284,7 @@
         },
         {
           "name": "ConditionsSidebarUnusedRowsTests.test_conditions_sidebar_still_shows_unused_conditions",
-          "line": 1942,
+          "line": 1940,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -296114,7 +296324,7 @@
         },
         {
           "name": "ConditionsSidebarZeroQuantityTests.test_zero_remaining_quantity_keeps_the_condition_uom_visible",
-          "line": 1994,
+          "line": 1992,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -296140,7 +296350,7 @@
         },
         {
           "name": "ConditionsSidebarZeroQuantityTests.test_partial_quantity_update_leaves_unlisted_conditions_untouched",
-          "line": 2014,
+          "line": 2012,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -296167,7 +296377,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_highlighting_a_fully_visible_row_in_a_narrow_sidebar_does_not_scroll",
-          "line": 2104,
+          "line": 2102,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -296199,7 +296409,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_previous_onto_a_visible_row_from_the_bottom_row_does_not_scroll",
-          "line": 2116,
+          "line": 2114,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -296224,7 +296434,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_rows_touching_the_top_or_bottom_edge_count_as_fully_visible",
-          "line": 2130,
+          "line": 2128,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -296256,7 +296466,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_a_partly_visible_row_scrolls_only_until_it_is_whole",
-          "line": 2150,
+          "line": 2148,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater",
@@ -296282,7 +296492,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_reveal_after_a_rebuild_leaves_the_whole_row_visible_once_settled",
-          "line": 2163,
+          "line": 2161,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -296311,7 +296521,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_no_revealed_row_is_clipped_across_the_scrollbar_width_band",
-          "line": 2176,
+          "line": 2174,
           "assertions": [
             "self.assertEqual"
           ],
@@ -296327,7 +296537,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_no_revealed_row_is_clipped_across_the_band_at_125_and_150_percent",
-          "line": 2180,
+          "line": 2178,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -501648,7 +501858,7 @@
     }
   },
   "discovery": {
-    "count": 19825,
+    "count": 19835,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

@@ -127,14 +127,7 @@ class PageLoadStrategyService:
         if not (has_image_file and show_original):
             return fallback_width, fallback_height
         if is_pdf:
-            placeholder_width = pdf_width_pts * main_scale
-            placeholder_height = pdf_height_pts * main_scale
-            if page.rotation in (90, 270):
-                placeholder_width, placeholder_height = (
-                    placeholder_height,
-                    placeholder_width,
-                )
-            return placeholder_width, placeholder_height
+            return pdf_width_pts * main_scale, pdf_height_pts * main_scale
         native_width, native_height = self._page_size_provider.get_page_size(
             page.image_path, page.page_index
         )
