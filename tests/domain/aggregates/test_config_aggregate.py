@@ -1053,3 +1053,35 @@ class Native3dViewSettingPersistenceTests(unittest.TestCase):
         legacy = Config().to_dict()
         del legacy["show_tower_crane"]
         self.assertTrue(Config.from_dict(legacy).show_tower_crane)
+
+
+class ThemeChoiceConfigTests(unittest.TestCase):
+    def test_the_theme_choices_are_system_dark_and_light_with_system_by_default(self):
+        self.assertEqual(ConfigAggregate.VALID_THEMES, {"system", "dark", "light"})
+        self.assertEqual(Config().theme, "system")
+        for value in ("system", "dark", "light"):
+            with self.subTest(value=value):
+                config = replace(Config(), theme=value)
+                self.assertEqual(Config.from_dict(config.to_dict()).theme, value)
+                aggregate, repository = _loaded(config)
+                self.assertEqual(aggregate.theme, value)
+                self.assertEqual(repository.saved, [])
+
+    def test_a_config_saved_before_the_theme_setting_follows_the_system(self):
+        legacy = Config().to_dict()
+        del legacy["theme"]
+        self.assertEqual(Config.from_dict(legacy).theme, "system")
+
+    def test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning(self):
+        for value in ("purple", "Dark", 5, None, ["dark"]):
+            with self.subTest(value=value):
+                data = Config().to_dict()
+                data["theme"] = value
+                logger = _RecordingLogger()
+                aggregate, repository = _loaded(Config.from_dict(data), logger)
+                self.assertEqual(aggregate.theme, "system")
+                self.assertEqual(
+                    logger.messages(),
+                    [f"Invalid theme '{value}' in config; using default 'system'"],
+                )
+                self.assertEqual(repository.saved[-1].theme, "system")

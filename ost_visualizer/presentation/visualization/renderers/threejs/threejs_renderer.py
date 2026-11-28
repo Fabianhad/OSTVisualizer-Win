@@ -31,6 +31,7 @@ from .mesh_processor import process_meshes_for_threejs
 from .tower_crane_scene import build_tower_crane_scene_data
 from .two_d_takeoff_processor import process_takeoffs_2d_for_threejs
 from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
+from ....utils.theme import current_theme_choice
 
 
 def visualize_with_threejs(
@@ -280,6 +281,11 @@ def _extract_pdf_page_base64(pdf_path: str, page_index: int) -> str:
                 pass
 
 
+def _export_theme() -> str:
+    choice = current_theme_choice()
+    return "" if choice == Config.THEME_SYSTEM else choice
+
+
 def _generate_html(scene_data: SceneData, title: str, subtitle: str = "") -> str:
     template_path = Path(__file__).parent / "templates" / "viewer.html"
     with open(template_path, "r", encoding="utf-8") as f:
@@ -289,9 +295,10 @@ def _generate_html(scene_data: SceneData, title: str, subtitle: str = "") -> str
         "{{TITLE}}": html.escape(title, quote=False),
         "{{SUBTITLE}}": html.escape(subtitle, quote=False),
         "{{SCENE_DATA}}": scene_json,
+        "{{APP_THEME}}": json.dumps(_export_theme()),
     }
     return re.sub(
-        r"\{\{(?:TITLE|SUBTITLE|SCENE_DATA)\}\}",
+        r"\{\{(?:TITLE|SUBTITLE|SCENE_DATA|APP_THEME)\}\}",
         lambda match: replacements[match.group(0)],
         template,
     )

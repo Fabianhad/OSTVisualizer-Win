@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 634,
-  "method_count": 19778,
+  "module_count": 635,
+  "method_count": 19794,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -62660,7 +62660,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
-      "sha256": "02028453e154d5acd4b67b95b9de30555bf8f65aac9dad6fdf637d34e3052775",
+      "sha256": "c5277e4745d093f8ecf2c4603104ea8a40fe34048e80402cb3559dd58a1dcf19",
       "methods": [
         {
           "name": "ConfigAggregateValidationTests.test_validation_constants_are_immutable_shared_state",
@@ -63684,6 +63684,73 @@
           "decorators": [],
           "review_status": "pending",
           "review_note": "",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_and_light_with_system_by_default",
+          "line": 1059,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config.from_dict",
+            "_loaded",
+            "config.to_dict",
+            "replace",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system",
+          "line": 1070,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config().to_dict",
+            "Config.from_dict",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning",
+          "line": 1075,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config().to_dict",
+            "Config.from_dict",
+            "_RecordingLogger",
+            "_loaded",
+            "logger.messages",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -66698,7 +66765,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/entities/test_config.py": {
-      "sha256": "c0dd232356906613d7167b8f33ebaef4ad3395a93dd2d8c19226d83f4e893658",
+      "sha256": "389db2690f02fa6b7e183e8fc446822a19f906bd93ca654f21394b0b807e2d78",
       "methods": [
         {
           "name": "ConfigValidationTests.test_config_rejects_truthy_string_for_boolean_field",
@@ -67012,7 +67079,7 @@
         },
         {
           "name": "ConfigConstantTests.test_class_constants_are_the_persisted_vocabulary_and_defaults",
-          "line": 293,
+          "line": 294,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67039,7 +67106,7 @@
         },
         {
           "name": "ConfigConstantTests.test_font_defaults_match_the_original_ost_labels",
-          "line": 325,
+          "line": 326,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67058,7 +67125,7 @@
         },
         {
           "name": "ConfigConstantTests.test_defaults_that_are_not_pinned_elsewhere",
-          "line": 343,
+          "line": 344,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -67082,7 +67149,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_every_persisted_field_round_trips_individually_from_a_non_default_value",
-          "line": 356,
+          "line": 357,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67110,7 +67177,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_payload_uses_plain_json_types",
-          "line": 386,
+          "line": 387,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67132,7 +67199,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_empty_or_missing_payload_gives_defaults_without_sharing_state",
-          "line": 405,
+          "line": 406,
           "assertions": [
             "self.assertIsNot",
             "self.assertEqual"
@@ -67151,7 +67218,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_every_boolean_field_rejects_non_boolean_values_naming_the_key",
-          "line": 412,
+          "line": 413,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67177,7 +67244,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_text_and_number_fields_are_coerced_to_their_declared_types",
-          "line": 428,
+          "line": 429,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67197,7 +67264,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_default_color_fields_are_stored_without_coercion_for_the_aggregate_to_validate",
-          "line": 482,
+          "line": 483,
           "assertions": [
             "self.assertEqual"
           ],
@@ -67213,7 +67280,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_hidden_toolbar_items_are_trimmed_deduplicated_sorted_and_blank_free",
-          "line": 509,
+          "line": 510,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67238,7 +67305,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_caption_ids_must_be_a_list_and_are_kept_as_text_in_order",
-          "line": 527,
+          "line": 528,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67260,7 +67327,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_font_payloads_that_are_not_objects_become_the_invalid_empty_font",
-          "line": 548,
+          "line": 549,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67279,7 +67346,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_font_definition_round_trips_and_keeps_wrong_typed_members_for_validation",
-          "line": 557,
+          "line": 558,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -67298,7 +67365,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_elevation_callout_settings_view_follows_the_include_flags",
-          "line": 567,
+          "line": 568,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -222068,6 +222135,338 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/integration/theme/test_theme_choice.py": {
+      "sha256": "405df11e41d1572230dc282c5aa4cd03fc3a57df884bb53e29c953006b8d2e4c",
+      "methods": [
+        {
+          "name": "ThemeSourceTests.test_each_choice_drives_the_qt_colour_scheme_and_is_remembered",
+          "line": 58,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.hints.calls.clear",
+            "self.subTest",
+            "theme.apply_theme_choice",
+            "theme.current_theme_choice"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no apply_theme_choice): dark and light call setColorScheme with the matching scheme, system calls unsetColorScheme, and current_theme_choice reports the choice.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeSourceTests.test_an_unknown_choice_follows_the_system",
+          "line": 70,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.hints.calls.clear",
+            "theme.apply_theme_choice",
+            "theme.current_theme_choice"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: an unknown choice unsets the scheme and reports system.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeMenuTests.test_view_has_a_theme_submenu_with_three_exclusive_entries",
+          "line": 98,
+          "assertions": [
+            "self.assertIn",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "action.actionGroup",
+            "action.data",
+            "action.isCheckable",
+            "action.isChecked",
+            "action.text",
+            "actions[0].actionGroup",
+            "actions[2].trigger",
+            "all",
+            "group.isExclusive",
+            "self._menu",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.subTest",
+            "theme_menu.actions",
+            "theme_menu.menuAction",
+            "theme_menu.title",
+            "view.actions"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeMenuTests.test_the_controller_saves_the_choice_and_reports_the_saved_one",
+          "line": 125,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "config_service.update_app_options.assert_called_once_with"
+          ],
+          "calls": [
+            "Config",
+            "MenuController.__new__",
+            "Mock",
+            "SimpleNamespace",
+            "config_service.update_app_options.assert_called_once_with",
+            "controller._get_menu_callbacks",
+            "controller._get_state_getters",
+            "controller._get_state_getters()['theme']",
+            "controller._set_theme",
+            "replace",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: set_theme routes to _set_theme, which writes {'theme': value} through update_app_options, and the theme getter reads the config snapshot.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ThemeApplyTests.test_applying_the_options_applies_the_saved_theme",
+          "line": 158,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "AppConfigPresentationManager",
+            "Config",
+            "Mock",
+            "manager.apply",
+            "patch",
+            "patch.object",
+            "replace",
+            "self._window",
+            "self.assertEqual",
+            "self.hints.calls.clear",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: AppConfigPresentationManager.apply drives the theme source with the saved choice (startup of the main window and every options change).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "StartupThemeTests.test_the_saved_choice_is_read_before_the_first_window",
+          "line": 191,
+          "assertions": [
+            "self.assertNoLogs",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "FileNotFoundError",
+            "OSError",
+            "TypeError",
+            "ValueError",
+            "read_startup_theme_choice",
+            "replace",
+            "self._Repository",
+            "self.assertEqual",
+            "self.assertNoLogs",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no reader): read_startup_theme_choice returns the saved choice, and system for a missing, unknown or unreadable value, without logging (the aggregate logs the one warning).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "StartupThemeTests.test_main_applies_the_saved_theme_before_the_splash_screen",
+          "line": 210,
+          "assertions": [
+            "self.assertLess"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'ost_visualizer' / 'main.py').read_text",
+            "body.index",
+            "self.assertLess",
+            "source.index"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: main applies the saved theme before it creates the splash screen, so no window shows in the wrong theme.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LiveThemeSwitchTests.test_an_open_dialog_and_a_detached_window_follow_a_switch",
+          "line": 247,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtWidgets.QDialog",
+            "_DetachedPageViewManagerLifecycleFixture",
+            "detached.cleanup",
+            "detached.deleteLater",
+            "maker._make_toolbar_window",
+            "self._switch",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "type",
+            "widget.palette",
+            "widget.palette().color",
+            "widget.palette().color(QtGui.QPalette.ColorRole.Window).name"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Already passing, kept as a guard: an open dialog and a detached window take the new application palette (offscreen Qt ignores setColorScheme, so the switch is delivered as the palette Qt sets on Windows).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LiveThemeSwitchTests.test_the_plan_view_background_follows_a_switch",
+          "line": 266,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "IntelligentPasteGuideTests._view",
+            "self._switch",
+            "self.assertEqual",
+            "view.backgroundBrush",
+            "view.backgroundBrush().color",
+            "view.backgroundBrush().color().name"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Already passing, kept as a guard: the plan view background follows the new palette.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LiveThemeSwitchTests.test_a_non_placeable_condition_follows_a_switch_and_new_sidebars_too",
+          "line": 275,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Condition",
+            "ConditionsSidebar",
+            "after.load_conditions",
+            "before.load_conditions",
+            "hidden.foreground",
+            "hidden.foreground(0).color",
+            "hidden.foreground(0).color().name",
+            "self._switch",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "shown.foreground",
+            "shown.foreground(0).style"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): a non-placeable condition uses the palette's disabled text colour, is re-coloured on a switch, and a sidebar built after the switch uses it too.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "LiveThemeSwitchTests.test_page_folders_follow_a_switch_and_new_combos_too",
+          "line": 294,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "Folder",
+            "Page",
+            "combo._model.invisibleRootItem",
+            "combo._model.invisibleRootItem().child",
+            "combo.load_bid",
+            "combo_cls",
+            "combos.append",
+            "folder.foreground",
+            "folder.foreground().color",
+            "folder.foreground().color().name",
+            "folder.text",
+            "self._switch",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.subTest",
+            "set",
+            "type"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): folder items of both page combos use the palette's disabled text colour, live and in combos built after the switch.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "HtmlExportThemeTests.test_the_export_starts_in_the_chosen_theme_and_system_leaves_the_browser",
+          "line": 329,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._start_script",
+            "self.assertEqual",
+            "self.subTest",
+            "theme.apply_theme_choice"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no placeholder): the HTML export's start script gets the forced theme, or an empty value for system.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "NativeColorSchemeTests.test_dark_and_light_ignore_an_os_change_and_system_follows_it",
+          "line": 374,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dict",
+            "line.split",
+            "result.stdout.splitlines",
+            "self.assertEqual",
+            "self.assertIn",
+            "str",
+            "subprocess.run"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Native Windows platform in a child process (no window shown), with the WM_SETTINGCHANGE ImmersiveColorSet notification sent to its own window: Dark and Light stay after it, System keeps the OS scheme.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/integration/theme/test_tree_indentation.py": {
       "sha256": "763b8a6d07f4cc884e08aac32d36430e2c07933c006812869f8a5244ed640b86",
       "methods": [
@@ -293408,11 +293807,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/test_conditions_sidebar.py": {
-      "sha256": "4da05164df97afe631a67ebd7196d55f49ef21a8e375dd51da0a6dbc6d38401c",
+      "sha256": "b7c846c710e33f759676ce82c48802bd29c8efaa026581a72e9ec347aec0fa12",
       "methods": [
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_assignment_context_submenus_use_compact_overflow_menus",
-          "line": 109,
+          "line": 110,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -293467,7 +293866,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delayed_condition_assignment_overflow_rejects_rebuilt_tree",
-          "line": 184,
+          "line": 185,
           "assertions": [
             "self.assertEqual"
           ],
@@ -293508,7 +293907,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_assignment_overflow_page_requests_assignment_for_current_tree",
-          "line": 223,
+          "line": 224,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -293556,7 +293955,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_rebuild_clears_stale_selection_cache",
-          "line": 270,
+          "line": 271,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -293590,7 +293989,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_passive_reload_does_not_reapply_stale_scroll",
-          "line": 293,
+          "line": 294,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -293625,7 +294024,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_highlight_scrolls_to_revealed_condition",
-          "line": 311,
+          "line": 312,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -293667,7 +294066,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_explicit_highlight_expands_condition_path",
-          "line": 330,
+          "line": 331,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -293704,7 +294103,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_programmatic_multi_highlight_uses_focused_condition_as_active",
-          "line": 347,
+          "line": 348,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -293735,7 +294134,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_passive_multi_highlight_preserves_active_condition_after_rebuild",
-          "line": 381,
+          "line": 382,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -293763,7 +294162,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_passive_restore_does_not_expand_condition_path",
-          "line": 417,
+          "line": 418,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -293794,7 +294193,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_passive_reload_preserves_visible_highlight_without_scroll",
-          "line": 430,
+          "line": 431,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -293824,7 +294223,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_passive_reload_preserves_hidden_selection_without_expanding",
-          "line": 448,
+          "line": 449,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -293850,7 +294249,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_passive_reload_preserves_scroll_for_same_project",
-          "line": 462,
+          "line": 463,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual"
@@ -293877,7 +294276,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_highlight_visible_condition_does_not_scroll",
-          "line": 476,
+          "line": 477,
           "assertions": [
             "self.assertEqual"
           ],
@@ -293902,7 +294301,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_reveal_above_viewport_positions_near_top",
-          "line": 488,
+          "line": 489,
           "assertions": [
             "self.assertLess"
           ],
@@ -293934,7 +294333,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_reveal_below_viewport_positions_near_bottom",
-          "line": 502,
+          "line": 503,
           "assertions": [
             "self.assertGreater"
           ],
@@ -293965,7 +294364,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_reveal_positions_item_without_qt_auto_scroll",
-          "line": 516,
+          "line": 517,
           "assertions": [
             "self.assertGreaterEqual",
             "self.assertLess",
@@ -294010,7 +294409,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_reload_preserves_expanded_state",
-          "line": 543,
+          "line": 544,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -294036,7 +294435,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_refresh_preserves_expanded_state",
-          "line": 554,
+          "line": 555,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294066,7 +294465,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_duplicate_refresh_preserves_expanded_state",
-          "line": 570,
+          "line": 571,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -294096,7 +294495,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_replacement_selects_previous_logical_condition",
-          "line": 587,
+          "line": 588,
           "assertions": [
             "self.assertEqual"
           ],
@@ -294116,7 +294515,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_replacement_uses_next_when_no_previous",
-          "line": 596,
+          "line": 597,
           "assertions": [
             "self.assertEqual"
           ],
@@ -294136,7 +294535,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_replacement_uses_previous_for_multi_delete",
-          "line": 603,
+          "line": 604,
           "assertions": [
             "self.assertEqual"
           ],
@@ -294156,7 +294555,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_replacement_clears_when_all_deleted",
-          "line": 610,
+          "line": 611,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -294176,7 +294575,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_delete_replacement_skips_deleted_neighbours",
-          "line": 617,
+          "line": 618,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294201,7 +294600,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_layer_visibility_update_preserves_quantities",
-          "line": 627,
+          "line": 628,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -294213,6 +294612,7 @@
           "calls": [
             "Condition",
             "ConditionsSidebar",
+            "get_app_disabled_text_color",
             "item.flags",
             "item.foreground",
             "item.foreground(1).color",
@@ -294234,7 +294634,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_layer_visibility_updates_only_matching_layer_rows",
-          "line": 645,
+          "line": 646,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294246,6 +294646,7 @@
           "calls": [
             "Condition",
             "ConditionsSidebar",
+            "get_app_disabled_text_color",
             "item_a.flags",
             "item_a.foreground",
             "item_a.foreground(1).color",
@@ -294267,7 +294668,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_refreshes_restore_caller_owned_tree_state",
-          "line": 681,
+          "line": 682,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294301,7 +294702,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_rebuild_restores_tree_state_after_failure",
-          "line": 699,
+          "line": 700,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -294327,7 +294728,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_paste_to_root_and_folder_uses_structure_permission",
-          "line": 724,
+          "line": 725,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -294372,7 +294773,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_paste_permission_follows_clipboard_mode",
-          "line": 758,
+          "line": 759,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -294420,7 +294821,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_clipboard_retains_unconfirmed_and_partial_sources",
-          "line": 801,
+          "line": 802,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -294456,7 +294857,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_older_condition_cut_completion_preserves_newer_cut_clipboard",
-          "line": 828,
+          "line": 829,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -294488,7 +294889,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_stale_condition_context_targets_are_rejected_after_tree_rebuild",
-          "line": 855,
+          "line": 856,
           "assertions": [
             "self.assertEqual",
             "self.assertNotEqual",
@@ -294523,7 +294924,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_drops_sources_deleted_by_remote_rebuild",
-          "line": 896,
+          "line": 897,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -294557,7 +294958,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_clipboard_pastes_only_survivors_of_remote_rebuild",
-          "line": 920,
+          "line": 921,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294591,7 +294992,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_delete_keeps_original_selection_target",
-          "line": 951,
+          "line": 952,
           "assertions": [
             "self.assertEqual"
           ],
@@ -294620,7 +295021,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_folder_delete_keeps_original_selection_target",
-          "line": 971,
+          "line": 972,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -294658,7 +295059,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_keeps_right_clicked_folder_target",
-          "line": 1013,
+          "line": 1014,
           "assertions": [
             "self.assertEqual"
           ],
@@ -294690,7 +295091,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_folder_uses_clicked_target_and_root_is_top_level",
-          "line": 1041,
+          "line": 1042,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294727,7 +295128,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_context_new_actions_are_disabled_without_permission",
-          "line": 1077,
+          "line": 1078,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -294760,7 +295161,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_tree_rebuild_cancels_active_drag_identity",
-          "line": 1098,
+          "line": 1099,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -294779,7 +295180,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_drop_after_model_rebuild_is_ignored_without_mutation",
-          "line": 1109,
+          "line": 1110,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294810,7 +295211,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_drop_requests_move_only_for_valid_targets_and_permission",
-          "line": 1138,
+          "line": 1139,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294852,7 +295253,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_tree_rebuild_cancels_active_folder_editor",
-          "line": 1181,
+          "line": 1182,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertTrue",
@@ -294883,7 +295284,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_rename_reverts_when_structure_access_is_revoked",
-          "line": 1199,
+          "line": 1200,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -294909,7 +295310,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_pending_condition_folder_edit_does_not_open_after_access_loss",
-          "line": 1215,
+          "line": 1216,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -294928,7 +295329,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_pending_condition_folder_edit_is_rejected_when_access_is_lost_before_rebuild",
-          "line": 1223,
+          "line": 1224,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -294958,7 +295359,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_rename_emits_trimmed_name_and_keeps_label_authoritative",
-          "line": 1253,
+          "line": 1254,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -294990,7 +295391,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_delete_uses_structure_not_condition_delete",
-          "line": 1288,
+          "line": 1289,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -295022,7 +295423,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_folder_nodes_use_folder_icon",
-          "line": 1311,
+          "line": 1312,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -295047,7 +295448,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_cdn_type_group_rows_are_bold",
-          "line": 1325,
+          "line": 1326,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -295084,7 +295485,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_sidebar_groups_unassigned_conditions_before_named_types",
-          "line": 1352,
+          "line": 1353,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295112,7 +295513,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_group_by_type_toggle_rebuilds_tree_restores_selection_and_notifies",
-          "line": 1376,
+          "line": 1377,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -295154,7 +295555,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_invokes_condition_delete_for_tree_selection",
-          "line": 1443,
+          "line": 1444,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295175,7 +295576,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_respects_condition_and_folder_permissions",
-          "line": 1453,
+          "line": 1454,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295210,7 +295611,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_delete_shortcut_wins_over_enabled_window_action",
-          "line": 1483,
+          "line": 1484,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295246,7 +295647,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_duplicate_shortcut_wins_over_enabled_window_action",
-          "line": 1507,
+          "line": 1508,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295283,7 +295684,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_cut_shortcut_owns_condition_clipboard",
-          "line": 1536,
+          "line": 1537,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -295308,7 +295709,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_condition_copy_and_paste_shortcuts_own_condition_clipboard",
-          "line": 1554,
+          "line": 1555,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295343,7 +295744,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_cut_shortcut_without_structure_permission_leaves_clipboard_untouched",
-          "line": 1578,
+          "line": 1579,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -295366,7 +295767,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_shortcut_override_is_claimed_by_tree_unless_text_input_has_focus",
-          "line": 1590,
+          "line": 1591,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -295399,7 +295800,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_delete_key_is_ignored_while_text_input_has_focus",
-          "line": 1617,
+          "line": 1618,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295423,7 +295824,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_non_name_condition_cell_requests_edit_dialog",
-          "line": 1630,
+          "line": 1631,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295445,7 +295846,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_edit_dialog_follows_properties_permission_and_placeability",
-          "line": 1639,
+          "line": 1640,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295475,7 +295876,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_double_click_name_condition_cell_keeps_inline_rename_behavior",
-          "line": 1669,
+          "line": 1670,
           "assertions": [
             "self.assertEqual",
             "edit_item.assert_called_once_with",
@@ -295503,7 +295904,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_inline_condition_rename_reverts_when_edit_access_is_revoked",
-          "line": 1685,
+          "line": 1686,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -295526,7 +295927,7 @@
         },
         {
           "name": "ConditionsSidebarConditionBehaviorTests.test_inline_condition_rename_requests_trimmed_name_and_keeps_label_authoritative",
-          "line": 1697,
+          "line": 1698,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295562,7 +295963,7 @@
         },
         {
           "name": "ConditionFolderContinuationTests.test_pending_folder_editor_does_not_survive_owner_transition",
-          "line": 1740,
+          "line": 1741,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -295596,7 +295997,7 @@
         },
         {
           "name": "ConditionsSidebarReactivationTests.test_hidden_condition_refresh_preserves_valid_selection_and_current_row",
-          "line": 1803,
+          "line": 1804,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295638,7 +296039,7 @@
         },
         {
           "name": "ConditionsSidebarReactivationTests.test_hidden_refresh_keeps_folder_current_without_losing_condition_selection",
-          "line": 1862,
+          "line": 1863,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -295673,7 +296074,7 @@
         },
         {
           "name": "ConditionsSidebarUnusedRowsTests.test_conditions_sidebar_still_shows_unused_conditions",
-          "line": 1941,
+          "line": 1942,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295713,7 +296114,7 @@
         },
         {
           "name": "ConditionsSidebarZeroQuantityTests.test_zero_remaining_quantity_keeps_the_condition_uom_visible",
-          "line": 1993,
+          "line": 1994,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295739,7 +296140,7 @@
         },
         {
           "name": "ConditionsSidebarZeroQuantityTests.test_partial_quantity_update_leaves_unlisted_conditions_untouched",
-          "line": 2013,
+          "line": 2014,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -295766,7 +296167,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_highlighting_a_fully_visible_row_in_a_narrow_sidebar_does_not_scroll",
-          "line": 2103,
+          "line": 2104,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -295798,7 +296199,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_previous_onto_a_visible_row_from_the_bottom_row_does_not_scroll",
-          "line": 2115,
+          "line": 2116,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -295823,7 +296224,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_rows_touching_the_top_or_bottom_edge_count_as_fully_visible",
-          "line": 2129,
+          "line": 2130,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -295855,7 +296256,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_a_partly_visible_row_scrolls_only_until_it_is_whole",
-          "line": 2149,
+          "line": 2150,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater",
@@ -295881,7 +296282,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_reveal_after_a_rebuild_leaves_the_whole_row_visible_once_settled",
-          "line": 2162,
+          "line": 2163,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -295910,7 +296311,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_no_revealed_row_is_clipped_across_the_scrollbar_width_band",
-          "line": 2175,
+          "line": 2176,
           "assertions": [
             "self.assertEqual"
           ],
@@ -295926,7 +296327,7 @@
         },
         {
           "name": "ConditionsSidebarRevealGeometryTests.test_no_revealed_row_is_clipped_across_the_band_at_125_and_150_percent",
-          "line": 2179,
+          "line": 2180,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -299163,11 +299564,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/test_page_combo.py": {
-      "sha256": "742e75b2379a4be3e23725fe2b7cd06a70636d4dbef2fa533beccc9c743edd45",
+      "sha256": "b917f6712a17a791cd44c4c08adb0abf25283c4681a8bcdfcc697b31afb9a661",
       "methods": [
         {
           "name": "PageComboPreferenceTests.test_page_label_preferences_update_page_combo_labels",
-          "line": 55,
+          "line": 56,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299193,7 +299594,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_label_options_apply_to_pages_inside_nested_folders",
-          "line": 82,
+          "line": 83,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299224,7 +299625,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_emits_every_uncheck_switch_and_recheck_state",
-          "line": 109,
+          "line": 110,
           "assertions": [
             "self.assertEqual"
           ],
@@ -299249,7 +299650,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_folder_checkbox_checks_and_unchecks_every_page_beneath_it",
-          "line": 168,
+          "line": 169,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -299292,7 +299693,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_folder_checkbox_keeps_pages_checked_elsewhere",
-          "line": 198,
+          "line": 199,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -299316,7 +299717,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_folder_checkbox_is_partial_until_all_pages_are_checked",
-          "line": 209,
+          "line": 210,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299350,7 +299751,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_toggling_a_partial_folder_checks_all_of_its_pages",
-          "line": 231,
+          "line": 232,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299382,7 +299783,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_folder_checkbox_state_follows_reload_and_restore",
-          "line": 247,
+          "line": 248,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299408,7 +299809,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_folder_without_pages_has_no_checkbox",
-          "line": 264,
+          "line": 265,
           "assertions": [
             "self.assertFalse"
           ],
@@ -299430,7 +299831,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_clicking_a_folder_checkbox_selects_its_pages",
-          "line": 276,
+          "line": 277,
           "assertions": [
             "self.assertEqual",
             "self.assertCountEqual",
@@ -299470,7 +299871,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_unchecking_final_3d_page_preserves_active_2d_page",
-          "line": 303,
+          "line": 304,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299500,7 +299901,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_does_not_emit_selection_for_label_or_indicator_updates",
-          "line": 322,
+          "line": 323,
           "assertions": [
             "self.assertNotEqual",
             "self.assertEqual",
@@ -299544,7 +299945,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_same_bid_reload_preserves_navigation_state_by_uid",
-          "line": 363,
+          "line": 364,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299581,7 +299982,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_model_refresh_notifies_navigation_without_reselecting",
-          "line": 394,
+          "line": 395,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299613,7 +300014,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_model_refresh_keeps_arrow_actions_projected",
-          "line": 417,
+          "line": 418,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -299656,7 +300057,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_different_bid_reload_does_not_reuse_colliding_page_uid",
-          "line": 455,
+          "line": 456,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -299686,7 +300087,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_press_release_on_same_page_activates_it",
-          "line": 513,
+          "line": 514,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -299710,7 +300111,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_model_rebuild_cancels_pressed_page_activation",
-          "line": 529,
+          "line": 530,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNone",
@@ -299737,7 +300138,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_combo_one_page_refresh_keeps_text_with_no_navigation",
-          "line": 554,
+          "line": 555,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299767,7 +300168,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_label_index_uses_sequence_not_pdf_page_index",
-          "line": 572,
+          "line": 573,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299802,7 +300203,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_page_label_missing_sequence_does_not_show_duplicate_one",
-          "line": 594,
+          "line": 595,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -299826,7 +300227,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_multi_page_combo_cleanup_releases_popup_after_state_clear",
-          "line": 610,
+          "line": 611,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -299857,7 +300258,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_single_page_combo_uses_shared_page_label_format",
-          "line": 635,
+          "line": 636,
           "assertions": [
             "self.assertEqual"
           ],
@@ -299881,7 +300282,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_single_page_combo_cleanup_releases_popup_after_state_clear",
-          "line": 650,
+          "line": 651,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -299911,7 +300312,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_single_page_combo_clears_deleted_selected_page_on_reload",
-          "line": 674,
+          "line": 675,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299937,7 +300338,7 @@
         },
         {
           "name": "PageComboPreferenceTests.test_single_page_combo_same_page_reload_keeps_selection_without_activation",
-          "line": 696,
+          "line": 697,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -299963,7 +300364,7 @@
         },
         {
           "name": "PageScaleSurfaceSyncRegressionTests.test_page_combo_reports_whether_active_page_signal_was_emitted",
-          "line": 724,
+          "line": 725,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -299989,7 +300390,7 @@
         },
         {
           "name": "RefreshScopeTests.test_page_label_projection_keeps_qt_items_selection_and_signals",
-          "line": 760,
+          "line": 761,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -300029,7 +300430,7 @@
         },
         {
           "name": "PageComboItemDelegateTests.test_icon_rect_is_centred_vertically_at_the_row_origin",
-          "line": 830,
+          "line": 831,
           "assertions": [
             "self.assertEqual"
           ],
@@ -300046,7 +300447,7 @@
         },
         {
           "name": "PageComboItemDelegateTests.test_paint_shifts_the_row_and_draws_the_indicator_in_the_reserved_slot",
-          "line": 869,
+          "line": 870,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300080,7 +300481,7 @@
         },
         {
           "name": "PageComboItemDelegateTests.test_paint_without_an_indicator_delegates_the_unshifted_option",
-          "line": 883,
+          "line": 884,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300104,7 +300505,7 @@
         },
         {
           "name": "PageComboItemDelegateTests.test_checkbox_rect_moves_right_of_the_indicator_only_when_one_is_shown",
-          "line": 891,
+          "line": 892,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300138,7 +300539,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_multi_combo_wires_its_model_width_policy_and_delegate",
-          "line": 923,
+          "line": 924,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -300165,7 +300566,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_single_combo_wires_its_delegate_and_defaults_to_plain_labels",
-          "line": 934,
+          "line": 935,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -300191,7 +300592,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_folder_and_page_items_carry_their_roles_and_flags",
-          "line": 943,
+          "line": 944,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -300211,7 +300612,6 @@
           "calls": [
             "PageComboPreferenceTests._folder_bid",
             "PageComboPreferenceTests._folder_item",
-            "QtGui.QColor",
             "combo.load_bid",
             "folder.data",
             "folder.font",
@@ -300221,6 +300621,7 @@
             "folder.isEditable",
             "folder.isEnabled",
             "folder.isSelectable",
+            "get_app_disabled_text_color",
             "page.checkState",
             "page.data",
             "page.font",
@@ -300242,7 +300643,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_sheet_number_is_omitted_when_the_page_has_none",
-          "line": 969,
+          "line": 970,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300262,7 +300663,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_pages_with_takeoffs_choose_the_active_indicator_at_load",
-          "line": 978,
+          "line": 979,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300293,7 +300694,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_takeoff_marker_toggles_on_and_off_and_ignores_unknown_pages",
-          "line": 1003,
+          "line": 1004,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300331,7 +300732,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_same_bid_reload_drops_selection_and_active_page_that_vanished",
-          "line": 1041,
+          "line": 1042,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -300361,7 +300762,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_reload_keeps_the_active_page_bold_and_only_that_page",
-          "line": 1057,
+          "line": 1058,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -300386,7 +300787,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_clear_resets_every_projection_and_forgets_the_bid",
-          "line": 1066,
+          "line": 1067,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300430,7 +300831,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_load_bid_invalidates_a_pressed_page_and_advances_the_revision",
-          "line": 1096,
+          "line": 1097,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone"
@@ -300450,7 +300851,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_single_combo_clear_forgets_items_selection_and_text",
-          "line": 1105,
+          "line": 1106,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300481,7 +300882,7 @@
         },
         {
           "name": "PageComboConstructionAndModelTests.test_single_combo_reload_replaces_the_previous_bid_rows",
-          "line": 1120,
+          "line": 1121,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300507,7 +300908,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_display_text_counts_extra_selected_pages_beside_the_active_one",
-          "line": 1151,
+          "line": 1152,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300532,7 +300933,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_display_text_without_an_active_page_counts_the_selection",
-          "line": 1163,
+          "line": 1164,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -300556,7 +300957,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_folder_check_updates_the_display_text",
-          "line": 1173,
+          "line": 1174,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -300579,7 +300980,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_label_option_change_and_label_refresh_update_the_editor_text",
-          "line": 1182,
+          "line": 1183,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300612,7 +301013,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_label_refresh_ignores_pages_that_are_not_in_the_combo",
-          "line": 1204,
+          "line": 1205,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -300636,7 +301037,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_restore_selection_falls_back_to_the_first_selected_page",
-          "line": 1213,
+          "line": 1214,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -300661,7 +301062,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_restore_selection_without_pages_clears_the_active_page",
-          "line": 1220,
+          "line": 1221,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNone",
@@ -300693,7 +301094,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_restore_selection_moves_the_bold_marker_and_emits_only_real_changes",
-          "line": 1234,
+          "line": 1235,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -300726,7 +301127,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_a_partial_check_state_on_an_unchecked_page_changes_nothing",
-          "line": 1251,
+          "line": 1252,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300748,7 +301149,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_update_bold_only_touches_known_pages_and_follows_the_active_page",
-          "line": 1261,
+          "line": 1262,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -300777,7 +301178,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_get_first_page_uid_follows_model_order_and_is_none_when_empty",
-          "line": 1272,
+          "line": 1273,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -300802,7 +301203,7 @@
         },
         {
           "name": "PageComboDisplayAndSelectionTests.test_navigation_starts_at_the_first_page_and_stops_at_both_ends",
-          "line": 1281,
+          "line": 1282,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300837,7 +301238,7 @@
         },
         {
           "name": "PageComboPointerTests.test_clicking_a_page_row_activates_it_without_toggling_its_check",
-          "line": 1325,
+          "line": 1326,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300871,7 +301272,7 @@
         },
         {
           "name": "PageComboPointerTests.test_clicking_a_page_checkbox_toggles_the_check_and_keeps_the_active_page",
-          "line": 1348,
+          "line": 1349,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -300900,7 +301301,7 @@
         },
         {
           "name": "PageComboPointerTests.test_checkbox_hit_test_extends_four_pixels_sideways_and_not_vertically",
-          "line": 1372,
+          "line": 1373,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -300937,7 +301338,7 @@
         },
         {
           "name": "PageComboPointerTests.test_only_left_button_presses_and_releases_on_the_viewport_activate_pages",
-          "line": 1413,
+          "line": 1414,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNotNone",
@@ -300968,7 +301369,7 @@
         },
         {
           "name": "PageComboPointerTests.test_pressing_off_a_page_cancels_an_earlier_press_and_releasing_needs_a_press",
-          "line": 1444,
+          "line": 1445,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -300998,7 +301399,7 @@
         },
         {
           "name": "PageComboPointerTests.test_release_on_a_folder_is_left_to_qt_and_unrelated_events_pass_through",
-          "line": 1470,
+          "line": 1471,
           "assertions": [
             "self.assertIs",
             "self.assertIs"
@@ -301022,7 +301423,7 @@
         },
         {
           "name": "PageComboPointerTests.test_release_after_a_press_on_the_checkbox_swallows_a_mismatched_hit",
-          "line": 1489,
+          "line": 1490,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -301052,7 +301453,7 @@
         },
         {
           "name": "PageComboPointerTests.test_popup_opens_scrolled_to_the_active_page_and_tolerates_a_detached_item",
-          "line": 1519,
+          "line": 1520,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -301092,7 +301493,7 @@
         },
         {
           "name": "PageComboPointerTests.test_single_combo_popup_opens_scrolled_to_the_selected_page",
-          "line": 1542,
+          "line": 1543,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -301129,7 +301530,7 @@
         },
         {
           "name": "SinglePageComboInteractionTests.test_clicking_a_page_selects_it_closes_the_popup_and_announces_it",
-          "line": 1581,
+          "line": 1582,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -301156,7 +301557,7 @@
         },
         {
           "name": "SinglePageComboInteractionTests.test_clicking_a_folder_or_an_empty_page_uid_changes_nothing",
-          "line": 1592,
+          "line": 1593,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -301190,7 +301591,7 @@
         },
         {
           "name": "SinglePageComboInteractionTests.test_programmatic_selection_is_silent_and_unknown_pages_clear_it",
-          "line": 1611,
+          "line": 1612,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -301216,7 +301617,7 @@
         },
         {
           "name": "SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_restores_the_handler",
-          "line": 1624,
+          "line": 1625,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -301249,7 +301650,7 @@
         },
         {
           "name": "PageComboCleanupContractTests.test_multi_cleanup_disconnects_the_model_and_drops_every_reference",
-          "line": 1649,
+          "line": 1650,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -301284,7 +301685,7 @@
         },
         {
           "name": "PageComboCleanupContractTests.test_single_cleanup_disconnects_the_tree_click_and_clears_state",
-          "line": 1672,
+          "line": 1673,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -301316,7 +301717,7 @@
         },
         {
           "name": "PageComboRemainingContractTests.test_restore_selection_keeps_an_explicit_active_page_that_is_not_first",
-          "line": 1707,
+          "line": 1708,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -301346,7 +301747,7 @@
         },
         {
           "name": "PageComboRemainingContractTests.test_model_data_change_handler_respects_blocking_and_a_released_combo",
-          "line": 1715,
+          "line": 1716,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -301368,7 +301769,7 @@
         },
         {
           "name": "PageComboRemainingContractTests.test_checkbox_click_is_consumed_and_toggles_exactly_once",
-          "line": 1730,
+          "line": 1731,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -301399,7 +301800,7 @@
         },
         {
           "name": "PageComboRemainingContractTests.test_popup_centres_the_active_page_in_a_long_list",
-          "line": 1765,
+          "line": 1766,
           "assertions": [
             "self.assertGreater",
             "self.assertLessEqual"
@@ -309804,7 +310205,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/controllers/test_menu_controller.py": {
-      "sha256": "f95a107ce7aaea9ab3b7b44996138b99ec63c18706805c6c9d0600ff1fbf5657",
+      "sha256": "e3056823180e6cf8ad7eee33c196213a60e6decb0b16dac9b313669dffd75c42",
       "methods": [
         {
           "name": "MenuControllerShutdownTests.test_file_exit_uses_window_close_path",
@@ -311110,7 +311511,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_every_menu_refreshes_the_enabled_state_when_it_is_about_to_show",
-          "line": 3075,
+          "line": 3077,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -311132,7 +311533,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_menu_callbacks_route_every_command_to_its_collaborator",
-          "line": 3140,
+          "line": 3142,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311158,7 +311559,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_export_format_command_accepts_the_triggered_checked_flag",
-          "line": 3174,
+          "line": 3177,
           "assertions": [
             "self.assertEqual"
           ],
@@ -311176,7 +311577,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_real_menu_actions_trigger_their_handlers",
-          "line": 3183,
+          "line": 3186,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311200,7 +311601,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_state_getters_read_the_ui_state_page_and_window",
-          "line": 3217,
+          "line": 3220,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311224,7 +311625,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_display_mode_commands_follow_the_other_mode_only_when_synced",
-          "line": 3293,
+          "line": 3298,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -311244,7 +311645,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_sync_and_grayscale_toggles_report_the_stored_value",
-          "line": 3324,
+          "line": 3329,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -311272,7 +311673,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_toolbar_and_tab_commands_reach_the_window_and_resync_the_checks",
-          "line": 3350,
+          "line": 3355,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -311306,7 +311707,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_show_cover_sheet_requires_access_and_a_selected_bid",
-          "line": 3392,
+          "line": 3397,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -311326,7 +311727,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_select_objects_in_current_area_is_gated_by_access_and_plan_view",
-          "line": 3407,
+          "line": 3412,
           "assertions": [
             "self.assertEqual",
             "warning.assert_called_once_with",
@@ -311347,7 +311748,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_api_refreshes_state_and_blocks_disabled_or_forbidden_commands",
-          "line": 3427,
+          "line": 3432,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311375,7 +311776,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_menu_action_runs_callback_only_commands_when_enabled",
-          "line": 3464,
+          "line": 3469,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -311394,7 +311795,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_context_command_enabled_state_per_command_family",
-          "line": 3475,
+          "line": 3480,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -311431,7 +311832,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_menu_action_state_describes_actions_and_callback_only_commands",
-          "line": 3507,
+          "line": 3512,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311458,7 +311859,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_flush_deferred_for_file_skips_unknown_files_and_reports_a_bool",
-          "line": 3573,
+          "line": 3578,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311486,7 +311887,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_project_tree_file_path_prefers_selection_then_project_then_only_file",
-          "line": 3591,
+          "line": 3596,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -311518,7 +311919,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_target_project_uid_ignores_the_database_root_selection",
-          "line": 3631,
+          "line": 3636,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311546,7 +311947,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_matches_normalized_paths_and_projects",
-          "line": 3657,
+          "line": 3662,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -311573,7 +311974,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_is_current_only_for_the_same_objects",
-          "line": 3684,
+          "line": 3689,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311600,7 +312001,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_master_data_dialog_needs_a_database_context_and_permission",
-          "line": 3704,
+          "line": 3709,
           "assertions": [
             "self.assertIs"
           ],
@@ -311620,7 +312021,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_creation_asks_the_access_manager_about_the_file_context",
-          "line": 3722,
+          "line": 3727,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311642,7 +312043,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_active_page_helpers_report_exact_values_and_do_not_query_without_a_page",
-          "line": 3738,
+          "line": 3743,
           "assertions": [
             "self.assertIsNone",
             "self.assertIs",
@@ -311678,7 +312079,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_predicates_return_booleans_for_every_context",
-          "line": 3765,
+          "line": 3770,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311718,7 +312119,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_command_enablement_is_a_strict_bool_for_every_family",
-          "line": 3798,
+          "line": 3803,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -311753,7 +312154,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_context_command_without_a_menu_action_follows_the_export_rules",
-          "line": 3849,
+          "line": 3854,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311781,7 +312182,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_import_enablement_is_a_strict_bool",
-          "line": 3871,
+          "line": 3876,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -311803,7 +312204,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_command_needs_access_and_a_selected_bid",
-          "line": 3885,
+          "line": 3890,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -311827,7 +312228,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_and_areas_actions_need_a_selected_bid_even_if_access_allows",
-          "line": 3907,
+          "line": 3912,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -311855,7 +312256,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_html_export_options_menu_follows_the_html_export_state",
-          "line": 3926,
+          "line": 3931,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -311882,7 +312283,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_menus_that_are_always_available_are_re_enabled_by_every_update",
-          "line": 3938,
+          "line": 3943,
           "assertions": [
             "self.assertTrue"
           ],
@@ -311902,7 +312303,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_tool_actions_drop_stale_navigation_state_and_follow_external_enabling",
-          "line": 3949,
+          "line": 3954,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -311935,7 +312336,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_scoped_variables_are_cleared_outside_takeoff_and_others_follow_the_getter",
-          "line": 3985,
+          "line": 3990,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -311962,7 +312363,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_variable_action_without_data_checks_from_a_truthy_non_bool_value",
-          "line": 4019,
+          "line": 4024,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -311984,7 +312385,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_create_menu_applies_the_takeoff_context_to_the_freshly_built_menu",
-          "line": 4032,
+          "line": 4037,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -312010,7 +312411,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_trigger_menu_callback_ignores_shared_actions_without_a_callback",
-          "line": 4044,
+          "line": 4049,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312028,7 +312429,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_default_cover_sheet_data_for_a_new_project",
-          "line": 4229,
+          "line": 4234,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312064,7 +312465,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_configured_defaults_flow_into_the_cover_sheet_data_and_its_first_page",
-          "line": 4282,
+          "line": 4287,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312084,7 +312485,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_reads_defaults_and_master_data_from_the_snapshots",
-          "line": 4321,
+          "line": 4326,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -312118,7 +312519,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_receives_its_context_and_working_callbacks_on_access",
-          "line": 4366,
+          "line": 4371,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312165,7 +312566,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_saves_need_edit_permission_and_a_successful_deferred_flush",
-          "line": 4410,
+          "line": 4415,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312192,7 +312593,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_dialog_callbacks_use_the_snapshots",
-          "line": 4444,
+          "line": 4449,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312225,7 +312626,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_license_state_is_read_at_dialog_creation",
-          "line": 4481,
+          "line": 4486,
           "assertions": [
             "self.assertIs"
           ],
@@ -312243,7 +312644,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_exec_is_called_with_the_dialog_and_the_event_bus_and_the_dialog_is_released",
-          "line": 4492,
+          "line": 4497,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312261,7 +312662,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_target_is_validated_with_file_then_project_before_any_dialog",
-          "line": 4505,
+          "line": 4510,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312288,7 +312689,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_without_a_resolvable_database_does_nothing",
-          "line": 4532,
+          "line": 4537,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312307,7 +312708,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_at_does_not_require_the_tree_selection_to_stay",
-          "line": 4544,
+          "line": 4549,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312325,7 +312726,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_creates_even_if_the_tree_selection_moved",
-          "line": 4553,
+          "line": 4558,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -312343,7 +312744,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_never_creates_through_the_synchronous_path",
-          "line": 4572,
+          "line": 4577,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -312365,7 +312766,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_window_stops_the_flow_even_when_the_dialog_is_not_its_child",
-          "line": 4596,
+          "line": 4601,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -312387,7 +312788,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_dialog_stops_the_flow_while_the_window_lives",
-          "line": 4617,
+          "line": 4622,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312412,7 +312813,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_reload_callbacks_use_the_service_of_the_backend",
-          "line": 4641,
+          "line": 4646,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312438,7 +312839,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_accepted_dialog_revalidates_the_target_with_the_same_argument_order",
-          "line": 4673,
+          "line": 4678,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312455,7 +312856,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_dialog_arguments_match_the_real_dialog_signature",
-          "line": 4686,
+          "line": 4691,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -312475,7 +312876,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_built_for_the_window_shown_and_disposed",
-          "line": 4706,
+          "line": 4711,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312495,7 +312896,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_skips_cleanup_of_an_invalid_dialog_but_still_deletes_it",
-          "line": 4741,
+          "line": 4746,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312514,7 +312915,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_deleted_even_when_cleanup_fails",
-          "line": 4774,
+          "line": 4779,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -312536,7 +312937,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_options_dialog_gets_the_config_window_and_both_callbacks",
-          "line": 4805,
+          "line": 4810,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312557,7 +312958,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_reset_all_settings_applies_default_options_resets_the_window_and_reports",
-          "line": 4843,
+          "line": 4848,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -312583,7 +312984,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_name_dialog_is_prepared_before_it_runs_and_disposed_after",
-          "line": 4970,
+          "line": 4975,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312602,7 +313003,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_type_dialog_is_cleaned_up_and_deleted_even_if_cleanup_fails",
-          "line": 5004,
+          "line": 5009,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -312629,7 +313030,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_with_sql_backend_creates_through_file_operations_only",
-          "line": 5025,
+          "line": 5030,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -312654,7 +313055,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_without_a_chosen_backend_stops_after_the_type_dialog",
-          "line": 5037,
+          "line": 5042,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual"
@@ -312676,7 +313077,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_accepted_type_dialog_without_backend_creates_nothing",
-          "line": 5055,
+          "line": 5060,
           "assertions": [
             "self.assertNotIn",
             "self.assertFalse"
@@ -312698,7 +313099,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_window_dies_but_the_type_dialog_lives",
-          "line": 5070,
+          "line": 5075,
           "assertions": [
             "self.assertNotIn",
             "self.assertIn"
@@ -312720,7 +313121,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_type_dialog_dies_but_the_window_lives",
-          "line": 5086,
+          "line": 5091,
           "assertions": [
             "self.assertNotIn"
           ],
@@ -312742,7 +313143,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_window_dies_but_the_name_dialog_lives",
-          "line": 5109,
+          "line": 5114,
           "assertions": [
             "self.assertFalse",
             "self.assertIn"
@@ -312767,7 +313168,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_name_dialog_dies_but_the_window_lives",
-          "line": 5132,
+          "line": 5137,
           "assertions": [
             "self.assertFalse"
           ],
@@ -312791,7 +313192,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_with_a_blank_name_asks_for_a_generated_one",
-          "line": 5163,
+          "line": 5168,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -312809,7 +313210,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_does_nothing_more_when_the_name_dialog_is_cancelled",
-          "line": 5178,
+          "line": 5183,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -312831,7 +313232,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_reports_a_failed_creation",
-          "line": 5191,
+          "line": 5196,
           "assertions": [
             "critical.assert_called_once_with",
             "self.assertFalse"
@@ -312854,7 +313255,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_folder_command_needs_a_resolvable_database",
-          "line": 5217,
+          "line": 5222,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312872,7 +313273,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_every_state_refresh_re_syncs_the_checked_state_with_the_getters",
-          "line": 5236,
+          "line": 5241,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312893,7 +313294,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_tab_visibility_commands_resync_the_check_even_when_it_was_unchecked_first",
-          "line": 5289,
+          "line": 5294,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -312918,7 +313319,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_html_export_options_stay_disabled_when_no_html_format_is_available",
-          "line": 5304,
+          "line": 5309,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -312943,7 +313344,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_new_folder_schedules_the_rename_with_the_text_of_the_created_uid",
-          "line": 5317,
+          "line": 5322,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance"
@@ -312965,7 +313366,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_export_stays_disabled_for_an_empty_selection_whatever_the_project_data_says",
-          "line": 5354,
+          "line": 5359,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -312996,7 +313397,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_menu_actions_for_shared_commands_are_the_shared_toolbar_actions",
-          "line": 5375,
+          "line": 5380,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -313030,7 +313431,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_project_tree_creation_guard_follows_the_real_permission_matrix",
-          "line": 5395,
+          "line": 5400,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -501247,7 +501648,7 @@
     }
   },
   "discovery": {
-    "count": 19809,
+    "count": 19825,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

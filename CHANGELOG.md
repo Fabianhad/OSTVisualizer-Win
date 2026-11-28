@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Theme choice.** View > Theme offers System, Dark and Light. System
+  follows the Windows setting as before, including a change while the app
+  is open; Dark and Light keep that theme whatever Windows uses. The choice
+  takes effect at once in every open window, is saved with your other
+  settings and is used from the next start, splash screen included. An HTML
+  3D export opens in the chosen theme unless you picked one in the viewer.
+
 ### Changed
 
 - **Error messages name the cause.** Opening a database, opening a bid,

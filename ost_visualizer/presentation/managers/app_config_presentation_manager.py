@@ -2,6 +2,7 @@ from PySide6 import QtCore
 from ...application.dtos.snap_preferences_dto import SnapPreferencesDto
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ..utils.annotation_defaults import apply_config_owned_annotation_defaults
+from ..utils.theme import apply_theme_choice
 
 
 class AppConfigPresentationManager:
@@ -16,6 +17,7 @@ class AppConfigPresentationManager:
     )
 
     def apply(self, window, config_model: ConfigAggregate) -> None:
+        apply_theme_choice(config_model.theme)
         apply_config_owned_annotation_defaults(config_model.snapshot())
         window._refresh_annotation_style_controls()
         self.apply_toolbar_text(window, config_model)

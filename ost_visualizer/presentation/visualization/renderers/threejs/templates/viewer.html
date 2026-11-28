@@ -730,11 +730,14 @@
     </script>
     <script>
       (function () {
+        var appTheme = {{APP_THEME}};
         var theme =
-          window.matchMedia &&
-          window.matchMedia("(prefers-color-scheme: light)").matches
-            ? "light"
-            : "dark";
+          appTheme === "light" || appTheme === "dark"
+            ? appTheme
+            : window.matchMedia &&
+                window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
         try {
           var storedTheme = localStorage.getItem("fabian-theme");
           if (storedTheme === "light" || storedTheme === "dark")

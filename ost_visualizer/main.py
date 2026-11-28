@@ -18,13 +18,13 @@ from .application.dtos.file_import_args import (
     parse_project_file_args,
 )
 from .application.services.update_check_service import UpdateCheckService
-from .config.di_config import configure_application
+from .config.di_config import configure_application, read_startup_theme_choice
 from .infrastructure.app_paths import get_app_data_dir
 from .infrastructure.logging.logger_factory import LoggerFactory
 from .presentation.components.splash_screen import SplashScreen
 from .presentation.main_window import MainWindow
 from .presentation.utils.qt_log_handler import install_qt_message_handler
-from .presentation.utils.theme import configure_application_style
+from .presentation.utils.theme import apply_theme_choice, configure_application_style
 
 APP_INSTANCE_NAME = "OSTVisualizer"
 _CRASH_LOG_FILE = "crash.log"
@@ -237,6 +237,7 @@ def main():
     logger.info("Application startup")
     app = QtWidgets.QApplication(sys.argv)
     configure_application_style(app)
+    apply_theme_choice(read_startup_theme_choice())
     socket = QLocalSocket()
     socket.connectToServer(APP_INSTANCE_NAME)
     if socket.waitForConnected(200):

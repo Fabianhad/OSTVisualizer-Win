@@ -3000,6 +3000,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "3d display mode",
                 "2d display mode",
                 "tabs",
+                "theme",
                 "tools",
                 "image",
                 "rotate/flip",
@@ -3024,6 +3025,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "show_original_image",
                 "takeoff_2d_tab_visible",
                 "takeoff_3d_tab_visible",
+                "theme",
             },
         )
         self.assertEqual(
@@ -3149,6 +3151,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
             "new_database": controller._new_database,
             "set_takeoff_display_mode_3d": controller._set_takeoff_display_mode_3d,
             "set_takeoff_display_mode_2d": controller._set_takeoff_display_mode_2d,
+            "set_theme": controller._set_theme,
             "toggle_takeoff_display_modes_sync": (
                 controller._toggle_takeoff_display_modes_sync
             ),
@@ -3238,6 +3241,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "show_original_image": True,
                 "takeoff_2d_tab_visible": True,
                 "takeoff_3d_tab_visible": False,
+                "theme": Config.THEME_SYSTEM,
             },
         )
         env.page.invert = False
@@ -3269,6 +3273,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
                 "show_original_image": False,
                 "takeoff_2d_tab_visible": False,
                 "takeoff_3d_tab_visible": True,
+                "theme": Config.THEME_SYSTEM,
             },
         )
         env.page.image_show_mode = 0

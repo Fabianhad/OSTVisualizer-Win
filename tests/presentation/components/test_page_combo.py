@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from pathlib import Path
 from unittest import mock
 from ost_visualizer.domain.entities.bid import Bid
@@ -950,7 +951,7 @@ class PageComboConstructionAndModelTests(_ComboTestCase):
                 self.assertFalse(folder.isSelectable())
                 self.assertTrue(folder.font().bold())
                 self.assertEqual(
-                    folder.foreground().color(), QtGui.QColor(120, 120, 120)
+                    folder.foreground().color(), get_app_disabled_text_color()
                 )
                 page = combo._page_items["p1"]
                 self.assertEqual(page.data(_ITEM_ROLE_KIND), "page")

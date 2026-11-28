@@ -2463,6 +2463,13 @@
       "proof": "contract tests failed first (None instead of empty text, no warning)",
       "fix": "removed the changelog field, its normalizer, the item rendering and the three heading texts; a contract violation logs one warning with the response keys and shows the no-notes text",
       "round": "2026-11-28 update dialog release notes from release_notes_markdown only"
+    },
+    {
+      "file": "ost_visualizer/presentation/utils/theme.py, config/di_config.py, main.py, domain/entities/config.py, domain/aggregates/config_aggregate.py, presentation/components/menu_builder.py, presentation/controllers/menu_controller.py, presentation/managers/app_config_presentation_manager.py, presentation/components/conditions_sidebar.py, presentation/components/page_combo.py, threejs renderer and viewer.html",
+      "defect": "The app could only follow the OS theme; two widgets baked a fixed grey that stayed after a theme change; the HTML export ignored the app theme",
+      "proof": "tests failed first (see the round notes); native child-process test for OS changes",
+      "fix": "View > Theme (System, Dark, Light) saved in Config.theme, applied through QStyleHints.setColorScheme / unsetColorScheme from one theme module before the splash and on every options change; grey text from the palette and re-applied on PaletteChange; export starts in the forced theme",
+      "round": "2026-11-28 View > Theme (System, Dark, Light)"
     }
   ],
   "removed_tests": [
@@ -16896,8 +16903,14 @@
         "ConfigAggregateUpdateTests.test_success_saves_exact_changes_and_failure_preserves_previous_config": "Added: exact changed keys, saved config, authoritative state, and rollback on failed subsequent save. No broad mock interception.",
         "ConditionElevationExportOptionAggregateTests.test_both_options_survive_validation_and_report_their_own_changes": "Added: both options survive validation and report their own changes. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
         "ConditionElevationExportOptionAggregateTests.test_saved_options_are_not_reset_by_loading_other_fields": "Added: saved options are not reset by loading other fields. ConfigAggregate copies both new fields (a missing copy would silently reset a saved option) and reports their own changed keys.",
-        "AiTakeoffOptionAggregateTests.test_ai_takeoff_option_survives_validation_and_reload": "Added: ai takeoff option survives validation and reload. ai_takeoff_enabled survives aggregate validation, save and reload."
-      }
+        "AiTakeoffOptionAggregateTests.test_ai_takeoff_option_survives_validation_and_reload": "Added: ai takeoff option survives validation and reload. ai_takeoff_enabled survives aggregate validation, save and reload.",
+        "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_and_light_with_system_by_default": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save.",
+        "ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
+        "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ]
     },
     "tests/domain/aggregates/test_file_state_aggregate.py": {
       "fixture_review": "Removed unused QApplication. Small repository boundaries have explicit load/save contracts; successful-save fake records a serialized detached snapshot.",
@@ -17062,7 +17075,10 @@
         "ConditionElevationExportOptionTests.test_non_boolean_values_are_rejected_with_the_key_name": "Added: non boolean values are rejected with the key name. Config fields ost_osp_export_drop_condition_elevation and csv_export_drop_condition_elevation: defaults, independent round trip, strict boolean parsing.",
         "AiTakeoffOptionTests.test_ai_takeoff_defaults_off_and_legacy_payloads_keep_it_off": "Added: ai takeoff defaults off and legacy payloads keep it off. Config.ai_takeoff_enabled defaults off, round-trips and rejects non-boolean values.",
         "AiTakeoffOptionTests.test_ai_takeoff_round_trips_and_rejects_non_boolean_values": "Added: ai takeoff round trips and rejects non boolean values. Config.ai_takeoff_enabled defaults off, round-trips and rejects non-boolean values."
-      }
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ]
     },
     "tests/domain/entities/test_database_descriptor.py": {
       "fixture_review": "Removed unused Qt/schema infrastructure and random password which was never passed to the subject. Real SQL descriptor/value serialization; no live SQL or credential-store claims.",
@@ -23838,6 +23854,9 @@
         "2026-11-26: wording consistency round: hard-coded texts that changed wording now use the texts.py constant (or the new wording where the production text is still a literal); asserted behaviour unchanged, no assertion removed.",
         "2026-11-26: four assertions of the persisted default folder name went back to the literal 'New Folder'; the 2026-11-25 rewrite had bound them to CONDITIONS_SIDEBAR_TOOLTIP_NEW_FOLDER, a tooltip that only shared the text.",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
       ]
     },
     "tests/presentation/components/test_layers_sidebar.py": {
@@ -25619,6 +25638,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
       ]
     },
     "tests/presentation/coordinators/test_event_coordinator.py": {
@@ -26681,7 +26703,10 @@
         "PageComboPreferenceTests.test_single_page_combo_same_page_reload_keeps_selection_without_activation": "NEW. Sibling success path: reload keeps the selected page and emits no page_activated (killed by clearing selection on reload).",
         "PageScaleSurfaceSyncRegressionTests.test_page_combo_reports_whether_active_page_signal_was_emitted": "restore_selection returns True the first time and False when nothing changed, with exactly one active_page_changed. Sound.",
         "RefreshScopeTests.test_page_label_projection_keeps_qt_items_selection_and_signals": "Strengthened: also asserts model dataChanged/itemChanged stay silent (previously only modelReset and selection signals were watched, so removing QSignalBlocker was invisible), the stored Page object is the refreshed one, and the display text equals the new label exactly instead of assertIn. Signal-blocker mutation killed."
-      }
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ]
     },
     "tests/presentation/components/test_page_settings_bar.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43199,6 +43224,27 @@
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
       ]
+    },
+    "tests/integration/theme/test_theme_choice.py": {
+      "status": "added 2026-11-28 (2026-11-28 View > Theme (System, Dark, Light)); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ThemeSourceTests.test_each_choice_drives_the_qt_colour_scheme_and_is_remembered": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no apply_theme_choice): dark and light call setColorScheme with the matching scheme, system calls unsetColorScheme, and current_theme_choice reports the choice.",
+        "ThemeSourceTests.test_an_unknown_choice_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: an unknown choice unsets the scheme and reports system.",
+        "ThemeMenuTests.test_view_has_a_theme_submenu_with_three_exclusive_entries": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no submenu): View holds Theme with System, Dark, Light, checkable in one exclusive group, the saved choice checked, and a trigger passes its value and moves the check.",
+        "ThemeMenuTests.test_the_controller_saves_the_choice_and_reports_the_saved_one": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: set_theme routes to _set_theme, which writes {'theme': value} through update_app_options, and the theme getter reads the config snapshot.",
+        "ThemeApplyTests.test_applying_the_options_applies_the_saved_theme": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: AppConfigPresentationManager.apply drives the theme source with the saved choice (startup of the main window and every options change).",
+        "StartupThemeTests.test_the_saved_choice_is_read_before_the_first_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no reader): read_startup_theme_choice returns the saved choice, and system for a missing, unknown or unreadable value, without logging (the aggregate logs the one warning).",
+        "StartupThemeTests.test_main_applies_the_saved_theme_before_the_splash_screen": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: main applies the saved theme before it creates the splash screen, so no window shows in the wrong theme.",
+        "LiveThemeSwitchTests.test_an_open_dialog_and_a_detached_window_follow_a_switch": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Already passing, kept as a guard: an open dialog and a detached window take the new application palette (offscreen Qt ignores setColorScheme, so the switch is delivered as the palette Qt sets on Windows).",
+        "LiveThemeSwitchTests.test_the_plan_view_background_follows_a_switch": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Already passing, kept as a guard: the plan view background follows the new palette.",
+        "LiveThemeSwitchTests.test_a_non_placeable_condition_follows_a_switch_and_new_sidebars_too": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): a non-placeable condition uses the palette's disabled text colour, is re-coloured on a switch, and a sidebar built after the switch uses it too.",
+        "LiveThemeSwitchTests.test_page_folders_follow_a_switch_and_new_combos_too": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (fixed grey 120): folder items of both page combos use the palette's disabled text colour, live and in combos built after the switch.",
+        "HtmlExportThemeTests.test_the_export_starts_in_the_chosen_theme_and_system_leaves_the_browser": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no placeholder): the HTML export's start script gets the forced theme, or an empty value for system.",
+        "NativeColorSchemeTests.test_dark_and_light_ignore_an_os_change_and_system_follows_it": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Native Windows platform in a child process (no window shown), with the WM_SETTINGCHANGE ImmersiveColorSet notification sent to its own window: Dark and Light stay after it, System keeps the OS scheme."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ]
     }
   },
   "subsystems": {
@@ -43888,6 +43934,18 @@
         "tests_run": 19757,
         "skips": 47,
         "seconds": 695.869,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_theme_choice": {
+      "scope": "View > Theme with System, Dark and Light (Qt 6.10.2 QStyleHints.setColorScheme), saved in the user config and restored before the splash; live switch through the application palette; theme bypasses fixed in the conditions sidebar, page combos and the HTML export.",
+      "mutations": "17 in-memory mutants, 17 killed",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding",
+      "full_suite": {
+        "tests_run": 19773,
+        "skips": 47,
+        "seconds": 691.088,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }

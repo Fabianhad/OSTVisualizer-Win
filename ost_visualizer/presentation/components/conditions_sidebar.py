@@ -21,6 +21,7 @@ from ..utils.condition_tree_style import (
 )
 from ..utils.dialog import exec_transient_menu
 from ..utils.messagebox import show_warning
+from ..utils.theme import get_app_disabled_text_color
 from ...shared.texts import CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT
 from ..texts import (
     CONDITIONS_SIDEBAR_HEADER_NAME,
@@ -65,7 +66,6 @@ _COL_NAME = 1
 _COL_QTY1 = 2
 _COL_QTY2 = 3
 _COL_QTY3 = 4
-_DISABLED_TEXT_COLOR = QtGui.QColor(120, 120, 120)
 
 
 class _ConditionsTree(QtWidgets.QTreeWidget):
@@ -766,9 +766,27 @@ class ConditionsSidebar(QtWidgets.QWidget):
         if placeable:
             flags |= QtCore.Qt.ItemFlag.ItemIsEditable
         item.setFlags(flags)
-        brush = QtGui.QBrush() if placeable else QtGui.QBrush(_DISABLED_TEXT_COLOR)
+        self._apply_condition_item_text_color(item, placeable)
+
+    def _apply_condition_item_text_color(
+        self, item: QtWidgets.QTreeWidgetItem, placeable: bool
+    ) -> None:
+        brush = (
+            QtGui.QBrush() if placeable else QtGui.QBrush(get_app_disabled_text_color())
+        )
         for col in range(self.tree.columnCount()):
             item.setForeground(col, brush)
+
+    def _refresh_condition_text_colors(self) -> None:
+        item_changes_blocked = self._block_item_changed
+        self._block_item_changed = True
+        try:
+            for uid, item in self._condition_items.items():
+                condition = self._conditions.get(uid)
+                if condition is not None:
+                    self._apply_condition_item_text_color(item, condition.layer_visible)
+        finally:
+            self._block_item_changed = item_changes_blocked
 
     def is_condition_placeable(self, condition_uid: str) -> bool:
         condition = self._conditions.get(condition_uid)
@@ -1480,6 +1498,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def changeEvent(self, event) -> None:
         if event.type() == QtCore.QEvent.Type.EnabledChange and not self.isEnabled():
             self._pending_folder_edit_uid = None
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._refresh_condition_text_colors()
         super().changeEvent(event)
 
     def set_pending_folder_edit(self, folder_uid: str) -> None:

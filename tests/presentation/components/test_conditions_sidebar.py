@@ -3,6 +3,7 @@ from shiboken6 import delete
 from PySide6 import QtWidgets
 import os
 import unittest
+from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from types import SimpleNamespace
 from unittest.mock import patch
 from ost_visualizer.domain.entities.cdn_type import CdnType
@@ -638,9 +639,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self.assertEqual([item.text(col) for col in range(2, 5)], before)
         self.assertFalse(sidebar.is_condition_placeable("c1"))
         self.assertFalse(item.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
-        self.assertEqual(
-            item.foreground(1).color(), conditions_sidebar_module._DISABLED_TEXT_COLOR
-        )
+        self.assertEqual(item.foreground(1).color(), get_app_disabled_text_color())
 
     def test_condition_sidebar_layer_visibility_updates_only_matching_layer_rows(self):
         sidebar = ConditionsSidebar(None)
@@ -672,7 +671,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
             self.assertFalse(item_a.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
             self.assertEqual(
                 item_a.foreground(1).color(),
-                conditions_sidebar_module._DISABLED_TEXT_COLOR,
+                get_app_disabled_text_color(),
             )
             self.assertTrue(item_b.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
         finally:

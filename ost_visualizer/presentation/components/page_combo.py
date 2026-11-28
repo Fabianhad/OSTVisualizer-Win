@@ -6,6 +6,7 @@ from ...domain.entities.folder import Folder
 from ...domain.entities.page import Page
 from ..config import VIEWER_PAGE_COMBO_MIN_WIDTH
 from ..managers.icon_manager import IconId, IconManager
+from ..utils.theme import get_app_disabled_text_color
 from .tree_popup_combo import TreePopupComboBoxBase
 from ..texts import PAGE_COMBO_LABEL_PAGES
 
@@ -123,10 +124,27 @@ def _sync_folder_check_states(parent: QtGui.QStandardItem) -> tuple[int, int]:
     return checked, total
 
 
+def _recolor_folder_items(model: QtGui.QStandardItemModel) -> None:
+    pending = [model.invisibleRootItem()]
+    color = get_app_disabled_text_color()
+    while pending:
+        parent = pending.pop()
+        for row in range(parent.rowCount()):
+            child = parent.child(row)
+            if child.data(_ITEM_ROLE_KIND) == "folder":
+                child.setForeground(color)
+                pending.append(child)
+
+
 class PageComboBox(TreePopupComboBoxBase):
     page_selection_changed = QtCore.Signal(list)
     active_page_changed = QtCore.Signal(object)
     navigation_state_changed = QtCore.Signal()
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            _recolor_folder_items(self._model)
+        super().changeEvent(event)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -237,7 +255,7 @@ class PageComboBox(TreePopupComboBoxBase):
         font = item.font()
         font.setBold(True)
         item.setFont(font)
-        item.setForeground(QtGui.QColor(120, 120, 120))
+        item.setForeground(get_app_disabled_text_color())
         parent.appendRow(item)
         for subfolder in folder.subfolders.values():
             self._add_folder_item(item, subfolder)
@@ -550,6 +568,11 @@ class PageComboBox(TreePopupComboBoxBase):
 class SinglePageComboBox(TreePopupComboBoxBase):
     page_activated = QtCore.Signal(str)
 
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            _recolor_folder_items(self._model)
+        super().changeEvent(event)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._line_edit_mouse_press_event = self.lineEdit().mousePressEvent
@@ -610,7 +633,7 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         font = item.font()
         font.setBold(True)
         item.setFont(font)
-        item.setForeground(QtGui.QColor(120, 120, 120))
+        item.setForeground(get_app_disabled_text_color())
         parent.appendRow(item)
         for subfolder in folder.subfolders.values():
             self._add_folder_item(item, subfolder)

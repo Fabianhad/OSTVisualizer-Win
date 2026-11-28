@@ -32,6 +32,7 @@ from ..actions.action_ids import (
     ACTION_SELECT_OVERLAY_IMAGE,
     ACTION_SET_TAKEOFF_DISPLAY_MODE_2D,
     ACTION_SET_TAKEOFF_DISPLAY_MODE_3D,
+    ACTION_SET_THEME,
     ACTION_SHOW_COVER_SHEET,
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
@@ -181,6 +182,7 @@ class MenuController:
             "export_as_ost": lambda: self.handlers.export.export_as_ost(),
             "export_as_osp": lambda: self.handlers.export.export_as_osp(),
             ACTION_SET_TAKEOFF_DISPLAY_MODE_3D: self._set_takeoff_display_mode_3d,
+            ACTION_SET_THEME: self._set_theme,
             ACTION_SET_TAKEOFF_DISPLAY_MODE_2D: self._set_takeoff_display_mode_2d,
             ACTION_TOGGLE_TAKEOFF_DISPLAY_MODES_SYNC: (
                 self._toggle_takeoff_display_modes_sync
@@ -245,6 +247,7 @@ class MenuController:
                 lambda: self.ui_state_manager.state.display_modes_synced
             ),
             "display_mode_3d": lambda: self.ui_state_manager.state.display_mode_3d,
+            "theme": lambda: self.config_service.get_config_snapshot().theme,
             "display_mode_2d": lambda: self.ui_state_manager.state.display_mode_2d,
             "grayscale": lambda: self.ui_state_manager.state.grayscale_enabled,
             "main_toolbar_visible": lambda: self._workspace_toolbar_visible(
@@ -263,6 +266,9 @@ class MenuController:
             "takeoff_2d_tab_visible": self.window.is_takeoff_2d_tab_visible,
             "takeoff_3d_tab_visible": self.window.is_takeoff_3d_tab_visible,
         }
+
+    def _set_theme(self, theme: str) -> None:
+        self.config_service.update_app_options({"theme": theme})
 
     def _set_takeoff_display_mode_3d(self, display_mode: str) -> None:
         config = self.config_service.get_config_snapshot()

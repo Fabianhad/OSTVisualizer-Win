@@ -1,5 +1,7 @@
 from typing import Callable, Optional
 from PySide6 import QtGui, QtWidgets
+from PySide6.QtCore import Qt
+from ...domain.entities.config import Config
 from ..config import (
     DIALOG_HEADER_FONT_SIZE,
     SPLASH_MESSAGE_FONT_SIZE,
@@ -12,6 +14,11 @@ _INDICATORS = (
     QtWidgets.QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
 )
 _INACTIVE = QtGui.QPalette.ColorGroup.Inactive
+_COLOR_SCHEMES = {
+    Config.THEME_DARK: Qt.ColorScheme.Dark,
+    Config.THEME_LIGHT: Qt.ColorScheme.Light,
+}
+_theme_choice = Config.THEME_SYSTEM
 
 
 class ActiveIndicatorStyle(QtWidgets.QProxyStyle):
@@ -45,6 +52,25 @@ def configure_application_style(app: QtWidgets.QApplication) -> None:
             app.setStyle(ActiveIndicatorStyle(base))
 
 
+def _style_hints() -> QtGui.QStyleHints:
+    return QtGui.QGuiApplication.styleHints()
+
+
+def apply_theme_choice(choice: str) -> None:
+    global _theme_choice
+    scheme = _COLOR_SCHEMES.get(choice)
+    if scheme is None:
+        _style_hints().unsetColorScheme()
+        _theme_choice = Config.THEME_SYSTEM
+        return
+    _style_hints().setColorScheme(scheme)
+    _theme_choice = choice
+
+
+def current_theme_choice() -> str:
+    return _theme_choice
+
+
 def _get_window_color_from_palette(widget: QtWidgets.QWidget) -> QtGui.QColor:
     return widget.palette().color(QtGui.QPalette.ColorRole.Window)
 
@@ -66,6 +92,15 @@ def get_app_window_text_color() -> QtGui.QColor:
     if palette:
         return palette.color(QtGui.QPalette.ColorRole.WindowText)
     return QtGui.QColor(0, 0, 0)
+
+
+def get_app_disabled_text_color() -> QtGui.QColor:
+    palette = _get_palette()
+    if palette:
+        return palette.color(
+            QtGui.QPalette.ColorGroup.Disabled, QtGui.QPalette.ColorRole.Text
+        )
+    return QtGui.QColor(120, 120, 120)
 
 
 def get_app_mid_color() -> QtGui.QColor:

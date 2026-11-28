@@ -31,6 +31,9 @@ class ConfigAggregate:
             Config.HOTLINK_TARGET_MAIN,
         }
     )
+    VALID_THEMES = frozenset(
+        {Config.THEME_SYSTEM, Config.THEME_DARK, Config.THEME_LIGHT}
+    )
     MIN_AUTO_ZOOM_LEVEL = 0
     MAX_AUTO_ZOOM_LEVEL = 1600
     VALID_MOUSE_SNAP_ANGLES = frozenset({0, 1, 2, 3, 4, 5, 10, 15, 30, 45, 90})
@@ -209,6 +212,10 @@ class ConfigAggregate:
     def inactive_object_color(self) -> str:
         return self._config.inactive_object_color
 
+    @property
+    def theme(self) -> str:
+        return self._config.theme
+
     def snapshot(self) -> Config:
         return replace(self._config)
 
@@ -256,6 +263,17 @@ class ConfigAggregate:
                 Config.DEFAULT_HOTLINK_TARGET,
             )
             hotlink_target = Config.DEFAULT_HOTLINK_TARGET
+            config_changed = True
+        theme = config.theme
+        if theme not in self.VALID_THEMES:
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                    field_name="theme",
+                    configured_value=config.theme,
+                    default=Config.DEFAULT_THEME,
+                )
+            )
+            theme = Config.DEFAULT_THEME
             config_changed = True
         auto_zoom_level = int(config.default_auto_zoom_level)
         if auto_zoom_level < self.MIN_AUTO_ZOOM_LEVEL:
@@ -305,6 +323,7 @@ class ConfigAggregate:
             )
             config_changed = True
         validated = Config(
+            theme=theme,
             display_modes_synced=display_modes_synced,
             display_mode_3d=display_mode_3d,
             display_mode_2d=display_mode_2d,

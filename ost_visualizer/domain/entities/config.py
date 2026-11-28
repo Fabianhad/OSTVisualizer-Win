@@ -23,6 +23,10 @@ class Config:
     HOTLINK_TARGET_ANNOTATION: ClassVar[str] = "annotation"
     HOTLINK_TARGET_VIEW: ClassVar[str] = "view"
     HOTLINK_TARGET_MAIN: ClassVar[str] = "main"
+    THEME_SYSTEM: ClassVar[str] = "system"
+    THEME_DARK: ClassVar[str] = "dark"
+    THEME_LIGHT: ClassVar[str] = "light"
+    DEFAULT_THEME: ClassVar[str] = THEME_SYSTEM
     DEFAULT_DISPLAY_MODE: ClassVar[str] = DISPLAY_MODE_ORIGINAL
     DEFAULT_ROPING_SELECTION_METHOD: ClassVar[str] = ROPING_SELECTION_TOUCHING
     DEFAULT_HOTLINK_TARGET: ClassVar[str] = HOTLINK_TARGET_ANNOTATION
@@ -108,6 +112,7 @@ class Config:
     default_highlight_color: str = DEFAULT_HIGHLIGHT_COLOR
     default_hotlink_color: str = DEFAULT_HOTLINK_COLOR
     inactive_object_color: str = DEFAULT_INACTIVE_OBJECT_COLOR
+    theme: str = DEFAULT_THEME
 
     @staticmethod
     def normalize_hidden_toolbar_items(values) -> tuple[str, ...]:
@@ -189,6 +194,7 @@ class Config:
             "default_highlight_color": self.default_highlight_color,
             "default_hotlink_color": self.default_hotlink_color,
             "inactive_object_color": self.inactive_object_color,
+            "theme": self.theme,
         }
 
     def elevation_callout_settings(self) -> ElevationCalloutSettings:
@@ -377,4 +383,6 @@ class Config:
             config.default_hotlink_color = data["default_hotlink_color"]
         if "inactive_object_color" in data:
             config.inactive_object_color = data["inactive_object_color"]
+        if "theme" in data:
+            config.theme = str(data["theme"])
         return config

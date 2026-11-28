@@ -10,7 +10,10 @@ from ..application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
 )
+from ..domain.aggregates.config_aggregate import ConfigAggregate
 from ..domain.entities.ai_changeset import apply_block_for
+from ..domain.entities.config import Config
+from ..domain.repositories.i_config_repository import IConfigRepository
 from ..application.services.ai_takeoff_proposal_service import (
     AiTakeoffProposalService,
 )
@@ -41,6 +44,9 @@ from ..infrastructure.persistence.ai_takeoff_audit_log import AiTakeoffAuditLog
 from ..infrastructure.persistence.repositories.json_ai_takeoff_sidecar_repository import (
     JsonAiTakeoffSidecarRepository,
 )
+from ..infrastructure.persistence.repositories.json_config_repository import (
+    JsonConfigRepository,
+)
 from ..infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
     JsonPendingSqlOperationRepository,
 )
@@ -69,6 +75,18 @@ from ..presentation.visualization.pdf.page_cache import PageCache
 from ..presentation.utils.qt_callback_bridge import OstSignaler, QtCallbackBridge
 from ..presentation.utils.qt_message_notifier import QtMessageNotifier
 from ..presentation.utils.qt_window_icon_provider import QtWindowIconProvider
+
+
+def read_startup_theme_choice(
+    repository: Optional[IConfigRepository] = None,
+) -> str:
+    try:
+        theme = (repository or JsonConfigRepository()).load().theme
+    except (OSError, TypeError, ValueError):
+        return Config.THEME_SYSTEM
+    if theme in ConfigAggregate.VALID_THEMES:
+        return theme
+    return Config.THEME_SYSTEM
 
 
 def configure_application(log_dir: Optional[Path] = None) -> ServiceContainer:

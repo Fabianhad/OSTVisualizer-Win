@@ -286,6 +286,7 @@ def custom_config():
         default_highlight_color="#161718",
         default_hotlink_color="#191a1b",
         inactive_object_color="#1c1d1e",
+        theme="dark",
     )
 
 
