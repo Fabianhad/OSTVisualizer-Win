@@ -1,7 +1,7 @@
 import html
 import logging
 import webbrowser
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtGui, QtWidgets
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.version_info import VersionInfo
 from ..config import (
@@ -17,21 +17,18 @@ from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     UPDATE_DIALOG_BUTTON_NO_LATER,
     UPDATE_DIALOG_BUTTON_YES_DOWNLOAD,
-    UPDATE_DIALOG_ITEM_ADDED,
-    UPDATE_DIALOG_ITEM_CHANGED,
-    UPDATE_DIALOG_ITEM_FIXED,
     UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES,
     UPDATE_DIALOG_LABEL_A_NEW_VERSION_OF_OST_VISUALIZER,
     UPDATE_DIALOG_LABEL_CHANGELOG,
     UPDATE_DIALOG_LABEL_UPDATE_AVAILABLE,
+    UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE,
     UPDATE_DIALOG_TITLE_UPDATE_AVAILABLE,
 )
 
 logger = logging.getLogger(__name__)
-_CHANGELOG_SECTION_ORDER = (
-    ("added", UPDATE_DIALOG_ITEM_ADDED),
-    ("changed", UPDATE_DIALOG_ITEM_CHANGED),
-    ("fixed", UPDATE_DIALOG_ITEM_FIXED),
+_MARKDOWN_FEATURES = QtGui.QTextDocument.MarkdownFeature(
+    QtGui.QTextDocument.MarkdownFeature.MarkdownDialectGitHub.value
+    | QtGui.QTextDocument.MarkdownFeature.MarkdownNoHTML.value
 )
 
 
@@ -68,9 +65,7 @@ class UpdateDialog(QtWidgets.QDialog):
             )
         )
         main_layout.addWidget(message)
-        changelog = self._build_changelog_widget()
-        if changelog:
-            main_layout.addWidget(changelog, stretch=1)
+        main_layout.addWidget(self._build_changelog_widget(), stretch=1)
         link = self._build_release_link()
         if link:
             main_layout.addWidget(link)
@@ -105,10 +100,7 @@ class UpdateDialog(QtWidgets.QDialog):
             return ""
         return f" ({release_date[:10]})"
 
-    def _build_changelog_widget(self):
-        changelog_html = self._build_changelog_html()
-        if not changelog_html:
-            return None
+    def _build_changelog_widget(self) -> QtWidgets.QWidget:
         container = QtWidgets.QWidget(self)
         layout = QtWidgets.QVBoxLayout(container)
         layout.setContentsMargins(*NO_MARGINS)
@@ -116,18 +108,17 @@ class UpdateDialog(QtWidgets.QDialog):
         heading = QtWidgets.QLabel(UPDATE_DIALOG_LABEL_CHANGELOG, container)
         heading.setFont(get_dialog_header_font())
         layout.addWidget(heading)
-        changelog_label = QtWidgets.QLabel(changelog_html, container)
-        changelog_label.setTextFormat(QtCore.Qt.TextFormat.RichText)
-        changelog_label.setWordWrap(True)
-        changelog_label.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        changelog_label.setMargin(COMPACT_SPACING)
-        scroll_area = QtWidgets.QScrollArea(container)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        scroll_area.setWidget(changelog_label)
-        layout.addWidget(scroll_area, stretch=1)
+        browser = QtWidgets.QTextBrowser(container)
+        browser.setObjectName("changelogBrowser")
+        browser.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        browser.setOpenExternalLinks(True)
+        browser.document().setDocumentMargin(COMPACT_SPACING)
+        markdown = self.version_info.release_notes_markdown
+        if markdown:
+            browser.document().setMarkdown(markdown, _MARKDOWN_FEATURES)
+        else:
+            browser.setPlainText(UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE)
+        layout.addWidget(browser, stretch=1)
         return container
 
     def _build_release_link(self):
@@ -141,16 +132,3 @@ class UpdateDialog(QtWidgets.QDialog):
                 openExternalLinks=True,
             )
         return None
-
-    def _build_changelog_html(self) -> str:
-        changelog = self.version_info.changelog or {}
-        parts = []
-        for key, title in _CHANGELOG_SECTION_ORDER:
-            items = changelog.get(key) or []
-            if not items:
-                continue
-            parts.append(f"<p><strong>{title}</strong></p><ul>")
-            for item in items:
-                parts.append(f"<li>{html.escape(item)}</li>")
-            parts.append("</ul>")
-        return "".join(parts)

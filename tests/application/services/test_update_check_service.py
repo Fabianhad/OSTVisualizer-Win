@@ -1,5 +1,4 @@
 import unittest
-from copy import deepcopy
 from unittest.mock import Mock
 from ost_visualizer.application.services.update_check_service import UpdateCheckService
 from ost_visualizer.domain.entities.version_info import VersionInfo
@@ -30,16 +29,6 @@ class UpdateCheckServiceVersionTests(unittest.TestCase):
                     self.service._is_version_newer(server, current), expected
                 )
 
-    def test_changelog_filters_malformed_sections_without_mutating_response(self):
-        response = {"Added": [" item ", "", 3], "Broken": "not a list", 1: ["skip"]}
-        original = deepcopy(response)
-        self.assertEqual(
-            self.service._normalize_changelog(response), {"added": ["item"]}
-        )
-        self.assertEqual(response, original)
-        self.assertIsNone(self.service._normalize_changelog(["invalid"]))
-        self.assertIsNone(self.service._normalize_changelog({"Added": ["", 3]}))
-
     def test_api_failure_exception_and_missing_version_return_no_result(self):
         for response in (
             (False, {}),
@@ -63,7 +52,7 @@ class UpdateCheckServiceVersionTests(unittest.TestCase):
                 "release_notes_url": 3,
                 "release_url": " https://example.invalid/release ",
                 "release_date": " 2026-09-30 ",
-                "changelog": {"Fixed": [" corrected ", ""]},
+                "release_notes_markdown": " - corrected \n",
             },
         )
         newer, result = self.service.check_for_updates()
@@ -77,8 +66,8 @@ class UpdateCheckServiceVersionTests(unittest.TestCase):
                 download_url="https://example.invalid/download",
                 release_url="https://example.invalid/release",
                 release_date="2026-09-30",
-                changelog={"fixed": ["corrected"]},
                 release_notes_url=None,
+                release_notes_markdown="- corrected",
             ),
         )
         self.client.check_version.assert_called_once_with()
@@ -205,6 +194,51 @@ class UpdateCheckServiceVersionAndLogTests(unittest.TestCase):
                 self.assertEqual(logger.records, [expected])
         service, _ = self.service((False, {}))
         self.assertEqual(service.check_for_updates(), (False, None))
+
+    def test_release_notes_that_break_the_contract_are_logged_once_by_key(self):
+        base = {"latest_version": "9.9", "download_url": "https://example.invalid/d"}
+        for label, extra, warned in (
+            ("missing", {}, True),
+            ("null", {"release_notes_markdown": None}, True),
+            ("non-string", {"release_notes_markdown": ["- item"]}, True),
+            ("empty", {"release_notes_markdown": ""}, False),
+            ("whitespace", {"release_notes_markdown": " \r\n\t "}, False),
+        ):
+            with self.subTest(label):
+                response = {**base, **extra}
+                service, logger = self.service((True, response))
+                newer, info = service.check_for_updates()
+                self.assertTrue(newer)
+                self.assertEqual(
+                    (
+                        info.current_version,
+                        info.download_url,
+                        info.release_notes_markdown,
+                    ),
+                    ("9.9", "https://example.invalid/d", ""),
+                )
+                expected = (
+                    [
+                        (
+                            "warning",
+                            "Server response has no release_notes_markdown text "
+                            f"(response keys: {', '.join(sorted(response))})",
+                        )
+                    ]
+                    if warned
+                    else []
+                )
+                self.assertEqual(logger.records, expected)
+
+    def test_release_notes_text_is_kept_with_only_outer_whitespace_removed(self):
+        markdown = "## 1.3.3\r\n\r\n### Fixed\r\n\r\n- **Item** line one\r\n  line two"
+        notes = f"\n{markdown} \n"
+        service, logger = self.service(
+            (True, {"latest_version": "9.9", "release_notes_markdown": notes})
+        )
+        _newer, info = service.check_for_updates()
+        self.assertEqual(info.release_notes_markdown, markdown)
+        self.assertEqual(logger.records, [])
 
     def test_the_current_version_is_the_application_version(self):
         from ost_visualizer.application.dtos.application_info import APPLICATION_VERSION

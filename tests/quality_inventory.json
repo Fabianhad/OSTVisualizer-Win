@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 634,
-  "method_count": 19767,
+  "method_count": 19778,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -28354,7 +28354,7 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_project_write_service.py": {
-      "sha256": "87177b14cadfa62a639a55c64386c21ef93922b3068068e920e734c424b3786d",
+      "sha256": "8ea36dcfd70299f438e398d6dd7c822cc3f250e5a4ab1e9e4c726124855da2f9",
       "methods": [
         {
           "name": "ProjectWriteServiceCollaborationTests.test_project_write_queues_takeoff_insert_with_page_and_condition_dependencies",
@@ -29659,7 +29659,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_batch_layer_delete_reports_partial_success_and_reloads_once",
-          "line": 1728,
+          "line": 1726,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -29688,7 +29688,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_save_bid_areas_requires_uid_map_for_new_area",
-          "line": 1748,
+          "line": 1746,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -29709,7 +29709,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_save_bid_areas_reports_reload_failure_for_existing_changes",
-          "line": 1773,
+          "line": 1771,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -29730,7 +29730,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_save_bid_areas_result_preserves_uid_map_when_refresh_fails",
-          "line": 1798,
+          "line": 1796,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -29757,7 +29757,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_save_bid_areas_result_can_skip_database_refresh",
-          "line": 1831,
+          "line": 1829,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -29782,7 +29782,7 @@
         },
         {
           "name": "LayerWriteResultKeepsTheCommittedWriteTests.test_a_committed_rename_move_or_delete_reports_a_failed_refresh_separately",
-          "line": 1864,
+          "line": 1862,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -29808,7 +29808,7 @@
         },
         {
           "name": "LayerWriteResultKeepsTheCommittedWriteTests.test_a_refused_rename_move_or_delete_is_not_a_committed_write",
-          "line": 1892,
+          "line": 1890,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse"
@@ -29831,7 +29831,7 @@
         },
         {
           "name": "TakeoffLifecycleRequestTests.test_nested_parent_paste_remaps_each_generation_on_both_backends",
-          "line": 1913,
+          "line": 1911,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -29856,7 +29856,7 @@
         },
         {
           "name": "TakeoffLifecycleRequestTests.test_queued_placement_retains_submission_snapshot_and_dependencies",
-          "line": 1948,
+          "line": 1946,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -29883,7 +29883,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_paste_runs_as_one_application_mutation",
-          "line": 2084,
+          "line": 2082,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -29908,7 +29908,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_mixed_paste_distinguishes_table_scoped_annotation_uids",
-          "line": 2107,
+          "line": 2105,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -29933,7 +29933,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_and_sql_restore_backouts_after_authoritative_parent_allocation",
-          "line": 2132,
+          "line": 2130,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -29965,7 +29965,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_and_sql_restore_backout_with_existing_external_parent",
-          "line": 2191,
+          "line": 2189,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -29997,7 +29997,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_plan_paste_locks_takeoff_area_dependency",
-          "line": 2221,
+          "line": 2219,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -30025,7 +30025,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_plan_paste_locks_existing_hot_link_named_view_dependency",
-          "line": 2251,
+          "line": 2249,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -30056,7 +30056,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_cross_bid_plan_paste_clears_external_hot_link_target",
-          "line": 2285,
+          "line": 2283,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -30083,7 +30083,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_plan_paste_does_not_lock_named_view_created_in_same_payload",
-          "line": 2314,
+          "line": 2312,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -30109,7 +30109,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_paste_failure_has_no_success_projection",
-          "line": 2357,
+          "line": 2355,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30137,7 +30137,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_delete_runs_as_one_application_mutation",
-          "line": 2389,
+          "line": 2387,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30159,7 +30159,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_delete_removes_endpoint_annotation_before_takeoff_cascade",
-          "line": 2405,
+          "line": 2403,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30181,7 +30181,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_delete_failure_has_no_success_projection",
-          "line": 2442,
+          "line": 2440,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30206,7 +30206,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_geometry_runs_in_one_application_mutation",
-          "line": 2464,
+          "line": 2462,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30228,7 +30228,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_mdb_mixed_geometry_late_failure_has_no_success_projection",
-          "line": 2484,
+          "line": 2482,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -30249,7 +30249,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_local_property_replay_restores_distinct_original_areas_atomically",
-          "line": 2501,
+          "line": 2499,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30273,7 +30273,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_project_commands_defer_exact_write_arguments_to_collaboration_queue",
-          "line": 2622,
+          "line": 2620,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30352,7 +30352,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_queued_bulk_layer_visibility_rejects_a_bid_switch",
-          "line": 3050,
+          "line": 3048,
           "assertions": [
             "self.assertFalse"
           ],
@@ -30370,7 +30370,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_mixed_delete_removes_endpoint_annotation_before_takeoff_cascade",
-          "line": 3066,
+          "line": 3064,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30393,7 +30393,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_property_replay_restores_distinct_original_areas",
-          "line": 3099,
+          "line": 3097,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30419,7 +30419,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_condition_update_records_name_encoded_elevation_fields",
-          "line": 3135,
+          "line": 3133,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30443,7 +30443,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_condition_editor_update_transfers_its_owned_lease",
-          "line": 3166,
+          "line": 3164,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -30468,7 +30468,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_master_data_update_transfers_collection_dialog_lease",
-          "line": 3195,
+          "line": 3193,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30493,7 +30493,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_cover_sheet_save_transfers_aggregate_dialog_lease",
-          "line": 3236,
+          "line": 3234,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30518,7 +30518,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_new_bid_transfers_cover_sheet_lease_and_tracks_target_project",
-          "line": 3264,
+          "line": 3262,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -30545,7 +30545,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_sql_page_rename_transfers_navigable_page_dialog_lease",
-          "line": 3296,
+          "line": 3294,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30570,7 +30570,7 @@
         },
         {
           "name": "MdbSqlBehaviorParityTests.test_empty_mdb_master_data_changes_skip_write_and_hierarchy_reload",
-          "line": 3327,
+          "line": 3325,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30590,7 +30590,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_bid_creation_writes_captured_values_and_master_dependencies",
-          "line": 3351,
+          "line": 3349,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -30617,7 +30617,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_cover_sheet_writes_captured_nested_pages_and_reports_the_same_scope",
-          "line": 3369,
+          "line": 3367,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30648,7 +30648,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_new_bid_date_is_queued_as_ost_text_and_written_as_datetime",
-          "line": 3395,
+          "line": 3393,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30671,7 +30671,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_cover_sheet_bid_date_is_queued_as_ost_text_and_written_as_datetime",
-          "line": 3409,
+          "line": 3407,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30694,7 +30694,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_condition_creation_snapshots_spec_and_foreign_keys",
-          "line": 3432,
+          "line": 3430,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30722,7 +30722,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_condition_updates_snapshot_values_and_target_list",
-          "line": 3450,
+          "line": 3448,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30752,7 +30752,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_default_layer_operations_execute_the_captured_intent",
-          "line": 3468,
+          "line": 3466,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30777,7 +30777,7 @@
         },
         {
           "name": "QueuedProjectSnapshotTests.test_catalog_saves_snapshot_nested_dicts_and_mutable_dataclasses",
-          "line": 3513,
+          "line": 3511,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30816,7 +30816,7 @@
         },
         {
           "name": "PlanPropertyHistoryIdentityTests.test_queued_area_deletion_invalidates_only_after_confirmed_commit",
-          "line": 3598,
+          "line": 3596,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30844,7 +30844,7 @@
         },
         {
           "name": "PlanPropertyHistoryIdentityTests.test_queued_area_save_persists_the_same_snapshot_as_its_delete_event",
-          "line": 3642,
+          "line": 3640,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30878,7 +30878,7 @@
         },
         {
           "name": "QueuedAnnotationSnapshotTests.test_each_family_queue_keeps_geometry_style_and_page_from_submission",
-          "line": 3694,
+          "line": 3692,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30913,7 +30913,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_local_commands_pin_routing_resources_records_and_refresh",
-          "line": 12782,
+          "line": 12780,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30936,7 +30936,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_every_local_scenario_pins_exact_result_calls_requests_and_side_effects",
-          "line": 12801,
+          "line": 12799,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -30959,7 +30959,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_every_queued_scenario_pins_outcome_provenance_and_side_effects",
-          "line": 12819,
+          "line": 12817,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -30980,7 +30980,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_queued_commands_pin_request_scope_work_and_authoritative_result",
-          "line": 12834,
+          "line": 12832,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31008,7 +31008,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_queued_work_aborts_without_recording_when_the_use_case_fails",
-          "line": 12849,
+          "line": 12847,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -31032,7 +31032,7 @@
         },
         {
           "name": "ProjectWriteCommandContractTests.test_collaboration_routing_is_delegated_to_the_provider_verbatim",
-          "line": 12869,
+          "line": 12867,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -31061,7 +31061,7 @@
         },
         {
           "name": "ProjectWriteBatchOutcomeTests.test_batch_layer_deletes_report_failure_when_the_mutation_is_not_committed",
-          "line": 12923,
+          "line": 12921,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -31086,7 +31086,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_access_plan_commands_pin_preflight_resources_records_and_result",
-          "line": 12958,
+          "line": 12956,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -31109,7 +31109,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_sql_plan_commands_pin_request_scope_preflight_work_and_result",
-          "line": 12972,
+          "line": 12970,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31137,7 +31137,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_access_plan_commands_refuse_sql_databases",
-          "line": 12995,
+          "line": 12993,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31159,7 +31159,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_revoked_capability_rejects_plan_commands_before_any_preflight_or_write",
-          "line": 13004,
+          "line": 13002,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -31195,7 +31195,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_plan_work_stops_at_the_first_failed_use_case_without_recording",
-          "line": 13034,
+          "line": 13032,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -31229,7 +31229,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_failed_preflight_prevents_every_plan_write",
-          "line": 13068,
+          "line": 13066,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31260,7 +31260,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_queued_property_baselines_cover_every_guarded_resource",
-          "line": 13102,
+          "line": 13100,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -31290,7 +31290,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_property_ownership_must_belong_to_the_current_bid_and_database",
-          "line": 13155,
+          "line": 13153,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31314,7 +31314,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_unsupported_property_and_setting_kinds_are_rejected_before_queueing",
-          "line": 13179,
+          "line": 13177,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex",
@@ -31335,7 +31335,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_queued_plan_inputs_are_snapshotted_at_submission",
-          "line": 13192,
+          "line": 13190,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31360,7 +31360,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_queued_paste_validates_the_authoritative_identity_count",
-          "line": 13233,
+          "line": 13231,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -31382,7 +31382,7 @@
         },
         {
           "name": "ProjectWritePlanContractTests.test_page_setting_routing_wrapper_pins_the_queued_request",
-          "line": 13251,
+          "line": 13249,
           "assertions": [
             "self.assertIsNone",
             "self.assertIs",
@@ -31426,7 +31426,7 @@
         },
         {
           "name": "ProjectWriteImportContractTests.test_import_work_must_return_every_authoritative_identity_family",
-          "line": 13318,
+          "line": 13316,
           "assertions": [
             "self.assertRaisesRegex"
           ],
@@ -31448,7 +31448,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_batch_result_flags_follow_requested_succeeded_failed_and_reload",
-          "line": 13346,
+          "line": 13344,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -31470,7 +31470,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_constructor_requires_every_mutation_collaborator_and_all_annotation_use_cases",
-          "line": 13379,
+          "line": 13377,
           "assertions": [
             "self.assertRaisesRegex",
             "self.assertRaisesRegex"
@@ -31490,7 +31490,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_blocked_write_state_comes_from_the_connection_manager_only",
-          "line": 13407,
+          "line": 13405,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -31521,7 +31521,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_condition_family_refresh_projects_in_place_only_for_family_only_changes",
-          "line": 13451,
+          "line": 13449,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -31554,7 +31554,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_condition_family_refresh_falls_back_to_a_full_reload_when_it_cannot_project",
-          "line": 13510,
+          "line": 13508,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -31585,7 +31585,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_condition_family_refresh_failures_return_false_without_events",
-          "line": 13569,
+          "line": 13567,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -31616,7 +31616,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_created_condition_projection_requires_the_same_current_bid_before_and_after",
-          "line": 13628,
+          "line": 13626,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -31647,7 +31647,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_update_condition_reports_each_failure_distinctly",
-          "line": 13702,
+          "line": 13700,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -31684,7 +31684,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_changed_fields_of_a_condition_update_add_elevation_fields_only_on_a_new_signature",
-          "line": 13793,
+          "line": 13791,
           "assertions": [
             "self.assertEqual"
           ],
@@ -31703,7 +31703,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_queued_catalog_saves_reject_empty_changes_and_incomplete_identity_maps",
-          "line": 13821,
+          "line": 13819,
           "assertions": [
             "self.assertRaisesRegex",
             "self.assertEqual",
@@ -31731,7 +31731,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_queued_condition_type_save_blocks_deleting_types_still_in_use",
-          "line": 13864,
+          "line": 13862,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -31753,7 +31753,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_queued_annotation_property_updates_ignore_malformed_entries_when_building_resources",
-          "line": 13878,
+          "line": 13876,
           "assertions": [
             "self.assertEqual"
           ],
@@ -31771,7 +31771,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_all_layers_visibility_routing_validates_its_arguments",
-          "line": 13898,
+          "line": 13896,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -31801,7 +31801,7 @@
         },
         {
           "name": "ProjectWriteBranchContractTests.test_failed_or_unlisted_page_setting_completion_is_logged_by_state",
-          "line": 13954,
+          "line": 13952,
           "assertions": [
             "self.assertIs",
             "self.assertIn",
@@ -31830,7 +31830,7 @@
         },
         {
           "name": "ProjectWriteExecutorContractTests.test_local_commands_ignore_the_value_of_a_mutation_that_did_not_commit",
-          "line": 14068,
+          "line": 14066,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -31852,7 +31852,7 @@
         },
         {
           "name": "ProjectWriteExecutorContractTests.test_condition_folder_delete_reports_strict_booleans_when_not_committed",
-          "line": 14082,
+          "line": 14080,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -31879,7 +31879,7 @@
         },
         {
           "name": "ProjectWriteExecutorContractTests.test_unavailable_editing_reports_strict_booleans_for_the_folder_delete",
-          "line": 14119,
+          "line": 14117,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -31900,7 +31900,7 @@
         },
         {
           "name": "ProjectWriteExecutorContractTests.test_queued_commands_ignore_the_value_of_a_mutation_that_did_not_commit",
-          "line": 14130,
+          "line": 14128,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -31922,7 +31922,7 @@
         },
         {
           "name": "ActiveBidGuardCompositePlanCommandTests.test_locked_active_bid_rejects_every_composite_plan_command_untouched",
-          "line": 14170,
+          "line": 14168,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater",
@@ -31950,7 +31950,7 @@
         },
         {
           "name": "ActiveBidGuardCompositePlanCommandTests.test_a_locked_active_bid_of_another_database_does_not_block_plan_commands",
-          "line": 14195,
+          "line": 14193,
           "assertions": [
             "self.assertGreater",
             "self.assertNotEqual",
@@ -31973,7 +31973,7 @@
         },
         {
           "name": "ActiveBidGuardCompositePlanCommandTests.test_composite_and_legacy_commands_reject_a_locked_bid_side_by_side",
-          "line": 14215,
+          "line": 14213,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -31999,7 +31999,7 @@
         },
         {
           "name": "ActiveBidGuardCompositePlanCommandTests.test_paste_into_an_unlocked_destination_bid_is_not_blocked",
-          "line": 14233,
+          "line": 14231,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32021,7 +32021,7 @@
         },
         {
           "name": "ConditionFolderLockedBidParityTests.test_locked_active_bid_blocks_every_condition_operation_on_both_backends",
-          "line": 14504,
+          "line": 14502,
           "assertions": [
             "self.assertIsInstance",
             "self.assertEqual",
@@ -32051,7 +32051,7 @@
         },
         {
           "name": "ConditionFolderLockedBidParityTests.test_a_locked_active_bid_of_another_database_is_not_blocked",
-          "line": 14528,
+          "line": 14526,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32074,7 +32074,7 @@
         },
         {
           "name": "ConditionFolderLockedBidParityTests.test_another_bid_than_the_locked_active_bid_is_not_blocked",
-          "line": 14544,
+          "line": 14542,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32097,7 +32097,7 @@
         },
         {
           "name": "ConditionFolderLockedBidParityTests.test_queued_condition_updates_are_gated_whatever_fields_change",
-          "line": 14556,
+          "line": 14554,
           "assertions": [
             "self.assertRaises"
           ],
@@ -32118,7 +32118,7 @@
         },
         {
           "name": "ConditionFolderLockedBidParityTests.test_condition_type_edits_are_never_lock_blocked_on_either_backend",
-          "line": 14597,
+          "line": 14595,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32142,7 +32142,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_locked_active_bid_blocks_every_layer_and_area_operation_on_both_backends",
-          "line": 14792,
+          "line": 14790,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -32174,7 +32174,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_a_locked_active_bid_of_another_database_is_not_blocked",
-          "line": 14819,
+          "line": 14817,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32197,7 +32197,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_another_bid_than_the_locked_active_bid_is_not_blocked",
-          "line": 14833,
+          "line": 14831,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -32220,7 +32220,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_bid_less_access_commands_resolve_the_active_bid_themselves",
-          "line": 14844,
+          "line": 14842,
           "assertions": [
             "self.assertEqual"
           ],
@@ -32240,7 +32240,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_default_layer_commands_are_never_lock_blocked_on_either_backend",
-          "line": 14917,
+          "line": 14915,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -32265,7 +32265,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_queue_page_setting_if_sql_refuses_a_locked_layer_or_area_write",
-          "line": 14943,
+          "line": 14941,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -32292,7 +32292,7 @@
         },
         {
           "name": "LayerAreaLockedBidParityTests.test_queue_page_setting_if_sql_refuses_the_scale_page_setting_when_locked",
-          "line": 14978,
+          "line": 14976,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -32311,7 +32311,7 @@
         },
         {
           "name": "ProjectTreeCommandsLockedBidGuardTests.test_access_tree_commands_on_a_locked_active_bid",
-          "line": 15039,
+          "line": 15037,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -32336,7 +32336,7 @@
         },
         {
           "name": "ProjectTreeCommandsLockedBidGuardTests.test_sql_tree_commands_gate_only_move_and_project_delete_on_a_locked_active_bid",
-          "line": 15056,
+          "line": 15054,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance",
@@ -32368,7 +32368,7 @@
         },
         {
           "name": "ProjectTreeActiveBidMoveParityTests.test_parity_table_over_backends_commands_and_lock_situations",
-          "line": 15171,
+          "line": 15169,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises",
@@ -32402,7 +32402,7 @@
         },
         {
           "name": "ProjectTreeActiveBidMoveParityTests.test_sql_batch_with_the_active_bid_is_refused_whole_and_other_batches_proceed",
-          "line": 15213,
+          "line": 15211,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -32428,7 +32428,7 @@
         },
         {
           "name": "ProjectTreeActiveBidMoveParityTests.test_sql_project_delete_is_refused_only_for_the_project_of_the_active_bid",
-          "line": 15241,
+          "line": 15239,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -32450,7 +32450,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_the_table_covers_every_page_setting_and_plan_property_kind",
-          "line": 15534,
+          "line": 15532,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -32478,7 +32478,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_locked_active_bid_blocks_every_page_setting_and_plan_command_on_both_backends",
-          "line": 15562,
+          "line": 15560,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater",
@@ -32508,7 +32508,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_a_locked_active_bid_of_another_database_is_not_blocked",
-          "line": 15587,
+          "line": 15585,
           "assertions": [],
           "calls": [
             "self._access",
@@ -32525,7 +32525,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_another_bid_than_the_locked_active_bid_is_not_blocked",
-          "line": 15596,
+          "line": 15594,
           "assertions": [],
           "calls": [
             "self._access",
@@ -32543,7 +32543,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_bid_less_access_page_settings_resolve_the_active_bid_themselves",
-          "line": 15610,
+          "line": 15608,
           "assertions": [
             "self.assertEqual"
           ],
@@ -32563,7 +32563,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_takeoff_placement_is_gated_at_execution_on_both_backends",
-          "line": 15620,
+          "line": 15618,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -32591,7 +32591,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_queue_page_setting_if_sql_refuses_every_locked_page_setting_kind",
-          "line": 15669,
+          "line": 15667,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -32619,7 +32619,7 @@
         },
         {
           "name": "PageSettingPlanLockedBidParityTests.test_client_local_page_settings_never_enter_the_sql_queue_on_a_locked_bid",
-          "line": 15711,
+          "line": 15709,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -32639,7 +32639,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_the_table_covers_the_cover_sheet_save_and_the_pages_delete",
-          "line": 15805,
+          "line": 15803,
           "assertions": [
             "self.assertEqual"
           ],
@@ -32655,7 +32655,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_locked_active_bid_blocks_cover_sheet_save_and_pages_delete_on_both_backends",
-          "line": 15811,
+          "line": 15809,
           "assertions": [
             "self.assertIs",
             "self.assertGreater",
@@ -32680,7 +32680,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_a_locked_active_bid_of_another_database_is_not_blocked",
-          "line": 15831,
+          "line": 15829,
           "assertions": [
             "self.assertIs",
             "self.assertGreater"
@@ -32702,7 +32702,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_another_bid_than_the_locked_active_bid_is_not_blocked",
-          "line": 15845,
+          "line": 15843,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -32726,7 +32726,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_access_delete_pages_resolves_the_active_bid_itself",
-          "line": 15858,
+          "line": 15856,
           "assertions": [
             "self.assertIs"
           ],
@@ -32744,7 +32744,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_a_pages_request_with_any_page_of_the_locked_bid_is_refused_as_a_whole",
-          "line": 15881,
+          "line": 15879,
           "assertions": [
             "self.assertIs"
           ],
@@ -32765,7 +32765,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_a_pages_request_of_other_bids_only_is_queued_whichever_bid_it_names",
-          "line": 15909,
+          "line": 15907,
           "assertions": [],
           "calls": [
             "self._assert_sql_queued_and_committed",
@@ -32780,7 +32780,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_mixed_bid_pages_request_is_queued_when_no_bid_is_locked_or_in_another_database",
-          "line": 15917,
+          "line": 15915,
           "assertions": [],
           "calls": [
             "self._assert_sql_queued_and_committed",
@@ -32795,7 +32795,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_the_hierarchy_is_only_consulted_when_the_database_has_a_locked_active_bid",
-          "line": 15931,
+          "line": 15929,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -32816,7 +32816,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_a_page_the_model_does_not_know_belongs_to_the_bid_the_request_names",
-          "line": 15966,
+          "line": 15964,
           "assertions": [],
           "calls": [
             "self._assert_blocked",
@@ -32832,7 +32832,7 @@
         },
         {
           "name": "CoverSheetPagesDeleteLockedBidParityTests.test_an_empty_pages_request_is_still_a_value_error_on_a_locked_bid",
-          "line": 15983,
+          "line": 15981,
           "assertions": [
             "self.assertIsInstance",
             "self.assertNotIsInstance",
@@ -32852,7 +32852,7 @@
         },
         {
           "name": "BidLockRejectionPropagationTests.test_every_queued_command_forwards_the_rejection_reason",
-          "line": 16042,
+          "line": 16040,
           "assertions": [
             "self.assertEqual",
             "self.assertGreaterEqual",
@@ -32885,7 +32885,7 @@
         },
         {
           "name": "BidLockRejectionPropagationTests.test_a_rejection_without_a_reason_and_other_outcomes_carry_none",
-          "line": 16067,
+          "line": 16065,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -32907,7 +32907,7 @@
         },
         {
           "name": "BidLockRejectionPropagationTests.test_the_synchronous_plan_commands_forward_the_reason_too",
-          "line": 16089,
+          "line": 16087,
           "assertions": [
             "self.assertGreaterEqual",
             "self.assertEqual",
@@ -32931,7 +32931,7 @@
         },
         {
           "name": "BidLockRejectionPropagationTests.test_every_service_result_builder_forwards_the_reason",
-          "line": 16109,
+          "line": 16107,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -32949,7 +32949,7 @@
         },
         {
           "name": "BidLockRejectionPropagationTests.test_the_takeoff_placement_guard_rejection_carries_the_bid_locked_reason",
-          "line": 16126,
+          "line": 16124,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -32972,7 +32972,7 @@
         },
         {
           "name": "BidLockExemptionContractTests.test_no_generic_queue_command_sets_the_exemption",
-          "line": 16160,
+          "line": 16158,
           "assertions": [
             "self.assertEqual",
             "self.assertGreaterEqual",
@@ -32998,7 +32998,7 @@
         },
         {
           "name": "BidLockExemptionContractTests.test_the_cleanup_delete_is_queued_on_a_locked_bid_and_only_it_is_exempt",
-          "line": 16179,
+          "line": 16177,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33029,7 +33029,7 @@
         },
         {
           "name": "BidLockExemptionContractTests.test_the_flag_is_not_part_of_the_request_hash",
-          "line": 16210,
+          "line": 16208,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -33049,7 +33049,7 @@
         },
         {
           "name": "BidLockExemptionContractTests.test_a_payload_cannot_forge_the_exemption",
-          "line": 16228,
+          "line": 16226,
           "assertions": [
             "self.assertIs"
           ],
@@ -33067,7 +33067,7 @@
         },
         {
           "name": "BidLockExemptionContractTests.test_only_the_cleanup_method_sets_the_flag_in_production_code",
-          "line": 16240,
+          "line": 16238,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33098,7 +33098,7 @@
         },
         {
           "name": "QueuedResourceShapesVsWriterBidLockRuleTests.test_the_real_commands_are_refused_or_allowed_by_resource_shape",
-          "line": 16330,
+          "line": 16328,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -33121,7 +33121,7 @@
         },
         {
           "name": "QueuedResourceShapesVsWriterBidLockRuleTests.test_every_refused_command_is_also_refused_client_side_except_the_placement",
-          "line": 16344,
+          "line": 16342,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -33146,7 +33146,7 @@
         },
         {
           "name": "ClientBidLockRiskTests.test_a_locked_active_bid_is_duplicated_through_bid_level_resources_only",
-          "line": 16398,
+          "line": 16396,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual",
@@ -33170,7 +33170,7 @@
         },
         {
           "name": "ClientBidLockRiskTests.test_the_same_duplicate_is_queued_on_an_unlocked_bid_identically",
-          "line": 16427,
+          "line": 16425,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -33188,7 +33188,7 @@
         },
         {
           "name": "ClientBidLockRiskTests.test_an_import_into_a_database_with_a_locked_active_bid_is_not_refused",
-          "line": 16438,
+          "line": 16436,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual",
@@ -33213,7 +33213,7 @@
         },
         {
           "name": "ClientBidLockRiskTests.test_a_cover_sheet_save_that_flips_an_unlocked_bid_to_a_locked_status_is_queued",
-          "line": 16451,
+          "line": 16449,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertIn",
@@ -33235,7 +33235,7 @@
         },
         {
           "name": "ClientBidLockRiskTests.test_the_same_cover_sheet_save_on_an_already_locked_bid_is_refused",
-          "line": 16468,
+          "line": 16466,
           "assertions": [
             "self.assertRaises"
           ],
@@ -33252,7 +33252,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_boolean_resource_helper_reports_exactly_false_for_no_resources",
-          "line": 16501,
+          "line": 16499,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33275,7 +33275,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_a_falsy_new_uid_is_a_written_result_but_not_a_returned_identity",
-          "line": 16521,
+          "line": 16519,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -33305,7 +33305,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_rename_condition_folder_without_a_current_bid_is_refused_before_any_write",
-          "line": 16560,
+          "line": 16558,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33327,7 +33327,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_none_inputs_mean_no_uids_or_no_changes",
-          "line": 16578,
+          "line": 16576,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33359,7 +33359,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_blocked_folder_delete_reports_the_whole_failure_result",
-          "line": 16607,
+          "line": 16605,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -33382,7 +33382,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_folder_usage_walks_every_ancestor_and_ignores_unknown_folders",
-          "line": 16633,
+          "line": 16631,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33411,7 +33411,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_failure_results_of_the_default_layer_and_area_commands_are_fully_false",
-          "line": 16667,
+          "line": 16665,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33438,7 +33438,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_default_layer_commands_do_nothing_while_writes_are_blocked",
-          "line": 16698,
+          "line": 16696,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -33472,7 +33472,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_employee_and_condition_type_saves_judge_the_use_case_result_exactly",
-          "line": 16744,
+          "line": 16742,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33497,7 +33497,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_condition_type_save_publishes_the_catalog_change_only_for_the_active_bid_of_that_database",
-          "line": 16778,
+          "line": 16776,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33521,7 +33521,7 @@
         },
         {
           "name": "ProjectWriteResultShapeSweepTests.test_condition_type_usage_failures_are_logged_and_unavailable",
-          "line": 16800,
+          "line": 16798,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33552,7 +33552,7 @@
         },
         {
           "name": "ProjectWriteCommittedWithoutValueSweepTests.test_committed_takeoff_insert_without_a_value_is_an_empty_unrefreshed_success",
-          "line": 16847,
+          "line": 16845,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33575,7 +33575,7 @@
         },
         {
           "name": "ProjectWriteCommittedWithoutValueSweepTests.test_committed_queued_placement_without_a_value_reports_an_incomplete_identity_set",
-          "line": 16863,
+          "line": 16861,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33601,7 +33601,7 @@
         },
         {
           "name": "ProjectWriteCommittedWithoutValueSweepTests.test_paste_results_survive_a_committed_outcome_without_a_value",
-          "line": 16884,
+          "line": 16882,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33635,7 +33635,7 @@
         },
         {
           "name": "ProjectWriteCommittedWithoutValueSweepTests.test_committed_scale_batch_without_a_value_saves_nothing_and_does_not_refresh",
-          "line": 16929,
+          "line": 16927,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33657,7 +33657,7 @@
         },
         {
           "name": "ProjectWritePageProjectionSweepTests.test_a_projected_page_rename_publishes_page_metadata_without_reloading",
-          "line": 16970,
+          "line": 16968,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33679,7 +33679,7 @@
         },
         {
           "name": "ProjectWritePageProjectionSweepTests.test_a_refused_projection_or_unknown_page_falls_back_to_a_reload",
-          "line": 16993,
+          "line": 16991,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33704,7 +33704,7 @@
         },
         {
           "name": "ProjectWritePageProjectionSweepTests.test_a_scale_batch_is_complete_only_when_every_page_saved",
-          "line": 17018,
+          "line": 17016,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -33725,7 +33725,7 @@
         },
         {
           "name": "ProjectWritePageProjectionSweepTests.test_a_scale_batch_with_an_unknown_saved_page_refreshes_instead_of_projecting",
-          "line": 17047,
+          "line": 17045,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -33755,7 +33755,7 @@
         },
         {
           "name": "ProjectWritePageProjectionSweepTests.test_queued_page_setting_reports_a_zero_sequence_as_queued",
-          "line": 17085,
+          "line": 17083,
           "assertions": [
             "self.assertIs"
           ],
@@ -33773,7 +33773,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_takeoff_insert_identity_set_must_be_complete_unique_and_non_empty",
-          "line": 17120,
+          "line": 17118,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33795,7 +33795,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_placement_depends_on_a_parent_takeoff_only_for_a_real_parent_uid",
-          "line": 17144,
+          "line": 17142,
           "assertions": [
             "self.assertEqual"
           ],
@@ -33818,7 +33818,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_takeoff_reassignment_check_returns_exactly_false_for_each_refusal",
-          "line": 17165,
+          "line": 17163,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -33842,7 +33842,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_geometry_families_follow_the_kinds_of_item_moved",
-          "line": 17182,
+          "line": 17180,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33865,7 +33865,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_takeoff_ownership_capture_normalizes_root_parent_and_unassigned_area",
-          "line": 17224,
+          "line": 17222,
           "assertions": [
             "self.assertEqual"
           ],
@@ -33883,7 +33883,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_takeoff_ownership_capture_requires_the_current_bid_and_known_takeoffs",
-          "line": 17278,
+          "line": 17276,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -33910,7 +33910,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_local_annotation_property_batches_track_only_resources_with_a_uid",
-          "line": 17321,
+          "line": 17319,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33930,7 +33930,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_local_annotation_property_batch_with_an_empty_entry_fails_inside_the_transaction",
-          "line": 17352,
+          "line": 17350,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -33950,7 +33950,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_queued_annotation_property_resources_need_a_uid_a_type_and_nothing_else",
-          "line": 17368,
+          "line": 17366,
           "assertions": [
             "self.assertEqual"
           ],
@@ -33970,7 +33970,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_queued_takeoff_property_resources_skip_a_falsy_uid_but_keep_its_ownership",
-          "line": 17396,
+          "line": 17394,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -33990,7 +33990,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_queued_property_concurrency_guard_skips_only_the_unassigned_area",
-          "line": 17423,
+          "line": 17421,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34009,7 +34009,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_queued_page_setting_resources_skip_entries_without_a_uid",
-          "line": 17449,
+          "line": 17447,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34029,7 +34029,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_a_queued_multi_page_setting_fails_unless_every_page_saves",
-          "line": 17482,
+          "line": 17480,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34054,7 +34054,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_queued_plan_property_batches_fail_unless_every_group_saves",
-          "line": 17524,
+          "line": 17522,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -34077,7 +34077,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_paste_hierarchy_requires_one_unique_source_per_takeoff",
-          "line": 17576,
+          "line": 17574,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -34096,7 +34096,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_paste_hierarchy_resolves_only_parents_inside_the_paste",
-          "line": 17592,
+          "line": 17590,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34118,7 +34118,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_paste_named_view_dependencies_skip_empty_targets_and_copied_views",
-          "line": 17618,
+          "line": 17616,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34138,7 +34138,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_a_cross_bid_annotation_only_paste_copies_no_conditions",
-          "line": 17670,
+          "line": 17668,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34167,7 +34167,7 @@
         },
         {
           "name": "ProjectWritePlanInputSweepTests.test_a_pasted_takeoff_bound_to_an_existing_parent_depends_on_that_parent",
-          "line": 17700,
+          "line": 17698,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34190,7 +34190,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_master_data_and_condition_type_saves_accept_each_kind_of_change_alone",
-          "line": 17733,
+          "line": 17731,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34216,7 +34216,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_duplicating_bids_into_no_project_targets_the_orphan_collection",
-          "line": 17778,
+          "line": 17776,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34236,7 +34236,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_a_duplicate_with_reassignment_depends_on_the_reassigned_takeoffs_condition_and_page",
-          "line": 17818,
+          "line": 17816,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34260,7 +34260,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_a_duplicate_with_reassignment_keeps_the_versions_captured_at_queue_time",
-          "line": 17846,
+          "line": 17844,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34283,7 +34283,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_a_duplicate_without_reassignment_takes_its_versions_at_execution",
-          "line": 17874,
+          "line": 17872,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34304,7 +34304,7 @@
         },
         {
           "name": "ProjectWriteQueuedSaveSweepTests.test_a_duplicate_with_reassignment_needs_a_version_for_every_guarded_resource",
-          "line": 17895,
+          "line": 17893,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -34325,7 +34325,7 @@
         },
         {
           "name": "ProjectWriteQueuedUpdateGuardSweepTests.test_a_queued_condition_update_needs_both_conditions_and_changes",
-          "line": 17915,
+          "line": 17913,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34347,7 +34347,7 @@
         },
         {
           "name": "ProjectWriteQueuedUpdateGuardSweepTests.test_a_property_payload_without_captured_ownership_verifies_the_updated_takeoffs",
-          "line": 17939,
+          "line": 17937,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34367,7 +34367,7 @@
         },
         {
           "name": "ProjectWriteModuleBoundarySweepTests.test_the_sql_coordinator_is_a_type_checking_only_dependency",
-          "line": 17956,
+          "line": 17954,
           "assertions": [
             "self.assertFalse",
             "self.assertIs"
@@ -34385,7 +34385,7 @@
         },
         {
           "name": "ProjectWriteRenumberResultTests.test_a_committed_and_reloaded_renumber_is_a_success",
-          "line": 17981,
+          "line": 17979,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34402,7 +34402,7 @@
         },
         {
           "name": "ProjectWriteRenumberResultTests.test_the_condition_number_overflow_reaches_the_caller_as_its_message",
-          "line": 17990,
+          "line": 17988,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -34423,7 +34423,7 @@
         },
         {
           "name": "ProjectWriteRenumberResultTests.test_a_committed_renumber_whose_reload_fails_is_a_refresh_failure",
-          "line": 18011,
+          "line": 18009,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34440,7 +34440,7 @@
         },
         {
           "name": "ProjectWriteRenumberResultTests.test_an_empty_order_is_a_success_without_a_write",
-          "line": 18021,
+          "line": 18019,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -34459,7 +34459,7 @@
         },
         {
           "name": "ProjectWriteCreateConditionRefusalTests.test_a_refused_spec_reaches_the_caller_as_its_message",
-          "line": 18029,
+          "line": 18027,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34478,7 +34478,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_locked_local_plan_commands_are_rejected_with_their_own_message",
-          "line": 18054,
+          "line": 18052,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34503,7 +34503,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_default_owning_surfaces_of_queued_commands",
-          "line": 18094,
+          "line": 18092,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34528,7 +34528,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_master_data_saves_write_when_only_one_kind_of_change_is_present",
-          "line": 18131,
+          "line": 18129,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34552,7 +34552,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_deleting_condition_folders_without_a_current_bid_uses_the_unknown_collection",
-          "line": 18166,
+          "line": 18164,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -34573,7 +34573,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_renumbering_conditions_publishes_a_ref_no_reorder",
-          "line": 18186,
+          "line": 18184,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -34593,7 +34593,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_a_paste_depends_on_its_pages_areas_and_layers",
-          "line": 18240,
+          "line": 18238,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34624,7 +34624,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_a_pasted_takeoff_with_a_root_parent_marker_has_no_parent_dependency",
-          "line": 18285,
+          "line": 18283,
           "assertions": [
             "self.assertIn",
             "self.assertEqual"
@@ -34646,7 +34646,7 @@
         },
         {
           "name": "ProjectWriteLiteralContractSweepTests.test_a_queued_duplicate_with_reassignment_reports_conditions_and_takeoffs",
-          "line": 18309,
+          "line": 18307,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34674,7 +34674,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_local_apply_writes_every_object_and_records_each_change",
-          "line": 18386,
+          "line": 18384,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -34708,7 +34708,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_apply_without_new_conditions_creates_no_folder_or_conditions",
-          "line": 18503,
+          "line": 18501,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -34739,7 +34739,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_existing_folder_is_reused_for_new_conditions",
-          "line": 18538,
+          "line": 18536,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34767,7 +34767,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_apply_reports_each_use_case_failure_without_reloading",
-          "line": 18573,
+          "line": 18571,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34792,7 +34792,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_apply_without_takeoffs_never_calls_the_takeoff_use_case",
-          "line": 18621,
+          "line": 18619,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -34813,7 +34813,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_apply_reports_numeric_takeoff_identities_as_text",
-          "line": 18629,
+          "line": 18627,
           "assertions": [
             "self.assertEqual"
           ],
@@ -34833,7 +34833,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_locked_active_bid_blocks_every_local_ai_command_before_any_write",
-          "line": 18644,
+          "line": 18642,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34861,7 +34861,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_another_bid_or_database_is_not_blocked_by_the_active_bid_lock",
-          "line": 18672,
+          "line": 18670,
           "assertions": [
             "self.assertIs",
             "self.assertFalse"
@@ -34883,7 +34883,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_uncommitted_outcomes_map_to_lock_conflict_or_plain_rejection",
-          "line": 18685,
+          "line": 18683,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -34909,7 +34909,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_the_local_ai_commands_refuse_sql_databases",
-          "line": 18727,
+          "line": 18725,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -34936,7 +34936,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_local_undo_removes_takeoffs_conditions_and_folder_in_order",
-          "line": 18747,
+          "line": 18745,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -34962,7 +34962,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_undo_touches_only_what_the_plan_names",
-          "line": 18788,
+          "line": 18786,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -34989,7 +34989,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_an_undo_reports_each_failed_removal",
-          "line": 18839,
+          "line": 18837,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -35010,7 +35010,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_local_scale_undo_restores_the_scale_and_positions",
-          "line": 18860,
+          "line": 18858,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35037,7 +35037,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_scale_undo_without_positions_does_not_write_positions",
-          "line": 18905,
+          "line": 18903,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -35059,7 +35059,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_scale_undo_reports_each_failed_restore",
-          "line": 18914,
+          "line": 18912,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35081,7 +35081,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_queued_apply_submits_the_plan_and_projects_the_authoritative_result",
-          "line": 18938,
+          "line": 18936,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35120,7 +35120,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_queued_apply_with_an_existing_folder_maps_no_folder",
-          "line": 18996,
+          "line": 18994,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35144,7 +35144,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_a_queued_undo_submits_the_plan_and_names_the_affected_families",
-          "line": 19016,
+          "line": 19014,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35177,7 +35177,7 @@
         },
         {
           "name": "ProjectWriteAiChangesetContractTests.test_queued_ai_commands_refuse_a_locked_active_bid_without_queueing",
-          "line": 19061,
+          "line": 19059,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35202,7 +35202,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_every_queued_project_command_aborts_with_its_own_message",
-          "line": 19194,
+          "line": 19192,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35226,7 +35226,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_every_local_plan_command_reports_its_own_failure_message",
-          "line": 19215,
+          "line": 19213,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -35246,7 +35246,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_every_queued_plan_command_aborts_with_its_own_message",
-          "line": 19232,
+          "line": 19230,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35271,7 +35271,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_a_failed_condition_update_uses_the_use_case_error_or_its_default",
-          "line": 19253,
+          "line": 19251,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35294,7 +35294,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_a_failed_duplicate_target_update_uses_the_use_case_error_or_its_default",
-          "line": 19279,
+          "line": 19277,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35317,7 +35317,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_queue_time_validation_messages_are_exact",
-          "line": 19307,
+          "line": 19305,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35357,7 +35357,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_a_blocked_condition_folder_deletion_names_the_folder_in_use",
-          "line": 19422,
+          "line": 19420,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35383,7 +35383,7 @@
         },
         {
           "name": "ProjectWriteFailureMessageContractTests.test_the_constructor_names_each_missing_collaborator",
-          "line": 19448,
+          "line": 19446,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35405,7 +35405,7 @@
         },
         {
           "name": "ConditionFolderDeleteStoredUseTests.test_a_condition_another_client_stored_in_a_subfolder_blocks_the_delete",
-          "line": 19483,
+          "line": 19481,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35433,7 +35433,7 @@
         },
         {
           "name": "ConditionFolderDeleteStoredUseTests.test_an_unreadable_file_falls_back_to_the_loaded_bid_for_the_folder_check",
-          "line": 19510,
+          "line": 19508,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs"
@@ -35455,7 +35455,7 @@
         },
         {
           "name": "ConditionFolderRenameResultTests.test_a_committed_rename_whose_reload_fails_is_reported_as_written",
-          "line": 19531,
+          "line": 19529,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -35475,7 +35475,7 @@
         },
         {
           "name": "ConditionFolderRenameResultTests.test_a_refused_rename_is_not_written",
-          "line": 19546,
+          "line": 19544,
           "assertions": [
             "self.assertEqual"
           ],
@@ -35492,7 +35492,7 @@
         },
         {
           "name": "ConditionFolderRenameResultTests.test_a_reloaded_rename_succeeds",
-          "line": 19553,
+          "line": 19551,
           "assertions": [
             "self.assertIs"
           ],
@@ -35509,7 +35509,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_committed_queued_commands_report_an_empty_message",
-          "line": 19585,
+          "line": 19583,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -35536,7 +35536,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_conflict_message_replaces_the_default_rejection_text",
-          "line": 19613,
+          "line": 19611,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -35559,7 +35559,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_the_local_plan_commands_name_the_collaboration_queue_for_sql",
-          "line": 19625,
+          "line": 19623,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35585,7 +35585,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_duplicate_with_reassignment_must_name_exactly_the_original_condition",
-          "line": 19643,
+          "line": 19641,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35607,7 +35607,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_stale_submission_baseline_asks_for_a_refresh_with_its_own_text",
-          "line": 19661,
+          "line": 19659,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35635,7 +35635,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_property_request_for_an_unknown_takeoff_is_refused",
-          "line": 19693,
+          "line": 19691,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35654,7 +35654,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_failed_bid_duplication_assignment_is_reported",
-          "line": 19710,
+          "line": 19708,
           "assertions": [
             "self.assertEqual"
           ],
@@ -35670,7 +35670,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_an_incomplete_identity_map_is_reported_per_family",
-          "line": 19718,
+          "line": 19716,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35689,7 +35689,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_condition_type_still_in_use_cannot_be_deleted_by_the_queued_work",
-          "line": 19740,
+          "line": 19738,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35711,7 +35711,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_project_import_without_identities_is_reported",
-          "line": 19754,
+          "line": 19752,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -35733,7 +35733,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_an_incomplete_paste_identity_map_names_the_missing_family",
-          "line": 19771,
+          "line": 19769,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35762,7 +35762,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_local_paste_with_an_incomplete_identity_map_names_the_missing_family",
-          "line": 19810,
+          "line": 19808,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35787,7 +35787,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_paste_whose_takeoffs_are_each_others_parents_is_refused",
-          "line": 19853,
+          "line": 19851,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35816,7 +35816,7 @@
         },
         {
           "name": "ProjectWriteWorkErrorMessageContractTests.test_a_page_image_batch_needs_one_adjustment_set",
-          "line": 19897,
+          "line": 19895,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35838,7 +35838,7 @@
         },
         {
           "name": "ConditionNumberOverflowResultTests.test_duplicate_reports_the_overflow_as_a_user_message",
-          "line": 19928,
+          "line": 19926,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -35862,7 +35862,7 @@
         },
         {
           "name": "ConditionNumberOverflowResultTests.test_other_duplicate_failures_carry_no_user_message",
-          "line": 19942,
+          "line": 19940,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -35883,7 +35883,7 @@
         },
         {
           "name": "ConditionNumberOverflowResultTests.test_new_condition_reports_the_overflow_as_a_user_message",
-          "line": 19954,
+          "line": 19952,
           "assertions": [
             "self.assertFalse",
             "self.assertIsNone",
@@ -35909,7 +35909,7 @@
         },
         {
           "name": "ConditionNumberOverflowResultTests.test_cross_bid_paste_reports_the_overflow_as_a_user_message",
-          "line": 19968,
+          "line": 19966,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -35932,7 +35932,7 @@
         },
         {
           "name": "ConditionNumberOverflowResultTests.test_other_paste_failures_carry_no_user_message",
-          "line": 19987,
+          "line": 19985,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -51777,11 +51777,11 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_update_check_service.py": {
-      "sha256": "57ec04fd4cf9d193beb4f26f106efd06be2fea78ca8998b3816d71add4e82cf8",
+      "sha256": "7de1473eaa5a1e642261fbb88d036a3e5411d8a40106347e4cf756a634f55da5",
       "methods": [
         {
           "name": "UpdateCheckServiceVersionTests.test_numeric_comparison_pads_missing_components_and_rejects_invalid_versions",
-          "line": 13,
+          "line": 12,
           "assertions": [
             "self.assertEqual"
           ],
@@ -51797,29 +51797,8 @@
           "second_pass_note": ""
         },
         {
-          "name": "UpdateCheckServiceVersionTests.test_changelog_filters_malformed_sections_without_mutating_response",
-          "line": 33,
-          "assertions": [
-            "self.assertEqual",
-            "self.assertEqual",
-            "self.assertIsNone",
-            "self.assertIsNone"
-          ],
-          "calls": [
-            "deepcopy",
-            "self.assertEqual",
-            "self.assertIsNone",
-            "self.service._normalize_changelog"
-          ],
-          "decorators": [],
-          "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Strengthened: entire caller dictionary unchanged, not merely one list; wrong container type and all-empty sections both produce absent changelog.",
-          "second_pass_status": "not selected or pending",
-          "second_pass_note": ""
-        },
-        {
           "name": "UpdateCheckServiceVersionTests.test_api_failure_exception_and_missing_version_return_no_result",
-          "line": 43,
+          "line": 32,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51838,7 +51817,7 @@
         },
         {
           "name": "UpdateCheckServiceVersionTests.test_success_normalizes_strings_and_optional_fields",
-          "line": 56,
+          "line": 45,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -51859,7 +51838,7 @@
         },
         {
           "name": "UpdateCheckServiceVersionTests.test_successful_equal_or_older_check_preserves_release_information",
-          "line": 86,
+          "line": 75,
           "assertions": [
             "self.assertEqual"
           ],
@@ -51877,7 +51856,7 @@
         },
         {
           "name": "UpdateCheckServiceVersionAndLogTests.test_version_ordering_compares_numeric_parts_and_pads_the_shorter_version",
-          "line": 139,
+          "line": 128,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -51904,7 +51883,7 @@
         },
         {
           "name": "UpdateCheckServiceVersionAndLogTests.test_unparseable_versions_are_not_newer_and_are_logged_with_both_values",
-          "line": 154,
+          "line": 143,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -51930,7 +51909,7 @@
         },
         {
           "name": "UpdateCheckServiceVersionAndLogTests.test_server_problems_are_reported_with_distinct_log_messages_and_no_update",
-          "line": 167,
+          "line": 156,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -51950,8 +51929,49 @@
           "second_pass_note": ""
         },
         {
+          "name": "UpdateCheckServiceVersionAndLogTests.test_release_notes_that_break_the_contract_are_logged_once_by_key",
+          "line": 198,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "', '.join",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.service",
+            "self.subTest",
+            "service.check_for_updates",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Failed first (None instead of empty text, no warning): missing, null and non-string release_notes_markdown log one warning naming only the sorted response keys; empty and whitespace-only log nothing; every case stores empty text and the rest of the check works.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateCheckServiceVersionAndLogTests.test_release_notes_text_is_kept_with_only_outer_whitespace_removed",
+          "line": 233,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.service",
+            "service.check_for_updates"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Inner CRLF line endings are kept and only outer whitespace is removed; no warning.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "UpdateCheckServiceVersionAndLogTests.test_the_current_version_is_the_application_version",
-          "line": 209,
+          "line": 243,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -51968,7 +51988,7 @@
         },
         {
           "name": "UpdateCheckServiceStrictnessTests.test_components_must_be_plain_integers_not_any_float_spelling",
-          "line": 230,
+          "line": 264,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -51995,7 +52015,7 @@
         },
         {
           "name": "UpdateCheckServiceStrictnessTests.test_an_interrupt_from_the_client_is_not_swallowed_as_a_failed_check",
-          "line": 251,
+          "line": 285,
           "assertions": [
             "self.assertRaises"
           ],
@@ -52013,7 +52033,7 @@
         },
         {
           "name": "UpdateCheckServiceNegativeComponentTests.test_negative_components_are_accepted_characterisation",
-          "line": 260,
+          "line": 294,
           "assertions": [
             "self.assertIs"
           ],
@@ -189422,7 +189442,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/geometry/test_outward_winding_per_shape.py": {
-      "sha256": "2042e6d2c4f53833b83d80e9793df94f8ef7c7cd8dde632e2cb857766c6210ac",
+      "sha256": "8faeea68fb6854ea0fb76b0ecb2b7b654bb343e7e4765e22a2e0d203d31ac3f1",
       "methods": [
         {
           "name": "OutwardWindingPerShapeTests.test_every_shape_is_a_closed_outward_mesh_in_the_3d_view",
@@ -189449,7 +189469,7 @@
         },
         {
           "name": "OutwardWindingPerShapeTests.test_every_shape_is_outward_in_the_html_export",
-          "line": 217,
+          "line": 215,
           "assertions": [
             "self.assertGreater"
           ],
@@ -189467,7 +189487,7 @@
         },
         {
           "name": "OutwardWindingPerShapeTests.test_every_shape_is_outward_in_the_obj_export",
-          "line": 224,
+          "line": 222,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater"
@@ -189489,7 +189509,7 @@
         },
         {
           "name": "OutwardWindingPerShapeTests.test_every_shape_is_outward_in_the_fbx_export",
-          "line": 232,
+          "line": 230,
           "assertions": [
             "self.assertGreater"
           ],
@@ -189509,7 +189529,7 @@
         },
         {
           "name": "OutwardWindingPerShapeTests.test_the_signed_volume_does_not_depend_on_a_negative_elsewhere",
-          "line": 241,
+          "line": 239,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -368550,13 +368570,15 @@
       "duplicate_method_names": []
     },
     "tests/presentation/dialogs/test_update_dialog.py": {
-      "sha256": "f6df6e06add9216bd470d0fcd98ee5749b3eae7e7697c0287a8b23540bbfb342",
+      "sha256": "0956a82ee4f68c15e8977fd725d92326b72d2020ba8b77d5a9366cc5fa73acd6",
       "methods": [
         {
-          "name": "UpdateDialogTests.test_changelog_and_link_escape_remote_text_and_keep_section_order",
+          "name": "UpdateDialogTests.test_release_notes_and_link_escape_remote_text",
           "line": 17,
           "assertions": [
             "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn",
             "self.assertEqual",
             "self.assertEqual"
           ],
@@ -368564,26 +368586,29 @@
             "Mock",
             "UpdateDialog",
             "VersionInfo",
-            "dialog._build_changelog_html",
+            "browser.toHtml",
+            "browser.toPlainText",
             "dialog._build_release_link",
             "dialog._build_release_link().text",
             "dialog._release_date_text",
+            "dialog.findChild",
             "self.addCleanup",
-            "self.assertEqual"
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Loose assertIn substrings replaced by exact equality of the changelog HTML (Added before Fixed, escaped items, absent Changed) and the exact escaped link markup.",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Renamed from test_changelog_and_link_escape_remote_text_and_keep_section_order; the same escaping assertions for notes and link, fed through release_notes_markdown.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
-          "name": "UpdateDialogTests.test_release_link_falls_back_and_empty_remote_fields_are_omitted",
-          "line": 40,
+          "name": "UpdateDialogTests.test_release_link_falls_back_and_empty_notes_say_so",
+          "line": 39,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
-            "self.assertIsNone",
             "self.assertEqual",
             "self.assertIsNone"
           ],
@@ -368592,24 +368617,24 @@
             "UpdateDialog",
             "VersionInfo",
             "bare._build_release_link",
-            "dialog._build_changelog_html",
-            "dialog._build_changelog_widget",
             "dialog._build_release_link",
             "dialog._build_release_link().text",
             "dialog._release_date_text",
+            "dialog.findChild",
+            "dialog.findChild(QtWidgets.QTextBrowser, 'changelogBrowser').toPlainText",
             "self.addCleanup",
             "self.assertEqual",
             "self.assertIsNone"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "New. release_notes_url fallback, no link with neither URL, empty changelog gives no widget, no release date text.",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Renamed from test_release_link_falls_back_and_empty_remote_fields_are_omitted; the fallback link and empty date are unchanged and an empty changelog now shows the no-notes sentence in the browser instead of hiding the area.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "UpdateDialogTests.test_download_and_later_only_launch_browser_for_download",
-          "line": 57,
+          "line": 58,
           "assertions": [
             "self.assertEqual",
             "browser.assert_called_once_with",
@@ -368640,7 +368665,7 @@
         },
         {
           "name": "UpdateDialogTests.test_download_without_url_accepts_without_launching_browser",
-          "line": 81,
+          "line": 82,
           "assertions": [
             "browser.assert_not_called",
             "self.assertEqual",
@@ -368665,6 +368690,215 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "New. Missing download URL logs a warning, never calls the browser and still accepts.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_wrapped_list_items_keep_their_continuation_lines",
+          "line": 158,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "browser.toPlainText",
+            "self._browser",
+            "self._list_items",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first (no markdown field, no browser): the CHANGELOG example with '*' bullets and lazy continuation gives two list items with the full paragraphs, no '*', the inline code \\\\AC-SERVER and the quotes.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_crlf_and_lf_bodies_render_the_same",
+          "line": 168,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_EXAMPLE.replace",
+            "self._browser",
+            "self._browser(release_notes_markdown=_EXAMPLE).toPlainText",
+            "self._browser(release_notes_markdown=_EXAMPLE.replace('\\n', '\\r\\n')).toPlainText",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a CRLF body renders the same text as the LF body.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_dash_bullets_and_indented_continuation_lines",
+          "line": 175,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._browser",
+            "self._list_items",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: '-' bullets with indented continuation lines join into one item.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_nested_and_ordered_lists",
+          "line": 179,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "block.text",
+            "block.textList",
+            "block.textList().format",
+            "block.textList().format().style",
+            "self._blocks",
+            "self._browser",
+            "self._list_items",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a nested item has list indent 2 and ordered items use the decimal list style.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_headings_and_paragraphs_separated_by_blank_lines",
+          "line": 194,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "block.blockFormat",
+            "block.blockFormat().headingLevel",
+            "block.text",
+            "self._blocks",
+            "self._browser",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: headings keep their level and a blank line separates paragraphs.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_bold_italic_inline_code_and_links",
+          "line": 214,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "browser.openExternalLinks",
+            "browser.toHtml",
+            "browser.toPlainText",
+            "self._browser",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: bold, italic, inline code with a UNC path and a link render, and links open externally.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_github_bare_links_and_strikethrough",
+          "line": 228,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "browser.toHtml",
+            "browser.toPlainText",
+            "self._browser",
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Kills the CommonMark-dialect mutant: a bare URL becomes a link and ~~text~~ is struck through (GitHub dialect).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_fenced_code_blocks_keep_their_text",
+          "line": 239,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "browser.toHtml",
+            "browser.toPlainText",
+            "self._browser",
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a fenced block keeps its text, quotes, backslashes and indent in a monospace font.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_html_in_the_notes_is_shown_as_text_never_rendered",
+          "line": 246,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "browser.toHtml",
+            "browser.toPlainText",
+            "self._browser",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: raw HTML in the notes is shown as text and never appears as markup in toHtml (MarkdownNoHTML).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "UpdateDialogMarkdownTests.test_an_empty_or_missing_body_says_so",
+          "line": 258,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._browser",
+            "self._browser(**fields).toPlainText",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first (the changelog area was hidden): no notes, a whitespace body or an empty changelog show 'No release notes are available for this version.'.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -382802,7 +383036,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/handlers/test_plan_view_action_handler.py": {
-      "sha256": "fbfca666d26b4a2e68e2da7ad332a5d3bfabdafbc9b36bc38f281ea570459b39",
+      "sha256": "a4417e4615bde1a3589a3454e4d32ec18005cbb65cded7e93e2c7b2b2808a7b2",
       "methods": [
         {
           "name": "PlanViewActionHandlerTests.test_multi_page_changes_publish_one_event_per_transaction",
@@ -501013,7 +501247,7 @@
     }
   },
   "discovery": {
-    "count": 19798,
+    "count": 19809,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

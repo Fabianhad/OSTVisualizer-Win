@@ -2449,6 +2449,20 @@
       "proof": "test failed first (see the round notes)",
       "fix": "the handler refuses it before an Access write with a sentence naming the character; ANNOTATION_TEXT_ENCODING moved to the domain module",
       "round": "2026-11-27 Windows defects from the iOS parity pass"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/update_dialog.py, application/services/update_check_service.py, domain/entities/version_info.py",
+      "defect": "The update dialog showed each changelog item as escaped plain text (markdown marks kept) and the server cut items to their first line; the full markdown was not read",
+      "proof": "dialog tests with the real widget failed first; the deployed /version response now carries full items and release_notes_markdown",
+      "fix": "read release_notes_markdown and render it (or the items) with QTextDocument.setMarkdown, GitHub dialect, no HTML; empty notes show a sentence",
+      "round": "2026-11-28 update dialog release notes as markdown"
+    },
+    {
+      "file": "ost_visualizer/application/services/update_check_service.py, domain/entities/version_info.py, presentation/dialogs/update_dialog.py, presentation/texts.py",
+      "defect": "Backward-compatibility path for servers without release_notes_markdown (changelog items, Added/Changed/Fixed headings) no longer needed; a missing or non-string field was silently treated as no notes",
+      "proof": "contract tests failed first (None instead of empty text, no warning)",
+      "fix": "removed the changelog field, its normalizer, the item rendering and the three heading texts; a contract violation logs one warning with the response keys and shows the no-notes text",
+      "round": "2026-11-28 update dialog release notes from release_notes_markdown only"
     }
   ],
   "removed_tests": [
@@ -2591,6 +2605,30 @@
     {
       "test": "tests/integration/geometry/test_uncut_winding_with_negatives.py::UncutWindingWithNegativesTests.test_uncut_meshes_keep_their_winding_in_the_3d_view_obj_and_html",
       "reason": "2026-11-27 Windows defects from the iOS parity pass: renamed to test_uncut_meshes_are_outward_in_the_3d_view_obj_and_html; the test pinned the generator winding split; it now pins outward values."
+    },
+    {
+      "test": "tests/presentation/dialogs/test_update_dialog.py::UpdateDialogTests.test_release_link_falls_back_and_empty_remote_fields_are_omitted",
+      "reason": "2026-11-28 update dialog release notes as markdown: renamed to test_release_link_falls_back_and_empty_notes_say_so; an empty changelog is no longer omitted; the dialog says that no release notes are available."
+    },
+    {
+      "test": "tests/application/services/test_update_check_service.py::UpdateCheckServiceVersionTests.test_changelog_filters_malformed_sections_without_mutating_response",
+      "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: removed with _normalize_changelog; the changelog field is no longer read."
+    },
+    {
+      "test": "tests/application/services/test_update_check_service.py::UpdateCheckServiceVersionTests.test_the_release_notes_markdown_is_kept_as_written",
+      "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: replaced by test_release_notes_that_break_the_contract_are_logged_once_by_key and test_release_notes_text_is_kept_with_only_outer_whitespace_removed (added in the previous uncommitted round)."
+    },
+    {
+      "test": "tests/presentation/dialogs/test_update_dialog.py::UpdateDialogMarkdownTests.test_server_items_are_rendered_as_markdown_under_their_sections",
+      "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: removed with the item fallback (previous uncommitted round)."
+    },
+    {
+      "test": "tests/presentation/dialogs/test_update_dialog.py::UpdateDialogMarkdownTests.test_the_markdown_body_wins_over_the_server_items",
+      "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: removed with the item fallback (previous uncommitted round)."
+    },
+    {
+      "test": "tests/presentation/dialogs/test_update_dialog.py::UpdateDialogTests.test_changelog_and_link_escape_remote_text_and_keep_section_order",
+      "reason": "2026-11-28 update dialog release notes from release_notes_markdown only: renamed to test_release_notes_and_link_escape_remote_text; section order no longer exists."
     }
   ],
   "evidence": [
@@ -17686,11 +17724,16 @@
       "fixture_review": "Fresh explicit API Mock per test returns only typed success/response tuples; no network or wall-clock dependency. Instance-local version override, independent VersionInfo oracle and copied source changelog.",
       "reviewed_tests": {
         "UpdateCheckServiceVersionTests.test_numeric_comparison_pads_missing_components_and_rejects_invalid_versions": "Strengthened: both directions of omitted components, fourth component increase, invalid current/server, empty component and None; retain numeric-versus-lexical comparison cases.",
-        "UpdateCheckServiceVersionTests.test_changelog_filters_malformed_sections_without_mutating_response": "Strengthened: entire caller dictionary unchanged, not merely one list; wrong container type and all-empty sections both produce absent changelog.",
         "UpdateCheckServiceVersionTests.test_api_failure_exception_and_missing_version_return_no_result": "Strengthened: whitespace-only version added, exact API call count includes explicit exception and other malformed/missing responses.",
         "UpdateCheckServiceVersionTests.test_success_normalizes_strings_and_optional_fields": "Strengthened: entire independent VersionInfo includes is_newer, release date/URL, normalized changelog and absent malformed optional notes, exact single API invocation.",
-        "UpdateCheckServiceVersionTests.test_successful_equal_or_older_check_preserves_release_information": "Added: false newer flag for equal/older is distinct from failed check; retains exact release metadata and normalized optional notes."
-      }
+        "UpdateCheckServiceVersionTests.test_successful_equal_or_older_check_preserves_release_information": "Added: false newer flag for equal/older is distinct from failed check; retains exact release metadata and normalized optional notes.",
+        "UpdateCheckServiceVersionAndLogTests.test_release_notes_that_break_the_contract_are_logged_once_by_key": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Failed first (None instead of empty text, no warning): missing, null and non-string release_notes_markdown log one warning naming only the sorted response keys; empty and whitespace-only log nothing; every case stores empty text and the rest of the check works.",
+        "UpdateCheckServiceVersionAndLogTests.test_release_notes_text_is_kept_with_only_outer_whitespace_removed": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Inner CRLF line endings are kept and only outer whitespace is removed; no warning."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 update dialog release notes as markdown: the changelog assertions read the real QTextBrowser (toPlainText, toHtml) instead of the removed HTML builder; escaping and section order are still asserted; no assertion removed.",
+        "2026-11-28 update dialog release notes from release_notes_markdown only: tests of the changelog item fallback removed; the remaining assertions use release_notes_markdown only."
+      ]
     },
     "tests/application/services/test_active_bid_write_guard.py": {
       "status": "reviewed",
@@ -30431,11 +30474,25 @@
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Real UpdateDialog and VersionInfo; webbrowser.open patched at update_dialog.webbrowser. Mutations (identity html.escape, _on_yes without browser, reject opening the browser) all fail tests.",
       "reviewed_tests": {
-        "UpdateDialogTests.test_changelog_and_link_escape_remote_text_and_keep_section_order": "Loose assertIn substrings replaced by exact equality of the changelog HTML (Added before Fixed, escaped items, absent Changed) and the exact escaped link markup.",
-        "UpdateDialogTests.test_release_link_falls_back_and_empty_remote_fields_are_omitted": "New. release_notes_url fallback, no link with neither URL, empty changelog gives no widget, no release date text.",
         "UpdateDialogTests.test_download_and_later_only_launch_browser_for_download": "Yes opens the exact URL once and returns Accepted, Later never opens it; already sound.",
-        "UpdateDialogTests.test_download_without_url_accepts_without_launching_browser": "New. Missing download URL logs a warning, never calls the browser and still accepts."
-      }
+        "UpdateDialogTests.test_download_without_url_accepts_without_launching_browser": "New. Missing download URL logs a warning, never calls the browser and still accepts.",
+        "UpdateDialogTests.test_release_link_falls_back_and_empty_notes_say_so": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Renamed from test_release_link_falls_back_and_empty_remote_fields_are_omitted; the fallback link and empty date are unchanged and an empty changelog now shows the no-notes sentence in the browser instead of hiding the area.",
+        "UpdateDialogMarkdownTests.test_wrapped_list_items_keep_their_continuation_lines": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first (no markdown field, no browser): the CHANGELOG example with '*' bullets and lazy continuation gives two list items with the full paragraphs, no '*', the inline code \\\\AC-SERVER and the quotes.",
+        "UpdateDialogMarkdownTests.test_crlf_and_lf_bodies_render_the_same": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a CRLF body renders the same text as the LF body.",
+        "UpdateDialogMarkdownTests.test_dash_bullets_and_indented_continuation_lines": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: '-' bullets with indented continuation lines join into one item.",
+        "UpdateDialogMarkdownTests.test_nested_and_ordered_lists": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a nested item has list indent 2 and ordered items use the decimal list style.",
+        "UpdateDialogMarkdownTests.test_headings_and_paragraphs_separated_by_blank_lines": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: headings keep their level and a blank line separates paragraphs.",
+        "UpdateDialogMarkdownTests.test_bold_italic_inline_code_and_links": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: bold, italic, inline code with a UNC path and a link render, and links open externally.",
+        "UpdateDialogMarkdownTests.test_github_bare_links_and_strikethrough": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Kills the CommonMark-dialect mutant: a bare URL becomes a link and ~~text~~ is struck through (GitHub dialect).",
+        "UpdateDialogMarkdownTests.test_fenced_code_blocks_keep_their_text": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: a fenced block keeps its text, quotes, backslashes and indent in a monospace font.",
+        "UpdateDialogMarkdownTests.test_html_in_the_notes_is_shown_as_text_never_rendered": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first: raw HTML in the notes is shown as text and never appears as markup in toHtml (MarkdownNoHTML).",
+        "UpdateDialogMarkdownTests.test_an_empty_or_missing_body_says_so": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes as markdown: Failed first (the changelog area was hidden): no notes, a whitespace body or an empty changelog show 'No release notes are available for this version.'.",
+        "UpdateDialogTests.test_release_notes_and_link_escape_remote_text": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 update dialog release notes from release_notes_markdown only: Renamed from test_changelog_and_link_escape_remote_text_and_keep_section_order; the same escaping assertions for notes and link, fed through release_notes_markdown."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 update dialog release notes as markdown: the changelog assertions read the real QTextBrowser (toPlainText, toHtml) instead of the removed HTML builder; escaping and section order are still asserted; no assertion removed.",
+        "2026-11-28 update dialog release notes from release_notes_markdown only: tests of the changelog item fallback removed; the remaining assertions use release_notes_markdown only."
+      ]
     },
     "tests/presentation/handlers/test_condition_action_handler.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43807,6 +43864,30 @@
         "tests_run": 19746,
         "skips": 47,
         "seconds": 815.466,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_update_dialog_markdown": {
+      "scope": "Update dialog renders release notes as markdown: release_notes_markdown read from /version, QTextBrowser with setMarkdown (GitHub dialect, no HTML), server items rendered as markdown under section headings, empty notes sentence. Root cause of the lost lines was the server's line-based changelog parser (fixed and deployed on the server, outside this repo).",
+      "mutations": "9 in-memory mutants, 9 killed",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding",
+      "full_suite": {
+        "tests_run": 19759,
+        "skips": 47,
+        "seconds": 771.54,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_update_dialog_single_path": {
+      "scope": "Release notes come only from release_notes_markdown; changelog fallback removed; missing, null or non-string field logged once with the response keys; empty or whitespace shows the no-notes text.",
+      "mutations": "11 in-memory mutants, 11 killed",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding",
+      "full_suite": {
+        "tests_run": 19757,
+        "skips": 47,
+        "seconds": 695.869,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }

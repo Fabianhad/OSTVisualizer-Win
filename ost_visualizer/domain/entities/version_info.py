@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from typing import Optional
 
-ChangelogSections = dict[str, list[str]]
-
 
 @dataclass
 class VersionInfo:
@@ -12,5 +10,5 @@ class VersionInfo:
     download_url: str = ""
     release_date: str = ""
     release_url: str = ""
-    changelog: Optional[ChangelogSections] = None
     release_notes_url: Optional[str] = None
+    release_notes_markdown: str = ""

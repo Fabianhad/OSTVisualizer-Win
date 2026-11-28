@@ -1973,6 +1973,8 @@ Layer visibility and usage: a single toggle of a shared locked template layer (`
 
 Settings defaults: `SettingsReaderMixin.get_settings_defaults` and `_parse_settings_defaults` fall back per field. A stored value that cannot be converted keeps its own built-in default and logs `Ignoring malformed Settings.<Column> value ...`; the other fields keep their stored values. This holds for the Access reader and the SQL readers alike (a malformed value is data, not a read error); connection and query errors still follow each reader's `_record_caught_read_error` policy.
 
+Update dialog release notes: the release notes come only from the `/version` field `release_notes_markdown`. `UpdateCheckService` keeps it with outer whitespace stripped in `VersionInfo.release_notes_markdown`; a missing or non-string value breaks the server contract, so it logs one warning that names only the response keys and stores an empty text, and the rest of the update check goes on. `UpdateDialog` renders the text in a read-only `QTextBrowser` (`changelogBrowser`) with `QTextDocument.setMarkdown` and `MarkdownDialectGitHub | MarkdownNoHTML`, so remote text is never rendered as HTML; an empty text shows "No release notes are available for this version." External links open through `setOpenExternalLinks`. The server's `changelog`, `current_version` and `timestamp` fields are not read. Do not build release-note HTML by hand.
+
 ## Documentation Maintenance
 
 Update docs in the same change when behavior changes:

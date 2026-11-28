@@ -87,6 +87,10 @@
 
 ### Fixed
 
+- **Release notes in the update dialog.** The update dialog now shows each
+  release note in full, with real bullets, bold text, code, links and
+  headings, instead of only the first line of each item with the markdown
+  marks left in. When a release has no notes, the dialog says so.
 - **Conditions.** A new metric Count or Attachment condition is created with
   the 300 mm width the form shows (it was created 12 in wide). A stored
   quantity that the condition's style does not list now shows as a disabled

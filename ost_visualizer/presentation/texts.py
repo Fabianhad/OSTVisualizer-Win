@@ -672,6 +672,9 @@ UPDATE_DIALOG_LABEL_A_NEW_VERSION_OF_OST_VISUALIZER = (
 UPDATE_DIALOG_BUTTON_YES_DOWNLOAD = "Yes, Download"
 UPDATE_DIALOG_BUTTON_NO_LATER = "No, Later"
 UPDATE_DIALOG_LABEL_CHANGELOG = "Changelog"
+UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE = (
+    "No release notes are available for this version."
+)
 UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES = (
     '<a href="{escape}">View full release notes</a>'
 )
@@ -2157,9 +2160,6 @@ SET_SCALE_DIALOG_ITEM_ARCHITECTURAL = "Architectural"
 SET_SCALE_DIALOG_ITEM_CIVIL = "Civil"
 SET_SCALE_DIALOG_ITEM_METRIC = "Metric"
 # Dialogs: dialogs.update_dialog
-UPDATE_DIALOG_ITEM_ADDED = "Added"
-UPDATE_DIALOG_ITEM_CHANGED = "Changed"
-UPDATE_DIALOG_ITEM_FIXED = "Fixed"
 # Handlers: handlers.project_write_handler
 PROJECT_WRITE_HANDLER_LABEL_PROJECT_DATA = "Reloading project data"
 PROJECT_WRITE_HANDLER_LABEL_BID_DATA = "Writing bid data"

@@ -1,6 +1,6 @@
 import logging
 from typing import Optional, Tuple
-from ...domain.entities.version_info import ChangelogSections, VersionInfo
+from ...domain.entities.version_info import VersionInfo
 from ..dtos.application_info import APPLICATION_VERSION
 
 
@@ -35,10 +35,10 @@ class UpdateCheckService:
                 download_url=self._get_string(response, "download_url"),
                 release_date=self._get_string(response, "release_date"),
                 release_url=self._get_string(response, "release_url"),
-                changelog=self._normalize_changelog(response.get("changelog")),
                 release_notes_url=self._get_optional_string(
                     response, "release_notes_url"
                 ),
+                release_notes_markdown=self._release_notes_markdown(response),
             )
             return is_newer, version_info
         except Exception as exc:
@@ -69,19 +69,16 @@ class UpdateCheckService:
             )
             return False
 
-    def _normalize_changelog(self, value) -> Optional[ChangelogSections]:
-        if not isinstance(value, dict):
-            return None
-        changelog: ChangelogSections = {}
-        for section, items in value.items():
-            if not isinstance(section, str) or not isinstance(items, list):
-                continue
-            normalized_items = [
-                item.strip() for item in items if isinstance(item, str) and item.strip()
-            ]
-            if normalized_items:
-                changelog[section.lower()] = normalized_items
-        return changelog or None
+    def _release_notes_markdown(self, response: dict) -> str:
+        value = response.get("release_notes_markdown")
+        if not isinstance(value, str):
+            self.logger.warning(
+                "Server response has no release_notes_markdown text "
+                "(response keys: %s)",
+                ", ".join(sorted(str(key) for key in response)),
+            )
+            return ""
+        return value.strip()
 
     def _get_string(self, response: dict, key: str) -> str:
         value = response.get(key, "")
