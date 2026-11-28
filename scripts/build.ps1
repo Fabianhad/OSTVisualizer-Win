@@ -18,6 +18,13 @@ $CommonNofollowArgs = @(
     "--nofollow-import-to=aifc,antigravity,asynchat,asyncore,audioop,cgitb,chunk,codeop,crypt,doctest,ensurepip,faulthandler,ftplib,genericpath,idlelib,imaplib,imghdr,lib2to3,mailbox,mailcap,modulefinder,msilib,nis,nntplib,nt,opcode,ossaudiodev,pickletools,pipes,poplib,posix,pydoc_data"
     "--nofollow-import-to=quopri,rlcompleter,sched,shelve,smtpd,smtplib,sndhdr,spwd,sqlite3,sre_compile,sre_constants,sre_parse,sunau,symtable,syslog,tabnanny,telnetlib,test,this,token,trace,tty,turtle,turtledemo,uu,venv,wave,winsound,wsgiref,xdrlib,zipapp,Nuitka"
 )
+$DesktopTrimArgs = @(
+    '--noinclude-qt-plugins=tls'
+    '--nofollow-import-to=pywin,win32ui'
+    '--noinclude-dlls=PySide6/qt-plugins/platforms/qdirect2d.dll'
+    '--noinclude-dlls=PySide6/qt-plugins/platforms/qminimal.dll'
+    '--noinclude-dlls=PySide6/qt-plugins/platforms/qoffscreen.dll'
+)
 
 if (-not (Test-Path $ActivateScript)) {
     Write-Host "ERROR: Virtual environment not found. Run scripts\setup.ps1 first." -ForegroundColor Red
@@ -48,7 +55,7 @@ $nuitkaArgs = @(
     "--include-data-file=$TemplatePath=ost_visualizer/presentation/visualization/renderers/threejs/templates/viewer.html"
     "--include-data-dir=$IconsDir=ost_visualizer/resources/icons"
     "--include-data-dir=$TowerCraneModelsDir=ost_visualizer/resources/models"
-) + $CommonNofollowArgs + @(
+) + $CommonNofollowArgs + $DesktopTrimArgs + @(
     '--assume-yes-for-downloads'
     '--lto=yes'
     "--jobs=$CpuCores"

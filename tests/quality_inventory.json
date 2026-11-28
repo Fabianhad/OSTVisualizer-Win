@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 636,
-  "method_count": 19804,
+  "module_count": 638,
+  "method_count": 19818,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -205158,7 +205158,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/pages/test_page_switch_takeoff_stability.py": {
-      "sha256": "3a63e8929ac3e34204d47beeba85151fd7e6a179b0b9f9c95dc81e5017fe131f",
+      "sha256": "5041c815435726ebcffbb9e0858541a8b5a320edaed4e21ef437187b1f62f630",
       "methods": [
         {
           "name": "PageSwitchTakeoffStabilityTests.test_takeoffs_do_not_move_when_the_pdf_replaces_the_placeholder",
@@ -205325,7 +205325,7 @@
         },
         {
           "name": "PageSwitchTakeoffStabilityTests.test_a_page_opened_at_the_default_auto_zoom_keeps_every_frame_stable",
-          "line": 413,
+          "line": 411,
           "assertions": [
             "self.assertTrue"
           ],
@@ -205351,7 +205351,7 @@
         },
         {
           "name": "PageSwitchTakeoffStabilityTests.test_a_small_viewport_where_both_pages_need_scroll_bars_stays_stable",
-          "line": 426,
+          "line": 424,
           "assertions": [],
           "calls": [
             "self._assert_stable",
@@ -492822,6 +492822,223 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/tools/test_check_dependencies.py": {
+      "sha256": "16a6e6bcf8a0518a3cc64967aeabeb4d2c55ee0705a08e4100f9b17cff9c1075",
+      "methods": [
+        {
+          "name": "RepositoryDependencyTests.test_the_repository_declares_exactly_what_production_imports",
+          "line": 37,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dependencies.check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: the real repository has no finding: requirements.txt, IMPORT_DISTRIBUTIONS, QT_MODULES and the desktop build exclusions match production imports.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RepositoryDependencyTests.test_the_command_line_check_reports_success",
+          "line": 40,
+          "assertions": [
+            "self.assertIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "contextlib.redirect_stdout",
+            "dependencies.main",
+            "io.StringIO",
+            "output.getvalue",
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: main() returns 0 and prints the success sentence.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RepositoryDependencyTests.test_the_scan_reaches_production_code_and_the_desktop_trim",
+          "line": 49,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "dependencies.collect_imports",
+            "dependencies.production_files",
+            "dependencies.read_build_arguments",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: positive control: the scan sees PySide6.QtWidgets, win32com.client and the importlib-loaded ost_pdf module, and reads win32ui from $DesktopTrimArgs, the tls plugin family and the platform DLL exclusions, but not the MCP helper exclusion of PySide6.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RepositoryDependencyTests.test_every_build_only_requirement_has_a_reason",
+          "line": 62,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "dependencies.BUILD_ONLY_REQUIREMENTS.items",
+            "reason.strip",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: every BUILD_ONLY_REQUIREMENTS entry has a non-empty reason.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_a_matching_repository_has_no_finding",
+          "line": 94,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a generated repository whose imports (top level and inside a function) match its requirements has no finding.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_an_import_whose_distribution_is_not_declared_is_reported",
+          "line": 97,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: an import whose distribution is missing from requirements.txt is reported with file and line.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_a_lazy_import_counts_and_an_unknown_package_is_reported",
+          "line": 105,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: importlib.import_module with a literal name inside a function counts, and an unmapped package is reported.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_a_declared_package_that_nothing_imports_is_reported",
+          "line": 117,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a requirement nothing imports and without a build-only reason is reported (comment after the name ignored).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_a_qt_module_outside_the_declared_list_is_reported_both_ways",
+          "line": 125,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "frozenset",
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a PySide6 module imported but not in QT_MODULES and a listed module never imported are both reported.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_a_module_the_desktop_build_excludes_is_reported_but_builtins_are_not",
+          "line": 139,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: importing a module the desktop build excludes is reported, while a built-in module in the exclusion list (faulthandler) is not.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_tls_and_platform_use_conflicts_with_the_dropped_plugins",
+          "line": 153,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "frozenset",
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a Qt TLS class or a QT_QPA_PLATFORM string in production code conflicts with the dropped tls and platform plugins.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DependencyCheckRuleTests.test_mcp_helper_exclusions_do_not_count_against_the_desktop_app",
+          "line": 171,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._check",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: the MCP helper's exclusion of ost_visualizer.presentation does not count against the desktop app.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/tools/test_check_stray_folders.py": {
       "sha256": "0d33b5ddb9529acdf6b840dd094bc4fd94f371372154dd7c722caadea49bf4e4",
       "methods": [
@@ -496988,6 +497205,56 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-11-26 (author note; not independently reviewed): text-placement round: Failed first: every repository log explanation is in tools/log_text_baseline.json and no entry is stale.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/tools/test_compare_dist.py": {
+      "sha256": "d48fd91204b8b8ef41c08ca3727530940b8ced9e1d08e9bbbe1ec2422a67caa5",
+      "methods": [
+        {
+          "name": "CompareDistTests.test_removed_added_and_resized_files_and_totals_are_reported",
+          "line": 16,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "_write",
+            "compare_dist.inventory",
+            "compare_dist.report",
+            "self.assertEqual",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: exact report lines for a removed plugin, an added file, a resized exe, the totals and the biggest files.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CompareDistTests.test_the_command_line_refuses_a_missing_folder",
+          "line": 44,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "Path",
+            "compare_dist.main",
+            "contextlib.redirect_stdout",
+            "io.StringIO",
+            "output.getvalue",
+            "self.assertEqual",
+            "self.assertIn",
+            "str",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: main() returns 2 and names the missing folder.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -501858,7 +502125,7 @@
     }
   },
   "discovery": {
-    "count": 19835,
+    "count": 19849,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

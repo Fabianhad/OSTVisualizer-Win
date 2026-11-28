@@ -43281,6 +43281,30 @@
         "PageSwitchTakeoffStabilityTests.test_a_page_opened_at_the_default_auto_zoom_keeps_every_frame_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: a page opened at the default auto zoom keeps every frame stable.",
         "PageSwitchTakeoffStabilityTests.test_a_small_viewport_where_both_pages_need_scroll_bars_stays_stable": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Already passing, kept as a guard: when both pages need scroll bars nothing moves."
       }
+    },
+    "tests/tools/test_check_dependencies.py": {
+      "status": "added 2026-11-28 (2026-11-28 packaging trim); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "RepositoryDependencyTests.test_the_repository_declares_exactly_what_production_imports": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: the real repository has no finding: requirements.txt, IMPORT_DISTRIBUTIONS, QT_MODULES and the desktop build exclusions match production imports.",
+        "RepositoryDependencyTests.test_the_command_line_check_reports_success": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: main() returns 0 and prints the success sentence.",
+        "RepositoryDependencyTests.test_the_scan_reaches_production_code_and_the_desktop_trim": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: positive control: the scan sees PySide6.QtWidgets, win32com.client and the importlib-loaded ost_pdf module, and reads win32ui from $DesktopTrimArgs, the tls plugin family and the platform DLL exclusions, but not the MCP helper exclusion of PySide6.",
+        "RepositoryDependencyTests.test_every_build_only_requirement_has_a_reason": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: every BUILD_ONLY_REQUIREMENTS entry has a non-empty reason.",
+        "DependencyCheckRuleTests.test_a_matching_repository_has_no_finding": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a generated repository whose imports (top level and inside a function) match its requirements has no finding.",
+        "DependencyCheckRuleTests.test_an_import_whose_distribution_is_not_declared_is_reported": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: an import whose distribution is missing from requirements.txt is reported with file and line.",
+        "DependencyCheckRuleTests.test_a_lazy_import_counts_and_an_unknown_package_is_reported": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: importlib.import_module with a literal name inside a function counts, and an unmapped package is reported.",
+        "DependencyCheckRuleTests.test_a_declared_package_that_nothing_imports_is_reported": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a requirement nothing imports and without a build-only reason is reported (comment after the name ignored).",
+        "DependencyCheckRuleTests.test_a_qt_module_outside_the_declared_list_is_reported_both_ways": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a PySide6 module imported but not in QT_MODULES and a listed module never imported are both reported.",
+        "DependencyCheckRuleTests.test_a_module_the_desktop_build_excludes_is_reported_but_builtins_are_not": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: importing a module the desktop build excludes is reported, while a built-in module in the exclusion list (faulthandler) is not.",
+        "DependencyCheckRuleTests.test_tls_and_platform_use_conflicts_with_the_dropped_plugins": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: a Qt TLS class or a QT_QPA_PLATFORM string in production code conflicts with the dropped tls and platform plugins.",
+        "DependencyCheckRuleTests.test_mcp_helper_exclusions_do_not_count_against_the_desktop_app": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: the MCP helper's exclusion of ost_visualizer.presentation does not count against the desktop app."
+      }
+    },
+    "tests/tools/test_compare_dist.py": {
+      "status": "added 2026-11-28 (2026-11-28 packaging trim); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "CompareDistTests.test_removed_added_and_resized_files_and_totals_are_reported": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: exact report lines for a removed plugin, an added file, a resized exe, the totals and the biggest files.",
+        "CompareDistTests.test_the_command_line_refuses_a_missing_folder": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 packaging trim: main() returns 2 and names the missing folder."
+      }
     }
   },
   "subsystems": {
@@ -43994,6 +44018,20 @@
         "tests_run": 19783,
         "skips": 47,
         "seconds": 764.935,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_packaging_trim": {
+      "scope": "Trimmed the Nuitka desktop build without changing behaviour: Qt tls plugins, the qdirect2d, qminimal and qoffscreen platform plugins, pywin and win32ui (with mfc140u.dll) and one unused icon; new tools/check_dependencies.py and tools/compare_dist.py.",
+      "size": "Visualizer.dist 160,290,298 bytes in 150 files -> 151,218,984 bytes in 141 files (-9,071,314)",
+      "evidence": "AST import scan and a full import trace of production code; Nuitka compilation reports of both builds; the DAO Compact/Repair path ran on a scratch copy with win32ui and pywin blocked; scripted smoke runs of both built executables with a scratch profile, a scratch database and a stub proxy gave identical results and logs; startup median 3.38 s for both.",
+      "kept": "qwindows, qmodernwindowsstyle, qsvgicon, all imageformats plugins and qt6pdf.dll (the Cover Sheet's All Files choice reads raster sizes and qpdf reads misnamed PDFs), pdfium.dll, qpdf30.dll, the C++ extensions, the MCP helpers, unicodedata, _bz2 and _lzma.",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 19797,
+        "skips": 47,
+        "seconds": 856.752,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }

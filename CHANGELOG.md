@@ -13,6 +13,9 @@
 
 ### Changed
 
+- **Smaller installation.** The installed app is about 9 MB smaller (151 MB
+  instead of 160 MB): parts of Qt and pywin32 that the app never loads are
+  no longer shipped. Nothing you can do in the app changes.
 - **Error messages name the cause.** Opening a database, opening a bid,
   Compact/Repair, unloading, saving layers, areas, condition types and
   conditions, connecting to SQL Server, the SQL import and the license
