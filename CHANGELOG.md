@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Keyboard Shortcuts.** Help > Keyboard Shortcuts... lists every keyboard
+  shortcut and mouse gesture by category, with where it works (for example
+  only in the plan view, or only with advanced mouse controls on). Type in the
+  filter box to find a command, key or category.
 - **Theme choice.** View > Theme offers System, Dark and Light. System
   follows the Windows setting as before, including a change while the app
   is open; Dark and Light keep that theme whatever Windows uses. The choice
@@ -99,6 +103,12 @@
 
 ### Fixed
 
+- **Delete in the 3D view.** With several pages checked, Delete in the 3D view
+  removed only the selected takeoffs that are on the page shown in the plan
+  view. It now removes everything selected in the view you are working in, in
+  one step you can undo.
+- **Ctrl+D in the Annotation and View Window.** Ctrl+D now duplicates the
+  selected annotations there, like Ctrl+C and Ctrl+V, and can be undone.
 - **Changing the theme keeps your page selection.** Switching View > Theme,
   or a Windows theme change while System is chosen, no longer clears the
   pages checked in the page list when they are inside a folder.

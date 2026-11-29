@@ -43,6 +43,23 @@ from ....actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
 )
 from ....config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ....managers.shortcut_registry import (
+    KEY_CANCEL,
+    KEY_COPY,
+    KEY_DELETE_SELECTION,
+    KEY_DUPLICATE,
+    KEY_NUDGE_DOWN,
+    KEY_NUDGE_LEFT,
+    KEY_NUDGE_RIGHT,
+    KEY_NUDGE_UP,
+    KEY_PASTE,
+    KEY_REDO,
+    KEY_ROTATE,
+    KEY_SELECT_ALL,
+    KEY_UNDO,
+    KEY_ZOOM_MODIFIER,
+    NUDGE_KEYS,
+)
 from ....managers.context_menu_manager import ContextMenuManager
 from ....modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
@@ -2443,10 +2460,7 @@ class InputHandlerMixin:
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
 
     def keyPressEvent(self, event) -> None:
-        if (
-            event.key() == Qt.Key.Key_Escape
-            and self.is_text_annotation_inline_edit_active()
-        ):
+        if event.key() == KEY_CANCEL and self.is_text_annotation_inline_edit_active():
             self._finish_active_inline_text_edit(commit=False)
             event.accept()
             return
@@ -2455,33 +2469,41 @@ class InputHandlerMixin:
             return
         if (
             self._advanced_mouse_controls_active()
-            and event.key() == Qt.Key.Key_Control
+            and event.key() == KEY_ZOOM_MODIFIER
             and not event.isAutoRepeat()
         ):
             self._ctrl_held = True
             self._update_cursor()
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if event.key() == Qt.Key.Key_Z and self._editing_enabled:
+            if event.key() == KEY_UNDO and self._editing_enabled:
                 self.undo_requested.emit()
                 event.accept()
                 return
-            if event.key() == Qt.Key.Key_Y and self._editing_enabled:
+            if event.key() == KEY_REDO and self._editing_enabled:
                 self.redo_requested.emit()
                 event.accept()
                 return
-            if event.key() == Qt.Key.Key_C and self.copy_selected_pdf_text():
+            if event.key() == KEY_COPY and self.copy_selected_pdf_text():
                 event.accept()
                 return
-            if event.key() == Qt.Key.Key_C and self._selected_uids:
+            if event.key() == KEY_COPY and self._selected_uids:
                 self.copy_requested.emit(list(self._selected_uids))
                 event.accept()
                 return
-            if event.key() == Qt.Key.Key_V and self._paste_allowed():
+            if event.key() == KEY_PASTE and self._paste_allowed():
                 self.paste_requested.emit()
                 event.accept()
                 return
             if (
-                event.key() == Qt.Key.Key_R
+                event.key() == KEY_DUPLICATE
+                and self._editing_enabled
+                and self._selected_uids
+            ):
+                self.duplicate_selected()
+                event.accept()
+                return
+            if (
+                event.key() == KEY_ROTATE
                 and self._selection_enabled
                 and self._editing_enabled
                 and self._selected_uids
@@ -2515,35 +2537,32 @@ class InputHandlerMixin:
                 return
         if (
             self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
-            and event.key() == Qt.Key.Key_Escape
+            and event.key() == KEY_CANCEL
         ):
             self._remove_rotate_handle()
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
             event.accept()
             return
-        if self._intelligent_paste_active and event.key() == Qt.Key.Key_Escape:
+        if self._intelligent_paste_active and event.key() == KEY_CANCEL:
             self._cancel_active_drag_interaction(restore_preview=True)
             self.finish_intelligent_paste_placement()
             self._update_cursor()
             event.accept()
             return
-        if (
-            self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT
-            and event.key() == Qt.Key.Key_Escape
-        ):
+        if self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT and event.key() == KEY_CANCEL:
             self.cancel_paste_backout()
             event.accept()
             return
         if (
             self._cursor_mode
             in (CURSOR_MODE_MOVE_OVERLAY, CURSOR_MODE_MOVE_OVERLAY_HANDLE)
-            and event.key() == Qt.Key.Key_Escape
+            and event.key() == KEY_CANCEL
         ):
             self.cancel_overlay_move_mode(restore_preview=True)
             event.accept()
             return
-        if self._cursor_mode == CURSOR_MODE_PLACE and event.key() == Qt.Key.Key_Escape:
+        if self._cursor_mode == CURSOR_MODE_PLACE and event.key() == KEY_CANCEL:
             self.finish_intelligent_paste_placement()
             if self._place_points:
                 self._place_points.pop()
@@ -2566,7 +2585,7 @@ class InputHandlerMixin:
             return
         if (
             self._cursor_mode == CURSOR_MODE_ANNOTATION_PLACE
-            and event.key() == Qt.Key.Key_Escape
+            and event.key() == KEY_CANCEL
         ):
             self.finish_intelligent_paste_placement()
             self._exit_annotation_place_mode()
@@ -2577,7 +2596,7 @@ class InputHandlerMixin:
         if (
             self._editing_enabled
             and self._selected_uids
-            and event.key() == Qt.Key.Key_Delete
+            and event.key() == KEY_DELETE_SELECTION
         ):
             self.delete_selected()
             event.accept()
@@ -2585,18 +2604,12 @@ class InputHandlerMixin:
         if (
             self._selection_enabled
             and self._cursor_mode == CURSOR_MODE_SELECT
-            and event.key() == Qt.Key.Key_A
+            and event.key() == KEY_SELECT_ALL
             and event.modifiers() & Qt.KeyboardModifier.ControlModifier
         ):
             self.select_all()
             event.accept()
             return
-        _arrow_keys = {
-            Qt.Key.Key_Left,
-            Qt.Key.Key_Right,
-            Qt.Key.Key_Up,
-            Qt.Key.Key_Down,
-        }
         if (
             self._selection_enabled
             and self._editing_enabled
@@ -2608,7 +2621,7 @@ class InputHandlerMixin:
                 CURSOR_MODE_ROTATE,
             )
             and self._selected_uids
-            and event.key() in _arrow_keys
+            and event.key() in NUDGE_KEYS
         ):
             if not self.request_geometry_edit_lease(set(self._selected_uids)):
                 event.accept()
@@ -2617,13 +2630,13 @@ class InputHandlerMixin:
             key = event.key()
             ost_dx = (
                 -step
-                if key == Qt.Key.Key_Left
-                else (step if key == Qt.Key.Key_Right else 0.0)
+                if key == KEY_NUDGE_LEFT
+                else (step if key == KEY_NUDGE_RIGHT else 0.0)
             )
             ost_dy = (
                 -step
-                if key == Qt.Key.Key_Up
-                else (step if key == Qt.Key.Key_Down else 0.0)
+                if key == KEY_NUDGE_UP
+                else (step if key == KEY_NUDGE_DOWN else 0.0)
             )
             moved = self._apply_position_keyboard_move(ost_dx, ost_dy)
             attachment_selected = any(
@@ -2639,12 +2652,7 @@ class InputHandlerMixin:
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event) -> None:
-        if event.key() in {
-            Qt.Key.Key_Left,
-            Qt.Key.Key_Right,
-            Qt.Key.Key_Up,
-            Qt.Key.Key_Down,
-        }:
+        if event.key() in NUDGE_KEYS:
             if event.isAutoRepeat():
                 event.accept()
                 return
@@ -2653,7 +2661,7 @@ class InputHandlerMixin:
                 self._flush_dirty_positions()
                 event.accept()
                 return
-        if event.key() == Qt.Key.Key_Control and not event.isAutoRepeat():
+        if event.key() == KEY_ZOOM_MODIFIER and not event.isAutoRepeat():
             self._ctrl_held = False
             if self._zoom_press_ctrl:
                 self._cancel_active_drag_interaction(restore_preview=True)

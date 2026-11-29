@@ -4547,6 +4547,7 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         window.log = log
         window.tab_widget = SimpleNamespace(currentIndex=lambda: tab)
         window.ui_access_manager = access or _A3Access()
+        window.opengl_viewer = None
         window._bid_clipboard = _A3BidClipboardService()
         window.ui_state_manager = SimpleNamespace(
             get_selected_bid_refs=lambda: [self.A, self.B],

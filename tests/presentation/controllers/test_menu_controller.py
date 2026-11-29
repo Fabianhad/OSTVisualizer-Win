@@ -3163,6 +3163,7 @@ class MenuControllerRealMenuWiringTests(unittest.TestCase):
             "toggle_3d_tab": controller._set_3d_tab_visible,
             "options": controller._show_options_dialog,
             "show_about": controller._show_about_dialog,
+            "show_keyboard_shortcuts": controller._show_keyboard_shortcuts_dialog,
         }
         self.assertEqual(set(callbacks), set(table) | set(bound))
         for key, method in bound.items():

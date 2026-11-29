@@ -238,6 +238,7 @@ class ContextMenuDeleteKeepsSelectionTests(unittest.TestCase):
                 tab_widget=SimpleNamespace(currentIndex=lambda: TAB_INDEX_TAKEOFF),
                 ui_access_manager=_AllowAll(),
                 plan_view=plan,
+                opengl_viewer=None,
             )
             window._handle_inline_text_shortcut = (
                 lambda key: MainWindow._handle_inline_text_shortcut(window, key)

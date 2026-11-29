@@ -9,6 +9,7 @@ from ...domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.entities.file_state import normalize_path
 from ..actions.action_ids import (
+    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -46,6 +47,7 @@ from ..actions.action_ids import (
 from ..components.menu_builder import MenuBuilder
 from ..components.scene_navigation_controls import scene_navigation_available
 from ..dialogs.about_dialog import AboutDialog
+from ..dialogs.keyboard_shortcuts_dialog import KeyboardShortcutsDialog
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog
 from ..dialogs.new_database_type_dialog import NewDatabaseTypeDialog
 from ..dialogs.options.dialog import OptionsDialog
@@ -230,6 +232,7 @@ class MenuController:
             ),
             "options": self._show_options_dialog,
             "show_about": self._show_about_dialog,
+            ACTION_KEYBOARD_SHORTCUTS: self._show_keyboard_shortcuts_dialog,
         }
         for fmt in self._export_formats:
             callbacks[f"export_as_{fmt}"] = (
@@ -1231,6 +1234,13 @@ class MenuController:
                     dialog.cleanup()
             finally:
                 delete_later_if_valid(dialog)
+
+    def _show_keyboard_shortcuts_dialog(self) -> None:
+        dialog = KeyboardShortcutsDialog(self.window, dict(self._actions))
+        try:
+            dialog.exec()
+        finally:
+            delete_later_if_valid(dialog)
 
     def _show_options_dialog(self) -> None:
         dialog = OptionsDialog(

@@ -28,6 +28,7 @@ from ...config import (
     RELAXED_SPACING,
 )
 from ...managers.icon_manager import IconId, IconManager
+from ...managers.shortcut_registry import KEY_CANCEL_PATH_EDIT
 from ...utils.button_policy import apply_no_highlight_button_policy
 from ...utils.combo_identity import (
     AmbiguousComboIdentityError,
@@ -166,7 +167,7 @@ class _PathLineEdit(QtWidgets.QLineEdit):
         event.accept()
 
     def keyPressEvent(self, event) -> None:
-        if self._editing_path and event.key() == QtCore.Qt.Key.Key_Escape:
+        if self._editing_path and event.key() == KEY_CANCEL_PATH_EDIT:
             self._editing_path = False
             self.setReadOnly(True)
             self._show_display_text()

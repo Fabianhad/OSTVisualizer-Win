@@ -1,0 +1,4 @@
+{
+  "description": "Key comparisons in production code that are not declared in presentation/managers/shortcut_registry.py. Every entry needs a reason.",
+  "entries": []
+}

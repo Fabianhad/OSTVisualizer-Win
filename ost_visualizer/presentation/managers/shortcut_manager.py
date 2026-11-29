@@ -18,10 +18,6 @@ from ..actions.action_ids import (
     ACTION_SELECT_ALL,
     ACTION_UNDO,
 )
-from ..texts import (
-    ACTION_NEXT_PAGE_TOOLTIP,
-    ACTION_PREVIOUS_PAGE_TOOLTIP,
-)
 
 
 class ShortcutId(Enum):
@@ -44,26 +40,23 @@ class ShortcutId(Enum):
 @dataclass(frozen=True)
 class ShortcutSpec:
     sequence: str
-    description: str
 
 
 _SHORTCUTS = {
-    ShortcutId.OPEN_FILES: ShortcutSpec("Ctrl+O", "Open files"),
-    ShortcutId.SELECT_ALL: ShortcutSpec("Ctrl+A", "Select all"),
-    ShortcutId.COPY: ShortcutSpec("Ctrl+C", "Copy"),
-    ShortcutId.CUT: ShortcutSpec("Ctrl+X", "Cut"),
-    ShortcutId.PASTE: ShortcutSpec("Ctrl+V", "Paste"),
-    ShortcutId.DUPLICATE: ShortcutSpec("Ctrl+D", "Duplicate"),
-    ShortcutId.DELETE: ShortcutSpec("Del", "Delete"),
-    ShortcutId.UNDO: ShortcutSpec("Ctrl+Z", "Undo"),
-    ShortcutId.REDO: ShortcutSpec("Ctrl+Y", "Redo"),
-    ShortcutId.NEXT_PAGE: ShortcutSpec("PgDown", ACTION_NEXT_PAGE_TOOLTIP),
-    ShortcutId.PREVIOUS_PAGE: ShortcutSpec("PgUp", ACTION_PREVIOUS_PAGE_TOOLTIP),
-    ShortcutId.LAYERS_SIDEBAR: ShortcutSpec("Ctrl+L", "Toggle Layers Sidebar"),
-    ShortcutId.ANNOTATION_WINDOW: ShortcutSpec(
-        "Ctrl+2", "Toggle Annotation and View Window"
-    ),
-    ShortcutId.ADJUST_IMAGES: ShortcutSpec("Ctrl+I", "Adjust page images"),
+    ShortcutId.OPEN_FILES: ShortcutSpec("Ctrl+O"),
+    ShortcutId.SELECT_ALL: ShortcutSpec("Ctrl+A"),
+    ShortcutId.COPY: ShortcutSpec("Ctrl+C"),
+    ShortcutId.CUT: ShortcutSpec("Ctrl+X"),
+    ShortcutId.PASTE: ShortcutSpec("Ctrl+V"),
+    ShortcutId.DUPLICATE: ShortcutSpec("Ctrl+D"),
+    ShortcutId.DELETE: ShortcutSpec("Del"),
+    ShortcutId.UNDO: ShortcutSpec("Ctrl+Z"),
+    ShortcutId.REDO: ShortcutSpec("Ctrl+Y"),
+    ShortcutId.NEXT_PAGE: ShortcutSpec("PgDown"),
+    ShortcutId.PREVIOUS_PAGE: ShortcutSpec("PgUp"),
+    ShortcutId.LAYERS_SIDEBAR: ShortcutSpec("Ctrl+L"),
+    ShortcutId.ANNOTATION_WINDOW: ShortcutSpec("Ctrl+2"),
+    ShortcutId.ADJUST_IMAGES: ShortcutSpec("Ctrl+I"),
 }
 _SHORTCUTS_BY_ACTION_KEY = {shortcut.value: shortcut for shortcut in _SHORTCUTS}
 _TEXT_EDITING_WIDGETS = (

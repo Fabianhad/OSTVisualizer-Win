@@ -174,6 +174,15 @@ from ..application.dtos.detached_view_navigation import (
 logger = logging.getLogger(__name__)
 
 
+def _focus_is_within(widget: Optional[QtWidgets.QWidget]) -> bool:
+    focus = QtWidgets.QApplication.focusWidget()
+    return bool(
+        widget is not None
+        and focus is not None
+        and (focus is widget or widget.isAncestorOf(focus))
+    )
+
+
 class MainWindow(QtWidgets.QMainWindow):
     update_dialog_requested = Signal(object)
     MAIN_TOOLBAR_KEY = "main_toolbar"
@@ -1463,7 +1472,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.tab_widget.currentIndex() == TAB_INDEX_TAKEOFF:
             if not self.ui_access_manager.is_allowed(Feature.EDIT_PLAN_ITEMS):
                 return
-            self.plan_view.delete_selected()
+            viewer = self.opengl_viewer
+            if _focus_is_within(viewer):
+                viewer.delete_selected()
+            else:
+                self.plan_view.delete_selected()
         elif self.tab_widget.currentIndex() == TAB_INDEX_SUMMARY:
             if self.ui_access_manager.is_allowed(Feature.DELETE_CONDITION):
                 self._condition_summary_tab.delete_current_row()

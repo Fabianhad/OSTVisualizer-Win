@@ -222,6 +222,7 @@ class BidLockPermissionTests(unittest.TestCase):
         window.tab_widget = _permissions__FakeTabWidget(TAB_INDEX_TAKEOFF)
         window.ui_access_manager = manager
         window.plan_view = _permissions__FakePlanView()
+        window.opengl_viewer = None
         window.handlers = SimpleNamespace(
             ui_event=SimpleNamespace(refresh_toolbar=lambda: None)
         )

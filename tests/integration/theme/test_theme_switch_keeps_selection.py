@@ -211,7 +211,9 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
         )
         for name, disabled in self._switches():
             with self.subTest(theme=name):
-                self.assertIs(sidebar.tree.currentItem(), sidebar._condition_items["c2"])
+                self.assertIs(
+                    sidebar.tree.currentItem(), sidebar._condition_items["c2"]
+                )
                 self.assertEqual(
                     [item.text(1) for item in sidebar.tree.selectedItems()], ["Shown"]
                 )

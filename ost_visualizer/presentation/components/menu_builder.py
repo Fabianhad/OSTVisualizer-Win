@@ -3,6 +3,7 @@ from typing import Callable, Dict, List, Optional
 from PySide6 import QtGui, QtWidgets
 from ...domain.entities.config import Config
 from ..actions.action_ids import (
+    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -42,6 +43,7 @@ from ..texts import (
     MENU_BUILDER_ACTION_2D,
     MENU_BUILDER_ACTION_3D,
     MENU_BUILDER_ACTION_ABOUT_OST_VISUALIZER,
+    MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
     MENU_BUILDER_ACTION_ADJUST_IMAGES,
     MENU_BUILDER_ACTION_BITONAL,
     MENU_BUILDER_ACTION_CHECK_AUTHORIZATION,
@@ -484,6 +486,11 @@ class MenuBuilder:
                 ("cmd", MENU_BUILDER_ACTION_DEFAULT_LAYERS, ACTION_DEFAULT_LAYERS),
             ],
             MENU_BUILDER_MENU_HELP: [
+                (
+                    "cmd",
+                    MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
+                    ACTION_KEYBOARD_SHORTCUTS,
+                ),
                 ("cmd", MENU_BUILDER_ACTION_ABOUT_OST_VISUALIZER, "show_about"),
             ],
         }

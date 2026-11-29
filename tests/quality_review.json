@@ -2491,6 +2491,20 @@
       "proof": "test failed first (see the round notes)",
       "fix": "folder items are _FolderItem, whose data(ForegroundRole) returns the palette's disabled text colour when asked; both combos dropped the palette-change recolour, so a theme change changes no model data",
       "round": "2026-11-28 theme switch keeps the page selection"
+    },
+    {
+      "file": "ost_visualizer/presentation/main_window.py, presentation/components/mesh_view.py",
+      "defect": "On the Takeoff tab the window Delete action always deleted the plan view selection; the 3D view shows every checked page and keeps its own selection, so with takeoffs from other pages selected in 3D Delete removed only the active-page subset while the user saw more selected",
+      "proof": "test failed first (see the round notes)",
+      "fix": "MainWindow._delete_selected calls OpenGLViewer.delete_selected when the focus is inside the 3D view; the 3D key handler calls the same method while the window action is disabled; both end in PlanViewActionHandler.on_elements_deleted",
+      "round": "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/plan_view/components/input_handler.py, presentation/managers/shortcut_registry.py",
+      "defect": "Ctrl+D did nothing in detached windows, where the plan view key handler handled Ctrl+C and Ctrl+V but not Ctrl+D",
+      "proof": "test failed first (see the round notes)",
+      "fix": "the key handler calls duplicate_selected for KEY_DUPLICATE (registry, Ctrl+D, main and detached windows)",
+      "round": "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows"
     }
   ],
   "removed_tests": [
@@ -25668,7 +25682,8 @@
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
       ],
       "changes_2026-11-28": [
-        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+        "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed.",
+        "2026-11-28 Keyboard Shortcuts dialog and registry: the callback pin lists show_keyboard_shortcuts; no assertion removed."
       ]
     },
     "tests/presentation/coordinators/test_event_coordinator.py": {
@@ -34471,6 +34486,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-11-28": [
+        "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: the bare window fake gets opengl_viewer = None for the Delete focus routing; no assertion changed."
       ]
     },
     "tests/presentation/utils/test_annotation_defaults.py": {
@@ -38302,7 +38320,10 @@
         "BidLockPermissionTests.test_older_bid_cut_completion_preserves_newer_clipboard": "Retained: an older cut completion does not clear a newer cut (is_cut True, refs == [bid-2]); ownership revision logic.",
         "BidLockPermissionTests.test_project_paste_reconciles_partial_remote_bid_deletion": "Retained: pasting after a remote deletion keeps only the surviving bid and still allows the paste; real BidClipboardService.reconcile (mutants skipping the deleted-bids project and normalising paths killed in the toolbar tests that share the service).",
         "BidLockPermissionTests.test_project_paste_allowed_when_project_target_replaces_bid_selection": "Retained: with a real UIAccessManager, manager.is_allowed(DUPLICATE_BID) is False for the bid-less selection (assertFalse) but the project-target paste is allowed (assertTrue), proving the project target replaces the bid selection."
-      }
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: the bare window fake gets opengl_viewer = None for the Delete focus routing; no assertion changed."
+      ]
     },
     "tests/integration/permissions/test_text_edit_controls.py": {
       "status": "reviewed; final fresh pass pending",
@@ -42973,7 +42994,10 @@
       "fixture_review": "Real Access database (DatabaseCreator + MdbWriter seed in a temp folder, child process via run_in_access_child), configured_app container, real TakeoffPlanView with production renderers, ViewerSyncCoordinator refresh on TAKEOFFS_CHANGED/ANNOTATIONS_CHANGED, real PlanViewActionHandler with the real project and annotation write services, real Ctrl+A key event and QContextMenuEvent; the Delete action runs MainWindow._delete_selected on a minimal window. Database rows are read after the app's connections close.",
       "reviewed_tests": {
         "ContextMenuDeleteKeepsSelectionTests.test_ctrl_a_then_delete_from_an_edge_or_vertex_menu_deletes_everything": "ADDED 2026-11-25 (author note; not independently reviewed): Area edge, area vertex, polygon annotation edge and vertex: 7 selected, menu opens with 7, Delete emits 7, scene and BidTakeoffs/BidALines/BidAnnotationPolygons empty."
-      }
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: the window fake gets opengl_viewer=None for the Delete focus routing; no assertion changed."
+      ]
     },
     "tests/tools/test_check_ui_texts.py": {
       "status": "added 2026-11-25; author notes, not independently reviewed",
@@ -43322,6 +43346,65 @@
         "ThemeSwitchKeepsSelectionTests.test_a_detached_window_keeps_its_page": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: a detached ViewWindow's page combo keeps its page with no signal, and the window takes each palette.",
         "ThemeSwitchKeepsSelectionTests.test_the_conditions_sidebar_keeps_its_selection_and_open_folders": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected condition, current item and expanded folder survive every switch with no selection or expand signal; the non-placeable condition follows the disabled colour.",
         "ThemeSwitchKeepsSelectionTests.test_the_layers_list_keeps_its_selected_layer": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 theme switch keeps the page selection: Already passing, kept as a guard: the selected layer and current item survive every switch with no selection signal."
+      }
+    },
+    "tests/presentation/managers/test_shortcut_registry.py": {
+      "status": "added 2026-11-28 (2026-11-28 Keyboard Shortcuts dialog and registry); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ShortcutRegistryShapeTests.test_every_entry_has_a_unique_id_a_known_category_and_texts": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: unique ids, every category in CATEGORY_ORDER, non-empty action, context and keys.",
+        "ShortcutRegistryShapeTests.test_every_category_has_entries_and_gestures_have_their_own": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every category has entries; gesture entries are exactly the two mouse categories.",
+        "ShortcutRegistryShapeTests.test_every_action_shortcut_is_declared_once": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: one entry per ShortcutManager key, none twice.",
+        "ShortcutRegistryShapeTests.test_no_key_is_bound_twice_in_the_same_context": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: no shown key or gesture twice in one context.",
+        "ShortcutRegistryShapeTests.test_handler_keys_match_the_action_sequence_they_stand_for": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a handler key with an action id equals the ShortcutManager sequence (Ctrl+Z, Ctrl+Y, Ctrl+C, Ctrl+V, Del, Ctrl+A), so the two cannot drift.",
+        "ShortcutRegistryShapeTests.test_keys_are_shown_as_platform_text": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Undo, Ctrl+R and Ctrl+Shift+R shown as QKeySequence NativeText.",
+        "ShortcutRegistryShapeTests.test_a_live_action_overrides_the_declared_sequence": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a live action's changed shortcut is what display_keys shows.",
+        "ShortcutRegistryShapeTests.test_every_shown_text_is_a_texts_constant": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: category, action, context and key labels are values of presentation/texts.py constants.",
+        "ShortcutRegistryShapeTests.test_the_registry_source_holds_no_literal_text_but_entry_ids": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: AST: the entry constructors receive no string literal except the entry id.",
+        "ShortcutRegistryShapeTests.test_handler_key_constants_keep_their_keys": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every KEY_* constant keeps the Qt key the handlers compared before the refactor (Escape, Delete, Z, Y, C, V, A, R, Control, arrows)."
+      },
+      "changes_2026-11-28": [
+        "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: KEY_DUPLICATE is pinned to Key_D."
+      ]
+    },
+    "tests/architecture/test_shortcut_key_scan.py": {
+      "status": "added 2026-11-28 (2026-11-28 Keyboard Shortcuts dialog and registry); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ShortcutKeyScanTests.test_every_handled_key_is_declared_in_the_shortcut_registry": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first (33 literal Qt.Key comparisons and the local _arrow_keys set in input_handler, mesh_view, popup_frame and the Cover Sheet): no literal Qt.Key and no undeclared name compared with event.key() remains outside the registry, except allowlisted entries.",
+        "ShortcutKeyScanTests.test_every_allowlist_entry_has_a_reason_and_is_still_needed": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: each allowlist entry has a reason and still matches a finding (the list is empty).",
+        "ShortcutKeyScanTests.test_handler_keys_and_registry_declarations_match_both_ways": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the KEY_* and NUDGE_KEYS names production imports equal the names the entries declare in handler_keys, and each declared name has the entry's key.",
+        "ShortcutKeyScanTests.test_the_scan_finds_literal_keys_and_undeclared_names": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: positive control on a generated module: a literal Qt.Key.Key_F5 and an undeclared OTHER_KEY are reported, a registry constant is not."
+      }
+    },
+    "tests/integration/shortcuts/test_keyboard_shortcuts_dialog.py": {
+      "status": "added 2026-11-28 (2026-11-28 Keyboard Shortcuts dialog and registry); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "KeyboardShortcutsDialogTests.test_the_dialog_lists_every_entry_under_its_category": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first (no dialog): title, three headers, every category in order and every entry's action, keys and context.",
+        "KeyboardShortcutsDialogTests.test_the_filter_matches_action_keys_and_category_and_clears": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the filter matches keys, action text and an upper-case category, hides empty categories, and clearing restores every row.",
+        "KeyboardShortcutsDialogTests.test_keys_come_from_the_live_action": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a passed live action with Ctrl+Alt+U shows that key for Undo.",
+        "KeyboardShortcutsDialogTests.test_mouse_gestures_are_listed_in_their_own_categories_with_conditions": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: both mouse categories are listed and Ctrl+click zoom shows its advanced mouse controls condition.",
+        "KeyboardShortcutsDialogTests.test_a_theme_switch_keeps_the_filter_and_the_selected_row": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a dark and back palette switch keeps the filter text, the selected row and the rows; the tree follows the palette; no style sheet and no item colours.",
+        "KeyboardShortcutsDialogTests.test_escape_closes_and_the_dialog_is_keyboard_accessible": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: modal, focus starts in the filter, Tab moves to the list, default size at least 600x400 and resizable, Escape rejects and hides.",
+        "RealWindowShortcutTests.test_every_live_shortcut_of_the_main_window_is_in_the_registry": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a real MainWindow (scratch home, database discovery and loading made to raise): every QAction and QShortcut key it creates is declared.",
+        "RealWindowShortcutTests.test_every_registry_action_shortcut_has_a_live_action_or_shortcut": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every declared action key exists live in the main window or the detached 3D window, and the 3D window's QShortcuts are declared.",
+        "RealWindowShortcutTests.test_the_dialog_shows_the_keys_of_the_live_actions": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the dialog given the menu controller's actions shows each live action's key.",
+        "RealWindowShortcutTests.test_help_lists_keyboard_shortcuts_before_about_and_opens_the_dialog": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first: Help holds Keyboard Shortcuts... before About, the action id is show_keyboard_shortcuts with no shortcut, triggering it opens the dialog on the window with every entry, and the window title, tab, action states and tab signals are unchanged."
+      }
+    },
+    "tests/integration/selection/test_delete_focus_routing.py": {
+      "status": "added 2026-11-28 (2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "DeleteFocusRoutingTests.test_3d_focus_deletes_everything_selected_in_3d_in_one_undo_entry": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Failed first (the window action deleted only the plan subset {1, 3} of the 3D selection {1, 3, 4, 5}): real MainWindow on a seeded scratch Access bid with pages 1 and 2 checked; with the 3D view focused, Delete removes every takeoff selected in 3D (area and linear on page 1, area and a parent with its hole on page 2) through one 3D emission, leaves the unselected takeoff in the scene and the database, adds one undo entry; undo restores all six rows and redo deletes again; no message box.",
+        "DeleteFocusRoutingTests.test_plan_focus_deletes_only_the_plan_selection": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with the plan view focused Delete removes only the plan selection (page 1) and keeps the page 2 takeoff selected in 3D; one undo entry.",
+        "DeleteFocusRoutingTests.test_3d_focus_with_only_other_page_items_selected_deletes_them": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with only a page 2 takeoff selected in 3D the window action is disabled and the 3D key handler deletes it; one undo entry.",
+        "DeleteFocusRoutingTests.test_a_locked_bid_deletes_nothing_from_either_view_and_says_nothing": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with a locked job status on the bid, Delete from the 3D view and from the plan view changes no row, adds no undo entry and shows no message box."
+      }
+    },
+    "tests/integration/shortcuts/test_detached_duplicate.py": {
+      "status": "added 2026-11-28 (2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "DetachedDuplicateTests.test_ctrl_d_in_a_detached_window_duplicates_like_the_main_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Failed first (Ctrl+D in the Annotation and View Window left 1 rectangle): Ctrl+D in the main window and in the detached window each add one rectangle of the same type, colour and size (positions follow each view's mouse anchor), no takeoff changes, one entry on the detached undo stack, Ctrl+Z and Ctrl+Y in the detached window undo and redo it, and the duplicate equals Ctrl+C then Ctrl+V in the same window, position included.",
+        "DetachedDuplicateTests.test_ctrl_d_on_a_locked_bid_in_a_detached_window_does_nothing_silently": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: on a locked bid Ctrl+D in the detached window adds nothing, no undo entry and no message box.",
+        "DetachedDuplicateTests.test_ctrl_x_cuts_nothing_in_a_detached_window_or_the_main_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: there is no plan-item Cut; Ctrl+X in the main window and in the detached window removes nothing."
       }
     }
   },
@@ -44062,6 +44145,31 @@
         "tests_run": 19803,
         "skips": 47,
         "seconds": 802.381,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_keyboard_shortcuts": {
+      "scope": "Help > Keyboard Shortcuts... with one registry (presentation/managers/shortcut_registry.py) for every key and mouse gesture; key handlers compare event.key() with registry constants instead of literal Qt keys; ShortcutSpec.description (stored, never read) removed.",
+      "inventory": "56 inventoried: 38 keyboard (14 QAction keys, 2 QShortcut, 2 shortcut overrides, 20 key-handler comparisons) and 18 mouse gestures; 41 registry entries (21 keyboard, 20 gestures); no Options setting remaps keys, advanced mouse controls gate 7 plan view gestures.",
+      "mutations": "10 in-memory mutants, 10 killed (cover sheet entry dropped, rotate key changed, live action ignored, slope rotate without Shift, empty categories visible, case-sensitive filter, filter without the keys column, live actions not passed, Help entry after About, callback opens About)",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 19827,
+        "skips": 47,
+        "seconds": 801.799,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
+    },
+    "round_2026-11-28_keyboard_findings": {
+      "scope": "Delete acts on the focused view's selection on the Takeoff tab; Ctrl+D duplicates in detached windows; no plan-item Cut exists in any window (reported, not added); Ctrl+click with advanced mouse controls, the missing menu entries for Ctrl+R, Ctrl+Shift+R, arrows and Escape, and the shadowed plan view keys in the main window are unchanged.",
+      "mutations": "7 in-memory mutants, 6 killed; '3D delete keeps the selection' is equivalent because the 3D view reconciles its selection with the remaining takeoffs after the delete",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 19834,
+        "skips": 47,
+        "seconds": 992.715,
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }

@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 639,
-  "method_count": 19824,
+  "module_count": 644,
+  "method_count": 19855,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -62099,6 +62099,99 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-11-26 (author note; not independently reviewed): The real ost_visualizer/shared/texts.py has only string assignments with unique upper-case names, no imports, and no violation from check_shared_module.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/architecture/test_shortcut_key_scan.py": {
+      "sha256": "637d86363ef9bd0e14f0c6cefb54a697c83f3443b5a4f5cafdf5eebfa1a5a9e8",
+      "methods": [
+        {
+          "name": "ShortcutKeyScanTests.test_every_handled_key_is_declared_in_the_shortcut_registry",
+          "line": 103,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "scan",
+            "self._allowlist",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first (33 literal Qt.Key comparisons and the local _arrow_keys set in input_handler, mesh_view, popup_frame and the Cover Sheet): no literal Qt.Key and no undeclared name compared with event.key() remains outside the registry, except allowlisted entries.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutKeyScanTests.test_every_allowlist_entry_has_a_reason_and_is_still_needed",
+          "line": 112,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertIn"
+          ],
+          "calls": [
+            "entry['reason'].strip",
+            "scan",
+            "self._allowlist",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: each allowlist entry has a reason and still matches a finding (the list is empty).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutKeyScanTests.test_handler_keys_and_registry_declarations_match_both_ways",
+          "line": 119,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_PACKAGE.rglob",
+            "_registry_names",
+            "ast.parse",
+            "getattr",
+            "imported.update",
+            "name.startswith",
+            "path.read_text",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.subTest",
+            "set",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the KEY_* and NUDGE_KEYS names production imports equal the names the entries declare in handler_keys, and each declared name has the entry's key.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutKeyScanTests.test_the_scan_finds_literal_keys_and_undeclared_names",
+          "line": 146,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Path",
+            "sample.parent.mkdir",
+            "sample.write_text",
+            "scan",
+            "self.assertEqual",
+            "sorted",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: positive control on a generated module: a literal Qt.Key.Key_F5 and an undeclared OTHER_KEY are reported, a registry constant is not.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -205767,7 +205860,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/permissions/test_project_commands.py": {
-      "sha256": "25056c01c95715125d164aebea8194a3d2e2636e02f3430d0d573b510d230d81",
+      "sha256": "a5455b508ebdf1d89d61d54460138b8bfb134459a79b4e7c71a30551c902d375",
       "methods": [
         {
           "name": "BidLockPermissionTests.test_context_job_status_does_not_use_active_bid_permission_for_other_target",
@@ -205900,7 +205993,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_project_paste_allows_same_database_with_normalized_paths",
-          "line": 239,
+          "line": 240,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -205931,7 +206024,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_context_copy_stores_bid_clipboard_with_normalized_same_database_refs",
-          "line": 274,
+          "line": 275,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -205959,7 +206052,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_project_paste_invokes_bid_paste_handler_for_same_database_target",
-          "line": 301,
+          "line": 302,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -205985,7 +206078,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_project_cut_clipboard_waits_for_authoritative_move_completion",
-          "line": 326,
+          "line": 327,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -206017,7 +206110,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_older_bid_cut_completion_preserves_newer_clipboard",
-          "line": 360,
+          "line": 361,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -206045,7 +206138,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_project_paste_reconciles_partial_remote_bid_deletion",
-          "line": 394,
+          "line": 395,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -206073,7 +206166,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_project_paste_allowed_when_project_target_replaces_bid_selection",
-          "line": 427,
+          "line": 428,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -214991,11 +215084,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/selection/test_context_menu_delete.py": {
-      "sha256": "a86a69869c598b33a420255de79e2ae38b8207d90cf749136fc892fb91efc3f8",
+      "sha256": "48bc895e61eba002f97b67d81031b016c2e608af790287942d707b15e3f21ec5",
       "methods": [
         {
           "name": "ContextMenuDeleteKeepsSelectionTests.test_ctrl_a_then_delete_from_an_edge_or_vertex_menu_deletes_everything",
-          "line": 317,
+          "line": 318,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -215328,6 +215421,136 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/integration/selection/test_delete_focus_routing.py": {
+      "sha256": "96b3c795c012c6a99bf705d1101bd17a8f393a2d46867603b74ca89f55a223f8",
+      "methods": [
+        {
+          "name": "DeleteFocusRoutingTests.test_3d_focus_deletes_everything_selected_in_3d_in_one_undo_entry",
+          "line": 35,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertNotIn",
+            "self.assertIn",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "len",
+            "pump",
+            "real.focus",
+            "real.pick_in_3d",
+            "real.viewer.get_selected_takeoff_uids",
+            "real.window._undo_service.redo",
+            "real.window._undo_service.undo",
+            "self._deletions",
+            "self._press_delete",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "sorted",
+            "takeoff_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Failed first (the window action deleted only the plan subset {1, 3} of the 3D selection {1, 3, 4, 5}): real MainWindow on a seeded scratch Access bid with pages 1 and 2 checked; with the 3D view focused, Delete removes every takeoff selected in 3D (area and linear on page 1, area and a parent with its hole on page 2) through one 3D emission, leaves the unselected takeoff in the scene and the database, adds one undo entry; undo restores all six rows and redo deletes again; no message box.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DeleteFocusRoutingTests.test_plan_focus_deletes_only_the_plan_selection",
+          "line": 63,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "len",
+            "real.focus",
+            "real.pick_in_3d",
+            "self._deletions",
+            "self._press_delete",
+            "self.assertEqual",
+            "sorted",
+            "takeoff_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with the plan view focused Delete removes only the plan selection (page 1) and keeps the page 2 takeoff selected in 3D; one undo entry.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DeleteFocusRoutingTests.test_3d_focus_with_only_other_page_items_selected_deletes_them",
+          "line": 87,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "len",
+            "real.focus",
+            "real.pick_in_3d",
+            "self._deletions",
+            "self._press_delete",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "sorted",
+            "takeoff_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with only a page 2 takeoff selected in 3D the window action is disabled and the 3D key handler deletes it; one undo entry.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DeleteFocusRoutingTests.test_a_locked_bid_deletes_nothing_from_either_view_and_says_nothing",
+          "line": 101,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "len",
+            "real.focus",
+            "real.pick_in_3d",
+            "real.window.ui_access_manager.is_bid_locked",
+            "self._press_delete",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.subTest",
+            "takeoff_uids",
+            "type"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with a locked job status on the bid, Delete from the 3D view and from the plan view changes no row, adds no undo entry and shows no message box.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/integration/selection/test_dimension_label_bounds.py": {
       "sha256": "c260320f4310254c7a05471d53c4d75368285e2d3ca1f3be5ca91252cbc14978",
       "methods": [
@@ -215566,6 +215789,102 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/integration/shortcuts/test_detached_duplicate.py": {
+      "sha256": "b794f7c420169920c34f1c7e891d049a32127a37fe6a61561d101ca9fc2bd35e",
+      "methods": [
+        {
+          "name": "DetachedDuplicateTests.test_ctrl_d_in_a_detached_window_duplicates_like_the_main_window",
+          "line": 55,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "_annotation_key",
+            "_new_annotation",
+            "len",
+            "main_plan.set_selected_uids",
+            "plan.set_selected_uids",
+            "pump",
+            "real.window._undo_service.undo",
+            "rect_annotation_uids",
+            "self._open_detached",
+            "self._press",
+            "self.assertEqual",
+            "self.assertTrue",
+            "set",
+            "takeoff_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Failed first (Ctrl+D in the Annotation and View Window left 1 rectangle): Ctrl+D in the main window and in the detached window each add one rectangle of the same type, colour and size (positions follow each view's mouse anchor), no takeoff changes, one entry on the detached undo stack, Ctrl+Z and Ctrl+Y in the detached window undo and redo it, and the duplicate equals Ctrl+C then Ctrl+V in the same window, position included.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DetachedDuplicateTests.test_ctrl_d_on_a_locked_bid_in_a_detached_window_does_nothing_silently",
+          "line": 96,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "_annotation_key",
+            "len",
+            "plan.set_selected_uids",
+            "rect_annotation_uids",
+            "self._open_detached",
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: on a locked bid Ctrl+D in the detached window adds nothing, no undo entry and no message box.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DetachedDuplicateTests.test_ctrl_x_cuts_nothing_in_a_detached_window_or_the_main_window",
+          "line": 107,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RealWindow",
+            "_annotation_key",
+            "len",
+            "plan.set_selected_uids",
+            "real.plan.set_selected_uids",
+            "rect_annotation_uids",
+            "self._open_detached",
+            "self._press",
+            "self.assertEqual",
+            "takeoff_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: there is no plan-item Cut; Ctrl+X in the main window and in the detached window removes nothing.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/integration/shortcuts/test_hidden_toolbar_commands.py": {
       "sha256": "7bda79dc44828380a6b76b147db324fca2be53baa27367e32d21e93f06ddb44e",
       "methods": [
@@ -215625,6 +215944,333 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Strengthened: the toolbar wrapper's hidden state was only asserted after command.setEnabled(False) had re-synchronised it (mutant dropping _sync_visibility SURVIVED). Now asserts visible before, hidden immediately after set_toolbar_visible(False) while the command stays visible and the shortcut still fires, then disabled commands do not fire. Mutants killed: no visibility sync, hiding also hides or disables the real action, shortcut not applied.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/shortcuts/test_keyboard_shortcuts_dialog.py": {
+      "sha256": "bdd336cc0b6ba700d340dae0e2370efa4ea7ee06844164fe091c0289eda963f3",
+      "methods": [
+        {
+          "name": "KeyboardShortcutsDialogTests.test_the_dialog_lists_every_entry_under_its_category",
+          "line": 66,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_rows",
+            "_visible_categories",
+            "dialog.tree.columnCount",
+            "dialog.tree.headerItem",
+            "dialog.windowTitle",
+            "header.text",
+            "list",
+            "range",
+            "registry.display_keys",
+            "self._dialog",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first (no dialog): title, three headers, every category in order and every entry's action, keys and context.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "KeyboardShortcutsDialogTests.test_the_filter_matches_action_keys_and_category_and_clears",
+          "line": 94,
+          "assertions": [
+            "self.assertIn",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "' '.join",
+            "' '.join(row).lower",
+            "_rows",
+            "_visible_categories",
+            "all",
+            "category.lower",
+            "category.upper",
+            "dialog.filter_edit.clear",
+            "dialog.filter_edit.setText",
+            "registry.display_keys",
+            "registry.entry",
+            "rotate_keys.lower",
+            "row[2].lower",
+            "self._dialog",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the filter matches keys, action text and an upper-case category, hides empty categories, and clearing restores every row.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "KeyboardShortcutsDialogTests.test_keys_come_from_the_live_action",
+          "line": 118,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QAction",
+            "QtGui.QKeySequence",
+            "QtGui.QKeySequence('Ctrl+Alt+U').toString",
+            "_rows",
+            "action.setShortcut",
+            "registry.entry",
+            "self._dialog",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a passed live action with Ctrl+Alt+U shows that key for Undo.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "KeyboardShortcutsDialogTests.test_mouse_gestures_are_listed_in_their_own_categories_with_conditions",
+          "line": 130,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "_rows",
+            "_visible_categories",
+            "registry.display_keys",
+            "registry.entry",
+            "self._dialog",
+            "self.assertIn",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: both mouse categories are listed and Ctrl+click zoom shows its advanced mouse controls condition.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "KeyboardShortcutsDialogTests.test_a_theme_switch_keeps_the_filter_and_the_selected_row",
+          "line": 148,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QColor",
+            "QtGui.QPalette",
+            "_rows",
+            "category.child",
+            "dark.setColor",
+            "dialog.filter_edit.setText",
+            "dialog.filter_edit.text",
+            "dialog.styleSheet",
+            "dialog.tree.currentItem",
+            "dialog.tree.palette",
+            "dialog.tree.palette().color",
+            "dialog.tree.palette().color(QtGui.QPalette.ColorRole.Base).name",
+            "dialog.tree.setCurrentItem",
+            "dialog.tree.topLevelItem",
+            "list",
+            "list(registry.CATEGORY_ORDER).index",
+            "palette.color",
+            "palette.color(QtGui.QPalette.ColorRole.Base).name",
+            "registry.entry",
+            "row_item.foreground",
+            "row_item.foreground(0).style",
+            "self._dialog",
+            "self.addCleanup",
+            "self.app.palette",
+            "self.app.processEvents",
+            "self.app.setPalette",
+            "self.assertEqual",
+            "self.assertIs"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a dark and back palette switch keeps the filter text, the selected row and the rows; the tree follows the palette; no style sheet and no item colours.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "KeyboardShortcutsDialogTests.test_escape_closes_and_the_dialog_is_keyboard_accessible",
+          "line": 179,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertIs",
+            "self.assertGreaterEqual",
+            "self.assertGreaterEqual",
+            "self.assertNotEqual",
+            "self.assertIs",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtTest.QTest.keyClick",
+            "dialog.focusWidget",
+            "dialog.height",
+            "dialog.isModal",
+            "dialog.isVisible",
+            "dialog.maximumSize",
+            "dialog.minimumSize",
+            "dialog.result",
+            "dialog.show",
+            "dialog.width",
+            "self._dialog",
+            "self.app.processEvents",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertGreaterEqual",
+            "self.assertIs",
+            "self.assertNotEqual",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: modal, focus starts in the filter, Tab moves to the list, default size at least 600x400 and resizable, Escape rejects and hides.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RealWindowShortcutTests.test_every_live_shortcut_of_the_main_window_is_in_the_registry",
+          "line": 260,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ShortcutManager.sequence",
+            "ShortcutManager.sequence(entry.action_key).toString",
+            "self._live_window_sequences",
+            "self.assertEqual",
+            "self.assertTrue",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a real MainWindow (scratch home, database discovery and loading made to raise): every QAction and QShortcut key it creates is declared.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RealWindowShortcutTests.test_every_registry_action_shortcut_has_a_live_action_or_shortcut",
+          "line": 270,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "FakeColorService",
+            "FakeWindowIconProvider",
+            "MeshViewWindow",
+            "ShortcutManager.sequence",
+            "ShortcutManager.sequence(entry.action_key).toString",
+            "delete",
+            "isValid",
+            "mesh_window.findChildren",
+            "patch.object",
+            "renderer.start",
+            "self._live_window_sequences",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.subTest",
+            "set",
+            "shortcut.key",
+            "shortcut.key().toString"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every declared action key exists live in the main window or the detached 3D window, and the 3D window's QShortcuts are declared.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RealWindowShortcutTests.test_the_dialog_shows_the_keys_of_the_live_actions",
+          "line": 310,
+          "assertions": [
+            "self.assertGreaterEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "KeyboardShortcutsDialog",
+            "_rows",
+            "action.shortcut",
+            "action.shortcut().toString",
+            "actions.get",
+            "delete",
+            "isValid",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertGreaterEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the dialog given the menu controller's actions shows each live action's key.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "RealWindowShortcutTests.test_help_lists_keyboard_shortcuts_before_about_and_opens_the_dialog",
+          "line": 328,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QKeySequence",
+            "QtGui.QKeySequence('Ctrl+Alt+U').toString",
+            "_rows",
+            "action.shortcut",
+            "action.shortcut().isEmpty",
+            "action.text",
+            "action.trigger",
+            "dialog.parent",
+            "help_menu.actions",
+            "len",
+            "opened.append",
+            "patch.object",
+            "registry.entry",
+            "self._window_state",
+            "self.addCleanup",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertTrue",
+            "self.window.tab_widget.currentChanged.connect",
+            "type",
+            "undo_action.setShortcut",
+            "undo_action.shortcut"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first: Help holds Keyboard Shortcuts... before About, the action id is show_keyboard_shortcuts with no shortcut, triggering it opens the dialog on the window with every entry, and the window title, tab, action states and tab signals are unchanged.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -310621,7 +311267,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/controllers/test_menu_controller.py": {
-      "sha256": "e3056823180e6cf8ad7eee33c196213a60e6decb0b16dac9b313669dffd75c42",
+      "sha256": "68b7aeeb8fce4fdebdea93b9b07060b424693e5e047140f9b4a785b611dffede",
       "methods": [
         {
           "name": "MenuControllerShutdownTests.test_file_exit_uses_window_close_path",
@@ -311975,7 +312621,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_export_format_command_accepts_the_triggered_checked_flag",
-          "line": 3177,
+          "line": 3178,
           "assertions": [
             "self.assertEqual"
           ],
@@ -311993,7 +312639,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_real_menu_actions_trigger_their_handlers",
-          "line": 3186,
+          "line": 3187,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312017,7 +312663,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_state_getters_read_the_ui_state_page_and_window",
-          "line": 3220,
+          "line": 3221,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312041,7 +312687,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_display_mode_commands_follow_the_other_mode_only_when_synced",
-          "line": 3298,
+          "line": 3299,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312061,7 +312707,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_sync_and_grayscale_toggles_report_the_stored_value",
-          "line": 3329,
+          "line": 3330,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -312089,7 +312735,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_toolbar_and_tab_commands_reach_the_window_and_resync_the_checks",
-          "line": 3355,
+          "line": 3356,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -312123,7 +312769,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_show_cover_sheet_requires_access_and_a_selected_bid",
-          "line": 3397,
+          "line": 3398,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312143,7 +312789,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_select_objects_in_current_area_is_gated_by_access_and_plan_view",
-          "line": 3412,
+          "line": 3413,
           "assertions": [
             "self.assertEqual",
             "warning.assert_called_once_with",
@@ -312164,7 +312810,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_api_refreshes_state_and_blocks_disabled_or_forbidden_commands",
-          "line": 3432,
+          "line": 3433,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312192,7 +312838,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_menu_action_runs_callback_only_commands_when_enabled",
-          "line": 3469,
+          "line": 3470,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -312211,7 +312857,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_context_command_enabled_state_per_command_family",
-          "line": 3480,
+          "line": 3481,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -312248,7 +312894,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_menu_action_state_describes_actions_and_callback_only_commands",
-          "line": 3512,
+          "line": 3513,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312275,7 +312921,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_flush_deferred_for_file_skips_unknown_files_and_reports_a_bool",
-          "line": 3578,
+          "line": 3579,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312303,7 +312949,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_project_tree_file_path_prefers_selection_then_project_then_only_file",
-          "line": 3596,
+          "line": 3597,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -312335,7 +312981,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_target_project_uid_ignores_the_database_root_selection",
-          "line": 3636,
+          "line": 3637,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312363,7 +313009,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_matches_normalized_paths_and_projects",
-          "line": 3662,
+          "line": 3663,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -312390,7 +313036,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_is_current_only_for_the_same_objects",
-          "line": 3689,
+          "line": 3690,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312417,7 +313063,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_master_data_dialog_needs_a_database_context_and_permission",
-          "line": 3709,
+          "line": 3710,
           "assertions": [
             "self.assertIs"
           ],
@@ -312437,7 +313083,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_creation_asks_the_access_manager_about_the_file_context",
-          "line": 3727,
+          "line": 3728,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312459,7 +313105,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_active_page_helpers_report_exact_values_and_do_not_query_without_a_page",
-          "line": 3743,
+          "line": 3744,
           "assertions": [
             "self.assertIsNone",
             "self.assertIs",
@@ -312495,7 +313141,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_predicates_return_booleans_for_every_context",
-          "line": 3770,
+          "line": 3771,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312535,7 +313181,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_command_enablement_is_a_strict_bool_for_every_family",
-          "line": 3803,
+          "line": 3804,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -312570,7 +313216,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_context_command_without_a_menu_action_follows_the_export_rules",
-          "line": 3854,
+          "line": 3855,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312598,7 +313244,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_import_enablement_is_a_strict_bool",
-          "line": 3876,
+          "line": 3877,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312620,7 +313266,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_command_needs_access_and_a_selected_bid",
-          "line": 3890,
+          "line": 3891,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312644,7 +313290,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_and_areas_actions_need_a_selected_bid_even_if_access_allows",
-          "line": 3912,
+          "line": 3913,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -312672,7 +313318,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_html_export_options_menu_follows_the_html_export_state",
-          "line": 3931,
+          "line": 3932,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -312699,7 +313345,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_menus_that_are_always_available_are_re_enabled_by_every_update",
-          "line": 3943,
+          "line": 3944,
           "assertions": [
             "self.assertTrue"
           ],
@@ -312719,7 +313365,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_tool_actions_drop_stale_navigation_state_and_follow_external_enabling",
-          "line": 3954,
+          "line": 3955,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -312752,7 +313398,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_scoped_variables_are_cleared_outside_takeoff_and_others_follow_the_getter",
-          "line": 3990,
+          "line": 3991,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -312779,7 +313425,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_variable_action_without_data_checks_from_a_truthy_non_bool_value",
-          "line": 4024,
+          "line": 4025,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -312801,7 +313447,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_create_menu_applies_the_takeoff_context_to_the_freshly_built_menu",
-          "line": 4037,
+          "line": 4038,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -312827,7 +313473,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_trigger_menu_callback_ignores_shared_actions_without_a_callback",
-          "line": 4049,
+          "line": 4050,
           "assertions": [
             "self.assertEqual"
           ],
@@ -312845,7 +313491,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_default_cover_sheet_data_for_a_new_project",
-          "line": 4234,
+          "line": 4235,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312881,7 +313527,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_configured_defaults_flow_into_the_cover_sheet_data_and_its_first_page",
-          "line": 4287,
+          "line": 4288,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -312901,7 +313547,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_reads_defaults_and_master_data_from_the_snapshots",
-          "line": 4326,
+          "line": 4327,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -312935,7 +313581,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_receives_its_context_and_working_callbacks_on_access",
-          "line": 4371,
+          "line": 4372,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -312982,7 +313628,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_saves_need_edit_permission_and_a_successful_deferred_flush",
-          "line": 4415,
+          "line": 4416,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -313009,7 +313655,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_dialog_callbacks_use_the_snapshots",
-          "line": 4449,
+          "line": 4450,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -313042,7 +313688,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_license_state_is_read_at_dialog_creation",
-          "line": 4486,
+          "line": 4487,
           "assertions": [
             "self.assertIs"
           ],
@@ -313060,7 +313706,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_exec_is_called_with_the_dialog_and_the_event_bus_and_the_dialog_is_released",
-          "line": 4497,
+          "line": 4498,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313078,7 +313724,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_target_is_validated_with_file_then_project_before_any_dialog",
-          "line": 4510,
+          "line": 4511,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -313105,7 +313751,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_without_a_resolvable_database_does_nothing",
-          "line": 4537,
+          "line": 4538,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313124,7 +313770,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_at_does_not_require_the_tree_selection_to_stay",
-          "line": 4549,
+          "line": 4550,
           "assertions": [
             "self.assertEqual"
           ],
@@ -313142,7 +313788,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_creates_even_if_the_tree_selection_moved",
-          "line": 4558,
+          "line": 4559,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -313160,7 +313806,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_never_creates_through_the_synchronous_path",
-          "line": 4577,
+          "line": 4578,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -313182,7 +313828,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_window_stops_the_flow_even_when_the_dialog_is_not_its_child",
-          "line": 4601,
+          "line": 4602,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -313204,7 +313850,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_dialog_stops_the_flow_while_the_window_lives",
-          "line": 4622,
+          "line": 4623,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -313229,7 +313875,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_reload_callbacks_use_the_service_of_the_backend",
-          "line": 4646,
+          "line": 4647,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313255,7 +313901,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_accepted_dialog_revalidates_the_target_with_the_same_argument_order",
-          "line": 4678,
+          "line": 4679,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313272,7 +313918,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_dialog_arguments_match_the_real_dialog_signature",
-          "line": 4691,
+          "line": 4692,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -313292,7 +313938,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_built_for_the_window_shown_and_disposed",
-          "line": 4711,
+          "line": 4712,
           "assertions": [
             "self.assertEqual"
           ],
@@ -313312,7 +313958,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_skips_cleanup_of_an_invalid_dialog_but_still_deletes_it",
-          "line": 4746,
+          "line": 4747,
           "assertions": [
             "self.assertEqual"
           ],
@@ -313331,7 +313977,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_deleted_even_when_cleanup_fails",
-          "line": 4779,
+          "line": 4780,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -313353,7 +313999,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_options_dialog_gets_the_config_window_and_both_callbacks",
-          "line": 4810,
+          "line": 4811,
           "assertions": [
             "self.assertEqual"
           ],
@@ -313374,7 +314020,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_reset_all_settings_applies_default_options_resets_the_window_and_reports",
-          "line": 4848,
+          "line": 4849,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -313400,7 +314046,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_name_dialog_is_prepared_before_it_runs_and_disposed_after",
-          "line": 4975,
+          "line": 4976,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -313419,7 +314065,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_type_dialog_is_cleaned_up_and_deleted_even_if_cleanup_fails",
-          "line": 5009,
+          "line": 5010,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -313446,7 +314092,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_with_sql_backend_creates_through_file_operations_only",
-          "line": 5030,
+          "line": 5031,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -313471,7 +314117,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_without_a_chosen_backend_stops_after_the_type_dialog",
-          "line": 5042,
+          "line": 5043,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual"
@@ -313493,7 +314139,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_accepted_type_dialog_without_backend_creates_nothing",
-          "line": 5060,
+          "line": 5061,
           "assertions": [
             "self.assertNotIn",
             "self.assertFalse"
@@ -313515,7 +314161,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_window_dies_but_the_type_dialog_lives",
-          "line": 5075,
+          "line": 5076,
           "assertions": [
             "self.assertNotIn",
             "self.assertIn"
@@ -313537,7 +314183,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_type_dialog_dies_but_the_window_lives",
-          "line": 5091,
+          "line": 5092,
           "assertions": [
             "self.assertNotIn"
           ],
@@ -313559,7 +314205,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_window_dies_but_the_name_dialog_lives",
-          "line": 5114,
+          "line": 5115,
           "assertions": [
             "self.assertFalse",
             "self.assertIn"
@@ -313584,7 +314230,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_name_dialog_dies_but_the_window_lives",
-          "line": 5137,
+          "line": 5138,
           "assertions": [
             "self.assertFalse"
           ],
@@ -313608,7 +314254,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_with_a_blank_name_asks_for_a_generated_one",
-          "line": 5168,
+          "line": 5169,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -313626,7 +314272,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_does_nothing_more_when_the_name_dialog_is_cancelled",
-          "line": 5183,
+          "line": 5184,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -313648,7 +314294,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_reports_a_failed_creation",
-          "line": 5196,
+          "line": 5197,
           "assertions": [
             "critical.assert_called_once_with",
             "self.assertFalse"
@@ -313671,7 +314317,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_folder_command_needs_a_resolvable_database",
-          "line": 5222,
+          "line": 5223,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313689,7 +314335,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_every_state_refresh_re_syncs_the_checked_state_with_the_getters",
-          "line": 5241,
+          "line": 5242,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -313710,7 +314356,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_tab_visibility_commands_resync_the_check_even_when_it_was_unchecked_first",
-          "line": 5294,
+          "line": 5295,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -313735,7 +314381,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_html_export_options_stay_disabled_when_no_html_format_is_available",
-          "line": 5309,
+          "line": 5310,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -313760,7 +314406,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_new_folder_schedules_the_rename_with_the_text_of_the_created_uid",
-          "line": 5322,
+          "line": 5323,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance"
@@ -313782,7 +314428,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_export_stays_disabled_for_an_empty_selection_whatever_the_project_data_says",
-          "line": 5359,
+          "line": 5360,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -313813,7 +314459,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_menu_actions_for_shared_commands_are_the_shared_toolbar_actions",
-          "line": 5380,
+          "line": 5381,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -313847,7 +314493,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_project_tree_creation_guard_follows_the_real_permission_matrix",
-          "line": 5400,
+          "line": 5401,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -415181,6 +415827,226 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/presentation/managers/test_shortcut_registry.py": {
+      "sha256": "5cfdfd533da671a1b57dc839766c0d3105e168beb0534612faf1348a63c22125",
+      "methods": [
+        {
+          "name": "ShortcutRegistryShapeTests.test_every_entry_has_a_unique_id_a_known_category_and_texts",
+          "line": 21,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "Counter",
+            "Counter(ids).items",
+            "entry.action.strip",
+            "entry.context.strip",
+            "registry.display_keys",
+            "registry.display_keys(entry).strip",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: unique ids, every category in CATEGORY_ORDER, non-empty action, context and keys.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_every_category_has_entries_and_gestures_have_their_own",
+          "line": 31,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.subTest",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every category has entries; gesture entries are exactly the two mouse categories.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_every_action_shortcut_is_declared_once",
+          "line": 40,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Counter",
+            "declared.items",
+            "self.assertEqual",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: one entry per ShortcutManager key, none twice.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_no_key_is_bound_twice_in_the_same_context",
+          "line": 51,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Counter",
+            "registry.display_keys",
+            "seen.items",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: no shown key or gesture twice in one context.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_handler_keys_match_the_action_sequence_they_stand_for",
+          "line": 58,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtCore.QKeyCombination",
+            "QtGui.QKeySequence",
+            "ShortcutManager.sequence",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a handler key with an action id equals the ShortcutManager sequence (Ctrl+Z, Ctrl+Y, Ctrl+C, Ctrl+V, Del, Ctrl+A), so the two cannot drift.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_keys_are_shown_as_platform_text",
+          "line": 69,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QKeySequence",
+            "QtGui.QKeySequence('Ctrl+R').toString",
+            "QtGui.QKeySequence('Ctrl+Shift+R').toString",
+            "QtGui.QKeySequence('Ctrl+Z').toString",
+            "registry.display_keys",
+            "registry.entry",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Undo, Ctrl+R and Ctrl+Shift+R shown as QKeySequence NativeText.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_a_live_action_overrides_the_declared_sequence",
+          "line": 85,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QAction",
+            "QtGui.QKeySequence",
+            "QtGui.QKeySequence('Ctrl+Alt+U').toString",
+            "action.setShortcut",
+            "registry.display_keys",
+            "registry.entry",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: a live action's changed shortcut is what display_keys shows.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_every_shown_text_is_a_texts_constant",
+          "line": 93,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "isinstance",
+            "self.assertIn",
+            "self.subTest",
+            "vars",
+            "vars(texts).values"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: category, action, context and key labels are values of presentation/texts.py constants.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_the_registry_source_holds_no_literal_text_but_entry_ids",
+          "line": 106,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ast.parse",
+            "ast.walk",
+            "inspect.getsource",
+            "isinstance",
+            "literals.append",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: AST: the entry constructors receive no string literal except the entry id.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ShortcutRegistryShapeTests.test_handler_key_constants_keep_their_keys",
+          "line": 126,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "frozenset",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every KEY_* constant keeps the Qt key the handlers compared before the refactor (Escape, Delete, Z, Y, C, V, A, R, Control, arrows).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/presentation/managers/test_ui_access_manager.py": {
       "sha256": "c2d74f8568eb9094af99761a4cfef02341b5cb07b4ee6dac8cdb091afaae6e7d",
       "methods": [
@@ -431249,7 +432115,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/test_main_window.py": {
-      "sha256": "23aa923814c398cd50b638b9f0d1dbdcf510d14d892ad9453416adb051d882e8",
+      "sha256": "5707de1dbb2cfea2c8dc5a07d34b00f93c3942e29822b1b3e4cdb0d8df2fecf1",
       "methods": [
         {
           "name": "MainWindowSummaryActionTests.test_main_window_summary_delete_routes_to_summary_tab",
@@ -434848,7 +435714,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_copy_follows_the_tab_and_needs_the_matching_permission",
-          "line": 4588,
+          "line": 4589,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -434871,7 +435737,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_project_tree_copy_stores_same_database_bids_and_refreshes_the_toolbar",
-          "line": 4602,
+          "line": 4603,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -434892,7 +435758,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_project_tree_copy_is_refused_without_access_or_across_databases",
-          "line": 4611,
+          "line": 4612,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -434917,7 +435783,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_copy_project_bids_obeys_the_same_rules_as_the_shortcut",
-          "line": 4625,
+          "line": 4626,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -434940,7 +435806,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_cut_is_only_available_in_the_project_tree_with_delete_permission",
-          "line": 4636,
+          "line": 4637,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -434971,7 +435837,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_inline_text_editing_consumes_copy_cut_paste_and_delete",
-          "line": 4655,
+          "line": 4656,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -434993,7 +435859,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_inline_shortcut_needs_the_takeoff_tab_a_plan_view_and_an_active_edit",
-          "line": 4680,
+          "line": 4681,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435015,7 +435881,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_select_all_only_acts_on_the_takeoff_tab_with_selection_access",
-          "line": 4691,
+          "line": 4692,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435036,7 +435902,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_delete_routes_by_tab_and_permission",
-          "line": 4715,
+          "line": 4716,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435057,7 +435923,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_project_tree_delete_requires_deletable_bids_or_projects",
-          "line": 4733,
+          "line": 4734,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435081,7 +435947,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_duplicate_routes_by_tab_and_permission",
-          "line": 4758,
+          "line": 4759,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435104,7 +435970,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_paste_routes_by_tab_and_resolves_the_project_tree_target",
-          "line": 4777,
+          "line": 4778,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435125,7 +435991,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_paste_permission_depends_on_the_clipboard_mode_and_source_database",
-          "line": 4811,
+          "line": 4812,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435154,7 +436020,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_paste_permission_drops_clipboard_bids_that_left_the_hierarchy",
-          "line": 4839,
+          "line": 4840,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -435178,7 +436044,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_a_copied_paste_duplicates_without_touching_the_clipboard",
-          "line": 4846,
+          "line": 4847,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -435197,7 +436063,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_a_refused_paste_changes_nothing",
-          "line": 4859,
+          "line": 4860,
           "assertions": [
             "self.assertEqual"
           ],
@@ -435216,7 +436082,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_a_cut_paste_commits_the_cut_only_for_the_clipboard_it_started_with",
-          "line": 4865,
+          "line": 4866,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -435249,7 +436115,7 @@
         },
         {
           "name": "MainWindowA3EditCommandTests.test_paste_target_needs_a_file_path_and_a_selected_bid_inside_the_selection",
-          "line": 4887,
+          "line": 4888,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -435273,7 +436139,7 @@
         },
         {
           "name": "MainWindowA3ProjectTreeCommandTests.test_context_commands_are_dispatched_only_when_the_exact_permission_holds",
-          "line": 4933,
+          "line": 4934,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -435296,7 +436162,7 @@
         },
         {
           "name": "MainWindowA3ProjectTreeCommandTests.test_a_move_needs_bids_one_database_structure_access_and_a_creatable_target",
-          "line": 4968,
+          "line": 4969,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435326,7 +436192,7 @@
         },
         {
           "name": "MainWindowA3ProjectTreeCommandTests.test_menu_commands_without_a_controller_do_nothing_and_report_disabled",
-          "line": 4994,
+          "line": 4995,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -435355,7 +436221,7 @@
         },
         {
           "name": "MainWindowA3ProjectTreeCommandTests.test_multi_selection_is_stored_and_the_toolbar_refreshed",
-          "line": 5025,
+          "line": 5026,
           "assertions": [
             "self.assertEqual"
           ],
@@ -435374,7 +436240,7 @@
         },
         {
           "name": "MainWindowA3ProjectTreeCommandTests.test_the_context_bid_owns_the_active_bid_only_when_uid_and_path_all_match",
-          "line": 5043,
+          "line": 5044,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435398,7 +436264,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_the_dialog_is_application_modal_owned_by_the_window_and_released",
-          "line": 5147,
+          "line": 5148,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435427,7 +436293,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_a_rejected_dialog_reports_every_file_as_failed_and_is_still_released",
-          "line": 5163,
+          "line": 5164,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435449,7 +436315,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_an_accepted_dialog_without_a_batch_result_is_a_failure_and_logs_the_error",
-          "line": 5184,
+          "line": 5185,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -435477,7 +436343,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_a_dialog_that_raises_while_running_is_still_released",
-          "line": 5214,
+          "line": 5215,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435500,7 +436366,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_every_early_exit_returns_before_a_dialog_is_created",
-          "line": 5229,
+          "line": 5230,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435532,7 +436398,7 @@
         },
         {
           "name": "MainWindowA3ImportProgressDialogTests.test_the_create_database_dialog_result_needs_both_acceptance_and_a_path",
-          "line": 5257,
+          "line": 5258,
           "assertions": [
             "self.assertEqual"
           ],
@@ -435552,7 +436418,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_rejected_only_batches_are_reported_as_errors",
-          "line": 5310,
+          "line": 5311,
           "assertions": [
             "self.assertEqual"
           ],
@@ -435572,7 +436438,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_a_committed_import_whose_projection_failed_is_a_warning_not_a_success",
-          "line": 5324,
+          "line": 5325,
           "assertions": [
             "self.assertEqual"
           ],
@@ -435592,7 +436458,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_selection_after_an_import_needs_a_loaded_bid_or_the_matching_target",
-          "line": 5350,
+          "line": 5351,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435618,7 +436484,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_import_scheduling_waits_for_load_ready_and_no_other_import",
-          "line": 5388,
+          "line": 5389,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435642,7 +436508,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_a_pending_run_reschedules_instead_of_overlapping_a_running_import",
-          "line": 5417,
+          "line": 5418,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -435666,7 +436532,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_arguments_queued_during_an_import_are_scheduled_after_it_finishes",
-          "line": 5435,
+          "line": 5436,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435693,7 +436559,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_a_synchronous_run_marks_itself_running_until_the_projection_finished",
-          "line": 5463,
+          "line": 5464,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -435724,7 +436590,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_import_steps_deferred_by_a_shutdown_are_keyed_by_their_own_names",
-          "line": 5499,
+          "line": 5500,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435752,7 +436618,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_an_async_completion_deferred_by_a_shutdown_is_keyed_by_its_name",
-          "line": 5551,
+          "line": 5552,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -435776,7 +436642,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_a_refresh_that_starts_a_shutdown_defers_the_async_completion_under_its_name",
-          "line": 5564,
+          "line": 5565,
           "assertions": [
             "self.assertIn"
           ],
@@ -435798,7 +436664,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_config_load_projects_a_loaded_catalog_or_asks_for_a_first_database",
-          "line": 5586,
+          "line": 5587,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -435825,7 +436691,7 @@
         },
         {
           "name": "MainWindowA3ImportCompletionTests.test_showing_the_main_window_schedules_update_check_and_first_database_prompt",
-          "line": 5622,
+          "line": 5623,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435852,7 +436718,7 @@
         },
         {
           "name": "MainWindowA3ShutdownBookkeepingTests.test_the_shutdown_is_terminal_when_either_final_flag_is_set",
-          "line": 5666,
+          "line": 5667,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -435875,7 +436741,7 @@
         },
         {
           "name": "MainWindowA3ShutdownBookkeepingTests.test_callbacks_are_deferred_only_while_a_shutdown_is_in_progress",
-          "line": 5678,
+          "line": 5679,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -435900,7 +436766,7 @@
         },
         {
           "name": "MainWindowA3ShutdownBookkeepingTests.test_resuming_after_an_abort_shows_hidden_windows_once_and_replays_with_zero_delay",
-          "line": 5690,
+          "line": 5691,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435931,7 +436797,7 @@
         },
         {
           "name": "MainWindowA3ShutdownBookkeepingTests.test_update_check_reports_only_available_updates_with_version_information",
-          "line": 5729,
+          "line": 5730,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -435955,7 +436821,7 @@
         },
         {
           "name": "MainWindowA3ShutdownBookkeepingTests.test_close_ignores_windows_that_are_hidden_destroyed_or_missing",
-          "line": 5767,
+          "line": 5768,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -435990,7 +436856,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_takeoff_splitter_reports_sizes_and_remembers_only_a_visible_sidebar",
-          "line": 5838,
+          "line": 5839,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436011,7 +436877,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_takeoff_splitter_restore_ignores_empty_and_all_zero_sizes",
-          "line": 5846,
+          "line": 5847,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436034,7 +436900,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_left_splitter_remembers_sizes_only_while_both_panes_are_visible",
-          "line": 5859,
+          "line": 5860,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436056,7 +436922,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_left_splitter_restore_validates_both_panes_before_remembering",
-          "line": 5869,
+          "line": 5870,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436078,7 +436944,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_left_column_splitter_requires_exactly_two_visible_panes",
-          "line": 5882,
+          "line": 5883,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436104,7 +436970,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_a_collapsed_left_pane_reopens_by_saved_ratio_or_half_the_height",
-          "line": 5900,
+          "line": 5901,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436127,7 +436993,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_scaling_saved_left_sizes_keeps_each_pane_at_least_one_pixel",
-          "line": 5921,
+          "line": 5922,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436154,7 +437020,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_a_collapsed_pan_pane_reopens_by_saved_ratio_or_the_default_height",
-          "line": 5933,
+          "line": 5934,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436178,7 +437044,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_a_collapsed_sidebar_column_reopens_at_its_saved_width_or_a_quarter",
-          "line": 5952,
+          "line": 5953,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436201,7 +437067,7 @@
         },
         {
           "name": "MainWindowA3SplitterTests.test_a_sidebar_pane_request_opens_the_column_before_the_pane",
-          "line": 5971,
+          "line": 5972,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436219,7 +437085,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_restore_and_open_rules_follow_bid_page_tab_and_open_windows",
-          "line": 6046,
+          "line": 6047,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -436269,7 +437135,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_showing_a_window_that_cannot_be_restored_only_unchecks_its_action",
-          "line": 6070,
+          "line": 6071,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -436300,7 +437166,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_opening_the_annotation_window_checks_the_action_silently_and_opens_once",
-          "line": 6090,
+          "line": 6091,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -436322,7 +437188,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_opening_a_detached_window_hands_its_source_to_the_manager",
-          "line": 6120,
+          "line": 6121,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436341,7 +437207,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_opening_a_detached_window_without_a_source_is_refused",
-          "line": 6137,
+          "line": 6138,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -436362,7 +437228,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_saved_detached_state_is_restored_only_when_no_explicit_state_is_given",
-          "line": 6149,
+          "line": 6150,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -436388,7 +437254,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_closing_the_annotation_window_closes_a_dependent_view_first",
-          "line": 6182,
+          "line": 6183,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -436412,7 +437278,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_opening_the_view_window_follows_the_annotation_window_target",
-          "line": 6205,
+          "line": 6206,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -436438,7 +437304,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_the_view_window_falls_back_to_the_selection_without_an_annotation_view",
-          "line": 6236,
+          "line": 6237,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -436457,7 +437323,7 @@
         },
         {
           "name": "MainWindowA3DetachedWindowActionTests.test_the_action_state_mirrors_the_open_windows_without_emitting_toggles",
-          "line": 6256,
+          "line": 6257,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -436486,7 +437352,7 @@
         },
         {
           "name": "MainWindowA3TabChangeTests.test_leaving_the_takeoff_tab_closes_active_detached_windows_in_order",
-          "line": 6304,
+          "line": 6305,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436504,7 +437370,7 @@
         },
         {
           "name": "MainWindowA3TabChangeTests.test_idle_windows_and_the_takeoff_tab_leave_detached_windows_alone",
-          "line": 6322,
+          "line": 6323,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -436523,7 +437389,7 @@
         },
         {
           "name": "MainWindowA3TabChangeTests.test_contextual_shell_sync_reapplies_the_current_tab",
-          "line": 6330,
+          "line": 6331,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436541,7 +437407,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_dropdown_popup_sizes_merge_every_open_surface_and_restore_to_each",
-          "line": 6340,
+          "line": 6341,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436568,7 +437434,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_the_database_context_is_the_selected_nodes_loaded_database",
-          "line": 6384,
+          "line": 6385,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -436592,7 +437458,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_view_state_setters_forward_without_notifying",
-          "line": 6403,
+          "line": 6404,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436613,7 +437479,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_detached_refreshes_reach_both_managers",
-          "line": 6433,
+          "line": 6434,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436634,7 +437500,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_palette_changes_rebuild_icons_but_other_changes_do_not",
-          "line": 6459,
+          "line": 6460,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -436657,7 +437523,7 @@
         },
         {
           "name": "MainWindowA3PassThroughAndStateTests.test_workspace_state_save_requests_reach_the_coordinator",
-          "line": 6470,
+          "line": 6471,
           "assertions": [
             "self.assertEqual"
           ],
@@ -436678,7 +437544,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_adding_a_page_from_the_takeoff_tab_needs_every_condition",
-          "line": 6489,
+          "line": 6490,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -436707,7 +437573,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_the_active_takeoff_page_prefers_the_ui_state_over_the_plan_view",
-          "line": 6512,
+          "line": 6513,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436730,7 +437596,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_restoring_detached_windows_also_needs_a_bid_and_page",
-          "line": 6527,
+          "line": 6528,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -436753,7 +437619,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_hiding_a_detached_window_works_even_when_it_cannot_be_restored",
-          "line": 6540,
+          "line": 6541,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -436784,7 +437650,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_action_updates_never_leave_the_action_signals_blocked",
-          "line": 6559,
+          "line": 6560,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -436812,7 +437678,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_visibility_notifications_track_windows_and_resync_the_actions",
-          "line": 6587,
+          "line": 6588,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436838,7 +437704,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_the_mesh_window_follows_the_takeoff_tab_and_saved_geometry",
-          "line": 6622,
+          "line": 6623,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -436891,7 +437757,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_the_area_context_is_the_main_plan_when_the_main_window_has_focus",
-          "line": 6728,
+          "line": 6729,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -436914,7 +437780,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_the_area_context_has_no_plan_when_the_main_plan_is_not_current",
-          "line": 6740,
+          "line": 6741,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -436939,7 +437805,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_the_area_context_ignores_an_unrelated_focus_owner",
-          "line": 6760,
+          "line": 6761,
           "assertions": [
             "self.assertIs",
             "self.assertIsNone"
@@ -436960,7 +437826,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_a_detached_window_supplies_its_own_plan_and_area",
-          "line": 6768,
+          "line": 6769,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -436986,7 +437852,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_a_menu_focus_resolves_to_the_window_that_owns_the_menu_chain",
-          "line": 6784,
+          "line": 6785,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -437011,7 +437877,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_a_widget_top_level_is_none_for_missing_destroyed_or_failing_widgets",
-          "line": 6803,
+          "line": 6804,
           "assertions": [
             "self.assertIsNone",
             "self.assertIs",
@@ -437040,7 +437906,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_detached_plan_windows_skips_missing_and_destroyed_windows",
-          "line": 6833,
+          "line": 6834,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437063,7 +437929,7 @@
         },
         {
           "name": "MainWindowA3PageAndAreaContextTests.test_a_menu_inside_another_menus_widget_resolves_to_the_active_window",
-          "line": 6847,
+          "line": 6848,
           "assertions": [
             "self.assertIsInstance",
             "self.assertIs",
@@ -437090,7 +437956,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_toolbars_are_shown_by_preference_and_the_takeoff_ones_only_on_takeoff",
-          "line": 6899,
+          "line": 6900,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -437112,7 +437978,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_toolbars_are_applied_while_the_window_marks_itself_as_syncing",
-          "line": 6921,
+          "line": 6922,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse"
@@ -437132,7 +437998,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_toolbar_visibility_is_not_syncing_when_a_toolbar_update_fails",
-          "line": 6939,
+          "line": 6940,
           "assertions": [
             "self.assertFalse",
             "self.assertRaises"
@@ -437151,7 +438017,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_user_toolbar_changes_are_remembered_unless_the_window_is_syncing",
-          "line": 6946,
+          "line": 6947,
           "assertions": [
             "self.assertIs",
             "self.assertIs"
@@ -437169,7 +438035,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_a_toolbar_preference_is_applied_and_saved",
-          "line": 6958,
+          "line": 6959,
           "assertions": [
             "self.assertIs",
             "self.assertTrue",
@@ -437195,7 +438061,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_the_toolbar_state_snapshot_is_a_copy_and_restores_known_keys_only",
-          "line": 6973,
+          "line": 6974,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -437221,7 +438087,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_the_toolbar_popup_menu_lists_every_toolbar_and_toggles_the_preference",
-          "line": 6990,
+          "line": 6991,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437259,7 +438125,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_takeoff_view_tabs_can_never_both_be_hidden",
-          "line": 7021,
+          "line": 7022,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -437291,7 +438157,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_view_tab_changes_request_a_workspace_save",
-          "line": 7041,
+          "line": 7042,
           "assertions": [
             "self.assertEqual"
           ],
@@ -437313,7 +438179,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_the_active_takeoff_view_is_two_d_only_for_index_one",
-          "line": 7052,
+          "line": 7053,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437343,7 +438209,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_navigating_to_a_hotlink_selects_the_page_then_focuses_in_two_d",
-          "line": 7071,
+          "line": 7072,
           "assertions": [
             "self.assertEqual"
           ],
@@ -437362,7 +438228,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_the_left_column_is_shown_for_any_visible_left_sidebar_or_the_pan",
-          "line": 7122,
+          "line": 7123,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -437386,7 +438252,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_sidebar_toggles_change_the_action_first_and_only_then_the_pane",
-          "line": 7149,
+          "line": 7150,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -437430,7 +438296,7 @@
         },
         {
           "name": "MainWindowA3ShellLayoutTests.test_the_status_panel_follows_its_action_without_feeding_back",
-          "line": 7208,
+          "line": 7209,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -437464,7 +438330,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_a_one_pixel_sidebar_is_remembered_and_negative_sizes_clamp_to_zero",
-          "line": 7261,
+          "line": 7262,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437492,7 +438358,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_the_left_splitter_boundaries_are_one_pixel_per_pane",
-          "line": 7277,
+          "line": 7278,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437520,7 +438386,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_the_left_column_splitter_boundaries_are_exactly_two_one_pixel_panes",
-          "line": 7300,
+          "line": 7301,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437548,7 +438414,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_reopening_a_left_pane_at_tiny_totals_keeps_both_panes_visible",
-          "line": 7325,
+          "line": 7326,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -437569,7 +438435,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_reopening_the_pan_pane_clamps_to_the_available_height",
-          "line": 7349,
+          "line": 7350,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437593,7 +438459,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_reopening_the_sidebar_column_clamps_to_the_splitter_width",
-          "line": 7408,
+          "line": 7409,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -437614,7 +438480,7 @@
         },
         {
           "name": "MainWindowA3SplitterBoundaryTests.test_scaling_keeps_each_saved_pane_at_least_one_pixel",
-          "line": 7433,
+          "line": 7434,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437637,7 +438503,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_a_font_definition_names_bold_italic_and_regular_faces",
-          "line": 7478,
+          "line": 7479,
           "assertions": [
             "self.assertEqual"
           ],
@@ -437656,7 +438522,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_config_updates_only_carry_what_the_changed_tool_persists",
-          "line": 7505,
+          "line": 7506,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437691,7 +438557,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_setting_a_style_refreshes_controls_and_persists_the_matching_default",
-          "line": 7539,
+          "line": 7540,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -437717,7 +438583,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_every_font_attribute_counts_as_a_font_change_and_persist_can_be_off",
-          "line": 7579,
+          "line": 7580,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437741,7 +438607,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_a_color_only_change_does_not_persist_the_font",
-          "line": 7626,
+          "line": 7627,
           "assertions": [
             "self.assertNotEqual",
             "self.assertEqual",
@@ -437764,7 +438630,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_replacing_all_styles_refreshes_controls_and_saves_only_on_request",
-          "line": 7645,
+          "line": 7646,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437789,7 +438655,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_style_controls_refresh_the_toolbar_icons_and_every_open_detached_window",
-          "line": 7666,
+          "line": 7667,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -437810,7 +438676,7 @@
         },
         {
           "name": "MainWindowA3AnnotationStyleTests.test_style_getters_read_the_active_styles",
-          "line": 7688,
+          "line": 7689,
           "assertions": [
             "one.assert_called_once_with",
             "self.assertEqual",
@@ -437832,7 +438698,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_the_splash_screen_is_finished_once_when_the_window_is_shown",
-          "line": 7707,
+          "line": 7708,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -437860,7 +438726,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_marking_the_window_ready_releases_waiting_imports",
-          "line": 7726,
+          "line": 7727,
           "assertions": [
             "self.assertEqual"
           ],
@@ -437878,7 +438744,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_the_update_service_is_optional",
-          "line": 7736,
+          "line": 7737,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual"
@@ -437899,7 +438765,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_delegating_accessors_return_the_owned_widgets_and_services",
-          "line": 7749,
+          "line": 7750,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437942,7 +438808,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_tab_state_questions_and_delegates",
-          "line": 7802,
+          "line": 7803,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -437968,7 +438834,7 @@
         },
         {
           "name": "MainWindowA3ShellAccessorTests.test_several_imports_into_an_orphan_target_say_so_once",
-          "line": 7820,
+          "line": 7821,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -437995,7 +438861,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_edit_actions_run_the_matching_main_window_command",
-          "line": 8080,
+          "line": 8081,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -438016,7 +438882,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_undo_and_redo_actions_request_the_plan_view_history",
-          "line": 8096,
+          "line": 8097,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438037,7 +438903,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_sidebar_and_status_toggles_route_their_checked_state",
-          "line": 8105,
+          "line": 8106,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438061,7 +438927,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_every_workspace_toolbar_reports_its_own_visibility",
-          "line": 8121,
+          "line": 8122,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438079,7 +438945,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_tab_changes_reach_the_tab_handler",
-          "line": 8141,
+          "line": 8142,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438095,7 +438961,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_detached_window_managers_notify_the_main_window",
-          "line": 8145,
+          "line": 8146,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438115,7 +438981,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_project_tree_callbacks_are_the_main_window_and_handler_commands",
-          "line": 8158,
+          "line": 8159,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438137,7 +439003,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_ui_event_coordinator_receives_the_composed_widgets",
-          "line": 8207,
+          "line": 8208,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -438160,7 +439026,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_3d_viewer_requests_reach_the_plan_view_handler",
-          "line": 8219,
+          "line": 8220,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438180,7 +439046,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_persistent_headers_cover_the_four_trees_with_their_semantic_columns",
-          "line": 8237,
+          "line": 8238,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438207,7 +439073,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_layers_header_keeps_a_fixed_visibility_column_and_a_free_name_column",
-          "line": 8286,
+          "line": 8287,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -438228,7 +439094,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_summary_column_updates_pause_and_resume_the_summary_header",
-          "line": 8298,
+          "line": 8299,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -438249,7 +439115,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_a_new_window_starts_with_no_pending_startup_work",
-          "line": 8311,
+          "line": 8312,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -438278,7 +439144,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_ai_takeoffs_are_filed_in_a_dated_session_folder",
-          "line": 8334,
+          "line": 8335,
           "assertions": [
             "self.assertRegex"
           ],
@@ -438294,7 +439160,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_startup_schedules_the_config_load_and_the_first_show",
-          "line": 8342,
+          "line": 8343,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -438310,7 +439176,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_window_registers_itself_and_keeps_its_collaborators",
-          "line": 8347,
+          "line": 8348,
           "assertions": [
             "self.assertIs",
             "self.assertIsNotNone",
@@ -438335,7 +439201,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_detached_window_actions_start_in_sync_with_no_open_windows",
-          "line": 8360,
+          "line": 8361,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -438357,7 +439223,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_select_all_has_its_shortcut_and_the_edit_actions_are_shared_with_handlers",
-          "line": 8366,
+          "line": 8367,
           "assertions": [
             "self.assertFalse",
             "self.assertIs"
@@ -438377,7 +439243,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_toolbar_state_receives_the_composed_buttons_and_actions",
-          "line": 8376,
+          "line": 8377,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertIsNotNone",
@@ -438408,7 +439274,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_central_widget_stacks_the_workspace_above_the_status_panel",
-          "line": 8396,
+          "line": 8397,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438435,7 +439301,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_select_all_and_status_bar_actions_carry_their_labels",
-          "line": 8404,
+          "line": 8405,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438454,7 +439320,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_status_bar_action_mirrors_the_panel",
-          "line": 8413,
+          "line": 8414,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438472,7 +439338,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_menu_actions_trigger_their_menu_callbacks",
-          "line": 8419,
+          "line": 8420,
           "assertions": [
             "callback.assert_called_once_with"
           ],
@@ -438490,7 +439356,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_context_menus_use_the_menu_controller_commands",
-          "line": 8435,
+          "line": 8436,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438506,7 +439372,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_update_dialog_requests_reach_the_update_dialog",
-          "line": 8447,
+          "line": 8448,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438522,7 +439388,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_ai_bridge_is_started_and_decisions_are_audited",
-          "line": 8451,
+          "line": 8452,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -438542,7 +439408,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_saved_annotation_styles_become_the_active_styles_at_startup",
-          "line": 8462,
+          "line": 8463,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438559,7 +439425,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_construction_runs_each_startup_collaborator_once",
-          "line": 8467,
+          "line": 8468,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438576,7 +439442,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_license_status_events_reach_the_license_coordinator",
-          "line": 8480,
+          "line": 8481,
           "assertions": [
             "self.assertIn"
           ],
@@ -438592,7 +439458,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_cover_sheet_button_opens_the_cover_sheet_and_rebind_offers_reach_the_prompt",
-          "line": 8485,
+          "line": 8486,
           "assertions": [
             "self.assertIn",
             "self.assertEqual"
@@ -438613,7 +439479,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_composed_services_and_handlers_are_attached",
-          "line": 8495,
+          "line": 8496,
           "assertions": [
             "self.assertIs",
             "self.assertIsInstance",
@@ -438637,7 +439503,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_transaction_monitor_messages_are_parented_to_the_window",
-          "line": 8521,
+          "line": 8522,
           "assertions": [
             "self.assertIs"
           ],
@@ -438652,7 +439518,7 @@
         },
         {
           "name": "MainWindowA3RealWiringTests.test_the_mesh_window_is_owned_by_the_ui_event_coordinator",
-          "line": 8526,
+          "line": 8527,
           "assertions": [
             "self.assertIs"
           ],
@@ -438670,7 +439536,7 @@
         },
         {
           "name": "MainWindowA3BaseClassDelegationTests.test_show_event_delegates_to_the_base_class_first",
-          "line": 8546,
+          "line": 8547,
           "assertions": [
             "self.assertEqual"
           ],
@@ -438690,7 +439556,7 @@
         },
         {
           "name": "MainWindowA3BaseClassDelegationTests.test_change_event_delegates_to_the_base_class_for_every_event_type",
-          "line": 8556,
+          "line": 8557,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -438712,7 +439578,7 @@
         },
         {
           "name": "MainWindowA3StartupArgumentTests.test_startup_arguments_and_the_splash_screen_are_kept_by_a_new_window",
-          "line": 8626,
+          "line": 8627,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -438735,7 +439601,7 @@
         },
         {
           "name": "MainWindowA3StartupArgumentTests.test_startup_arguments_without_files_or_rejections_are_not_queued",
-          "line": 8636,
+          "line": 8637,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -438756,7 +439622,7 @@
         },
         {
           "name": "MainWindowImportProgressRealDialogTests.test_the_dialog_is_modal_and_visible_exactly_while_the_worker_runs",
-          "line": 8759,
+          "line": 8760,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -438812,7 +439678,7 @@
         },
         {
           "name": "MainWindowImportProgressRealDialogTests.test_a_worker_exception_becomes_a_failure_result_with_the_error_logged",
-          "line": 8820,
+          "line": 8821,
           "assertions": [
             "self.assertIn",
             "self.assertIs",
@@ -438845,7 +439711,7 @@
         },
         {
           "name": "MainWindowImportProgressRealDialogTests.test_a_worker_result_that_is_not_a_batch_result_is_a_failure_without_an_error_log",
-          "line": 8847,
+          "line": 8848,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438869,7 +439735,7 @@
         },
         {
           "name": "MainWindowImportProgressRealDialogTests.test_the_current_selection_target_is_what_resolve_target_receives",
-          "line": 8868,
+          "line": 8869,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -438892,7 +439758,7 @@
         },
         {
           "name": "MainWindowImportProgressFlowContractTests.test_the_dialog_is_run_then_cleaned_up_then_scheduled_for_deletion",
-          "line": 8939,
+          "line": 8940,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -438919,7 +439785,7 @@
         },
         {
           "name": "MainWindowImportProgressFlowContractTests.test_early_exits_hand_the_original_arguments_to_their_result_builders",
-          "line": 8965,
+          "line": 8966,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438942,7 +439808,7 @@
         },
         {
           "name": "MainWindowImportProgressFlowContractTests.test_an_async_import_is_queued_with_the_flushed_target_and_no_dialog",
-          "line": 8990,
+          "line": 8991,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -438967,7 +439833,7 @@
         },
         {
           "name": "MainWindowImportProgressFlowContractTests.test_the_failure_result_carries_the_target_and_copies_the_rejections",
-          "line": 9004,
+          "line": 9005,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -438999,7 +439865,7 @@
         },
         {
           "name": "MainWindowImportProgressFlowContractTests.test_the_worker_error_is_logged_with_its_own_traceback",
-          "line": 9029,
+          "line": 9030,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -439024,7 +439890,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_run_pending_merges_files_and_rejections_and_hands_the_result_on",
-          "line": 9077,
+          "line": 9078,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -439055,7 +439921,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_run_pending_defers_itself_under_its_own_key_during_shutdown",
-          "line": 9105,
+          "line": 9106,
           "assertions": [
             "self.assertEqual"
           ],
@@ -439074,7 +439940,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_a_shutdown_after_the_import_defers_the_completion_with_that_result",
-          "line": 9117,
+          "line": 9118,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -439106,7 +439972,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_the_access_check_asks_for_import_and_the_result_copies_the_rejections",
-          "line": 9170,
+          "line": 9171,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -439135,7 +440001,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_the_async_decision_is_made_for_the_resolved_target",
-          "line": 9196,
+          "line": 9197,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -439160,7 +440026,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_the_current_target_of_a_selected_bid_asks_for_that_bids_project",
-          "line": 9216,
+          "line": 9217,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -439184,7 +440050,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_an_async_completion_for_a_destroyed_window_does_nothing",
-          "line": 9229,
+          "line": 9230,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -439209,7 +440075,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_an_async_completion_refreshes_the_result_it_was_given",
-          "line": 9245,
+          "line": 9246,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -439237,7 +440103,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_an_async_completion_deferred_by_shutdown_later_completes_that_result",
-          "line": 9265,
+          "line": 9266,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -439263,7 +440129,7 @@
         },
         {
           "name": "MainWindowImportFlowCallArgumentTests.test_a_shutdown_started_by_the_refresh_defers_the_refreshed_result",
-          "line": 9284,
+          "line": 9285,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -439291,7 +440157,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_copying_on_the_takeoff_tab_never_also_copies_the_selected_bids",
-          "line": 9325,
+          "line": 9326,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -439313,7 +440179,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_only_a_missing_update_service_is_optional",
-          "line": 9333,
+          "line": 9334,
           "assertions": [
             "self.assertRaisesRegex"
           ],
@@ -439332,7 +440198,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_a_failed_update_check_is_logged_with_its_message_and_traceback",
-          "line": 9345,
+          "line": 9346,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -439359,7 +440225,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_the_update_check_worker_does_not_swallow_interpreter_exits",
-          "line": 9366,
+          "line": 9367,
           "assertions": [
             "self.assertEqual",
             "self.assertNoLogs",
@@ -439383,7 +440249,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_resuming_never_shows_a_hidden_window_whose_widget_was_destroyed",
-          "line": 9380,
+          "line": 9381,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -439411,7 +440277,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_a_move_is_checked_against_the_database_of_the_first_bid",
-          "line": 9398,
+          "line": 9399,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -439434,7 +440300,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_sidebar_setters_coerce_their_argument_to_a_real_boolean",
-          "line": 9415,
+          "line": 9416,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -439465,7 +440331,7 @@
         },
         {
           "name": "MainWindowSecondPassGapTests.test_status_panel_setter_coerces_and_leaves_a_matching_action_alone",
-          "line": 9453,
+          "line": 9454,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -502331,7 +503197,7 @@
     }
   },
   "discovery": {
-    "count": 19855,
+    "count": 19886,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",

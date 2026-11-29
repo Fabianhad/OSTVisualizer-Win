@@ -21,6 +21,7 @@ from ..actions.action_ids import (
 )
 from ..config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
 from ..managers.context_menu_manager import ContextMenuManager
+from ..managers.shortcut_registry import KEY_DELETE_SELECTION
 from ..modes.cursor import CURSOR_MODE_DEFAULT, CURSOR_MODE_PAN, CURSOR_MODE_ZOOM
 from ..utils.dialog import exec_transient_menu
 from ..utils.overlay_context_menu import resolve_overlay_menu_action
@@ -582,20 +583,21 @@ class OpenGLViewer(QtWidgets.QWidget):
             self.unsetCursor()
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
-        if (
-            self._editing_enabled
-            and self._selected_takeoff_uids
-            and event.key() == QtCore.Qt.Key.Key_Delete
-        ):
-            uids = list(self._selected_takeoff_uids)
-            self._selected_takeoff_uids = []
-            if self._renderer:
-                self._renderer.scene.clear_selection()
-                self.update()
-            self.elements_deleted.emit(uids)
+        if event.key() == KEY_DELETE_SELECTION and self.delete_selected():
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def delete_selected(self) -> bool:
+        if not self._editing_enabled or not self._selected_takeoff_uids:
+            return False
+        uids = list(self._selected_takeoff_uids)
+        self._selected_takeoff_uids = []
+        if self._renderer:
+            self._renderer.scene.clear_selection()
+            self.update()
+        self.elements_deleted.emit(uids)
+        return True
 
     def _trigger_context_command(self, action_key: str) -> None:
         if self._context_menu_command_trigger:
