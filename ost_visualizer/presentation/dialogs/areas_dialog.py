@@ -19,7 +19,7 @@ from ..utils.dialog import (
     save_result_refresh_failed,
     save_result_succeeded,
 )
-from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
 from ..utils.windows import PersistentDialogWindowState
@@ -122,7 +122,7 @@ class BidAreasDialog(BaseListDialog):
         apply_tree_indentation(self.tree)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(
-            QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
+            QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         self.tree.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked)
         self.tree.setVerticalScrollMode(
@@ -358,8 +358,7 @@ class BidAreasDialog(BaseListDialog):
                 btn.setEnabled(False)
             return
         item = self._single_selected()
-        has_sel = item is not None
-        self.btn_delete.setEnabled(has_sel)
+        self.btn_delete.setEnabled(bool(self.tree.selectedItems()))
         if item:
             parent, idx, count = self._item_position(item)
             self.btn_indent.setEnabled(idx > 0)
@@ -480,11 +479,9 @@ class BidAreasDialog(BaseListDialog):
     def _on_delete(self) -> None:
         if not self._is_interactive:
             return
-        item = self._single_selected()
-        if not item:
+        items = self._selected_in_tree_order()
+        if not items:
             return
-        name = item.text(0) or AREAS_DIALOG_ITEM_EMPTY
-        uid = item.data(0, self._UID_ROLE)
         if self._used_uids_fn is not None:
             try:
                 self._used_uids = {str(value) for value in self._used_uids_fn()}
@@ -496,17 +493,49 @@ class BidAreasDialog(BaseListDialog):
                     exc,
                 )
                 return
-        blocked = self._used_uids | ({str(uid)} if item.childCount() > 0 else set())
-        to_delete = confirm_multi_delete(
-            self, AREAS_DIALOG_TITLE_DELETE_BID_AREA, [(name, uid)], blocked
-        )
-        if to_delete is None:
+        pairs = [
+            (item.text(0) or AREAS_DIALOG_ITEM_EMPTY, item.data(0, self._UID_ROLE))
+            for item in items
+        ]
+        blocked = self._used_uids | {
+            str(uid) for item, (_name, uid) in zip(items, pairs) if item.childCount()
+        }
+        if not confirm_all_or_nothing_delete(
+            self, AREAS_DIALOG_TITLE_DELETE_BID_AREA, pairs, blocked
+        ):
             return
-        if not str(uid).startswith("new_"):
-            self._deleted_uids.append(uid)
-        self._take_item(item)
+        next_item = self._item_after_removal(items)
+        for item, (_name, uid) in zip(items, pairs):
+            if not str(uid).startswith("new_"):
+                self._deleted_uids.append(uid)
+            self._take_item(item)
+        self.tree.clearSelection()
+        if next_item is not None:
+            self.tree.setCurrentItem(next_item)
         self._update_button_states()
         self._schedule_live_save()
+
+    def _selected_in_tree_order(self) -> List[QtWidgets.QTreeWidgetItem]:
+        ordered = []
+        iterator = QtWidgets.QTreeWidgetItemIterator(
+            self.tree, QtWidgets.QTreeWidgetItemIterator.IteratorFlag.Selected
+        )
+        while iterator.value():
+            ordered.append(iterator.value())
+            iterator += 1
+        return ordered
+
+    def _item_after_removal(
+        self, removed: List[QtWidgets.QTreeWidgetItem]
+    ) -> Optional[QtWidgets.QTreeWidgetItem]:
+        removed_ids = {id(item) for item in removed}
+        for step in (self.tree.itemBelow, self.tree.itemAbove):
+            candidate = step(removed[-1])
+            while candidate is not None and id(candidate) in removed_ids:
+                candidate = step(candidate)
+            if candidate is not None:
+                return candidate
+        return None
 
     def _on_indent(self) -> None:
         if not self._is_interactive:

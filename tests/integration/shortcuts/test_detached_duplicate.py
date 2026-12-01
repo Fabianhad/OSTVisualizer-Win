@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtTest, QtWidgets
 from tests.integration.selection.real_window_support import (
     RealWindow,
+    in_access_child,
     pump,
     rect_annotation_uids,
     takeoff_uids,
@@ -52,6 +53,7 @@ class DetachedDuplicateTests(unittest.TestCase):
         QtTest.QTest.keyClick(widget, key, _CTRL)
         pump(1.5)
 
+    @in_access_child
     def test_ctrl_d_in_a_detached_window_duplicates_like_the_main_window(self):
         real = RealWindow(self)
         db = real.seeded.db
@@ -92,6 +94,7 @@ class DetachedDuplicateTests(unittest.TestCase):
         )
         self.assertEqual(real.dialogs, [])
 
+    @in_access_child
     def test_ctrl_d_on_a_locked_bid_in_a_detached_window_does_nothing_silently(self):
         real = RealWindow(self, locked=True)
         detached = self._open_detached(real)
@@ -103,6 +106,7 @@ class DetachedDuplicateTests(unittest.TestCase):
         self.assertEqual(len(detached._undo_svc._undo_stack), undo_before)
         self.assertEqual(real.dialogs, [])
 
+    @in_access_child
     def test_ctrl_x_cuts_nothing_in_a_detached_window_or_the_main_window(self):
         real = RealWindow(self)
         db = real.seeded.db

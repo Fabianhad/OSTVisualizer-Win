@@ -1,4 +1,7 @@
 from tests.helpers.workspace_state import make_workspace_state_model
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
@@ -1265,7 +1268,12 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                     return QtWidgets.QDialog.DialogCode.Rejected
 
                 warnings = self._open_and_execute(harness, execute)
-                self.assertEqual(warnings, [str(error)])
+                self.assertEqual(
+                    warnings,
+                    [
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+                    ],
+                )
                 self.assertEqual(harness.handler._pending_sql_operations, set())
 
     def test_destroyed_editor_during_pending_sql_save_does_not_reacquire_or_project(

@@ -43,14 +43,41 @@ def _is_locked_built_in_default_layer(cursor, schema, layer_uid: int) -> bool:
     return cursor.fetchone() is not None
 
 
+def _is_shared_locked_template_row(cursor, schema, layer_uids, bid_uid) -> bool:
+    if not (
+        schema.column_exists("BidLayers", "IsTemplate")
+        and schema.column_exists("BidLayers", "IsLocked")
+    ):
+        return False
+    for layer_uid in layer_uids:
+        cursor.execute(
+            "SELECT [BidUID] FROM [BidLayers] "
+            "WHERE [UID] = ? AND [IsTemplate] <> 0 AND [IsLocked] <> 0",
+            int(layer_uid),
+        )
+        row = cursor.fetchone()
+        if row is not None and (bid_uid is None or str(row[0]) != str(bid_uid)):
+            return True
+    return False
+
+
 class LayerOperationsMixin(AccessIdentityAllocationMixin):
-    def update_layer_show(self, db_path: str, layer_uid: str, show: bool) -> bool:
+    def update_layer_show(
+        self,
+        db_path: str,
+        layer_uid: str,
+        show: bool,
+        *,
+        bid_uid: Optional[str] = None,
+    ) -> bool:
         show_value = -1 if show else 0
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             self._require_write_columns(schema, "BidLayers", ("UID", "Show"))
             cursor = conn.cursor()
             require_single_bid_scope_for_uids(cursor, "BidLayers", (layer_uid,))
+            if _is_shared_locked_template_row(cursor, schema, (layer_uid,), bid_uid):
+                return False
             cursor.execute(
                 "UPDATE [BidLayers] SET [Show] = ? WHERE [UID] = ?",
                 show_value,
@@ -438,7 +465,12 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             )
 
     def swap_layer_sequence(
-        self, db_path: str, layer_uid_a: str, layer_uid_b: str
+        self,
+        db_path: str,
+        layer_uid_a: str,
+        layer_uid_b: str,
+        *,
+        bid_uid: Optional[str] = None,
     ) -> bool:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
@@ -447,6 +479,10 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             require_single_bid_scope_for_uids(
                 cursor, "BidLayers", (layer_uid_a, layer_uid_b)
             )
+            if _is_shared_locked_template_row(
+                cursor, schema, (layer_uid_a, layer_uid_b), bid_uid
+            ):
+                return False
             cursor.execute(
                 "SELECT [UID], [Sequence] FROM [BidLayers] WHERE [UID] IN (?, ?)",
                 int(layer_uid_a),

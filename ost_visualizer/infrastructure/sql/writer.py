@@ -114,8 +114,9 @@ from ...shared.texts import (
     WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
     WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
     WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
-    WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE,
-    WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
+    WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
 )
 
@@ -148,6 +149,12 @@ class _DeferredIdentity(int):
 
     def __str__(self) -> str:
         return str(self.resolved)
+
+
+def _write_schema_refusal(detail: str) -> SqlInfrastructureError:
+    error = sql_schema_mismatch(WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE)
+    error.add_note(detail)
+    return error
 
 
 class _OptimisticConflict(SqlInfrastructureError):
@@ -1174,8 +1181,8 @@ class SqlProjectWriter(MdbWriter):
             if column != "UID" and column not in filtered
         ]
         if missing:
-            raise sql_schema_mismatch(
-                WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED.format(
+            raise _write_schema_refusal(
+                WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED.format(
                     table=table, columns=", ".join(missing), operation=operation
                 )
             )
@@ -1184,10 +1191,8 @@ class SqlProjectWriter(MdbWriter):
             column: self._resolve_deferred(value) for column, value in filtered.items()
         }
         if not resolved_values:
-            raise sql_schema_mismatch(
-                WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(
-                    operation=operation
-                )
+            raise _write_schema_refusal(
+                WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(operation=operation)
             )
         columns = ", ".join(f"[{column}]" for column in resolved_values)
         placeholders = ", ".join("?" for _ in resolved_values)

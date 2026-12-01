@@ -1,5 +1,7 @@
 import logging
+import os
 import tempfile
+import threading
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -8,7 +10,16 @@ from unittest.mock import patch
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
 import tests.helpers.mdb.schema_support as access
-from tests.integration.ai_takeoff.access_app_support import seed_access_bid
+from tests.helpers.qt_leaks import (
+    flush_deferred_deletes,
+    leaked_top_levels,
+    live_top_level_ids,
+)
+from tests.integration.ai_takeoff.access_app_support import (
+    CHILD_ENV,
+    in_access_child,
+    seed_access_bid,
+)
 from tests.presentation.windows.test_mesh_view_window import _native_renderer_off
 from ost_visualizer.application.app_controller import AppController
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
@@ -37,6 +48,17 @@ from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManag
 
 def _refuse(*_args, **_kwargs):
     raise RuntimeError("tests must not discover or load databases at startup")
+
+
+_PDF_WORKER_PREFIX = "PDFRenderWorker"
+
+
+def _live_pdf_workers():
+    return {
+        thread
+        for thread in threading.enumerate()
+        if thread.name.startswith(_PDF_WORKER_PREFIX)
+    }
 
 
 def pump(seconds=0.3):
@@ -163,9 +185,17 @@ def rect_annotation_uids(db: Path) -> list:
 
 class RealWindow:
     def __init__(self, testcase, locked: bool = False):
+        if access._access_available() and os.environ.get(CHILD_ENV) != "1":
+            raise AssertionError(
+                "RealWindow opens a generated Access database: decorate the test "
+                "with in_access_child so it runs in its own process"
+            )
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         testcase.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
+        self._folder = folder
+        self._top_levels_before = live_top_level_ids()
+        self._pdf_workers_before = _live_pdf_workers()
         self.seeded = seed_bid(folder, locked=locked)
         home = folder / "home"
         home.mkdir()
@@ -213,7 +243,9 @@ class RealWindow:
         )
         container = configure_application(log_dir=home / "logs")
         self.controller = container.get("app_controller")
+        self._connections = container.get("connection_manager")
         self.window = MainWindow(self.controller)
+        testcase.addCleanup(self._assert_nothing_left_behind)
         testcase.addCleanup(self._close)
         self.window.resize(1400, 900)
         self.window.show()
@@ -234,20 +266,61 @@ class RealWindow:
         coordinator.handle_active_page_changed(pages[0])
         pump(1.5)
 
+    _CLOSE_TIMEOUT_SECONDS = 15.0
+
     def _close(self):
+        """Close the window the way a person does: closeEvent drains, runs every
+        cleanup step (plan views, render workers, coordinators) and the lifecycle
+        shutdown, which closes the shared connection pool."""
         window = self.window
         detached = getattr(window, "_annotation_view_manager", None)
         detached_window = getattr(detached, "_window", None)
-        for top_level in (detached_window, window):
-            if top_level is not None and isValid(top_level):
-                top_level.hide()
         try:
-            self.controller.cleanup()
+            if isValid(window):
+                window.close()
+                deadline = time.monotonic() + self._CLOSE_TIMEOUT_SECONDS
+                while (
+                    isValid(window)
+                    and not window._application_shutdown_finalized
+                    and time.monotonic() < deadline
+                ):
+                    pump(0.05)
+                if isValid(window) and not window._application_shutdown_finalized:
+                    raise AssertionError("the real window did not finish closing")
         finally:
+            self.controller.cleanup()
             for top_level in (detached_window, window):
                 if top_level is not None and isValid(top_level):
                     delete(top_level)
             pump(0.1)
+
+    def _assert_nothing_left_behind(self):
+        """Fail the test that leaves Access connections, lock files, render
+        workers or windows behind, so the next leak is caught where it starts."""
+        flush_deferred_deletes()
+        problems = []
+        pooled = sorted(
+            set(self._connections._read_conns) | set(self._connections._write_conns)
+        )
+        if pooled:
+            problems.append(f"open Access connections: {pooled}")
+        locks = sorted(
+            path.name
+            for path in self._folder.rglob("*")
+            if path.suffix.lower() in (".ldb", ".laccdb")
+        )
+        if locks:
+            problems.append(f"Access lock files: {locks}")
+        workers = _live_pdf_workers() - self._pdf_workers_before
+        if workers:
+            problems.append(f"live PDF render workers: {len(workers)}")
+        windows = leaked_top_levels(self._top_levels_before)
+        if windows:
+            problems.append(f"live top-level widgets: {windows}")
+        if problems:
+            raise AssertionError(
+                "the real window left resources behind: " + "; ".join(problems)
+            )
 
     @property
     def viewer(self):

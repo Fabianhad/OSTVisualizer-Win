@@ -5450,8 +5450,10 @@ class WriterInsertValuesTests(unittest.TestCase):
                 self.assertEqual(
                     raised.exception.details.code, SqlErrorCode.SCHEMA_MISMATCH
                 )
+                # The missing column is developer detail kept as a note.
                 self.assertIn(
-                    f"BidLayers.{missing} for insert_layer", str(raised.exception)
+                    f"BidLayers.{missing} for insert_layer",
+                    "\n".join(raised.exception.__notes__),
                 )
                 self.assertEqual(connection.executed, [])
 
@@ -5463,7 +5465,7 @@ class WriterInsertValuesTests(unittest.TestCase):
     def test_values_that_are_all_identity_have_no_writable_columns(self):
         connection = _ScriptedConnection()
         with self.assertRaisesRegex(
-            SqlInfrastructureError, "no writable columns for insert_layer"
+            SqlInfrastructureError, "^This SQL Server database is missing columns"
         ):
             _plain_writer()._execute_insert_values(
                 connection.cursor(),
@@ -8057,10 +8059,19 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
                 ("UID", "BidUID", "Name"),
                 "insert_layer",
             )
+        from ost_visualizer.shared.texts import (
+            WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
+        )
+
         self.assertEqual(
-            str(raised.exception),
-            "This OST database is missing required writable columns "
-            "BidLayers.BidUID, Name for insert_layer.",
+            str(raised.exception), WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE
+        )
+        self.assertEqual(
+            raised.exception.__notes__,
+            [
+                "This OST database is missing required writable columns "
+                "BidLayers.BidUID, Name for insert_layer."
+            ],
         )
         with self.assertRaises(SqlInfrastructureError) as raised:
             _plain_writer()._execute_insert_values(
@@ -8072,8 +8083,11 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
                 "insert_layer",
             )
         self.assertEqual(
-            str(raised.exception),
-            "This OST database has no writable columns for insert_layer.",
+            str(raised.exception), WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE
+        )
+        self.assertEqual(
+            raised.exception.__notes__,
+            ["This OST database has no writable columns for insert_layer."],
         )
         self.assertEqual(raised.exception.details.code, SqlErrorCode.SCHEMA_MISMATCH)
         self.assertEqual(connection.executed, [])

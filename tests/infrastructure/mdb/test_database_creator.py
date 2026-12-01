@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 
@@ -308,7 +308,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
             ],
         )
         connection.rollback.assert_not_called()
-        connection.close.assert_called_once()
+        self.assertEqual(connection.close.call_count, 2)
         executed = [
             call.args[0]
             for call in connection.cursor.return_value.execute.call_args_list
@@ -317,7 +317,7 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
         self.assertEqual(executed[:table_count], list(database_creator._TABLE_DDL))
         self.assertIn("INSERT INTO [Settings]", executed[table_count])
 
-    def test_database_creator_reuses_one_odbc_connection_for_schema_and_seed(self):
+    def test_database_creator_seeds_through_a_new_connection_after_the_metadata(self):
         events = []
         connection = Mock()
         connection.cursor.return_value = Mock()
@@ -347,8 +347,8 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
                 ) as connect,
             ):
                 self.assertTrue(creator.create_database(db_path, "Created"))
-        connect.assert_called_once()
-        connection.close.assert_called_once()
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual(connection.close.call_count, 2)
         connection.rollback.assert_not_called()
         self.assertEqual(events, ["commit", "metadata", "commit"])
 
@@ -461,9 +461,10 @@ class DatabaseCreatorConnectionTargetTests(unittest.TestCase):
 
     def test_the_schema_connection_targets_the_new_file_without_autocommit(self):
         db_path, connect, _connection = self._create("Created")
-        connect.assert_called_once_with(
-            self.DRIVER + f"DBQ={db_path};", autocommit=False
-        )
+        expected = call(self.DRIVER + f"DBQ={db_path};", autocommit=False)
+        # The schema and the seed rows use separate connections so that DAO
+        # never opens the file while one is open.
+        self.assertEqual(connect.call_args_list, [expected, expected])
 
     def test_the_requested_database_name_is_stored_in_settings(self):
         _path, _connect, connection = self._create("Quarry Job 7")
@@ -1015,7 +1016,7 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
     def creator(self, name):
         return database_creator.DatabaseCreator(logging.getLogger(name))
 
-    def test_a_metadata_failure_rolls_back_closes_and_never_seeds(self):
+    def test_a_metadata_failure_after_the_closed_schema_connection_never_seeds(self):
         events = []
         connection = self.Connection(events)
         creator = self.creator("creator.atomic.metadata")
@@ -1031,7 +1032,7 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "dao metadata failed"):
                 creator._create_schema("x.mdb", seed_name="Created")
         seed.assert_not_called()
-        self.assertEqual(events, ["commit", "rollback", "cursor-close", "close"])
+        self.assertEqual(events, ["commit", "cursor-close", "close"])
 
     def test_a_seed_failure_after_metadata_rolls_back_the_seed_transaction(self):
         events = []
@@ -1046,7 +1047,10 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "seed failed"):
                 creator._create_schema("x.mdb", seed_name="Created")
-        self.assertEqual(events, ["commit", "rollback", "cursor-close", "close"])
+        self.assertEqual(
+            events,
+            ["commit", "cursor-close", "close", "rollback", "cursor-close", "close"],
+        )
 
     def test_a_failed_first_commit_skips_metadata_and_seed_entirely(self):
         events = []
@@ -1339,7 +1343,9 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     creator.create_database(db_path, "Seed")
             self.assertFalse(db_path.exists())
-        self.assertEqual(events, ["commit", "cursor-close", "close"])
+        self.assertEqual(
+            events, ["commit", "cursor-close", "close", "cursor-close", "close"]
+        )
 
     def test_an_interrupt_in_the_dao_phase_closes_the_dao_database_before_removal(
         self,
@@ -2239,6 +2245,7 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
         for interrupt_type in self.INTERRUPTS:
             with self.subTest(interrupt=interrupt_type.__name__):
                 interrupt = interrupt_type()
+                schema_connection = Mock()
                 connection = Mock()
                 cursor = connection.cursor.return_value
                 cursor.close.side_effect = RuntimeError("cursor close failed")
@@ -2249,7 +2256,9 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                     db_path = Path(tmp_dir) / "seed.mdb"
                     with (
                         patch.object(
-                            database_creator.pyodbc, "connect", return_value=connection
+                            database_creator.pyodbc,
+                            "connect",
+                            side_effect=[schema_connection, connection],
                         ),
                         patch.object(creator, "_apply_reference_schema_metadata"),
                         patch.object(
@@ -2264,13 +2273,14 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                     self.assertEqual(list(Path(tmp_dir).iterdir()), [])
                 cursor.close.assert_called_once_with()
                 connection.close.assert_called_once_with()
+                schema_connection.close.assert_called_once_with()
                 name = interrupt_type.__name__
                 self.assertEqual(
                     self._messages(logs),
                     [
-                        "Failed to close MDB cursor after schema creation while "
+                        "Failed to close MDB cursor after seed-data insertion while "
                         f"handling {name}",
-                        "Failed to close MDB connection after schema creation while "
+                        "Failed to close MDB connection after seed-data insertion while "
                         f"handling {name}",
                     ],
                 )
@@ -2447,4 +2457,122 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
             ],
         )
         connection.rollback.assert_not_called()
-        connection.close.assert_called_once_with()
+        self.assertEqual(connection.close.call_args_list, [call(), call()])
+
+
+class DatabaseCreatorNoDaoOdbcOverlapTests(unittest.TestCase):
+    """DAO must never open the new file while an ODBC connection to it is open in
+    this process: on the Access engine every such overlap strands one client task
+    until the process ends, and after about 16 creations DAO and ODBC both fail
+    with "Too many client tasks" (-1036)."""
+
+    def _record(self, seed_name):
+        events = []
+        open_connections = []
+
+        class Connection:
+            def __init__(self):
+                open_connections.append(self)
+                events.append("connect")
+
+            def cursor(self):
+                return Mock()
+
+            def commit(self):
+                events.append("commit")
+
+            def rollback(self):
+                events.append("rollback")
+
+            def close(self):
+                open_connections.remove(self)
+                events.append("close")
+
+        def open_database(_path):
+            events.append(("dao-open", len(open_connections)))
+            return Mock()
+
+        engine = SimpleNamespace(OpenDatabase=open_database)
+        creator = database_creator.DatabaseCreator()
+        with (
+            patch.object(
+                database_creator.pyodbc,
+                "connect",
+                side_effect=lambda *_a, **_k: Connection(),
+            ),
+            patch("win32com.client.Dispatch", return_value=engine),
+        ):
+            creator._create_schema("x.mdb", seed_name=seed_name)
+        self.assertEqual(open_connections, [])
+        return events
+
+    def test_dao_opens_the_file_only_while_no_odbc_connection_is_open(self):
+        for seed_name in ("Created", None):
+            with self.subTest(seed_name=seed_name):
+                events = self._record(seed_name)
+                dao = [event for event in events if isinstance(event, tuple)]
+                self.assertEqual(dao, [("dao-open", 0)])
+
+    def test_tables_metadata_and_seed_rows_keep_their_order(self):
+        events = self._record("Created")
+        self.assertEqual(
+            events,
+            [
+                "connect",
+                "commit",
+                "close",
+                ("dao-open", 0),
+                "connect",
+                "commit",
+                "close",
+            ],
+        )
+
+
+class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
+    """Real Access/ACE: one process creates many databases and reads each one
+    through ODBC, as the app does; none of them may run out of client tasks."""
+
+    CREATIONS = 24
+
+    @classmethod
+    def _create_and_read_many(cls):
+        import pyodbc
+
+        driver = "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ="
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            for index in range(cls.CREATIONS):
+                db_path = Path(folder) / f"created_{index}.mdb"
+                if not database_creator.DatabaseCreator().create_database(
+                    db_path, f"Created {index}"
+                ):
+                    raise AssertionError(f"creation {index + 1} failed")
+                for _ in range(3):
+                    connection = pyodbc.connect(f"{driver}{db_path};")
+                    try:
+                        connection.cursor().execute("SELECT COUNT(*) FROM [Bids]")
+                    finally:
+                        connection.close()
+
+    def test_many_creations_in_one_process_never_exhaust_client_tasks(self):
+        import sys
+        from tests.helpers.mdb.schema_support import _access_available
+        from tests.paths import REPO_ROOT
+
+        if not _access_available():
+            self.skipTest("Access ODBC/ADOX is not available")
+        code = (
+            "from tests.infrastructure.mdb.test_database_creator import "
+            "DatabaseCreatorRealAccessClientTaskTests as Tests; "
+            "Tests._create_and_read_many()"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        self.assertEqual(
+            result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:]
+        )

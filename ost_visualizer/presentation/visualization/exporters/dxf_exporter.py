@@ -1,7 +1,22 @@
+import errno
+import os
 from typing import Dict
 from ..core import ost_geometry
 from . import ost_dxf
 from .base_exporter import BaseExporter
+
+
+def _save_failure(output_path: str) -> OSError:
+    folder = os.path.dirname(os.path.abspath(output_path))
+    if not os.path.isdir(folder):
+        return FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), folder)
+    if os.path.exists(output_path):
+        try:
+            with open(output_path, "r+b"):
+                pass
+        except OSError as exc:
+            return exc
+    return OSError(errno.EIO, os.strerror(errno.EIO), output_path)
 
 
 class DXFExporter(BaseExporter):
@@ -36,4 +51,6 @@ class DXFExporter(BaseExporter):
                         v1 = vertices[edge[0]]
                         v2 = vertices[edge[1]]
                         self.native_writer.add_line(v1, v2, material_name)
-        return self.native_writer.save(output_path)
+        if not self.native_writer.save(output_path):
+            raise _save_failure(output_path)
+        return True

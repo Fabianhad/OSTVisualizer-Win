@@ -47,6 +47,7 @@ from tests.helpers.mdb.import_export_support import (
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
 )
 
 
@@ -1521,7 +1522,7 @@ class OstImporterFailurePathTests(unittest.TestCase):
                 writer = _RecordingImportWriter(result=result)
                 with self.assertNoLogs(_OST_LOGGER, level="WARNING"):
                     outcome = OstImporter(writer).import_ost(source, "t.mdb", "9")
-                self.assertIs(outcome, expected)
+                self.assertIs(bool(outcome), expected)
                 self.assertEqual(len(writer.calls), 1)
                 target, raw_data, transform, project_uid = writer.calls[0]
                 self.assertEqual((target, project_uid), ("t.mdb", "9"))
@@ -1531,7 +1532,7 @@ class OstImporterFailurePathTests(unittest.TestCase):
     def test_import_ost_without_project_uid_passes_none_to_the_writer(self):
         source = self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>')
         writer = _RecordingImportWriter()
-        self.assertIs(OstImporter(writer).import_ost(source, "t.mdb"), True)
+        self.assertTrue(OstImporter(writer).import_ost(source, "t.mdb"))
         self.assertIsNone(writer.calls[0][3])
 
     def test_import_ost_logs_and_swallows_writer_exceptions(self):
@@ -1539,7 +1540,7 @@ class OstImporterFailurePathTests(unittest.TestCase):
         writer = _RecordingImportWriter(error=RuntimeError("disk full"))
         with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
             outcome = OstImporter(writer).import_ost(source, "t.mdb")
-        self.assertIs(outcome, False)
+        self.assertFalse(outcome)
         self.assertEqual(len(writer.calls), 1)
         self.assertEqual(len(logs.records), 1)
         self.assertEqual(
@@ -1552,17 +1553,25 @@ class OstImporterFailurePathTests(unittest.TestCase):
             missing = str(Path(folder) / "missing.ost")
         cases = (
             ("missing file", missing, FileNotFoundError),
-            ("empty file", self._write(""), ET.ParseError),
-            ("truncated xml", self._write('<XML_ROOT><Bid UID="1">'), ET.ParseError),
-            ("not xml", self._write("MDB\x00binary garbage"), ET.ParseError),
-            ("no bid", self._write("<XML_ROOT/>"), ValueError),
+            ("empty file", self._write(""), ost_importer_module.OstDamagedError),
+            (
+                "truncated xml",
+                self._write('<XML_ROOT><Bid UID="1">'),
+                ost_importer_module.OstDamagedError,
+            ),
+            (
+                "not xml",
+                self._write("MDB\x00binary garbage"),
+                ost_importer_module.OstDamagedError,
+            ),
+            ("no bid", self._write("<XML_ROOT/>"), ost_importer_module.OstNoBidError),
         )
         for label, source, error_type in cases:
             with self.subTest(case=label):
                 writer = _RecordingImportWriter()
                 with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
                     outcome = OstImporter(writer).import_ost(source, "t.mdb")
-                self.assertIs(outcome, False)
+                self.assertFalse(outcome)
                 self.assertEqual(writer.calls, [])
                 self.assertEqual(
                     logs.records[-1].getMessage(), f"Failed to import OST file {source}"
@@ -1608,9 +1617,9 @@ class OstImporterFailurePathTests(unittest.TestCase):
             (
                 "truncated",
                 '<XML_ROOT><Bid UID="1">',
-                ET.ParseError,
-                "no element found",
-                False,
+                ValueError,
+                "^" + re.escape(OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED) + "$",
+                True,
             ),
             (
                 "duplicate takeoff",
@@ -2410,3 +2419,121 @@ class OstImporterStaleNamedViewCountAndMissingPageTests(unittest.TestCase):
         self.assertEqual(
             raw.bid_tables["BidNamedViews"], [{"UID": "30", "BidUID": "1"}]
         )
+
+
+class OstImportResultTests(unittest.TestCase):
+    """The local import returns an ImportResult whose status says why it failed
+    and whose message is the same sentence the queued SQL import shows."""
+
+    _write = OstImporterFailurePathTests._write
+    TAKEOFF_XML = """
+        <XML_ROOT>
+          <Bid UID="1">
+            <BidConditions><BidCondition UID="10" BidUID="1"/></BidConditions>
+            <BidPages>
+              <BidPage UID="20" BidUID="1">
+                <BidTakeoffs>
+                  <BidTakeoff UID="30" BidUID="1" BidPageUID="20" BidConditionUID="10"/>
+                  <BidTakeoff UID="30" BidUID="1" BidPageUID="20" BidConditionUID="10"/>
+                </BidTakeoffs>
+              </BidPage>
+            </BidPages>
+          </Bid>
+        </XML_ROOT>
+        """
+    DANGLING_XML = """
+        <XML_ROOT>
+          <Bid UID="1">
+            <BidPages><BidPage UID="20" BidUID="1"/></BidPages>
+            <BidSettings>
+              <BidSetting UID="30" BidUID="1" BidPageSelectedUID="not-a-uid"/>
+            </BidSettings>
+          </Bid>
+        </XML_ROOT>
+        """
+
+    def _local(self, xml, writer=None):
+        from ost_visualizer.application.dtos.import_result import ImportResult
+
+        writer = writer or _RecordingImportWriter()
+        with self.assertLogs(_OST_LOGGER, level="DEBUG"):
+            result = OstImporter(writer).import_ost(self._write(xml), "target.mdb")
+        self.assertIsInstance(result, ImportResult)
+        return result
+
+    def _queued_message(self, xml):
+        with self.assertRaises(Exception) as caught:
+            with self.assertLogs(_OST_LOGGER, level="ERROR"):
+                OstImporter(_RecordingImportWriter()).import_ost_mutation(
+                    self._write(xml), "database", "9", _bare_recorder()[0]
+                )
+        return str(caught.exception)
+
+    def test_each_refusal_has_its_status_and_the_queued_import_sentence(self):
+        from ost_visualizer.application.dtos.import_result import ImportStatus
+        from ost_visualizer.shared.texts import (
+            OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
+        )
+
+        cases = (
+            (
+                "no bid",
+                "<XML_ROOT/>",
+                ImportStatus.NO_BID,
+                OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+            ),
+            (
+                "invalid takeoffs",
+                self.TAKEOFF_XML,
+                ImportStatus.INVALID_TAKEOFFS,
+                OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+            ),
+            (
+                "invalid references",
+                self.DANGLING_XML,
+                ImportStatus.INVALID_TAKEOFFS,
+                OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
+            ),
+            (
+                "damaged",
+                '<XML_ROOT><Bid UID="1">',
+                ImportStatus.DAMAGED,
+                OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+            ),
+        )
+        for label, xml, status, message in cases:
+            with self.subTest(case=label):
+                writer = _RecordingImportWriter()
+                result = self._local(xml, writer)
+                self.assertFalse(result)
+                self.assertEqual((result.status, result.message), (status, message))
+                self.assertEqual(writer.calls, [])
+                self.assertEqual(self._queued_message(xml), message)
+
+    def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
+        from ost_visualizer.application.dtos.import_result import ImportStatus
+
+        source = '<XML_ROOT><Bid UID="1"/></XML_ROOT>'
+        raised = self._local(
+            source, _RecordingImportWriter(error=RuntimeError("driver detail"))
+        )
+        refused = OstImporter(_RecordingImportWriter(result=False)).import_ost(
+            self._write(source), "target.mdb"
+        )
+        for result in (raised, refused):
+            self.assertEqual(
+                (result.status, result.message), (ImportStatus.UNEXPECTED, "")
+            )
+
+    def test_a_successful_import_is_true(self):
+        from ost_visualizer.application.dtos.import_result import (
+            ImportResult,
+            ImportStatus,
+        )
+
+        result = OstImporter(_RecordingImportWriter()).import_ost(
+            self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>'), "target.mdb"
+        )
+        self.assertIsInstance(result, ImportResult)
+        self.assertTrue(result)
+        self.assertIs(result.status, ImportStatus.SUCCESS)

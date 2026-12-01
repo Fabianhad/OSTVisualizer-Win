@@ -34,6 +34,7 @@ from ..services.modal_edit_lease_session import ModalEditLeaseSession
 from ..utils.dialog import delete_later_if_valid
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
+    queued_change_failure_message,
     confirm,
     confirm_delete_conditions,
     confirm_multi_delete,
@@ -207,7 +208,7 @@ class ConditionActionHandler:
             show_warning(
                 self._coordinator.conditions_sidebar.window(),
                 title,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False

@@ -44,6 +44,7 @@ from pathlib import Path
 from copy import deepcopy
 import datetime
 import json
+from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 import unittest
 import time
 import threading
@@ -3954,7 +3955,7 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
                 f"Cannot access the file: {reason}\n{self.SHARE_PDF}",
             )
             self.assertEqual(
-                editor.styleSheet(), f"color: {dialog._MISSING_PATH_COLOR};"
+                editor.styleSheet(), f"color: {get_app_error_text_color().name()};"
             )
         self.assertEqual(dialog._page_rows["p1"].image_path, self.SHARE_PDF)
 
@@ -4019,3 +4020,110 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
             finally:
                 dialog.close()
                 dialog.deleteLater()
+
+
+def _relative_luminance(color):
+    def channel(value):
+        value = value / 255.0
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    return (
+        0.2126 * channel(color.red())
+        + 0.7152 * channel(color.green())
+        + 0.0722 * channel(color.blue())
+    )
+
+
+def _contrast_ratio(first, second):
+    lighter, darker = sorted(
+        (_relative_luminance(first), _relative_luminance(second)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _dark_palette():
+    palette = QtGui.QPalette()
+    for role, value in (
+        (QtGui.QPalette.ColorRole.Window, "#2d2d2d"),
+        (QtGui.QPalette.ColorRole.WindowText, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.Base, "#1e1e1e"),
+        (QtGui.QPalette.ColorRole.Text, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.Button, "#3a3a3a"),
+        (QtGui.QPalette.ColorRole.ButtonText, "#f0f0f0"),
+    ):
+        palette.setColor(role, QtGui.QColor(value))
+    return palette
+
+
+def _light_palette():
+    palette = QtGui.QPalette()
+    for role, value in (
+        (QtGui.QPalette.ColorRole.Window, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.WindowText, "#000000"),
+        (QtGui.QPalette.ColorRole.Base, "#ffffff"),
+        (QtGui.QPalette.ColorRole.Text, "#000000"),
+        (QtGui.QPalette.ColorRole.Button, "#e0e0e0"),
+        (QtGui.QPalette.ColorRole.ButtonText, "#000000"),
+    ):
+        palette.setColor(role, QtGui.QColor(value))
+    return palette
+
+
+class CoverSheetMissingPathColorThemeTests(_DialogCoverSheetPathFixture):
+    """The missing-path text color is theme-aware: a theme switch recolors the
+    path editor (contrast >= 4.5 against its background) without touching the
+    page row, the stored path or the editor text."""
+
+    def setUp(self):
+        original = self.app.palette()
+        self.addCleanup(lambda: self.app.setPalette(original))
+
+    def test_a_theme_switch_recolors_the_missing_path_without_touching_data(self):
+        self.app.setPalette(_light_palette())
+        missing = str(Path(tempfile.gettempdir()) / "ostv_missing_cover_sheet.pdf")
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(image_path=missing),
+        )
+        try:
+            dialog.show()
+            self.app.processEvents()
+            editor = _path_support__path_editor(
+                dialog, dialog.plan_tree.topLevelItem(0), 4
+            )
+            committed = []
+            editor.pathCommitted.connect(committed.append)
+            row_before = (
+                dialog._page_rows["p1"].image_path,
+                editor._path,
+                editor.text(),
+            )
+            for name, palette in (
+                ("dark", _dark_palette()),
+                ("light", _light_palette()),
+                ("dark again", _dark_palette()),
+            ):
+                with self.subTest(theme=name):
+                    self.app.setPalette(palette)
+                    self.app.processEvents()
+                    expected = get_app_error_text_color()
+                    self.assertEqual(editor.styleSheet(), f"color: {expected.name()};")
+                    self.assertGreaterEqual(
+                        _contrast_ratio(
+                            expected, palette.color(QtGui.QPalette.ColorRole.Base)
+                        ),
+                        4.5,
+                    )
+            self.assertEqual(
+                (dialog._page_rows["p1"].image_path, editor._path, editor.text()),
+                row_before,
+            )
+            self.assertEqual(committed, [])
+            dialog._set_path_editor_state(editor, "", "image_path")
+            self.app.setPalette(_light_palette())
+            self.app.processEvents()
+            self.assertEqual(editor.styleSheet(), "")
+        finally:
+            dialog.close()
+            dialog.deleteLater()

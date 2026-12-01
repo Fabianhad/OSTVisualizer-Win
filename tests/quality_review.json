@@ -2505,6 +2505,97 @@
       "proof": "test failed first (see the round notes)",
       "fix": "the key handler calls duplicate_selected for KEY_DUPLICATE (registry, Ctrl+D, main and detached windows)",
       "round": "2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/adjust_images_dialog.py",
+      "defect": "OK after a change needed two clicks: _on_ok returned after a successful synchronous _apply_changes without accept(), so the first click (or Enter) only saved",
+      "proof": "test failed first (see the round notes)",
+      "fix": "the dialog accepts after a synchronous save, and after the completion of an async one",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/application/services/project_write_service.py",
+      "defect": "a batch layer delete committed the members before a refused one (partial success)",
+      "proof": "test failed first (see the round notes)",
+      "fix": "delete_layers/delete_default_layers raise _BatchMemberRefused so the writer transaction rolls the batch back; all UIDs failed, no reload; a clean batch reloads once",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/components/layer_operations.py",
+      "defect": "update_layer_show and swap_layer_sequence wrote another bid's (or no bid's) locked template row when called below the UI guard",
+      "proof": "test failed first (see the round notes)",
+      "fix": "keyword bid_uid; _is_shared_locked_template_row refuses with False, fail closed without bid_uid",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/cover_sheet/dialog.py, presentation/utils/theme.py",
+      "defect": "missing cover sheet paths used a fixed #b00020 (about 2.3:1 on the dark base)",
+      "proof": "test failed first (see the round notes)",
+      "fix": "get_app_error_text_color picks a light or dark error colour from the palette base (>= 4.5:1 both); re-applied on PaletteChange without touching data",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/application/services/sql_collaboration_coordinator.py",
+      "defect": "queued-change results, submission rejections and edit-lease denials showed developer RuntimeError/ValueError text",
+      "proof": "test failed first (see the round notes)",
+      "fix": "_user_failure_text keeps shared sentences and known file causes, else the generic change sentence; the replaced text is logged with the traceback",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/presentation/coordinators/ui_event_coordinator.py, presentation/handlers/*",
+      "defect": "queue-submit dialogs showed str(exc) for RuntimeError/ValueError",
+      "proof": "test failed first (see the round notes)",
+      "fix": "queued_change_failure_message(exc) with the exception passed to the error helper",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/presentation/visualization/exporters/dxf_exporter.py",
+      "defect": "a failed DXF save showed the nothing-to-export sentence",
+      "proof": "test failed first (see the round notes)",
+      "fix": "a False native save raises OSError with the known cause, mapped to the write-failure sentence",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/importers/ost_importer.py, osp_importer.py, presentation/handlers/import_handler.py",
+      "defect": "a local import refusal showed the damaged-file sentence for every cause, and the queued import let a raw XML parser error through",
+      "proof": "test failed first (see the round notes)",
+      "fix": "ImportResult (success, no bid, invalid takeoffs, damaged, unexpected) with the queued import's sentences",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/mdb_writer.py, infrastructure/sql/writer.py",
+      "defect": "writer schema refusals with {operation} (table names, method names) could reach a dialog",
+      "proof": "test failed first (see the round notes)",
+      "fix": "a user sentence; the detail stays as a *_LOG_* exception note",
+      "round": "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/database_creator.py",
+      "defect": "DAO opened each new database while the schema ODBC connection to it was still open; every overlap stranded one Access client task until the process ended, so about 16 creations in one session made creating or opening databases fail with 'Too many client tasks'",
+      "proof": "test failed first (see the round notes)",
+      "fix": "the schema connection commits and closes before the DAO metadata step and the seed rows use a new connection",
+      "round": "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/application/use_cases/project/import_project_files_from_args_use_case.py",
+      "defect": "a file opened from the command line showed the generic damaged sentence for every failed import",
+      "proof": "test failed first (see the round notes)",
+      "fix": "the ImportResult message is shown, else the unexpected-import sentence",
+      "round": "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/sql_database_dialog.py",
+      "defect": "opening or creating a SQL database showed developer ValueError text",
+      "proof": "test failed first (see the round notes)",
+      "fix": "shared refusals are kept, others get the action's sentence with the exception; an invalid typed name is an input-validation warning",
+      "round": "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/application/services/sql_collaboration_coordinator.py",
+      "defect": "worker disconnect messages and the shutdown drain message showed raw OSError, ValueError and RuntimeError text",
+      "proof": "test failed first (see the round notes)",
+      "fix": "known-cause or generic sentences, the detail logged with the traceback",
+      "round": "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers"
     }
   ],
   "removed_tests": [
@@ -2675,6 +2766,22 @@
     {
       "test": "tests/application/services/test_page_load_strategy_service.py::PageLoadStrategyTests.test_pdf_placeholder_rotation_preserves_canonical_source_geometry",
       "reason": "2026-11-28 takeoff drift on page switch: renamed to test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation; the old expectation (swapped placeholder at 90/270) was the defect, and the renamed test asserts the source geometry for all four rotations."
+    },
+    {
+      "test": "tests/application/services/test_project_write_service.py::BidLockPermissionTests.test_batch_layer_delete_reports_partial_success_and_reloads_once",
+      "reason": "2026-12-01 bulk delete: pinned the partial batch delete on purpose; the batch is now one transaction (owner request). Replaced by test_batch_layer_delete_is_all_or_nothing_and_does_not_reload and test_successful_batch_layer_delete_reloads_once."
+    },
+    {
+      "test": "tests/presentation/dialogs/test_layers_dialog.py::LayersDialogInteractionTests.test_layers_dialog_partial_batch_delete_reloads_and_warns",
+      "reason": "2026-12-01 bulk delete: pinned the 'Some layers were deleted' partial warning (text removed); replaced by test_layers_dialog_failed_batch_delete_deletes_nothing_and_warns."
+    },
+    {
+      "test": "tests/infrastructure/mdb/test_database_creator.py::DatabaseCreatorPersistenceTests.test_database_creator_reuses_one_odbc_connection_for_schema_and_seed",
+      "reason": "2026-12-01 second round: pinned the single ODBC connection held across the DAO step, the cause of the Access client-task leak; renamed to test_database_creator_seeds_through_a_new_connection_after_the_metadata."
+    },
+    {
+      "test": "tests/infrastructure/mdb/test_database_creator.py::DatabaseCreatorFailureAtomicityTests.test_a_metadata_failure_rolls_back_closes_and_never_seeds",
+      "reason": "2026-12-01 second round: the schema connection is now closed before the DAO step, so there is no rollback; renamed to test_a_metadata_failure_after_the_closed_schema_connection_never_seeds."
     }
   ],
   "evidence": [
@@ -16584,7 +16691,13 @@
         "SqlCollaborationTwoSessionSameUserTests.test_a_deselect_release_frees_the_takeoff_for_the_same_user_elsewhere": "ADDED 2026-11-25 (author note; not independently reviewed): Two real coordinators (same OS user/display name) over one _FakeSqlServerState: distinct session ids; heartbeats renew the lease; the other machine is denied; after end_edit_lease the row is gone, owned_locks empty, renewals stop and the other machine is granted.",
         "SqlCollaborationTwoSessionSameUserTests.test_one_session_can_never_release_the_other_sessions_lock": "ADDED 2026-11-25 (author note; not independently reviewed): A release with the other session's token returns False and the row stays.",
         "SqlCollaborationTwoSessionSameUserTests.test_a_stalled_session_expires_on_the_server_clock_and_frees_its_lease": "ADDED 2026-11-25 (author note; not independently reviewed): Server clock past COLLABORATION_STALE_SECONDS for one session only: the other machine is granted, the stalled worker ends DISCONNECTED and its close leaves the other session's lock.",
-        "SqlCollaborationMutationDrainTests.test_drain_failure_without_any_message_shows_a_sentence_and_logs_the_database": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Renamed from test_drain_failure_without_any_message_names_the_database; failed first: the shutdown drain fallback is a user sentence and the database id goes to the log."
+        "SqlCollaborationMutationDrainTests.test_drain_failure_without_any_message_shows_a_sentence_and_logs_the_database": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Renamed from test_drain_failure_without_any_message_names_the_database; failed first: the shutdown drain fallback is a user sentence and the database id goes to the log.",
+        "SqlCollaborationUserFacingFailureTextTests.test_a_developer_error_before_commit_shows_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a developer ValueError before commit and a raw submission rejection give the generic change sentence with a WARNING log carrying the traceback; a shared refusal is shown as it is.",
+        "SqlCollaborationUserFacingFailureTextTests.test_a_shared_refusal_before_commit_is_shown_as_it_is": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a developer ValueError before commit and a raw submission rejection give the generic change sentence with a WARNING log carrying the traceback; a shared refusal is shown as it is.",
+        "SqlCollaborationUserFacingFailureTextTests.test_a_raw_submission_rejection_shows_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a developer ValueError before commit and a raw submission rejection give the generic change sentence with a WARNING log carrying the traceback; a shared refusal is shown as it is.",
+        "SqlCollaborationWorkerFailureTextTests.test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
+        "SqlCollaborationWorkerFailureTextTests.test_a_developer_value_error_shows_the_generic_sentence_and_reason": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
+        "SqlCollaborationWorkerFailureTextTests.test_a_shared_refusal_value_error_is_kept": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -16931,6 +17044,10 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: five assertions that pinned raw developer ValueError text in dialogs ('invalid geometry', 'second lock was denied', 'A pending mutation already uses this operation ID', 'bad lock request', 'The local draft is no longer active') now expect the generic change sentence; DatabaseCatalogError and OSError texts unchanged.",
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the drain test's raw 'join failed' message and the two feed-error tests' raw 'invalid transaction marker' state message and reconciliation reason now expect the generic sentence (developer text no longer reaches the status panel or the shutdown dialog)."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -19072,7 +19189,11 @@
         "ConditionFolderRenameResultTests.test_a_committed_rename_whose_reload_fails_is_reported_as_written": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (folders): / `test_a_refused_rename_is_not_written` / `test_a_reloaded_rename_succeeds`: added after the change (killed by the CF-8 service mutants); write and reload flags and the bool wrapper.",
         "ConditionFolderRenameResultTests.test_a_refused_rename_is_not_written": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (folders): `...::ConditionFolderRenameResultTests.test_a_committed_rename_whose_reload_fails_is_reported_as_written` / / `test_a_reloaded_rename_succeeds`: added after the change (killed by the CF-8 service mutants); write and reload flags and the bool wrapper.",
         "ConditionFolderRenameResultTests.test_a_reloaded_rename_succeeds": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (folders): `...::ConditionFolderRenameResultTests.test_a_committed_rename_whose_reload_fails_is_reported_as_written` / `test_a_refused_rename_is_not_written` / added after the change (killed by the CF-8 service mutants); write and reload flags and the bool wrapper.",
-        "BidLockPermissionTests.test_the_last_real_page_is_refused_although_items_without_page_remain": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first (the page was deleted): with only one real page plus NO_PAGE_ID the delete is refused with PAGE_DELETE_WOULD_LEAVE_NO_PAGE and nothing is written."
+        "BidLockPermissionTests.test_the_last_real_page_is_refused_although_items_without_page_remain": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first (the page was deleted): with only one real page plus NO_PAGE_ID the delete is refused with PAGE_DELETE_WOULD_LEAVE_NO_PAGE and nothing is written.",
+        "BidLockPermissionTests.test_batch_layer_delete_is_all_or_nothing_and_does_not_reload": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
+        "BidLockPermissionTests.test_successful_batch_layer_delete_reloads_once": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
+        "BidLockPermissionTests.test_batch_default_layer_delete_is_all_or_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
+        "LayerWriteBidContextTests.test_layer_show_and_swap_pass_the_active_bid_to_the_writer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the service passes the active bid (Access) and the queued request's bid (SQL) to update_layer_show and swap_layer_sequence."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19328,6 +19449,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the partial-success pin test_batch_layer_delete_reports_partial_success_and_reloads_once is replaced (listed in removed_tests); golden rows delete_layers|failure and delete_default_layers|failure now report every UID failed with no values; layer show and swap golden calls carry bid_uid; the local sequence use case records keyword calls and the scripted cursor answers fetchone with None."
       ]
     },
     "tests/application/use_cases/annotation_view/test_open_annotation_view_use_case.py": {
@@ -19490,7 +19614,9 @@
         "ImportProjectFilesFromArgsSecondPassTests.test_a_use_case_without_a_logger_logs_import_failures_to_its_module_logger": "Added (second pass): no logger injected: the module logger records one ERROR for a failing import and the message is the exception text; kills the dropped logger default (L78).",
         "ImportProjectFilesFromArgsSecondPassTests.test_a_single_success_names_only_itself_when_another_file_failed": "Added (second pass): with a known target project, the one success is named after the project and the failed file keeps no project name; kills 'drop operand' of 'result.success and project_name' (L375).",
         "ImportProjectFilesFromArgsSecondPassTests.test_the_selected_node_kind_wins_over_a_stale_bid_uid": "Added (second pass): a PROJECT node that still carries a bid uid keeps its explicit project; a BID node without a bid uid imports unassigned even when a project with an empty uid exists; an empty project uid has no name. Kills the and/or and operand mutants at L441 and the early return of _project_name (L480).",
-        "ImportProjectFilesFromArgsSecondPassTests.test_a_queue_failure_is_logged_and_reported_without_the_raw_error": "ADDED 2026-11-27 (author note; not independently reviewed): third wording round: Renamed from test_a_queue_failure_without_a_message_is_logged_and_reported_by_default; failed first: a queue exception with a Windows error text is logged with exc_info and the result shows 'The file could not be queued.', not the raw error."
+        "ImportProjectFilesFromArgsSecondPassTests.test_a_queue_failure_is_logged_and_reported_without_the_raw_error": "ADDED 2026-11-27 (author note; not independently reviewed): third wording round: Renamed from test_a_queue_failure_without_a_message_is_logged_and_reported_by_default; failed first: a queue exception with a Windows error text is logged with exc_info and the result shows 'The file could not be queued.', not the raw error.",
+        "ImportProjectFilesFromArgsImportResultTextTests.test_each_reason_shows_its_own_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: a file opened from the command line shows the ImportResult reason (no bid, invalid takeoffs, damaged OST, damaged OSP) and an unexpected failure the unexpected-import sentence.",
+        "ImportProjectFilesFromArgsImportResultTextTests.test_an_unexpected_failure_shows_the_unexpected_import_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: a file opened from the command line shows the ImportResult reason (no bid, invalid takeoffs, damaged OST, damaged OSP) and an unexpected failure the unexpected-import sentence."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -19550,6 +19676,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the refusal test's fake returns the damaged OSP ImportResult and expects its sentence instead of the removed generic damaged text."
       ]
     },
     "tests/application/use_cases/project/test_load_bid_use_case.py": {
@@ -20602,10 +20731,19 @@
         "LayerOperationsPersistenceTests.test_uncaptured_bulk_layer_visibility_updates_own_layers_only": "ADDED real-sqlite semantic test for the set-based (no captured UID list) path: own bid layers and shared template+locked layers change, another bid's layers and a template-only (not locked) layer of another bid do not. Previously only the SQL text was pinned by a fake cursor. Renamed 2026-11-19 from test_uncaptured_bulk_layer_visibility_updates_own_and_shared_layers_only: LP-24 (a): the set-based path now writes only the bid's own rows; the shared layer 100 stays -1.",
         "LayerOperationsPersistenceTests.test_bulk_layer_visibility_writes_the_bids_own_locked_copies_but_no_shared_row": "Added 2026-11-19 (LP-24 (a), failed before: shared rows 1, 2 and another bid's locked row 23 were written): captured and uncaptured Hide/Show All write the bid's own rows, including its own locked template copy 13, and never the NULL-bid rows or bid 8's locked row. Killed in memory by dropping the own-row filter, widening the own query, the captured update or the uncaptured update to the template filter.",
         "BulkLayerVisibilitySemanticsTests.test_unknown_count_verification_checks_the_written_value_and_scope": "Updated 2026-11-19 (LP-24 (a)): the verification SELECT is now scoped to `[BidUID] = ?`. Killed in memory by widening it to the template filter.",
-        "LayerOperationsRealAccessTests.test_bid_layer_operations_persist_and_roll_back_on_real_access": "Updated 2026-11-19 (LP-24 (a)): on real Access, uncaptured Hide All leaves the shared rows 1-4 at -1, and a new step captures shared rows 1 and 2 with own row 104: the call returns True, 104 is written and 1-4 stay -1."
+        "LayerOperationsRealAccessTests.test_bid_layer_operations_persist_and_roll_back_on_real_access": "Updated 2026-11-19 (LP-24 (a)): on real Access, uncaptured Hide All leaves the shared rows 1-4 at -1, and a new step captures shared rows 1 and 2 with own row 104: the call returns True, 104 is written and 1-4 stay -1.",
+        "LayerWriteSharedTemplateGuardTests.test_show_refuses_another_bids_locked_template_row": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: writer called directly (UI bypassed) on a generated sqlite schema: another bid's or (without bid_uid) any locked template row is refused with False and no write; own rows and the bid's own template row still write.",
+        "LayerWriteSharedTemplateGuardTests.test_show_refuses_a_locked_template_row_when_no_bid_is_given": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: writer called directly (UI bypassed) on a generated sqlite schema: another bid's or (without bid_uid) any locked template row is refused with False and no write; own rows and the bid's own template row still write.",
+        "LayerWriteSharedTemplateGuardTests.test_show_still_writes_own_rows_and_the_bids_own_locked_template_row": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: writer called directly (UI bypassed) on a generated sqlite schema: another bid's or (without bid_uid) any locked template row is refused with False and no write; own rows and the bid's own template row still write.",
+        "LayerWriteSharedTemplateGuardTests.test_swap_refuses_a_pair_with_another_bids_locked_template_row": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: writer called directly (UI bypassed) on a generated sqlite schema: another bid's or (without bid_uid) any locked template row is refused with False and no write; own rows and the bid's own template row still write.",
+        "LayerWriteSharedTemplateGuardTests.test_swap_still_exchanges_the_bids_own_rows": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: writer called directly (UI bypassed) on a generated sqlite schema: another bid's or (without bid_uid) any locked template row is refused with False and no write; own rows and the bid's own template row still write.",
+        "LayerWriteGuardOldSchemaTests.test_show_and_swap_write_when_a_guard_column_is_missing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: without IsTemplate or IsLocked the guard queries nothing and show and swap write as before."
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: no existing assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_overlay_rect.py": {
@@ -20693,6 +20831,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the overlay rect schema refusal asserts the user sentence and keeps the developer detail as the exception note."
       ]
     },
     "tests/infrastructure/mdb/components/test_project_operations.py": {
@@ -20930,6 +21071,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the text properties schema refusal reads the developer detail from the exception note."
       ]
     },
     "tests/infrastructure/mdb/exporters/test_ost_exporter.py": {
@@ -21000,7 +21144,9 @@
         "OspImporterHelperTests.test_conflicting_image_names_get_a_content_digest_suffix_that_grows": "Added in the 2026-10-16 targeted second pass: conflicting image names get a content digest suffix that grows. Killed in-memory mutants of osp_importer.py that the first-pass tests let survive.",
         "OspImporterHelperTests.test_large_files_are_compared_and_hashed_across_chunk_boundaries": "Added in the 2026-10-16 targeted second pass: large files are compared and hashed across chunk boundaries. Killed in-memory mutants of osp_importer.py that the first-pass tests let survive.",
         "OspImporterHelperTests.test_a_destination_that_is_not_a_regular_file_counts_as_different_content": "Added 2026-11-19 (IMP-12, failed before with PermissionError): an empty source against a same-named folder (both size 0 on Windows, so the old code opened the folder) counts as different and gets the 16- then 32-character digest name; the folder is untouched. Killed in memory by removing the check and by treating a folder as the same content.",
-        "OspImporterImageAndPackageTests.test_a_damaged_package_reaches_the_queued_import_as_a_user_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): third wording round: Failed first (no constant): the SQL import path turns an OSP format error into OSP_IMPORTER_MESSAGE_THE_OSP_PACKAGE_IS_DAMAGED and logs the detail."
+        "OspImporterImageAndPackageTests.test_a_damaged_package_reaches_the_queued_import_as_a_user_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): third wording round: Failed first (no constant): the SQL import path turns an OSP format error into OSP_IMPORTER_MESSAGE_THE_OSP_PACKAGE_IS_DAMAGED and logs the detail.",
+        "OspImportResultTests.test_a_damaged_package_or_embedded_ost_is_damaged": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a damaged archive or embedded OST gives DAMAGED with the OSP sentence; an unexpected importer failure gives UNEXPECTED without a sentence.",
+        "OspImportResultTests.test_an_unexpected_failure_has_no_sentence_of_its_own": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a damaged archive or embedded OST gives DAMAGED with the OSP sentence; an unexpected importer failure gives UNEXPECTED without a sentence."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16); untouched first-pass tests not individually re-read",
@@ -21025,6 +21171,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: assertIs(result, False) became assertFalse(result) because import_osp returns an ImportResult; an embedded corrupt OST in the queued import now raises the OSP damaged sentence instead of the raw ParseError."
       ]
     },
     "tests/infrastructure/mdb/importers/test_ost_importer.py": {
@@ -21065,7 +21214,10 @@
         "OstImporterRelationshipTests.test_ost_blank_and_zero_page_selections_leave_one_no_page_selection": "Added (D16): real importer remap on selected BidPageSettings rows with BidPageUID '' (kept), '0' (rewritten to 'NULL') and an absent key plus two real pages and an inactive '0' row: exactly one no-page selection survives and it is the precedence winner (highest BidAreaSelected; with equal ranks the highest remapped UID, whichever spelling), real pages and the inactive row (still 'NULL') untouched and ordered inactive-first. Failed before the fix with two no-page survivors (the ''/absent group and the 'NULL' group). Kills dropping 'NULL' from the group set, importer '0' not remapped, skipping importer canonicalisation.",
         "OstImporterRelationshipTests.test_a_named_view_without_a_page_is_not_stale": "Added in the 2026-10-16 round-2 targeted second pass: a named view without a page is not stale. Kills in-memory mutants of ost_importer.py the first-pass tests let survive.",
         "OstImporterRelationshipTests.test_page_selection_references_map_only_known_non_zero_pages": "Added in the 2026-10-16 round-2 targeted second pass: page selection references map only known non zero pages. Kills in-memory mutants of ost_importer.py the first-pass tests let survive.",
-        "OstImporterRelationshipTests.test_empty_references_are_kept_as_they_are": "Added in the 2026-10-16 round-2 targeted second pass: empty references are kept as they are. Kills in-memory mutants of ost_importer.py the first-pass tests let survive."
+        "OstImporterRelationshipTests.test_empty_references_are_kept_as_they_are": "Added in the 2026-10-16 round-2 targeted second pass: empty references are kept as they are. Kills in-memory mutants of ost_importer.py the first-pass tests let survive.",
+        "OstImportResultTests.test_each_refusal_has_its_status_and_the_queued_import_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: each refusal (no bid, invalid takeoffs, invalid references, damaged XML) has its status and the same sentence the queued SQL import raises; writer errors and a False writer are UNEXPECTED; a success is true.",
+        "OstImportResultTests.test_an_unexpected_failure_has_no_sentence_of_its_own": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: each refusal (no bid, invalid takeoffs, invalid references, damaged XML) has its status and the same sentence the queued SQL import raises; writer errors and a False writer are UNEXPECTED; a success is true.",
+        "OstImportResultTests.test_a_successful_import_is_true": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: each refusal (no bid, invalid takeoffs, invalid references, damaged XML) has its status and the same sentence the queued SQL import raises; writer errors and a False writer are UNEXPECTED; a success is true."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -21081,6 +21233,9 @@
       },
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: identity checks on import_ost results compare the truth value (ImportResult); a truncated file in the queued import raises the OST damaged sentence instead of the raw ParseError; the logged exception types are the new OstDamagedError and OstNoBidError."
       ]
     },
     "tests/infrastructure/mdb/mappers/test_annotation_mapper.py": {
@@ -21305,7 +21460,12 @@
         "DatabaseCreatorSequenceTests.test_a_failed_rollback_is_logged_and_never_raised": "Added in the 2026-10-16 round-2 targeted second pass: a failed rollback is logged and never raised. Kills in-memory mutants of database_creator.py the first-pass tests let survive.",
         "DatabaseCreatorSequenceTests.test_closing_failures_surface_only_when_the_operation_itself_succeeded": "Added in the 2026-10-16 round-2 targeted second pass: closing failures surface only when the operation itself succeeded. Kills in-memory mutants of database_creator.py the first-pass tests let survive.",
         "DatabaseCreatorSequenceTests.test_a_close_failure_after_a_successful_seed_or_metadata_run_is_raised": "Added in the 2026-10-16 round-2 targeted second pass: a close failure after a successful seed or metadata run is raised. Kills in-memory mutants of database_creator.py the first-pass tests let survive.",
-        "DatabaseCreatorSequenceTests.test_reference_metadata_is_applied_through_dao_exactly_as_the_contract_says": "Added in the 2026-10-16 round-2 targeted second pass: reference metadata is applied through dao exactly as the contract says. Kills in-memory mutants of database_creator.py the first-pass tests let survive."
+        "DatabaseCreatorSequenceTests.test_reference_metadata_is_applied_through_dao_exactly_as_the_contract_says": "Added in the 2026-10-16 round-2 targeted second pass: reference metadata is applied through dao exactly as the contract says. Kills in-memory mutants of database_creator.py the first-pass tests let survive.",
+        "DatabaseCreatorPersistenceTests.test_database_creator_seeds_through_a_new_connection_after_the_metadata": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: renamed from test_database_creator_reuses_one_odbc_connection_for_schema_and_seed: the seed rows use a new connection opened after the DAO metadata step.",
+        "DatabaseCreatorFailureAtomicityTests.test_a_metadata_failure_after_the_closed_schema_connection_never_seeds": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: renamed from test_a_metadata_failure_rolls_back_closes_and_never_seeds: the schema connection is committed and closed before the DAO step, so a metadata failure has nothing to roll back and never seeds.",
+        "DatabaseCreatorNoDaoOdbcOverlapTests.test_dao_opens_the_file_only_while_no_odbc_connection_is_open": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: DAO opens the new file only while no ODBC connection to it is open; tables, metadata and seed rows keep their order.",
+        "DatabaseCreatorNoDaoOdbcOverlapTests.test_tables_metadata_and_seed_rows_keep_their_order": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: DAO opens the new file only while no ODBC connection to it is open; tables, metadata and seed rows keep their order.",
+        "DatabaseCreatorRealAccessClientTaskTests.test_many_creations_in_one_process_never_exhaust_client_tasks": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: real Access in a child process: 24 creations, each read through ODBC, never exhaust client tasks (failed at creation 17 before the fix)."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -21326,6 +21486,9 @@
       },
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: nine tests that pinned one ODBC connection across the DAO step now expect two connections (schema, then seed) with the same stage order; two renamed tests are listed in removed_tests."
       ]
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -21424,6 +21587,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: insert and update schema refusals assert the user sentence and the developer detail in the exception note."
       ]
     },
     "tests/infrastructure/mdb/test_raw_bid_integrity.py": {
@@ -23918,7 +24084,17 @@
         "LayersSidebarInteractionTests.test_layers_sidebar_access_loss_cancels_pending_new_layer_editor": "Strengthened: editor signal disconnected and Add button disabled after access loss. Mutation pending_not_removed_on_access_loss killed.",
         "LayersSidebarInteractionTests.test_selected_layer_uid_reports_only_a_loaded_selection": "Added: selected_layer_uid returns the selected row's uid and None with no selection or no loaded layers.",
         "LayersSidebarCommentsNameTests.test_comments_is_always_taken_for_a_new_or_renamed_layer": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (layers): Comments refused for new and rename with the duplicate message (validation).",
-        "LayersSidebarCommentsNameTests.test_an_unknown_layer_usage_deletes_nothing_and_asks_nothing": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (layers): (written after the change; red shown by mutant): None usage stops the delete."
+        "LayersSidebarCommentsNameTests.test_an_unknown_layer_usage_deletes_nothing_and_asks_nothing": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (layers): (written after the change; red shown by mutant): None usage stops the delete.",
+        "LayersSidebarMultiSelectDeleteTests.test_every_selection_gesture_selects_several_layers": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_several_unused_layers_are_deleted_in_one_action": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_a_layer_in_use_refuses_the_whole_selection": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_all_layers_in_use_are_each_named": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_template_and_locked_layers_are_left_out_as_today": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_a_single_selected_layer_behaves_as_before": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_a_no_answer_or_a_non_interactive_sidebar_deletes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarMultiSelectDeleteTests.test_the_next_layer_is_chosen_after_a_removal": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersSidebar: Ctrl, Shift and drag select several layers; one confirmation; any layer in use refuses the whole selection naming each; template/locked layers left out; one layer keeps layer_deleted; next layer chosen after removal.",
+        "LayersSidebarDeleteEdgeTests.test_the_next_layer_skips_removed_rows_on_both_sides": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the next layer skips removed rows below and above; a template-only or locked-only selection can be neither deleted nor moved.",
+        "LayersSidebarDeleteEdgeTests.test_a_template_or_a_locked_layer_alone_is_not_deletable_or_movable": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the next layer skips removed rows below and above; a template-only or locked-only selection can be neither deleted nor moved."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -23926,6 +24102,9 @@
       "changes_2026-11-26": [
         "2026-11-26: iOS-port defect round (verified against HEAD 7f24e0f; conditions, layers, folders, pages and scale): new tests failed first unless their note says otherwise; existing tests changed only where they pinned a fixed defect (each named in the round's validation entry and in the scratch changes.md files) or to rename a faked service method. No assertion removed except the replaced pin test_a_failed_plain_duplicate_does_not_warn (owner request).",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the delete test patches confirm_all_or_nothing_delete instead of confirm_multi_delete."
       ]
     },
     "tests/presentation/components/test_menu_builder.py": {
@@ -25239,6 +25418,9 @@
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed.",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened.",
         "2026-11-26 wording round: assertions of changed or moved texts import the constants or carry the new wording (final periods, 'Slab 8 in', lazy log args now formatted with .format); guard tests extended; no assertion removed except the two spelling-exemption tests (listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: SQL writer schema refusals assert the user sentence and read table, columns and operation from the exception note."
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -28255,7 +28437,20 @@
         "DeleteCurrentPageCommittedResultTests.test_a_complete_delete_shows_nothing": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (pages): control: a committed and reloaded delete shows nothing.",
         "Sp3a5FHandleBidSelectionTests.test_unexpected_error_without_message_shows_the_user_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Renamed from test_unexpected_error_without_message_reports_the_exception_class; failed first: an empty exception at bid-load start shows the unexpected bid-open sentence, not the class name.",
         "DeferredPersistenceCoordinatorTests.test_a_single_toggle_of_a_shared_locked_template_layer_is_refused": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first (the shared row was queued): another bid's and no bid's locked template rows are refused with the user message, nothing is queued and memory is unchanged.",
-        "DeferredPersistenceCoordinatorTests.test_the_sidebar_shows_the_shared_layer_refusal_and_restores_the_tick": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first: the real sidebar shows 'Layer Visibility' with the refusal and the checkbox stays ticked."
+        "DeferredPersistenceCoordinatorTests.test_the_sidebar_shows_the_shared_layer_refusal_and_restores_the_tick": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first: the real sidebar shows 'Layer Visibility' with the refusal and the checkbox stays ticked.",
+        "Sp3a5iLayersBatchDeleteTests.test_denied_page_settings_access_deletes_nothing_silently": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_missing_selected_bid_or_failed_flush_deletes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_access_batch_is_one_write_and_selects_the_next_layer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_access_batch_with_no_layer_left_selects_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_access_batch_failure_reloads_the_list_and_reports_the_count": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_access_batch_exception_is_reported_with_the_exception": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_access_batch_written_but_not_refreshed_warns_once": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_sql_batch_is_one_queued_change": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_sql_batch_completion_selects_the_next_layer_or_reports": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_sql_batch_refused_by_bid_lock_is_silent": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteTests.test_layer_deletion_pushes_no_undo_entry": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
+        "Sp3a5iLayersBatchDeleteEndTests.test_a_refresh_failure_after_the_delete_selects_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a refresh failure after the delete selects nothing; a committed queued delete only selects the next layer.",
+        "Sp3a5iLayersBatchDeleteEndTests.test_a_committed_queued_delete_only_selects_the_next_layer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a refresh failure after the delete selects nothing; a committed queued delete only selects the next layer."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -29695,6 +29890,9 @@
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests).",
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw RuntimeError/ValueError text now expect the generic change sentence; the fake write service has delete_layers and queue_layers_delete, the fixture sidebar uid_after_removal, and the registration test lists layers_deleted."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -29809,7 +30007,8 @@
         "CoverSheetDialogFormStateTests.test_async_save_that_raises_reports_the_error_and_keeps_the_draft_open": "ADDED 2026-11-20 (author note; not independently reviewed): A raising save never escapes done(): exact error message, logged with the exception, dialog open with the typed entries, a retry saves them.",
         "CoverSheetDialogInaccessiblePathTests.test_dialog_opens_with_the_inaccessible_state_and_reason": "ADDED 2026-11-20 (author note; not independently reviewed): Dialog construction (the open_cover_sheet crash path) with the probe stat raising 1326/53/5: both path editors show the reason tooltip and the missing colour; one exact probe warning.",
         "CoverSheetDialogInaccessiblePathTests.test_a_later_successful_probe_restores_the_normal_state": "ADDED 2026-11-20 (author note; not independently reviewed): Recovery to the normal state; folder and missing paths read 'not found' (image and overlay labels); an empty path is never probed.",
-        "CoverSheetDialogInaccessiblePathTests.test_an_inaccessible_image_is_never_read_for_its_size": "ADDED 2026-11-20 (author note; not independently reviewed): An inaccessible image is not read for raster or PDF sizes."
+        "CoverSheetDialogInaccessiblePathTests.test_an_inaccessible_image_is_never_read_for_its_size": "ADDED 2026-11-20 (author note; not independently reviewed): An inaccessible image is not read for raster or PDF sizes.",
+        "CoverSheetMissingPathColorThemeTests.test_a_theme_switch_recolors_the_missing_path_without_touching_data": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: shown dialog: a theme switch recolours the missing path with the theme error colour and leaves the model data unchanged."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -29822,6 +30021,10 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the missing-path colour assertion reads get_app_error_text_color() instead of the removed _MISSING_PATH_COLOR.",
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the theme test switches the application palette again (the real path; the dialog-only workaround of the first round is removed now that the leaking widget is fixed); no assertion changed."
       ]
     },
     "tests/presentation/dialogs/options/test_dialog.py": {
@@ -29947,10 +30150,20 @@
       "reviewed_tests": {
         "AdjustImagesDialogAsyncLifecycleTests.test_adjust_images_waits_for_authoritative_async_save": "Strengthened: the submitted ImageAdjustmentSettings are asserted exactly, controls are disabled while pending, and the form is clean after the success completion.",
         "AdjustImagesDialogAsyncLifecycleTests.test_adjust_images_failed_async_save_stays_open_and_restores_controls": "New: the failure variant of the success test. Exact warning, dialog stays Rejected, controls re-enabled, still dirty with Apply enabled, accept_after_save cleared.",
-        "AdjustImagesDialogAsyncLifecycleTests.test_adjust_images_completion_is_dropped_after_dialog_destruction": "Strengthened: completion is invoked with True and False after destruction with show_warning patched, which must not be called. A mutated isValid guard raises on the deleted C++ object."
+        "AdjustImagesDialogAsyncLifecycleTests.test_adjust_images_completion_is_dropped_after_dialog_destruction": "Strengthened: completion is invoked with True and False after destruction with show_warning patched, which must not be called. A mutated isValid guard raises on the deleted C++ object.",
+        "AdjustImagesDialogSingleClickOkTests.test_one_ok_click_saves_and_closes_after_each_kind_of_change": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_enter_saves_and_closes_after_a_change": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_ok_without_a_change_closes_without_saving": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_ok_after_apply_closes_on_the_first_click": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_a_failed_access_save_keeps_the_dialog_open": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_an_async_save_that_completes_at_once_closes_on_one_click": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving.",
+        "AdjustImagesDialogSingleClickOkTests.test_an_async_save_closes_when_its_completion_arrives": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real AdjustImagesDialog: one OK click or Enter after each control type's change saves and closes; a failed Access save stays open; an async save closes when its completion arrives (also at once); OK without a change closes without saving."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: no existing assertion changed."
       ]
     },
     "tests/presentation/dialogs/test_areas_dialog.py": {
@@ -29980,7 +30193,19 @@
         "AreaDialogEditingTests.test_bid_areas_dialog_cleanup_flushes_pending_save": "Strengthened: saved payload names the new area.",
         "AreaDialogEditingTests.test_bid_areas_async_rejection_never_falls_back_to_sync_save": "Strengthened: save stays pending and the dialog is interactive again after a rejected async start (mutation: falling back to the sync path is killed).",
         "AreaDialogEditingTests.test_bid_areas_synchronously_completed_failed_save_stays_pending_for_retry": "Added (decision D5, reachability + regression): real BidAreasDialog with the real ModalEditLeaseSession (fake owner granting synchronously) whose queued submit rejects immediately (mutation_completed(False) before submit returns True, as the main-thread Qt callback bridge delivers synchronously). The dialog completion calls mark_pending() inside the controller flush, then _live_save returns True; the controller must stay pending. Failed before the fix (pending False: failed area save silently lost). Killed by removing the revision comparison.",
-        "AreaDialogEditingTests.test_an_unexpected_submit_error_shows_the_save_sentence_not_the_raw_text": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (proven in memory against the old str(exc) behaviour): an unexpected submit error shows 'An unexpected error stopped the save...' and passes the exception to the warning so it is logged."
+        "AreaDialogEditingTests.test_an_unexpected_submit_error_shows_the_save_sentence_not_the_raw_text": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (proven in memory against the old str(exc) behaviour): an unexpected submit error shows 'An unexpected error stopped the save...' and passes the exception to the warning so it is logged.",
+        "BidAreasDialogMultiSelectDeleteTests.test_every_selection_gesture_selects_several_areas": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_several_unused_areas_are_deleted_in_one_action": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_an_area_in_use_refuses_the_whole_selection": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_all_areas_in_use_are_each_named": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_an_area_with_sub_areas_is_refused_as_today_and_deletes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_a_non_interactive_dialog_deletes_nothing_silently": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_a_sql_bid_saves_the_whole_deletion_through_one_queued_change": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_a_single_selected_area_behaves_as_before": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogMultiSelectDeleteTests.test_a_no_answer_deletes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real BidAreasDialog: every gesture selects several areas; one confirmation; any area in use refuses all naming each; an area with sub-areas refused as today; SQL saves through one queued change; one area behaves as before.",
+        "BidAreasDialogDeleteSelectionTests.test_the_next_area_is_selected_after_a_delete_or_none": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the next area (below, else above) becomes current after a delete and none after the last; a new area is not reported as deleted; an unnamed area in use is named (empty).",
+        "BidAreasDialogDeleteSelectionTests.test_a_new_area_is_not_reported_as_deleted": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the next area (below, else above) becomes current after a delete and none after the last; a new area is not reported as deleted; an unnamed area in use is named (empty).",
+        "BidAreasDialogDeleteSelectionTests.test_an_unnamed_area_in_use_is_named_empty": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the next area (below, else above) becomes current after a delete and none after the last; a new area is not reported as deleted; an unnamed area in use is named (empty)."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -29990,6 +30215,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: three delete tests patch confirm_all_or_nothing_delete instead of confirm_multi_delete."
       ]
     },
     "tests/presentation/dialogs/test_condition_types_dialog.py": {
@@ -30193,7 +30421,9 @@
         "LayersDialogMatchesTheStoredLayersTests.test_comments_is_always_taken_for_a_new_or_renamed_layer": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (layers): Comments refused for new and rename with the duplicate message (validation).",
         "LayersDialogMatchesTheStoredLayersTests.test_a_committed_rename_or_move_whose_refresh_failed_is_not_reported_failed": "ADDED 2026-11-26 (author note; not independently reviewed): iOS-port defect round (layers): new name kept, \"renamed/moved, but\" texts.",
         "LayersDialogInteractionTests.test_layer_write_failures_show_a_user_sentence_and_pass_the_error": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: rename, visibility, show-all and move failures show the action's own text or a known cause, never the raw text of a RuntimeError/KeyError, and pass the exception so it is logged.",
-        "LayersDialogMatchesTheStoredLayersTests.test_a_single_toggle_refused_with_a_reason_shows_that_reason": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Proven in memory (mutant ignoring user_message killed): the Layers dialog shows the refusal text and restores the tick."
+        "LayersDialogMatchesTheStoredLayersTests.test_a_single_toggle_refused_with_a_reason_shows_that_reason": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Proven in memory (mutant ignoring user_message killed): the Layers dialog shows the refusal text and restores the tick.",
+        "LayersDialogInteractionTests.test_layers_dialog_failed_batch_delete_deletes_nothing_and_warns": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a failed batch delete deletes nothing and warns with the count (replaces the partial-delete pin).",
+        "LayersDialogAllOrNothingDeleteTests.test_a_layer_in_use_refuses_the_whole_selection": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: real LayersDialog: a layer in use refuses the whole selection before any write."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -30207,6 +30437,9 @@
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests).",
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: test_layers_dialog_partial_batch_delete_reloads_and_warns is replaced (listed in removed_tests); four delete tests patch confirm_all_or_nothing_delete; the refresh-failure test patches the new helper."
       ]
     },
     "tests/presentation/dialogs/test_license_dialog.py": {
@@ -30454,7 +30687,11 @@
         "SqlDatabaseDialogSecretHandlingTests.test_the_same_login_refusal_is_shown_and_returns_no_descriptor": "Added (second pass): the creator-equals-normal-use refusal (SqlInfrastructureError, PERMISSION_DENIED, wording of database_creator) is forwarded as the exact warning, the runtime credentials sent to the creator carry the same login that the creator prompt used (the duplicate-login scenario), no descriptor is returned, the dialog is not accepted, the progress dialog is released and no sentinel secret is shown. The real SID comparison lives in database_creator (tests/infrastructure/sql/test_database_creator.py, tests/integration/sql/test_creation_identity.py); this test pins only the dialog's handling.",
         "SqlDatabaseDialogSecretHandlingTests.test_the_open_mode_result_keeps_its_password_out_of_every_text": "Added (second pass): OPEN mode with a SQL login and a sentinel password: the sentinel reaches the catalog call and the result, and appears in no repr/str of result, connection or dialog, no descriptor JSON and no label text; cleanup wipes the field.",
         "SqlDatabasePropertiesDialogLayoutConstantsTests.test_layouts_use_the_configured_constants_in_both_modes": "Retained (first review, credited by the second pass): distinctive constants patched in both modules while constructing both modes; verifies width, dialog margins/spacing, both form layouts and the options layout. Retained.",
-        "SqlDatabasePropertiesDialogLayoutConstantsTests.test_window_buttons_are_removed_through_the_shared_window_helper": "Retained (first review, credited by the second pass): remove_minimize_maximize patched at the module name and asserted called once with the dialog. Retained."
+        "SqlDatabasePropertiesDialogLayoutConstantsTests.test_window_buttons_are_removed_through_the_shared_window_helper": "Retained (first review, credited by the second pass): remove_minimize_maximize patched at the module name and asserted called once with the dialog. Retained.",
+        "SqlDatabaseDialogValueErrorTextTests.test_a_developer_value_error_while_opening_is_logged_not_shown": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: opening: a developer ValueError shows the unexpected-opening sentence with the exception; a domain refusal is shown as it is.",
+        "SqlDatabaseDialogValueErrorTextTests.test_a_domain_refusal_while_opening_is_shown_as_it_is": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: opening: a developer ValueError shows the unexpected-opening sentence with the exception; a domain refusal is shown as it is.",
+        "SqlDatabaseCreationFlowContractTests.test_a_domain_refusal_from_the_creator_is_shown_with_the_exception": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: creation: a domain refusal from the creator is shown with the exception; an invalid typed name is an input-validation warning without the exception.",
+        "SqlDatabaseCreationFlowContractTests.test_an_invalid_typed_name_is_an_input_validation_warning": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: creation: a domain refusal from the creator is shown with the exception; an invalid typed name is an input-validation warning without the exception."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -30528,6 +30765,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the open and creation tests that pinned raw ValueError text ('bad name', 'name says no') now expect the unexpected-opening and setup-failed sentences."
       ]
     },
     "tests/presentation/dialogs/test_synchronization_conflict_dialog.py": {
@@ -31083,6 +31323,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence; the multi-delete patch target is confirm_all_or_nothing_delete."
       ]
     },
     "tests/presentation/handlers/test_cover_sheet_handler.py": {
@@ -31215,6 +31458,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit critical dialogs that pinned raw text now expect the generic change sentence."
       ]
     },
     "tests/presentation/handlers/test_export_handler.py": {
@@ -31604,7 +31850,9 @@
         "ImportHandlerOutcomeFromResultTests.test_esc_between_the_worker_result_and_the_finished_slot_keeps_a_committed_import": "Added (S1): REAL ProgressDialog subclass over the real handler, real worker thread and real exec(): the first _finish_if_ready after the result waits for the thread to stop and then calls the real reject() (allowed exactly in that window); later finished-slot calls are suppressed so exec() really returns Rejected with a committed result. Asserts one refresh, one 'Import Complete' info with the real window as parent, no warning/critical. Failed before the fix; killed by restoring the rc condition. An 8 s guard timer prevents a hang.",
         "ImportHandlerOutcomeFromResultTests.test_a_real_dialog_without_an_escape_reports_the_same_committed_import": "Added (S1 control): same real-dialog path without the Esc: exec() returns Accepted and the committed import is reported identically (one refresh, one 'Import Complete'); proves the escape test differs only by the dialog code.",
         "ImportHandlerOutcomeFromResultTests.test_a_real_dialog_reports_a_refused_import_as_a_failure_with_or_without_an_escape": "Added (S1 control): real dialog + real worker returning False: the dialog rejects itself (escape False) or is escaped (True); both are the single 'Failed to import OST file' critical with no reload. Passes before and after; kills any mutation that makes the real result path succeed.",
-        "ImportHandlerOutcomeFromResultTests.test_a_real_dialog_reports_a_raising_worker_as_a_failure_with_or_without_an_escape": "Added (S1 control): real dialog + real worker thread whose import raises OSError: the real _WorkerThread captures it (result None); failure critical, no reload, and the captured exception object is logged exactly once as the handler's error argument. Passes before and after; kills dropping the worker_error log and deciding success without a result."
+        "ImportHandlerOutcomeFromResultTests.test_a_real_dialog_reports_a_raising_worker_as_a_failure_with_or_without_an_escape": "Added (S1 control): real dialog + real worker thread whose import raises OSError: the real _WorkerThread captures it (result None); failure critical, no reload, and the captured exception object is logged exactly once as the handler's error argument. Passes before and after; kills dropping the worker_error log and deciding success without a result.",
+        "ImportHandlerLocalImportResultTextTests.test_each_refusal_shows_its_own_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the local import shows the sentence its ImportResult carries; an unexpected result or a raising worker shows the unexpected-import sentence.",
+        "ImportHandlerLocalImportResultTextTests.test_an_unexpected_failure_shows_the_unexpected_import_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the local import shows the sentence its ImportResult carries; an unexpected result or a raising worker shows the unexpected-import sentence."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -31616,6 +31864,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: fakes that returned False return the damaged ImportResult (same sentence); a worker that returned nothing or raised now shows the unexpected-import sentence instead of the damaged-file sentence."
       ]
     },
     "tests/presentation/handlers/test_plan_view_action_handler.py": {
@@ -32948,7 +33199,9 @@
         "ProjectWriteHandlerPasteOutcomeFromResultTests.test_a_paste_that_did_not_commit_fails_for_every_dialog_code": "Added (R2 control): a refused cut move and a refused first duplicate stay failures for both dialog codes: False, one 'Failed to paste bid' critical, no cut commit, no refresh notification, no warning. Passes before and after; kills deciding on rc only and ignoring PasteBidsResult.success.",
         "ProjectWriteHandlerPasteOutcomeFromResultTests.test_a_cancelled_or_crashed_worker_without_a_result_fails_for_every_code": "Added (R2 control): dialog finished with no result (cancelled before the result arrived, or the worker raised) is a failure for both dialog codes; the worker error is logged exactly once and only when present, nothing is written or committed, one critical dialog. Passes before and after; kills treating a missing result as success.",
         "ProjectWriteHandlerPasteOutcomeFromResultTests.test_esc_between_the_worker_result_and_the_finished_slot_keeps_a_committed_cut": "Added (R2): REAL ProgressDialog subclass over the real handler, real worker thread and real exec(): the first _finish_if_ready after the result waits for the thread to stop and then calls the real reject() (which ProgressDialog allows exactly in that window), without letting the later finished slot accept. exec() really returns Rejected with a committed result. Asserts True, cut committed once, one refresh publish, no dialogs. Failed before the fix; killed by restoring the rc condition. An 8 s guard timer prevents a hang.",
-        "ProjectWriteHandlerPasteOutcomeFromResultTests.test_a_real_dialog_without_an_escape_reports_the_same_committed_cut": "Added (R2 control): same real-dialog path without the Esc: exec() returns Accepted and the committed cut is reported identically (True, one cut commit, no critical); proves the escape test differs only by the dialog code."
+        "ProjectWriteHandlerPasteOutcomeFromResultTests.test_a_real_dialog_without_an_escape_reports_the_same_committed_cut": "Added (R2 control): same real-dialog path without the Esc: exec() returns Accepted and the committed cut is reported identically (True, one cut commit, no critical); proves the escape test differs only by the dialog code.",
+        "ProjectWriteHandlerSubmitFailureTextTests.test_a_developer_guard_shows_the_change_sentence_with_the_exception": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a queue-submit developer guard shows the generic change sentence with the exception passed to the error helper; a shared refusal is shown as it is.",
+        "ProjectWriteHandlerSubmitFailureTextTests.test_a_shared_refusal_is_shown_as_it_is": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a queue-submit developer guard shows the generic change sentence with the exception passed to the error helper; a shared refusal is shown as it is."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -33106,6 +33359,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence."
       ]
     },
     "tests/presentation/managers/test_app_config_presentation_manager.py": {
@@ -34729,7 +34985,13 @@
         "ShowErrorTests.test_a_non_modal_warning_logs_and_opens_a_box_that_does_not_block": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: modal=False logs once, never calls the blocking static, and returns a visible, non-modal, delete-on-close warning box owned by the parent.",
         "ShowErrorTests.test_a_non_modal_warning_during_shutdown_only_logs": "ADDED 2026-11-26 (author note; not independently reviewed): During shutdown the non-modal notice is not created and the record carries the not-shown note.",
         "ConfirmDeleteConditionsChoiceTests.test_one_condition_is_asked_about_with_the_singular_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first ('all its takeoff'): one condition gets 'Deleting this condition will delete all its takeoffs ...'.",
-        "ConfirmDeleteConditionsChoiceTests.test_several_conditions_are_asked_about_with_the_plural_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first: every box of a three-condition delete starts with 'You are deleting 3 conditions.'."
+        "ConfirmDeleteConditionsChoiceTests.test_several_conditions_are_asked_about_with_the_plural_sentence": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first: every box of a three-condition delete starts with 'You are deleting 3 conditions.'.",
+        "ConfirmAllOrNothingDeleteTests.test_one_item_asks_with_the_singular_text": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing.",
+        "ConfirmAllOrNothingDeleteTests.test_several_items_ask_once_with_the_plural_text": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing.",
+        "ConfirmAllOrNothingDeleteTests.test_a_no_answer_deletes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing.",
+        "ConfirmAllOrNothingDeleteTests.test_one_blocked_item_refuses_the_whole_selection_without_asking": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing.",
+        "ConfirmAllOrNothingDeleteTests.test_every_blocked_item_is_named_with_its_own_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing.",
+        "ConfirmAllOrNothingDeleteTests.test_an_empty_selection_asks_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: one blocked item refuses all without asking and every blocked item is named; singular and plural confirmation; No and an empty selection delete nothing."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -34743,6 +35005,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: no existing assertion changed."
       ]
     },
     "tests/presentation/utils/test_ost_blocking.py": {
@@ -35032,8 +35297,15 @@
         "DXFExporterBooleanRuleTests.test_negative_of_another_condition_type_does_not_cut_the_positive": "Added 2026-11-16 (MSH-16/EXP-22, failed before the fix: DXF cut the positive to x -10..0): an Attachment negative overlapping a Count positive leaves it whole (x -10..10). Killed in memory by dropping condition_type from the export metadata and by a constant condition_type.",
         "DXFExporterBooleanRuleTests.test_negative_cuts_the_positive_of_the_same_condition_type": "Added 2026-11-16: guard that a same-type negative still cuts (x -10..0); passed before and after the fix.",
         "DXFExporterBooleanRuleTests.test_fully_consumed_positive_is_dropped": "Added 2026-11-16 (failed before the fix: the consumed box came back whole, x -10..210): only the survivor (x 190..210) is written. Killed in memory by the DXF writer rebuilding meshes and by _exported_mesh_for_takeoff reading the wrong key.",
-        "DXFExporterBooleanRuleTests.test_negative_only_export_fails_without_writing": "Added 2026-11-16 (failed before the fix: export returned True and wrote an empty file): export returns False and the folder stays empty. Killed in memory by removing the no-survivor guard and by making it return True."
-      }
+        "DXFExporterBooleanRuleTests.test_negative_only_export_fails_without_writing": "Added 2026-11-16 (failed before the fix: export returned True and wrote an empty file): export returns False and the folder stays empty. Killed in memory by removing the no-survivor guard and by making it return True.",
+        "DXFExporterWriteFailureMessageTests.test_a_save_into_a_missing_folder_names_the_missing_folder": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a failed DXF save (real native writer into a missing folder, or a writer reporting False) raises OSError and maps to the write-failure sentence with the known reason; an empty export still returns False.",
+        "DXFExporterWriteFailureMessageTests.test_a_save_failure_without_a_known_cause_shows_the_write_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a failed DXF save (real native writer into a missing folder, or a writer reporting False) raises OSError and maps to the write-failure sentence with the known reason; an empty export still returns False.",
+        "DXFExporterWriteFailureMessageTests.test_nothing_to_export_still_returns_false_without_raising": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a failed DXF save (real native writer into a missing folder, or a writer reporting False) raises OSError and maps to the write-failure sentence with the known reason; an empty export still returns False.",
+        "DXFExporterReadOnlyTargetTests.test_a_read_only_target_names_the_denied_access": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a read-only existing target gives PermissionError and the access-denied reason, and the file is left unchanged."
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the edge test's fake writer save returns True (a False save now raises; covered by the new write-failure tests)."
+      ]
     },
     "tests/presentation/visualization/exporters/test_fbx_exporter.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38476,6 +38748,9 @@
       "changes_2026-11-26": [
         "2026-11-26: error-reporting migration: helper calls now carry the caught exception and the folded developer context; tests assert them exactly (tests.helpers.raised.Raised compares type name and text), tests that mock QMessageBox also check the matching log record, and lambdas standing in for the helpers accept the new arguments. No assertion removed.",
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the usage-failure test patches confirm_all_or_nothing_delete instead of confirm_multi_delete."
       ]
     },
     "tests/integration/conditions/test_reassignment_backouts.py": {
@@ -38784,6 +39059,9 @@
         "2026-11-26: wording consistency round: hard-coded texts that changed wording now use the texts.py constant (or the new wording where the production text is still a literal); asserted behaviour unchanged, no assertion removed.",
         "2026-11-26: error-reporting migration: helper calls now carry the caught exception and the folded developer context; tests assert them exactly (tests.helpers.raised.Raised compares type name and text), tests that mock QMessageBox also check the matching log record, and lambdas standing in for the helpers accept the new arguments. No assertion removed.",
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: a failed SQL submission warns with the generic change sentence instead of the raw RuntimeError/ValueError text."
       ]
     },
     "tests/integration/persistence/test_condition_duplicate_transaction.py": {
@@ -39340,6 +39618,9 @@
       "changes_2026-11-26": [
         "2026-11-26: error-reporting migration: helper calls now carry the caught exception and the folded developer context; tests assert them exactly (tests.helpers.raised.Raised compares type name and text), tests that mock QMessageBox also check the matching log record, and lambdas standing in for the helpers accept the new arguments. No assertion removed.",
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the usage-failure test patches confirm_all_or_nothing_delete (returns False) instead of confirm_multi_delete."
       ]
     },
     "tests/integration/master_data/test_cover_sheet_continuations.py": {
@@ -39565,7 +39846,10 @@
         "SchemaAcceptanceCompatibilityTests.test_app_created_mdb_matches_reference_dao_schema_metadata": "Retained: full DAO metadata snapshot of an app-created database equals the committed reference fixture plus literal counts. Mutant killed: UID Required flag no longer applied.",
         "SchemaAcceptanceCompatibilityTests.test_page_area_and_employee_writes_work_on_supported_schema_versions": "Strengthened: an absent machine-local MDB used to skip the whole test (including the app-created database); the 'new' case is now a subtest skip. Intermediate states are asserted after each save (area -> (area,2), sibling area -> (area+1,2), unassigned -> (NULL,1), one row each time) instead of only the final state. Mutants killed: selected value of an area changed, unassigned value changed.",
         "SchemaAcceptanceCompatibilityTests.test_zz_employee_estimator_export_import_round_trip_on_supported_schema_versions": "Strengthened: the missing-'new'-MDB skip is now per subtest so the app-created case still runs. Retained: child-process round trip with literal Employees/PayClasses expectations in schema_support."
-      }
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the routed-writer duplicate test (a reader and a writer on one generated file) runs in its own Access child process; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_takeoff_text_style_roundtrip.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40165,7 +40449,10 @@
       "fixture_review": "Real TakeoffPlanView (shared render fakes, now with the REAL ColorService instead of the fake that duplicated is_inactive_area_takeoff), real ConditionsSidebar shown with a real mouse click through QTest, real UIEventCoordinator selection/highlight methods, real MainWindow._select_all and MenuController._select_objects_in_current_area (bound onto tiny hosts), real Plan pending-mutation filtering. Fakes: ui state, placement and toolbar are explicit minimal objects. Qt events are drained with processEvents (no sleeps). No fonts/pixels.",
       "reviewed_tests": {
         "PlanSelectionSidebarWorkflowTests.test_select_all_and_current_area_reproject_real_conditions_sidebar": "Strengthened: the single workflow previously never exercised (a) the sidebar projection diverging while the highlighted-condition state stays equal, (b) Placement owning the highlight, (c) selection clearing releasing the projection, (d) Select All outside the Take-off tab, (e) non-takeoff ids in a selection notification; five mutants SURVIVED. Added those steps with positive controls and switched to the real ColorService. Mutants KILLED: projection_complete ignoring the sidebar, release of an empty projection, placement ownership, canonical-selection filter, Take-off tab guard, command-applied reclaim, select-all event removal, pending-uid selectable filter, hidden-layer selectable filter, area-inactive filtering. Equivalent: plan mirroring skip for source 2D."
-      }
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the parentless ConditionsSidebar is deleted in a cleanup (it was only closed and corrupted the heap when destroyed later) and the top-level widget guard runs in setUp; no assertion changed."
+      ]
     },
     "tests/integration/selection/test_unchecked_page_placement.py": {
       "status": "reviewed; final fresh pass pending",
@@ -42788,8 +43075,14 @@
         "ActiveIndicatorStyleTests.test_indicators_in_inactive_windows_draw_with_the_active_colours": "Added (checkbox, failing first): check box, radio and item-view check indicators in an inactive window are drawn with the Active color group.",
         "ActiveIndicatorStyleTests.test_disabled_indicators_and_other_elements_are_left_alone": "Added (checkbox): disabled indicators and other primitives keep their own group.",
         "ActiveIndicatorStyleTests.test_the_wrapped_style_keeps_its_name_and_is_installed_once": "Added (checkbox): the proxy keeps the base style name (Fusion) and configure_application_style wraps once.",
-        "ActiveIndicatorStyleTests.test_a_style_without_a_factory_name_is_left_unwrapped": "Bug hunt: a style whose name is not a factory key is left unwrapped instead of crashing."
-      }
+        "ActiveIndicatorStyleTests.test_a_style_without_a_factory_name_is_left_unwrapped": "Bug hunt: a style whose name is not a factory key is left unwrapped instead of crashing.",
+        "ErrorTextColorTests.test_the_color_contrasts_with_the_base_in_both_themes": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the error text colour meets WCAG 4.5:1 on the light and dark base, follows a theme switch and an explicit background.",
+        "ErrorTextColorTests.test_the_color_follows_a_theme_switch": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the error text colour meets WCAG 4.5:1 on the light and dark base, follows a theme switch and an explicit background.",
+        "ErrorTextColorTests.test_an_explicit_background_chooses_the_matching_color": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the error text colour meets WCAG 4.5:1 on the light and dark base, follows a theme switch and an explicit background."
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: no existing assertion changed."
+      ]
     },
     "tests/integration/ai_takeoff/test_ai_takeoff_corpus_adversarial.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43388,7 +43681,10 @@
         "RealWindowShortcutTests.test_every_registry_action_shortcut_has_a_live_action_or_shortcut": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: every declared action key exists live in the main window or the detached 3D window, and the 3D window's QShortcuts are declared.",
         "RealWindowShortcutTests.test_the_dialog_shows_the_keys_of_the_live_actions": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: the dialog given the menu controller's actions shows each live action's key.",
         "RealWindowShortcutTests.test_help_lists_keyboard_shortcuts_before_about_and_opens_the_dialog": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 Keyboard Shortcuts dialog and registry: Failed first: Help holds Keyboard Shortcuts... before About, the action id is show_keyboard_shortcuts with no shortcut, triggering it opens the dialog on the window with every entry, and the window title, tab, action states and tab signals are unchanged."
-      }
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: tearDownClass deletes the class's MainWindow so no top-level window outlives the class; no assertion changed."
+      ]
     },
     "tests/integration/selection/test_delete_focus_routing.py": {
       "status": "added 2026-11-28 (2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows); author notes, not independently reviewed",
@@ -43397,7 +43693,10 @@
         "DeleteFocusRoutingTests.test_plan_focus_deletes_only_the_plan_selection": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with the plan view focused Delete removes only the plan selection (page 1) and keeps the page 2 takeoff selected in 3D; one undo entry.",
         "DeleteFocusRoutingTests.test_3d_focus_with_only_other_page_items_selected_deletes_them": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with only a page 2 takeoff selected in 3D the window action is disabled and the 3D key handler deletes it; one undo entry.",
         "DeleteFocusRoutingTests.test_a_locked_bid_deletes_nothing_from_either_view_and_says_nothing": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: with a locked job status on the bid, Delete from the 3D view and from the plan view changes no row, adds no undo entry and shows no message box."
-      }
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: every test runs in its own Access child process (in_access_child); no assertion changed."
+      ]
     },
     "tests/integration/shortcuts/test_detached_duplicate.py": {
       "status": "added 2026-11-28 (2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows); author notes, not independently reviewed",
@@ -43405,6 +43704,64 @@
         "DetachedDuplicateTests.test_ctrl_d_in_a_detached_window_duplicates_like_the_main_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Failed first (Ctrl+D in the Annotation and View Window left 1 rectangle): Ctrl+D in the main window and in the detached window each add one rectangle of the same type, colour and size (positions follow each view's mouse anchor), no takeoff changes, one entry on the detached undo stack, Ctrl+Z and Ctrl+Y in the detached window undo and redo it, and the duplicate equals Ctrl+C then Ctrl+V in the same window, position included.",
         "DetachedDuplicateTests.test_ctrl_d_on_a_locked_bid_in_a_detached_window_does_nothing_silently": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: on a locked bid Ctrl+D in the detached window adds nothing, no undo entry and no message box.",
         "DetachedDuplicateTests.test_ctrl_x_cuts_nothing_in_a_detached_window_or_the_main_window": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 keyboard findings: Delete by focused view, Ctrl+D in detached windows: Already passing, kept as a guard: there is no plan-item Cut; Ctrl+X in the main window and in the detached window removes nothing."
+      },
+      "changes_2026-12-01": [
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: every test runs in its own Access child process (in_access_child); no assertion changed."
+      ]
+    },
+    "tests/application/dtos/test_import_result.py": {
+      "status": "added 2026-12-01 (2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ImportResultTests.test_only_success_is_true": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: only SUCCESS is true; the message defaults to empty.",
+        "ImportResultTests.test_the_message_defaults_to_empty": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: only SUCCESS is true; the message defaults to empty."
+      }
+    },
+    "tests/application/use_cases/project/test_swap_layer_sequence_use_case.py": {
+      "status": "added 2026-12-01 (2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "SwapLayerSequenceUseCaseTests.test_passes_the_bid_and_returns_the_writer_answer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the use case passes bid_uid (default None) to the writer and returns its answer."
+      }
+    },
+    "tests/application/use_cases/project/test_update_layer_show_use_case.py": {
+      "status": "added 2026-12-01 (2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "UpdateLayerShowUseCaseTests.test_passes_the_bid_and_returns_the_writer_answer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: the use case passes bid_uid (default None) to the writer and returns its answer."
+      }
+    },
+    "tests/application/utils/test_user_text.py": {
+      "status": "added 2026-12-01 (2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "SharedUserTextTests.test_a_shared_sentence_is_user_text": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a shared sentence or filled template is user text; developer guards, _LOG_ texts, empty text and text with extra words are not.",
+        "SharedUserTextTests.test_a_filled_shared_template_is_user_text": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a shared sentence or filled template is user text; developer guards, _LOG_ texts, empty text and text with extra words are not.",
+        "SharedUserTextTests.test_developer_guards_log_texts_and_empty_text_are_not": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a shared sentence or filled template is user text; developer guards, _LOG_ texts, empty text and text with extra words are not.",
+        "SharedUserTextTests.test_a_sentence_with_extra_text_is_not_user_text": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a shared sentence or filled template is user text; developer guards, _LOG_ texts, empty text and text with extra words are not.",
+        "UserErrorMessageTests.test_a_known_file_cause_comes_first": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a known file cause first, then a shared sentence, else the fallback.",
+        "UserErrorMessageTests.test_shared_text_is_kept_and_anything_else_uses_the_fallback": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: a known file cause first, then a shared sentence, else the fallback.",
+        "SharedUserTextTemplateEdgeTests.test_an_empty_placeholder_still_matches_its_template": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep; the empty-placeholder test failed first (in memory) against the old one-or-more placeholder pattern: a template with an empty placeholder still matches, a log template never does, and a template with fewer than two literal words never matches.",
+        "SharedUserTextTemplateEdgeTests.test_a_template_without_two_literal_words_never_matches": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep; the empty-placeholder test failed first (in memory) against the old one-or-more placeholder pattern: a template with an empty placeholder still matches, a log template never does, and a template with fewer than two literal words never matches."
+      }
+    },
+    "tests/integration/persistence/test_layer_batch_delete_transaction.py": {
+      "status": "added 2026-12-01 (2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "LayerBatchDeleteTransactionTests.test_a_refused_member_rolls_the_whole_batch_back": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real MdbWriter transaction over sqlite with the real concurrency token service: a clean batch deletes all, a refused member rolls the whole batch back, a writer error rolls back and reaches the caller.",
+        "LayerBatchDeleteTransactionTests.test_a_writer_error_mid_batch_rolls_back_and_reaches_the_caller": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real MdbWriter transaction over sqlite with the real concurrency token service: a clean batch deletes all, a refused member rolls the whole batch back, a writer error rolls back and reaches the caller.",
+        "LayerBatchDeleteTransactionTests.test_a_clean_batch_deletes_every_layer_in_one_transaction": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: real MdbWriter transaction over sqlite with the real concurrency token service: a clean batch deletes all, a refused member rolls the whole batch back, a writer error rolls back and reaches the caller."
+      }
+    },
+    "tests/helpers/test_qt_leaks.py": {
+      "status": "added 2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "GuardTopLevelWidgetsTests.test_a_parentless_widget_left_alive_fails_the_test": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups.",
+        "GuardTopLevelWidgetsTests.test_a_deleted_or_parented_widget_passes": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups.",
+        "GuardTopLevelWidgetsTests.test_a_popup_owned_by_a_live_parent_is_not_a_leak": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups."
+      }
+    },
+    "tests/integration/selection/test_real_window_resources.py": {
+      "status": "added 2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "RealWindowResourceTests.test_unloading_the_database_closes_its_connections_and_lock_file": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: real window in its own process: unloading the database and closing the window leave no pooled connection, lock file or render worker.",
+        "RealWindowResourceTests.test_closing_the_window_closes_every_connection_and_render_worker": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: real window in its own process: unloading the database and closing the window leave no pooled connection, lock file or render worker."
       }
     }
   },
@@ -43448,11 +43805,14 @@
     "tests/integration/annotations/family_support.py": "Read fully for primary application consumer; data now imported from pure tests/helpers/annotation_geometry.py. Existing Qt _PlanFixture unchanged; downstream integration/native fixture review still pending.",
     "tests/presentation/visualization/exporters/boolean_rule_support.py": "Added 2026-11-16: shared scenario for the OBJ, DXF and HTML boolean rule tests. 20x20x10 square Count and Attachment boxes (display size 100, identity coordinate system) and a 60x60x30 Count block from z -10 that swallows a box; real exporters with ColorService and TakeoffDomainService; x extent readers for OBJ vertices, DXF LINE group codes 10/11 and the HTML scene JSON. Expected spans verified against the native booleans: whole -10..10, same-type cut -10..0, survivor 190..210.",
     "tests/presentation/dialogs/options/preference_support.py": "Read 2026-11-26 (author note): Options dialog test support only: offscreen app, FakeConfigRepository (keeps the saved dicts), FakeEventBus, fake painter/paint device, the snap-preference update DTO with its field-by-field assertion, and finders for visible texts, the Apply button and the Reset All Settings button (matched by its texts.py constant). No production logic is replaced; changed on 2026-11-25 only to import OPTIONS_LABEL_RESET_ALL_SETTINGS from presentation.texts.",
-    "tests/helpers/startup_import.py": "2026-11-26: the fake ProgressDialog takes label_text (full per-operation string) instead of action_text.",
+    "tests/helpers/startup_import.py": "2026-11-26: the fake ProgressDialog takes label_text (full per-operation string) instead of action_text. 2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): the fake import service returns IMPORT_SUCCEEDED (an ImportResult) instead of True.",
     "tests/presentation/utils/dialog_lifecycle_support.py": "2026-11-26: the fake ProgressDialog takes label_text (full per-operation string) instead of action_text.",
     "tests/helpers/raised.py": "2026-11-26: Raised(error_type, message) equals an exception of exactly that type name and text; used in expected helper calls.",
     "tests/helpers/dialog_log.py": "2026-11-26: records_for_shown_box(logs, box) returns the log records whose message is the box's 'title: text' (or carries it after [shown: ...]).",
-    "tests/presentation/dialogs/sql_dialog_support.py": "2026-11-26: the no-modal warning stand-in accepts the helper's exc and context arguments."
+    "tests/presentation/dialogs/sql_dialog_support.py": "2026-11-26: the no-modal warning stand-in accepts the helper's exc and context arguments.",
+    "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind.",
+    "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child.",
+    "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py)."
   },
   "pending_findings": [
     {
@@ -44173,6 +44533,32 @@
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }
+    },
+    "round_2026-12-01_bulk_delete_and_wording": {
+      "scope": "Adjust Images single-click OK; multi-select all-or-nothing delete in the Bid Areas dialog, Layers sidebar and Layers dialog with a one-transaction batch layer delete; Access layer writer guard for locked template rows; theme-aware cover sheet error colour; user sentences for SQL queued-change and queue-submit failures, DXF write failures, local import results and writer schema refusals.",
+      "mutations": "696 in-memory mutants over the changed lines (repository never written): 596 killed, 100 survived after targeted tests were added; survivors are equivalent (docstrings, enum value strings, log text, colour components that keep the 4.5:1 contrast, None defaults every caller overrides, False/None returns tested only for truth, str(None) making the no-bid guard branch redundant, focus/selection calls Qt already performs) or out of reach without a new fixture (sidebar-less coordinator, the committed-projection-failure path, the edit-request loop condition)",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, 0 repeated, 0 new log explanations, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding; compileall to a scratch PYTHONPYCACHEPREFIX exit 0; git diff --check (cr-at-eol) exit 0",
+      "full_suite": {
+        "tests_run": 19927,
+        "skips": 47,
+        "seconds": 1025.7,
+        "result": "FAILED (failures=6, errors=1): only the 7 Access real-window tests of tests/integration/selection/test_delete_focus_routing.py and tests/integration/shortcuts/test_detached_duplicate.py, 'Too many client tasks (-1036)' / 'Access database creation failed'; pre-existing and location-dependent: they fail the same way from the repository folder with the HEAD source of every changed module loaded in memory, and pass (7/7, repeated) from scratch copies of HEAD and of the working tree",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, HOME, USERPROFILE and TEMP in the session scratch folder)"
+      },
+      "real_files": "sha256 of the six ~/.ost_visualizer settings files and both C:/OCS Documents/OST databases equal before the round, before and after the full suite"
+    },
+    "round_2026-12-01_access_tasks_and_leak_guards": {
+      "scope": "Access client-task exhaustion: production DAO/ODBC overlap in DatabaseCreator fixed; real-window tests and the routed-writer schema test run in their own Access child process; real-window teardown takes the MainWindow close path with a resource guard. Cover sheet palette crash: test_plan_sidebar left a parentless ConditionsSidebar alive (heap corruption when destroyed later); fixed, top-level widget guard added, the theme test switches the application palette again. Wording: startup-argument import reasons, SQL database dialog ValueError classification, coordinator worker disconnect and drain messages.",
+      "mutations": "52 in-memory mutants over this round's changed production lines (diffed against the first-round tree): 50 killed; survivors equivalent (a log message string; a 'return None' replaced by 'return None')",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, 0 repeated, 0 new log explanations, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding; compileall to a scratch PYTHONPYCACHEPREFIX exit 0; git diff --check (cr-at-eol) exit 0; stray-folder compare: no stray folders",
+      "full_suite": {
+        "tests_run": 19944,
+        "skips": 47,
+        "seconds": 1035.5,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . from the repository folder (QT_QPA_PLATFORM=offscreen, HOME, USERPROFILE and TEMP in the session scratch folder)"
+      },
+      "real_files": "both C:/OCS Documents/OST databases and four of the six ~/.ost_visualizer files unchanged; license_cache.json (14:11) and workspace_state.json (14:13) changed during the round while an app session imported the whole package with bytecode writing on at 13:51 (638 .pyc in ost_visualizer, main.cpython-311.pyc included); every test and script of this round ran with a scratch HOME/USERPROFILE and bytecode writing disabled"
     }
   },
   "skip_observations": [

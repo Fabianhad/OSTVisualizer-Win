@@ -2,6 +2,12 @@ import logging
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Set
 from ....application.dtos.collaboration_dtos import ChangeOperation, ResourceRef
+from ....application.dtos.import_result import (
+    IMPORT_FAILED_UNEXPECTEDLY,
+    IMPORT_SUCCEEDED,
+    ImportResult,
+    ImportStatus,
+)
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ...database.page_area_selection import canonicalize_page_area_settings
 from ..raw_bid_integrity import (
@@ -27,6 +33,7 @@ from ....shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
     OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT,
     OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2,
 )
@@ -87,6 +94,22 @@ def _database_row(attributes) -> Dict[str, str]:
     }
 
 
+class OstImportRefusedError(ValueError):
+    status = ImportStatus.UNEXPECTED
+
+
+class OstNoBidError(OstImportRefusedError):
+    status = ImportStatus.NO_BID
+
+
+class OstInvalidTakeoffsError(OstImportRefusedError):
+    status = ImportStatus.INVALID_TAKEOFFS
+
+
+class OstDamagedError(OstImportRefusedError):
+    status = ImportStatus.DAMAGED
+
+
 class OstImporter:
     def __init__(self, mdb_writer) -> None:
         self._mdb_writer = mdb_writer
@@ -96,17 +119,19 @@ class OstImporter:
         ost_file_path: str,
         target_db_path: str,
         target_project_uid: Optional[str] = None,
-    ) -> bool:
+    ) -> ImportResult:
         try:
             raw_data = self._validated_raw_data(ost_file_path)
-            return bool(
-                self._mdb_writer.import_ost_data(
-                    target_db_path, raw_data, self._transform, target_project_uid
-                )
+            imported = self._mdb_writer.import_ost_data(
+                target_db_path, raw_data, self._transform, target_project_uid
             )
+        except OstImportRefusedError as exc:
+            logger.exception("Failed to import OST file %s", ost_file_path)
+            return ImportResult(exc.status, str(exc))
         except Exception:
             logger.exception("Failed to import OST file %s", ost_file_path)
-            return False
+            return IMPORT_FAILED_UNEXPECTEDLY
+        return IMPORT_SUCCEEDED if imported else IMPORT_FAILED_UNEXPECTEDLY
 
     def import_ost_mutation(
         self,
@@ -170,7 +195,7 @@ class OstImporter:
                 ost_file_path,
                 format_integrity_issues(takeoff_graph.fatal_issues),
             )
-            raise ValueError(
+            raise OstInvalidTakeoffsError(
                 OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID
             )
         if takeoff_graph.skipped_count:
@@ -205,7 +230,7 @@ class OstImporter:
             )
         self._discard_stale_named_views(raw_data)
         if not self._validate_page_references(raw_data):
-            raise ValueError(
+            raise OstInvalidTakeoffsError(
                 OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES
             )
         return raw_data
@@ -439,12 +464,16 @@ class OstImporter:
         return canonicalize_page_area_settings(rows)
 
     def _parse_ost_xml(self, ost_path: str) -> RawBidData:
-        tree = ET.parse(ost_path)
+        try:
+            tree = ET.parse(ost_path)
+        except ET.ParseError as exc:
+            logger.error("OST file %s is not valid XML: %s", ost_path, exc)
+            raise OstDamagedError(OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED) from exc
         root = tree.getroot()
         bid_elem = root.find("Bid")
         if bid_elem is None:
             logger.error("No Bid element found in OST file %s", ost_path)
-            raise ValueError(OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID)
+            raise OstNoBidError(OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID)
         bid_row = _database_row(bid_elem.attrib)
         bid_tables: Dict[str, List] = {}
         page_tables: Dict[str, List] = {}

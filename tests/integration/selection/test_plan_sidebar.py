@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
     QStyleOptionGraphicsItem,
 )
 from shiboken6 import delete
+from tests.helpers.qt_leaks import guard_top_level_widgets
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -86,6 +87,9 @@ class PlanSelectionSidebarWorkflowTests(unittest.TestCase):
             cls.app = QApplication([])
         else:
             cls.app = QApplication.instance()
+
+    def setUp(self):
+        guard_top_level_widgets(self)
 
     def test_select_all_and_current_area_reproject_real_conditions_sidebar(self):
         conditions = {
@@ -173,6 +177,7 @@ class PlanSelectionSidebarWorkflowTests(unittest.TestCase):
         )
         view.set_pending_mutation_uids({"8"})
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(conditions, {}, "Project")
         sidebar.resize(420, 320)

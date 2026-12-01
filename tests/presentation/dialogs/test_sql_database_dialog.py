@@ -1512,14 +1512,16 @@ class SqlDatabasePropertiesDialogChromeTests(NoModalWarnings, unittest.TestCase)
                 )
                 dialog._catalog = _RaisingCatalog(error)
                 dialog._accept_if_valid()
-                expected = (
-                    (
+                expected = {
+                    OSError: (
                         "The SQL Server could not be reached. Check the server name "
                         "and the network connection, then try again."
-                    )
-                    if isinstance(error, OSError)
-                    else str(error)
-                )
+                    ),
+                    ValueError: (
+                        "An unexpected error stopped opening the database. Please "
+                        "try again; if the problem continues, contact support."
+                    ),
+                }.get(type(error), str(error))
                 self.assertEqual(
                     self.shown_warnings, [(dialog, "SQL Server", expected)]
                 )
@@ -1527,6 +1529,62 @@ class SqlDatabasePropertiesDialogChromeTests(NoModalWarnings, unittest.TestCase)
                 self.assertNotEqual(
                     dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
                 )
+
+
+class SqlDatabaseDialogValueErrorTextTests(unittest.TestCase):
+    """A ValueError is shown only when its text is a shared texts sentence (a
+    domain refusal); a developer guard shows the generic sentence and passes the
+    exception to the error helper, which logs it with the traceback."""
+
+    _make = SqlDatabasePropertiesDialogChromeTests.make
+    make = SqlDatabasePropertiesDialogChromeTests.make
+    entries = SqlDatabasePropertiesDialogChromeTests.entries
+    connection = SqlDatabasePropertiesDialogChromeTests.connection
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _database_foundation_support__app()
+
+    def _open_with(self, error):
+        dialog = self.make(
+            SqlDatabasePropertiesMode.OPEN,
+            connection=self.connection(),
+            databases=self.entries(),
+        )
+        dialog._catalog = _RaisingCatalog(error)
+        with patch(
+            "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+        ) as warning:
+            dialog._accept_if_valid()
+        return dialog, warning
+
+    def test_a_developer_value_error_while_opening_is_logged_not_shown(self):
+        from ost_visualizer.presentation.texts import (
+            SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
+        )
+
+        error = ValueError("catalog row had no GUID")
+        dialog, warning = self._open_with(error)
+        warning.assert_called_once_with(
+            dialog,
+            "SQL Server",
+            SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
+            error,
+        )
+
+    def test_a_domain_refusal_while_opening_is_shown_as_it_is(self):
+        from ost_visualizer.shared.texts import (
+            DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
+        )
+
+        error = ValueError(DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO)
+        dialog, warning = self._open_with(error)
+        warning.assert_called_once_with(
+            dialog,
+            "SQL Server",
+            DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
+            error,
+        )
 
 
 class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
@@ -1704,14 +1762,17 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
                 self.shown_warnings.clear()
                 dialog = self.dialog(_SpyCreator(error=error))
                 dialog._accept_if_valid()
-                expected = (
-                    (
+                expected = {
+                    OSError: (
                         "The SQL Server could not be reached. Check the server name "
                         "and the network connection, then try again."
-                    )
-                    if isinstance(error, OSError)
-                    else str(error)
-                )
+                    ),
+                    ValueError: (
+                        "SQL database setup failed unexpectedly. Inspect the server "
+                        "before retrying; no connection was registered or database "
+                        "dropped."
+                    ),
+                }.get(type(error), str(error))
                 self.assertEqual(
                     self.shown_warnings, [(dialog, "SQL Server", expected)]
                 )
@@ -1722,6 +1783,41 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
         ((_parent, _title, message),) = self.shown_warnings
         self.assertTrue(message.startswith("SQL database setup failed unexpectedly."))
         self.assertNotIn("raw driver detail", message)
+
+    def test_a_domain_refusal_from_the_creator_is_shown_with_the_exception(self):
+        from ost_visualizer.shared.texts import (
+            DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
+        )
+
+        error = ValueError(
+            DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN
+        )
+        dialog = self.dialog(_SpyCreator(error=error))
+        with patch(
+            "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+        ) as warning:
+            dialog._accept_if_valid()
+        warning.assert_called_once_with(
+            dialog,
+            "SQL Server",
+            DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
+            error,
+        )
+
+    def test_an_invalid_typed_name_is_an_input_validation_warning(self):
+        dialog = self.dialog()
+        dialog.database_name_input.setText("d|sql_server")
+        with patch(
+            "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+        ) as warning:
+            dialog._accept_if_valid()
+        self.assertEqual(self.prompted, [])
+        warning.assert_called_once_with(
+            dialog,
+            "SQL Server",
+            'Database name cannot contain the "|" character.',
+            validation=True,
+        )
 
     def test_blank_database_names_are_rejected_before_the_creator_prompt(self):
         dialog = self.dialog()

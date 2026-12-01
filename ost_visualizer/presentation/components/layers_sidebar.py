@@ -5,7 +5,7 @@ from ...domain.entities.layer import BidLayer, is_comments_layer_name
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
 from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.tree_widget import set_tree_item_row_height
 from ..texts import (
     LAYERS_SIDEBAR_HEADER_LAYER,
@@ -32,6 +32,7 @@ class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
 class BidLayersSidebar(QtWidgets.QWidget):
     layer_added = Signal(str, int)
     layer_deleted = Signal(str)
+    layers_deleted = Signal(list)
     layer_usage_refresh_requested = Signal()
     layers_show_all = Signal(bool)
     layer_moved = Signal(str, int)
@@ -99,7 +100,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._table.setRootIsDecorated(False)
         apply_tree_indentation(self._table)
         self._table.setSelectionMode(
-            QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
+            QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         self._table.setSelectionBehavior(
             QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows
@@ -406,11 +407,14 @@ class BidLayersSidebar(QtWidgets.QWidget):
         return item, prev_uid
 
     def _refresh_selection_buttons(self) -> None:
-        layer = self._get_selected_layer()
+        selected = self._selected_layers()
+        layer = self._get_selected_layer() if len(selected) <= 1 else None
         has_sel = layer is not None
-        can_modify = has_sel and not layer.is_template and not layer.is_locked
+        can_modify = has_sel and self._is_deletable(layer)
         row = self._get_selected_row()
-        self._delete_btn.setEnabled(self._interactive and can_modify)
+        self._delete_btn.setEnabled(
+            self._interactive and any(self._is_deletable(item) for item in selected)
+        )
         self._move_up_btn.setEnabled(self._interactive and can_modify and row > 0)
         self._move_down_btn.setEnabled(
             self._interactive and can_modify and row < len(self._layers) - 1
@@ -464,20 +468,48 @@ class BidLayersSidebar(QtWidgets.QWidget):
     def set_used_layer_uids(self, used_uids: Optional[Set[str]]) -> None:
         self._used_uids = None if used_uids is None else set(used_uids)
 
+    @staticmethod
+    def _is_deletable(layer: Optional[BidLayer]) -> bool:
+        return bool(layer and not layer.is_template and not layer.is_locked)
+
+    def _selected_layers(self) -> List[BidLayer]:
+        rows = sorted(
+            self._table.indexOfTopLevelItem(item)
+            for item in self._table.selectedItems()
+        )
+        return [self._layers[row] for row in rows if 0 <= row < len(self._layers)]
+
     def _on_delete_clicked(self) -> None:
-        layer = self._get_selected_layer()
-        if not layer:
+        if not self._interactive:
+            return
+        layers = [
+            layer for layer in self._selected_layers() if self._is_deletable(layer)
+        ]
+        if not layers:
             return
         self.layer_usage_refresh_requested.emit()
         if self._used_uids is None:
             return
-        items = [(layer.name, layer.uid)]
-        to_delete = confirm_multi_delete(
+        items = [(layer.name, layer.uid) for layer in layers]
+        if not confirm_all_or_nothing_delete(
             self, LAYERS_SIDEBAR_TITLE_DELETE_LAYER, items, self._used_uids
-        )
-        if to_delete is None:
+        ):
             return
-        self.layer_deleted.emit(layer.uid)
+        if len(layers) == 1:
+            self.layer_deleted.emit(layers[0].uid)
+            return
+        self.layers_deleted.emit([layer.uid for layer in layers])
+
+    def uid_after_removal(self, layer_uids: List[str]) -> Optional[str]:
+        removed = set(layer_uids)
+        rows = [row for row, layer in enumerate(self._layers) if layer.uid in removed]
+        if not rows:
+            return None
+        last = max(rows)
+        for row in (*range(last + 1, len(self._layers)), *range(last - 1, -1, -1)):
+            if self._layers[row].uid not in removed:
+                return self._layers[row].uid
+        return None
 
     def _on_select_all_clicked(self) -> None:
         self.layers_show_all.emit(True)

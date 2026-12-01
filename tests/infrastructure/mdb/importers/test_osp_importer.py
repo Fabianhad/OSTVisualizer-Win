@@ -386,7 +386,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                 )
         finally:
             osp_importer_module.ost_cab = original_cab
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertIn("could not be extracted", "\n".join(logs.output))
         self.assertEqual(importer.calls, [])
         self.assertEqual(len(fake_cab.extract_calls), 1)
@@ -410,7 +410,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                 )
         finally:
             osp_importer_module.ost_cab = original_cab
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertIn("Unexpected OSP import failure", "\n".join(logs.output))
         self.assertFalse(fake_cab.root.exists())
 
@@ -449,10 +449,13 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
             self.assertEqual(invalid.extract_calls, [])
             corrupt = _import_workflow_FakeOspCab(ost_xml="<XML_ROOT>")
             osp_importer_module.ost_cab = corrupt
-            with self.assertRaises(osp_importer_module.ET.ParseError):
-                OspImporter(importer).import_osp_mutation(
-                    "source.osp", "target.sql", "project-1", object()
-                )
+            with self.assertLogs(osp_importer_module.logger, "ERROR"):
+                with self.assertRaisesRegex(
+                    ValueError, OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED
+                ):
+                    OspImporter(importer).import_osp_mutation(
+                        "source.osp", "target.sql", "project-1", object()
+                    )
             self.assertFalse(corrupt.root.exists())
         finally:
             osp_importer_module.ost_cab = original_cab
@@ -483,7 +486,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "source.osp", "target.mdb", "project-1"
                         )
-                    self.assertIs(result, False)
+                    self.assertFalse(result)
                     self.assertIn("unsafe CAB member path", "\n".join(logs.output))
                     self.assertEqual(fake_cab.extract_calls, [])
                     self.assertEqual(importer.calls, [])
@@ -509,7 +512,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "source.osp", "target.mdb", "project-1"
                         )
-                    self.assertIs(result, False)
+                    self.assertFalse(result)
                     self.assertIn(
                         f"exactly one top-level .ost file; {expected_count}",
                         "\n".join(logs.output),
@@ -615,7 +618,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "legacy.osp", "target.mdb", "project-1"
                         )
-                    self.assertIs(result, False)
+                    self.assertFalse(result)
                     self.assertIn(
                         "unsupported member under TempImages!.tmp",
                         "\n".join(logs.output),
@@ -868,7 +871,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                 )
         finally:
             osp_importer_module.ost_cab = original_cab
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertIn("duplicate or conflicting CAB member", "\n".join(logs.output))
         self.assertEqual(fake_cab.extract_calls, [])
         self.assertEqual(importer.calls, [])
@@ -885,7 +888,7 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
                 )
         finally:
             osp_importer_module.ost_cab = original_cab
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertIn("embedded OST data is corrupt", "\n".join(logs.output))
         self.assertEqual(importer.calls, [])
         self.assertFalse(fake_cab.root.exists())
@@ -975,7 +978,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         self._use_cab(fake_cab)
         with patch.object(osp_importer_module, "_create_extract_temp_dir") as create:
             result, messages, logs = self._import(importer)
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(messages, ["Unexpected OSP import failure: source.osp"])
         self.assertIs(logs.records[0].exc_info[0], OSError)
         create.assert_not_called()
@@ -986,7 +989,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         fake_cab = _FailingExtractCab()
         self._use_cab(fake_cab)
         result, messages, _logs = self._import(_import_workflow_FakeImporter())
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             messages,
             ["Cannot import OSP source.osp: the OSP archive could not be extracted"],
@@ -997,7 +1000,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         importer = _import_workflow_FakeImporter()
         self._use_cab(fake_cab)
         result, messages, _logs = self._import(importer)
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             messages,
             [
@@ -1019,7 +1022,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         self._use_cab(fake_cab)
         self._use_working_dir(work)
         result, messages, _logs = self._import(importer)
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             messages,
             [
@@ -1076,7 +1079,7 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
 
         with patch.object(osp_importer_module.shutil, "copy2", flaky_copy):
             result, messages, logs = self._import(importer)
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(messages, ["Unexpected OSP import failure: source.osp"])
         self.assertIs(logs.records[0].exc_info[0], OSError)
         self.assertEqual(len(copied), 1)
@@ -1464,7 +1467,7 @@ class OspImporterRealArchiveTests(unittest.TestCase):
                     result = OspImporter(importer).import_osp(
                         str(archive), "target.mdb", "project-1"
                     )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [
@@ -1486,7 +1489,7 @@ class OspImporterRealArchiveTests(unittest.TestCase):
                 result = OspImporter(importer).import_osp(
                     str(archive), "target.mdb", "project-1"
                 )
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [f"Cannot import OSP {archive}: unsafe CAB member path: '..\\\\{probe}'"],
@@ -1528,7 +1531,7 @@ class OspImporterRealArchiveTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             str(archive), "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [
@@ -1743,7 +1746,7 @@ class OspImporterSecondPassTests(unittest.TestCase):
             result = OspImporter(_import_workflow_FakeImporter()).import_osp(
                 "corrupt.osp", "target.mdb", "project-1"
             )
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             [record.levelno for record in logs.records],
             [osp_importer_module.logging.ERROR],
@@ -1854,7 +1857,7 @@ class OspImporterSecondPassContractTests(unittest.TestCase):
                     result = OspImporter(_import_workflow_FakeImporter()).import_osp(
                         "s.osp", "t.mdb", "p"
                     )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(len(logs.records), 1)
                 self.assertEqual(
                     logs.records[0].levelno, osp_importer_module.logging.ERROR
@@ -1955,7 +1958,7 @@ class OspImporterSecondPassContractTests(unittest.TestCase):
         self._use_cab(fake_cab)
         with self.assertLogs(osp_importer_module.logger, level="DEBUG") as logs:
             result = OspImporter(importer).import_osp("source.osp", "t.mdb", "p")
-        self.assertIs(result, False)
+        self.assertFalse(result)
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
@@ -2132,7 +2135,7 @@ class OspImporterReservedAndDeviceNameTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "source.osp", "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [f"Cannot import OSP source.osp: unsafe CAB member path: {name!r}"],
@@ -2193,7 +2196,7 @@ class OspImporterReservedAndDeviceNameTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             str(archive), "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [
@@ -2437,7 +2440,7 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "source.osp", "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [f"Cannot import OSP source.osp: unsafe CAB member path: {name!r}"],
@@ -2472,7 +2475,7 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             str(archive), "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [
@@ -2603,7 +2606,7 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
                         result = OspImporter(importer).import_osp(
                             "source.osp", "target.mdb", "project-1"
                         )
-                self.assertIs(result, False)
+                self.assertFalse(result)
                 normalised = "\\".join(PureWindowsPath(name.replace("/", "\\")).parts)
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
@@ -2616,3 +2619,48 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
                 self.assertEqual(importer.calls, [])
                 self.assertEqual(list(outside.iterdir()), [])
                 self.assertFalse(extract_root.exists())
+
+
+class OspImportResultTests(unittest.TestCase):
+    """A damaged OSP gives the damaged-file status with the OSP sentence the
+    queued import shows; an unexpected failure gives no sentence of its own."""
+
+    def _use_cab(self, fake_cab):
+        original = osp_importer_module.ost_cab
+        osp_importer_module.ost_cab = fake_cab
+        self.addCleanup(setattr, osp_importer_module, "ost_cab", original)
+
+    def _import(self, importer):
+        with self.assertLogs(osp_importer_module.logger, level="ERROR"):
+            return OspImporter(importer).import_osp(
+                "source.osp", "target.mdb", "project-1"
+            )
+
+    def test_a_damaged_package_or_embedded_ost_is_damaged(self):
+        from ost_visualizer.application.dtos.import_result import ImportStatus
+
+        for label, fake_cab in (
+            ("archive", _FailingExtractCab()),
+            ("embedded ost", _import_workflow_FakeOspCab(ost_xml="<XML_ROOT>")),
+        ):
+            with self.subTest(case=label):
+                self._use_cab(fake_cab)
+                result = self._import(_import_workflow_FakeImporter())
+                self.assertEqual(
+                    (result.status, result.message),
+                    (
+                        ImportStatus.DAMAGED,
+                        OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
+                    ),
+                )
+
+    def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
+        from ost_visualizer.application.dtos.import_result import ImportStatus
+
+        class RaisingImporter(_import_workflow_FakeImporter):
+            def import_ost(self, source_path, target_path, project_uid=None):
+                raise RuntimeError("importer exploded")
+
+        self._use_cab(_import_workflow_FakeOspCab())
+        result = self._import(RaisingImporter())
+        self.assertEqual((result.status, result.message), (ImportStatus.UNEXPECTED, ""))

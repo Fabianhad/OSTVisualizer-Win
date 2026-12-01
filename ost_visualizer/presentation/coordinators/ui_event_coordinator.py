@@ -91,6 +91,7 @@ from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
     confirm_delete_page_with_contents,
+    queued_change_failure_message,
     show_error,
     show_warning,
 )
@@ -121,6 +122,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE,
     UI_EVENT_COORDINATOR_MESSAGE_CANNOT_DELETE_THE_LAST_PAGE_IN,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER,
+    UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_PAGE,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS,
     UI_EVENT_COORDINATOR_MESSAGE_LOADING_BID_PAGES,
@@ -138,6 +140,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
@@ -654,6 +657,7 @@ class UIEventCoordinator:
             sidebar.set_toggle_callback(self._on_layer_visibility_toggled)
             sidebar.layer_added.connect(self._on_layer_added)
             sidebar.layer_deleted.connect(self._on_layer_deleted)
+            sidebar.layers_deleted.connect(self._on_layers_deleted)
             sidebar.layer_usage_refresh_requested.connect(
                 lambda: self._refresh_layer_usage_for_delete(sidebar)
             )
@@ -2235,7 +2239,7 @@ class UIEventCoordinator:
             show_warning(
                 self.main_window,
                 UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False
@@ -2820,7 +2824,9 @@ class UIEventCoordinator:
                     edit_lease_handle=edit_lease_handle,
                 )
         except (RuntimeError, ValueError) as exc:
-            show_warning(self.main_window, title, str(exc), exc)
+            show_warning(
+                self.main_window, title, queued_change_failure_message(exc), exc
+            )
             return False
         return True
 
@@ -2854,7 +2860,9 @@ class UIEventCoordinator:
         try:
             submit(finish)
         except (RuntimeError, ValueError) as exc:
-            show_warning(self.main_window, title, str(exc), exc)
+            show_warning(
+                self.main_window, title, queued_change_failure_message(exc), exc
+            )
             return False
         return True
 
@@ -2967,7 +2975,7 @@ class UIEventCoordinator:
             show_warning(
                 self.main_window,
                 UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False
@@ -5824,7 +5832,9 @@ class UIEventCoordinator:
             logger.warning("%s blocked: the active bid is locked", title)
             return False
         except (RuntimeError, ValueError) as exc:
-            show_warning(self.main_window, title, str(exc), exc)
+            show_warning(
+                self.main_window, title, queued_change_failure_message(exc), exc
+            )
             return False
         return True
 
@@ -5996,7 +6006,7 @@ class UIEventCoordinator:
             show_warning(
                 self.main_window,
                 UI_EVENT_COORDINATOR_TITLE_RENAME_PAGE,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False
@@ -6823,6 +6833,69 @@ class UIEventCoordinator:
                     db_locked_hint=DB_LOCKED_HINT
                 ),
             )
+
+    def _on_layers_deleted(self, layer_uids: list) -> None:
+        if not self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
+            return
+        bid_ref = self.ui_state_manager.get_selected_bid_ref()
+        if not bid_ref:
+            return
+        write_svc = self._project_write_service
+        if not self._flush_deferred_for_file(bid_ref.file_path):
+            return
+        sidebar = self._sidebar.bid_layers_sidebar
+        next_uid = sidebar.uid_after_removal(layer_uids) if sidebar else None
+        if write_svc.uses_sql_collaboration_mutations(bid_ref.file_path):
+            try:
+                write_svc.queue_layers_delete(
+                    bid_ref.file_path,
+                    bid_ref.bid_uid,
+                    list(layer_uids),
+                    lambda result: self._on_queued_layers_delete_complete(
+                        result, next_uid
+                    ),
+                )
+            except ActiveBidLockedError:
+                self._refuse_locked_layer_write(UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER)
+            return
+        failure = None
+        try:
+            result = write_svc.delete_layers(bid_ref.file_path, list(layer_uids))
+        except Exception as exc:
+            failure = exc
+            result = None
+        if result is not None and result.any_success:
+            if not result.reload_success:
+                show_warning(
+                    self.main_window,
+                    UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE,
+                )
+                return
+            self._select_layer_after_delete(next_uid)
+            return
+        self._sidebar.load_bid_layers_sidebar()
+        show_error(
+            self.main_window,
+            UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
+            UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS.format(
+                layer_count=len(layer_uids), db_locked_hint=DB_LOCKED_HINT
+            ),
+            failure,
+        )
+
+    def _on_queued_layers_delete_complete(
+        self, result: QueuedMutationResult, next_uid: Optional[str]
+    ) -> None:
+        if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+            self._select_layer_after_delete(next_uid)
+            return
+        self._finish_queued_layer_write(result, UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER)
+
+    def _select_layer_after_delete(self, next_uid: Optional[str]) -> None:
+        sidebar = self._sidebar.bid_layers_sidebar
+        if sidebar is not None and next_uid:
+            sidebar.set_pending_selection(next_uid)
 
     def _on_layers_show_all(self, show: bool) -> None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()

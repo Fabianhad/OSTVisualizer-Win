@@ -140,8 +140,8 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                     patch.object(QtWidgets.QMessageBox, "question") as question,
                     patch(
                         "ost_visualizer.presentation.dialogs.areas_dialog."
-                        "confirm_multi_delete",
-                        return_value=None,
+                        "confirm_all_or_nothing_delete",
+                        return_value=False,
                     ) as confirm,
                 ):
                     dialog._on_delete()

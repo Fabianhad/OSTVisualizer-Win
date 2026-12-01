@@ -135,9 +135,11 @@ class _SequenceUseCase:
     def __init__(self, *results) -> None:
         self.results = list(results)
         self.calls = []
+        self.keyword_calls = []
 
-    def execute(self, *args):
+    def execute(self, *args, **keywords):
         self.calls.append(args)
+        self.keyword_calls.append(keywords)
         result = self.results.pop(0)
         if isinstance(result, BaseException):
             raise result
@@ -1723,10 +1725,32 @@ class BidLockPermissionTests(unittest.TestCase):
             (False, PAGE_DELETE_WOULD_LEAVE_NO_PAGE, []),
         )
 
-    def test_batch_layer_delete_reports_partial_success_and_reloads_once(self):
+    def test_batch_layer_delete_is_all_or_nothing_and_does_not_reload(self):
+        # Replaces test_batch_layer_delete_reports_partial_success_and_reloads_once:
+        # a refused member now rolls the whole batch back (one transaction).
         project_data = _permissions__ProjectData()
         service, *_ = _permissions__write_service(project_data)
-        delete_layer = _permissions__SequenceUseCase([True, False])
+        delete_layer = _permissions__SequenceUseCase([True, False, True])
+        reload_calls = []
+        service._delete_layer = delete_layer
+        service._reload_database = (
+            lambda file_path: reload_calls.append(file_path) or True
+        )
+        result = service.delete_layers(
+            project_data.bid_ref.file_path, ["layer-1", "layer-2", "layer-3"]
+        )
+        self.assertFalse(result)
+        self.assertFalse(result.any_success)
+        self.assertFalse(result.partial_success)
+        self.assertEqual(result.succeeded_uids, [])
+        self.assertEqual(result.failed_uids, ["layer-1", "layer-2", "layer-3"])
+        self.assertEqual(len(delete_layer.calls), 2)
+        self.assertEqual(reload_calls, [])
+
+    def test_successful_batch_layer_delete_reloads_once(self):
+        project_data = _permissions__ProjectData()
+        service, *_ = _permissions__write_service(project_data)
+        delete_layer = _permissions__SequenceUseCase([True, True])
         reload_calls = []
         service._delete_layer = delete_layer
         service._reload_database = (
@@ -1735,13 +1759,37 @@ class BidLockPermissionTests(unittest.TestCase):
         result = service.delete_layers(
             project_data.bid_ref.file_path, ["layer-1", "layer-2"]
         )
-        self.assertFalse(result)
-        self.assertTrue(result.any_success)
-        self.assertTrue(result.partial_success)
-        self.assertEqual(result.succeeded_uids, ["layer-1"])
-        self.assertEqual(result.failed_uids, ["layer-2"])
-        self.assertEqual(len(delete_layer.calls), 2)
+        self.assertTrue(result)
+        self.assertEqual(result.succeeded_uids, ["layer-1", "layer-2"])
+        self.assertEqual(result.failed_uids, [])
         self.assertEqual(reload_calls, [project_data.bid_ref.file_path])
+
+    def test_batch_default_layer_delete_is_all_or_nothing(self):
+        project_data = _permissions__ProjectData()
+        service, *_ = _permissions__write_service(project_data)
+        calls = []
+
+        class _DefaultDelete:
+            def __init__(self, results):
+                self.results = list(results)
+
+            def execute_default(self, db_path, layer_uid):
+                calls.append(layer_uid)
+                return self.results.pop(0)
+
+        reload_calls = []
+        service._delete_layer = _DefaultDelete([True, False])
+        service._reload_database = (
+            lambda file_path: reload_calls.append(file_path) or True
+        )
+        result = service.delete_default_layers(
+            project_data.bid_ref.file_path, ["40", "41"]
+        )
+        self.assertFalse(result)
+        self.assertEqual(result.succeeded_uids, [])
+        self.assertEqual(result.failed_uids, ["40", "41"])
+        self.assertEqual(calls, ["40", "41"])
+        self.assertEqual(reload_calls, [])
 
     def test_save_bid_areas_requires_uid_map_for_new_area(self):
         project_data = _permissions__ProjectData()
@@ -5940,7 +5988,7 @@ _LOCAL_EXPECTED = {
     ),
     "update_layer_show": (
         "result=True\n"
-        "call update_layer_show.execute('C:/jobs/test.mdb', '40', False)\n"
+        "call update_layer_show.execute('C:/jobs/test.mdb', '40', False, bid_uid=7)\n"
         "request layer:40@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record layer:40@7 update fields=['show']\n"
@@ -6016,7 +6064,7 @@ _LOCAL_EXPECTED = {
     ),
     "swap_layer_sequence": (
         "result=True\n"
-        "call swap_layer_sequence.execute('C:/jobs/test.mdb', '40', '41')\n"
+        "call swap_layer_sequence.execute('C:/jobs/test.mdb', '40', '41', bid_uid=7)\n"
         "request layers_collection:7@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record layers_collection:7@7 reorder\n"
@@ -7155,7 +7203,7 @@ _QUEUE_EXPECTED = {
         "lease=False\n"
         "outcome committed\n"
         "executed layer:40@7,layer:41@7,layers_collection:7@7 child=False editors=False type=project_write id_ok=True hash_ok=True\n"
-        "call swap_layer_sequence.execute('database', '40', '41')\n"
+        "call swap_layer_sequence.execute('database', '40', '41', bid_uid='7')\n"
         "value True\n"
         "record layer:40@7 reorder\n"
         "record layer:41@7 reorder\n"
@@ -7894,8 +7942,8 @@ _PLAN_QUEUE_EXPECTED = {
         "lease=False\n"
         "outcome committed\n"
         "executed layer:40@7,layer:41@7 child=False editors=False type=page_settings id_ok=True hash_ok=True\n"
-        "call update_layer_show.execute('C:/jobs/test.mdb', '40', False)\n"
-        "call update_layer_show.execute('C:/jobs/test.mdb', '41', True)\n"
+        "call update_layer_show.execute('C:/jobs/test.mdb', '40', False, bid_uid='7')\n"
+        "call update_layer_show.execute('C:/jobs/test.mdb', '41', True, bid_uid='7')\n"
         "value True\n"
         "record layer:40@7 update fields=['layer_show']\n"
         "record layer:41@7 update fields=['layer_show']\n"
@@ -9207,8 +9255,8 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layer:40@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_layers|failure": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40'], reload_success=True) | "
-        "calls=1 requests=['layer:40@7,layer:41@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "calls=1 requests=['layer:40@7,layer:41@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layers|denied": (
         "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
@@ -9239,8 +9287,8 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=2 requests=['layer:40@7,layer:41@7'] records=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_default_layers|failure": (
-        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40'], reload_success=True) | "
-        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
+        "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_default_layers|denied": (
         "BatchWriteResult(requested_uids=['40', '41'], succeeded_uids=[], failed_uids=['40', '41'], reload_success=True) | "
@@ -19992,3 +20040,32 @@ class ConditionNumberOverflowResultTests(unittest.TestCase):
             result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
         )
         self.assertEqual(result.user_message, "")
+
+
+class LayerWriteBidContextTests(unittest.TestCase):
+    """The service passes the active bid to the writer's shared-template guard."""
+
+    def test_layer_show_and_swap_pass_the_active_bid_to_the_writer(self):
+        project_data = _permissions__ProjectData()
+        service, *_ = _permissions__write_service(project_data)
+        calls = []
+
+        class _Recording:
+            def execute(self, *args, **kwargs):
+                calls.append((args, kwargs))
+                return True
+
+        service._update_layer_show = _Recording()
+        service._swap_layer_sequence = _Recording()
+        service._reload_database = lambda _path: True
+        path = project_data.bid_ref.file_path
+        bid = int(project_data.bid_ref.bid_uid)
+        self.assertTrue(service.update_layer_show(path, "10", True))
+        self.assertTrue(service.swap_layer_sequence(path, "10", "11"))
+        self.assertEqual(
+            calls,
+            [
+                ((path, "10", True), {"bid_uid": bid}),
+                ((path, "10", "11"), {"bid_uid": bid}),
+            ],
+        )

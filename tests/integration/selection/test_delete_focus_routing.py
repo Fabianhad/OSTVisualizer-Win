@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtTest, QtWidgets
 from tests.integration.selection.real_window_support import (
     RealWindow,
+    in_access_child,
     pump,
     takeoff_uids,
 )
@@ -32,6 +33,7 @@ class DeleteFocusRoutingTests(unittest.TestCase):
         QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Delete)
         pump(1.5)
 
+    @in_access_child
     def test_3d_focus_deletes_everything_selected_in_3d_in_one_undo_entry(self):
         real = RealWindow(self)
         t = real.seeded.takeoffs
@@ -62,6 +64,7 @@ class DeleteFocusRoutingTests(unittest.TestCase):
         pump(1.5)
         self.assertEqual(len(takeoff_uids(real.seeded.db)), 1)
 
+    @in_access_child
     def test_plan_focus_deletes_only_the_plan_selection(self):
         real = RealWindow(self)
         t = real.seeded.takeoffs
@@ -86,6 +89,7 @@ class DeleteFocusRoutingTests(unittest.TestCase):
         )
         self.assertEqual(len(real.undo_stack), before + 1)
 
+    @in_access_child
     def test_3d_focus_with_only_other_page_items_selected_deletes_them(self):
         real = RealWindow(self)
         t = real.seeded.takeoffs
@@ -100,6 +104,7 @@ class DeleteFocusRoutingTests(unittest.TestCase):
         self.assertEqual(len(takeoff_uids(real.seeded.db)), 5)
         self.assertEqual(len(real.undo_stack), before + 1)
 
+    @in_access_child
     def test_a_locked_bid_deletes_nothing_from_either_view_and_says_nothing(self):
         real = RealWindow(self, locked=True)
         self.assertTrue(real.window.ui_access_manager.is_bid_locked())

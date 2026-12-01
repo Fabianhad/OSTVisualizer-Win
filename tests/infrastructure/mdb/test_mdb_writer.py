@@ -92,6 +92,7 @@ from tests.helpers.mdb.operations import (
 from ost_visualizer.shared.texts import (
     MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
     MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1327,18 +1328,28 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
                 ("UID", "BidUID", "Extra"),
                 "add item",
             )
+        # The person sees one sentence; the table, columns and operation are
+        # developer detail kept as a note, so tracebacks in the log still name them.
         self.assertEqual(
-            str(missing.exception),
-            "This OST database is missing required writable columns "
-            "Items.BidUID, Extra for add item.",
+            str(missing.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+        )
+        self.assertEqual(
+            missing.exception.__notes__,
+            [
+                "This OST database is missing required writable columns "
+                "Items.BidUID, Extra for add item."
+            ],
         )
         with self.assertRaises(UnsupportedMdbSchemaError) as empty:
             writer._execute_insert_values(
                 cursor, schema, "Items", {"Ghost": 1}, (), "add ghost"
             )
         self.assertEqual(
-            str(empty.exception),
-            "This OST database has no writable columns for add ghost.",
+            str(empty.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+        )
+        self.assertEqual(
+            empty.exception.__notes__,
+            ["This OST database has no writable columns for add ghost."],
         )
         self.assertEqual(
             database.execute("SELECT COUNT(*) FROM Items").fetchone(), (0,)
@@ -1435,8 +1446,11 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
                 cursor, schema, "Items", {"Ghost": 1}, (), "[UID]=?", [1], "retag"
             )
         self.assertEqual(
-            str(refused.exception),
-            "This OST database has no writable columns for retag.",
+            str(refused.exception), MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE
+        )
+        self.assertEqual(
+            refused.exception.__notes__,
+            ["This OST database has no writable columns for retag."],
         )
         refused_again = writer._execute_update_values(
             cursor,

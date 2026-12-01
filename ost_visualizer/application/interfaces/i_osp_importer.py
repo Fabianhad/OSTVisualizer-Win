@@ -1,4 +1,5 @@
 from typing import Optional, Protocol
+from ..dtos.import_result import ImportResult
 
 
 class IOspImporter(Protocol):
@@ -7,7 +8,7 @@ class IOspImporter(Protocol):
         osp_file_path: str,
         target_db_path: str,
         target_project_uid: Optional[str] = None,
-    ) -> bool: ...
+    ) -> ImportResult: ...
     def import_osp_mutation(
         self,
         osp_file_path: str,

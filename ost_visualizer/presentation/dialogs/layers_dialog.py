@@ -20,7 +20,7 @@ from ..config import (
 )
 from ..utils.condition_tree_style import apply_tree_indentation
 from ...domain.services.file_error_reasons import user_failure_message
-from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
 from ..utils.windows import PersistentDialogWindowState
@@ -45,7 +45,6 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH,
     LAYERS_DIALOG_MESSAGE_LAYER_ALREADY_EXISTS,
     LAYERS_DIALOG_MESSAGE_LAYER_IS_NO_LONGER_AVAILABLE,
-    LAYERS_DIALOG_MESSAGE_SOME_LAYERS_WERE_DELETED_BUT_ONE,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
@@ -593,12 +592,11 @@ class LayersDialog(QtWidgets.QDialog):
                     error,
                 )
                 return
-        to_delete = confirm_multi_delete(
+        if not confirm_all_or_nothing_delete(
             self, LAYERS_DIALOG_TITLE_DELETE_LAYER, pairs, self._used_uids
-        )
-        if to_delete is None:
+        ):
             return
-        uids = [uid for _, uid in to_delete]
+        uids = [uid for _, uid in pairs]
         if self._delete_many_async_fn is not None:
 
             def deleted(_value=None) -> None:
@@ -615,7 +613,6 @@ class LayersDialog(QtWidgets.QDialog):
             result = self._delete_many_fn(uids)
             success = bool(result)
             any_success = bool(result.any_success)
-            partial_success = bool(result.partial_success)
         except Exception as exc:
             show_warning(
                 self,
@@ -629,12 +626,11 @@ class LayersDialog(QtWidgets.QDialog):
                 self._reload_items()
                 if self.tree.topLevelItemCount():
                     self.tree.setCurrentItem(self.tree.topLevelItem(next_row))
-                message = (
-                    LAYERS_DIALOG_MESSAGE_SOME_LAYERS_WERE_DELETED_BUT_ONE
-                    if partial_success
-                    else LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH
+                show_warning(
+                    self,
+                    LAYERS_DIALOG_TITLE_DELETE_LAYER,
+                    LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH,
                 )
-                show_warning(self, LAYERS_DIALOG_TITLE_DELETE_LAYER, message)
                 return
             show_warning(
                 self,

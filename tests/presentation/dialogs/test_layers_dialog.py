@@ -249,7 +249,7 @@ class LayersDialogInteractionTests(unittest.TestCase):
             self.assertFalse(dialog.btn_check_all.isEnabled())
             with patch(
                 "ost_visualizer.presentation.dialogs.layers_dialog."
-                "confirm_multi_delete"
+                "confirm_all_or_nothing_delete"
             ) as confirm_delete:
                 dialog._on_delete()
             confirm_delete.assert_not_called()
@@ -393,11 +393,8 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 dialog.tree.topLevelItem(i).setSelected(True)
             with (
                 patch(
-                    "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete",
-                    return_value=[
-                        ("Layer 1", "layer-1"),
-                        ("Layer 2", "layer-2"),
-                    ],
+                    "ost_visualizer.presentation.dialogs.layers_dialog.confirm_all_or_nothing_delete",
+                    return_value=True,
                 ),
                 patch(
                     "ost_visualizer.presentation.dialogs.layers_dialog.show_warning"
@@ -703,7 +700,10 @@ class LayersDialogInteractionTests(unittest.TestCase):
             dialog.cleanup()
             dialog.deleteLater()
 
-    def test_layers_dialog_partial_batch_delete_reloads_and_warns(self):
+    def test_layers_dialog_failed_batch_delete_deletes_nothing_and_warns(self):
+        # Replaces test_layers_dialog_partial_batch_delete_reloads_and_warns:
+        # the batch delete is all-or-nothing, so a refused member leaves every
+        # layer in place and there is no partial-success message any more.
         reload_calls = []
         warnings = []
         dialog = _master_data_support_MasterLayersDialog(
@@ -712,12 +712,11 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=lambda: reload_calls.append("reload")
-            or [self._layer("layer-2", "Layer 2", 2)],
+            reload_fn=lambda: reload_calls.append("reload") or [],
             delete_many_fn=lambda _uids: BatchWriteResult(
                 requested_uids=["layer-1", "layer-2"],
-                succeeded_uids=["layer-1"],
-                failed_uids=["layer-2"],
+                succeeded_uids=[],
+                failed_uids=["layer-1", "layer-2"],
                 reload_success=True,
             ),
         )
@@ -726,11 +725,9 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 dialog.tree.topLevelItem(i).setSelected(True)
             with (
                 patch(
-                    "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete",
-                    return_value=[
-                        ("Layer 1", "layer-1"),
-                        ("Layer 2", "layer-2"),
-                    ],
+                    "ost_visualizer.presentation.dialogs.layers_dialog."
+                    "confirm_all_or_nothing_delete",
+                    return_value=True,
                 ),
                 patch(
                     "ost_visualizer.presentation.dialogs.layers_dialog.show_warning",
@@ -738,16 +735,15 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 ),
             ):
                 dialog._on_delete()
-            self.assertEqual(reload_calls, ["reload"])
-            self.assertEqual(dialog.tree.topLevelItemCount(), 1)
-            self.assertEqual(dialog.tree.topLevelItem(0).text(2), "Layer 2")
+            self.assertEqual(reload_calls, [])
+            self.assertEqual(dialog.tree.topLevelItemCount(), 2)
             self.assertEqual(
                 warnings,
                 [
                     (
                         dialog,
                         LAYERS_DIALOG_TITLE_DELETE_LAYER,
-                        "Some layers were deleted, but one or more deletes failed.",
+                        "Failed to delete layer.",
                     )
                 ],
             )
@@ -778,11 +774,9 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 dialog.tree.topLevelItem(i).setSelected(True)
             with (
                 patch(
-                    "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete",
-                    return_value=[
-                        ("Layer 1", "layer-1"),
-                        ("Layer 2", "layer-2"),
-                    ],
+                    "ost_visualizer.presentation.dialogs.layers_dialog."
+                    "confirm_all_or_nothing_delete",
+                    return_value=True,
                 ),
                 patch(
                     "ost_visualizer.presentation.dialogs.layers_dialog.show_warning",
@@ -917,8 +911,8 @@ class LayersDialogBuiltInDeleteTests(unittest.TestCase):
         self._select(dialog, "1", "7")
         self.assertTrue(dialog.btn_delete.isEnabled())
         with patch(
-            "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete",
-            side_effect=lambda _parent, _title, pairs, _used: list(pairs),
+            "ost_visualizer.presentation.dialogs.layers_dialog.confirm_all_or_nothing_delete",
+            side_effect=lambda _parent, _title, _pairs, _used: True,
         ) as confirm:
             dialog._on_delete()
         self.assertEqual(confirm.call_args.args[2], [("Custom", "7")])
@@ -933,7 +927,7 @@ class LayersDialogBuiltInDeleteTests(unittest.TestCase):
         self._select(dialog, "2")
         with (
             patch(
-                "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete"
+                "ost_visualizer.presentation.dialogs.layers_dialog.confirm_all_or_nothing_delete"
             ) as confirm,
             patch(
                 "ost_visualizer.presentation.dialogs.layers_dialog.show_warning"
@@ -1107,3 +1101,49 @@ from ost_visualizer.presentation.texts import (
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
 )
+
+
+class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):
+    """The Layers dialog shares the sidebar rule: a layer in use among the
+    selection refuses the whole delete before anything is written."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_a_layer_in_use_refuses_the_whole_selection(self):
+        from ost_visualizer.domain.entities.layer import BidLayer
+
+        deletes = []
+        dialog = _master_data_support_MasterLayersDialog(
+            _master_data_support_FakeIconProvider(),
+            layers=[
+                BidLayer("layer-1", "bid-1", "Layer 1", True, 1),
+                BidLayer("layer-2", "bid-1", "Layer 2", True, 2),
+            ],
+            delete_many_fn=lambda uids: deletes.append(uids),
+            used_uids_fn=lambda: {"layer-2"},
+        )
+        try:
+            dialog.tree.selectAll()
+            with (
+                patch.object(QtWidgets.QMessageBox, "question") as question,
+                patch(
+                    "ost_visualizer.presentation.utils.messagebox.show_warning"
+                ) as warning,
+            ):
+                dialog._on_delete()
+            question.assert_not_called()
+            self.assertEqual(
+                warning.call_args.args[1:],
+                (
+                    LAYERS_DIALOG_TITLE_DELETE_LAYER,
+                    'Cannot delete "Layer 2" because it is in use.',
+                ),
+            )
+            self.assertEqual(deletes, [])
+            self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()

@@ -102,7 +102,6 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._edges_visible = False
         self._tower_crane_visible = True
         self._tower_crane_count = 0
-        # Kits loaded into the current renderer, by model id (False: failed).
         self._tower_crane_kits_loaded: dict[str, bool] = {}
         self._section_cut_fractions = dict.fromkeys(_SECTION_CUT_AXES, 1.0)
         self.scene_content_changed.connect(self._apply_section_cuts)

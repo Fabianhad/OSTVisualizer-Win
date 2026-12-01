@@ -283,6 +283,10 @@ class BatchWriteResult:
         return self.success
 
 
+class _BatchMemberRefused(Exception):
+    """A batch member was refused, so the whole batch transaction rolls back."""
+
+
 @dataclass
 class DeleteValidationResult:
     requested_uids: List[str] = field(default_factory=list)
@@ -4355,6 +4359,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                             database_id,
                             str(layer_uid),
                             bool(show),
+                            bid_uid=bid_uid,
                         )
                         for layer_uid, show in decoded
                     )
@@ -6347,7 +6352,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         def reorder(recorder):
             if not self._swap_layer_sequence.execute(
-                database_id, layer_uid_a, layer_uid_b
+                database_id, layer_uid_a, layer_uid_b, bid_uid=bid_uid
             ):
                 raise RuntimeError(
                     PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_REORDER_WAS_INCOMPLETE
@@ -6854,7 +6859,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
-            lambda: self._update_layer_show.execute(db_path, layer_uid, show),
+            lambda: self._update_layer_show.execute(
+                db_path, layer_uid, show, bid_uid=self._active_bid_uid_for(db_path)
+            ),
             ("show",),
         )
         return self._reload_after_success(
@@ -6965,29 +6972,36 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         def delete_all(recorder):
             for uid in unique_uids:
-                success = self._delete_layer.execute(db_path, uid)
-                if success:
-                    result.succeeded_uids.append(uid)
-                    recorder.record(
-                        ResourceRef("layer", uid, bid_uid),
-                        ChangeOperation.DELETE,
-                    )
-                else:
-                    result.failed_uids.append(uid)
-                    break
-            return result.any_success
+                if not self._delete_layer.execute(db_path, uid):
+                    raise _BatchMemberRefused()
+                recorder.record(
+                    ResourceRef("layer", uid, bid_uid),
+                    ChangeOperation.DELETE,
+                )
+            return True
 
-        mutation = self._execute_database_mutation(
+        return self._finish_batch_layer_delete(
             db_path,
+            result,
             tuple(ResourceRef("layer", uid, bid_uid) for uid in unique_uids),
             delete_all,
         )
-        if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
-            result.succeeded_uids = []
-            result.failed_uids = list(unique_uids)
+
+    def _finish_batch_layer_delete(
+        self, db_path: str, result: BatchWriteResult, resources, delete_all
+    ) -> BatchWriteResult:
+        try:
+            mutation = self._execute_database_mutation(db_path, resources, delete_all)
+        except _BatchMemberRefused:
+            mutation = None
+        if (
+            mutation is None
+            or mutation.outcome_status != MutationOutcomeStatus.COMMITTED
+        ):
+            result.failed_uids = list(result.requested_uids)
             return result
-        if result.any_success:
-            result.reload_success = self.reload_and_notify(db_path)
+        result.succeeded_uids = list(result.requested_uids)
+        result.reload_success = self.reload_and_notify(db_path)
         return result
 
     def delete_default_layers(
@@ -7005,24 +7019,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         def delete_all(recorder):
             for uid in unique_uids:
-                success = self._delete_layer.execute_default(db_path, uid)
-                if success:
-                    result.succeeded_uids.append(uid)
-                else:
-                    result.failed_uids.append(uid)
-                    break
-            if result.any_success:
-                recorder.record(collection, ChangeOperation.UPDATE)
-            return result.any_success
+                if not self._delete_layer.execute_default(db_path, uid):
+                    raise _BatchMemberRefused()
+            recorder.record(collection, ChangeOperation.UPDATE)
+            return True
 
-        mutation = self._execute_database_mutation(db_path, (collection,), delete_all)
-        if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
-            result.succeeded_uids = []
-            result.failed_uids = list(unique_uids)
-            return result
-        if result.any_success:
-            result.reload_success = self.reload_and_notify(db_path)
-        return result
+        return self._finish_batch_layer_delete(
+            db_path, result, (collection,), delete_all
+        )
 
     def update_all_layers_show(
         self,
@@ -7080,7 +7084,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             (collection,),
             ChangeOperation.REORDER,
             lambda: self._swap_layer_sequence.execute(
-                db_path, layer_uid_a, layer_uid_b
+                db_path,
+                layer_uid_a,
+                layer_uid_b,
+                bid_uid=self._active_bid_uid_for(db_path),
             ),
         )
         if not success:

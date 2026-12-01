@@ -10,14 +10,11 @@ from ....domain.entities.tower_crane_spec import (
     default_tower_crane_spec,
 )
 from .tower_crane_asset import tower_crane_kit_metadata, tower_crane_parts_without_edges
+from .tower_crane_layout import build_tower_crane_layout
 
 logger = logging.getLogger(__name__)
 TOWER_CRANE_MODELS_DIR = Path(__file__).resolve().parents[3] / "resources" / "models"
-# The shipped kits, in the order [crane model=...] lists them; the first is the
-# model a tag without ``model=`` gets. A new model adds its kit here (built by
-# tools/prepare_tower_crane_asset.py as tower_crane_<id>.glb).
 TOWER_CRANE_KIT_FILES = ("tower_crane_classic.glb", "tower_crane_liebherr.glb")
-# Help > About and the HTML export print every one of these.
 TOWER_CRANE_CREDIT_FIELDS = (
     "title",
     "author",
@@ -59,10 +56,6 @@ def load_tower_crane_kit(path: Path) -> TowerCraneKit:
     for field in TOWER_CRANE_CREDIT_FIELDS:
         if not isinstance(credit.get(field), str) or not credit[field]:
             raise ValueError(f"{path.name}: its credit lacks {field}")
-    # Lay out the model's default crane once, so a kit missing a key the layout
-    # reads is refused here rather than failing whenever its cranes are drawn.
-    from .tower_crane_layout import build_tower_crane_layout
-
     try:
         build_tower_crane_layout(
             default_tower_crane_spec(TowerCraneCatalog((model,))), metadata

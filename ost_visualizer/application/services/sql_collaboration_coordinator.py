@@ -66,9 +66,11 @@ from .local_draft_registry import LocalDraftRegistry
 from .pending_mutation_registry import PendingMutationRegistry
 from .remote_change_reconciliation_service import RemoteChangeReconciliationService
 from .synchronization_conflict_publisher import publish_synchronization_conflict
+from ..utils.user_text import shared_user_text, user_error_message
 from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
@@ -138,6 +140,21 @@ def _os_error_message(error: OSError) -> str:
     return (
         file_error_reason(error)
         or SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED
+    )
+
+
+def _user_failure_text(error: BaseException) -> str:
+    shared = shared_user_text(error)
+    if shared is not None:
+        return shared
+    logger.warning(
+        "SQL collaboration replaced %s text with a user sentence: %s",
+        type(error).__name__,
+        error,
+        exc_info=error,
+    )
+    return user_error_message(
+        error, SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
     )
 
 
@@ -580,7 +597,7 @@ class SqlCollaborationCoordinator:
                 runtime.database_id,
                 runtime.generation,
                 False,
-                str(exc),
+                _user_failure_text(exc),
             )
         self._dispatcher.dispatch(self._complete_database_drain, payload)
 
@@ -720,7 +737,7 @@ class SqlCollaborationCoordinator:
                 request.database_id,
                 request.operation_id,
                 callback,
-                str(exc),
+                _user_failure_text(exc),
                 owns_pending_entry=False,
             )
         try:
@@ -1063,7 +1080,7 @@ class SqlCollaborationCoordinator:
                 callback,
                 EditLeaseResult(
                     False,
-                    str(exc),
+                    _user_failure_text(exc),
                 ),
             )
             return
@@ -1420,7 +1437,13 @@ class SqlCollaborationCoordinator:
                 if runtime.stop_event.is_set():
                     break
                 failed_before_establishment = not runtime.established
-                self._handle_worker_failure(runtime, str(exc))
+                logger.warning(
+                    "SQL collaboration worker for %s lost its connection: %s",
+                    runtime.database_id,
+                    exc,
+                    exc_info=exc,
+                )
+                self._handle_worker_failure(runtime, _os_error_message(exc))
                 if failed_before_establishment and not runtime.retry_initial_failure:
                     runtime.end_reason = _WorkerEndReason.TRANSIENT_OPEN_FAILURE
                     break
@@ -1433,12 +1456,13 @@ class SqlCollaborationCoordinator:
                 )
                 runtime.stop_event.wait(delay)
             except ValueError as exc:
-                self._handle_worker_failure(runtime, str(exc))
+                message = _user_failure_text(exc)
+                self._handle_worker_failure(runtime, message)
                 with runtime.lock:
                     runtime.pending_delivery = True
                 self._dispatcher.dispatch(
                     self._on_reconciliation_required,
-                    (runtime.database_id, runtime.generation, str(exc)),
+                    (runtime.database_id, runtime.generation, message),
                 )
 
     @staticmethod
@@ -1601,7 +1625,7 @@ class SqlCollaborationCoordinator:
                             runtime_generation=request.runtime_generation,
                             operation_id=request.operation_id,
                             outcome_status=MutationOutcomeStatus.REJECTED,
-                            message=str(exc),
+                            message=_user_failure_text(exc),
                         ),
                     )
                     return
@@ -1746,7 +1770,9 @@ class SqlCollaborationCoordinator:
                         failure = (
                             exc
                             if isinstance(exc, (DatabaseCatalogError, OSError))
-                            else DatabaseCatalogError(str(exc), retryable=True)
+                            else DatabaseCatalogError(
+                                _user_failure_text(exc), retryable=True
+                            )
                         )
                         result = QueuedMutationResult(
                             database_id=request.database_id,
@@ -1787,7 +1813,7 @@ class SqlCollaborationCoordinator:
                     runtime_generation=request.runtime_generation,
                     operation_id=request.operation_id,
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                    message=str(exc),
+                    message=_user_failure_text(exc),
                 )
             except Exception as exc:
                 logger.exception(
@@ -2315,7 +2341,12 @@ class SqlCollaborationCoordinator:
                 raise
             except ValueError as exc:
                 self._deny_edit_request(
-                    request, draft_id, callback, session, acquired, str(exc)
+                    request,
+                    draft_id,
+                    callback,
+                    session,
+                    acquired,
+                    _user_failure_text(exc),
                 )
                 continue
             active_draft = self._local_drafts.get(draft_id)

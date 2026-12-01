@@ -9,6 +9,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Optional
+from ....application.dtos.import_result import (
+    IMPORT_FAILED_UNEXPECTEDLY,
+    ImportResult,
+    ImportStatus,
+)
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
 from ....presentation.visualization.exporters import ost_cab
 from ...app_paths import get_default_working_dir
@@ -193,6 +198,19 @@ def _inspect_package(member_names: Iterable[str]) -> _OspPackage:
     )
 
 
+_DAMAGED_OSP = ImportResult(
+    ImportStatus.DAMAGED, OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED
+)
+
+
+def _log_corrupt_embedded_ost(osp_file_path: str, error: ET.ParseError) -> None:
+    logger.error(
+        "Cannot import OSP %s: embedded OST data is corrupt: %s",
+        osp_file_path,
+        error,
+    )
+
+
 class OspImporter:
     def __init__(self, ost_importer: OstImporter):
         self._ost_importer = ost_importer
@@ -202,7 +220,7 @@ class OspImporter:
         osp_file_path: str,
         target_db_path: str,
         target_project_uid: Optional[str] = None,
-    ) -> bool:
+    ) -> ImportResult:
         try:
             with self._extracted_ost(osp_file_path) as ost_path:
                 return self._ost_importer.import_ost(
@@ -210,17 +228,13 @@ class OspImporter:
                 )
         except _OspFormatError as exc:
             logger.error("Cannot import OSP %s: %s", osp_file_path, exc)
-            return False
+            return _DAMAGED_OSP
         except ET.ParseError as exc:
-            logger.error(
-                "Cannot import OSP %s: embedded OST data is corrupt: %s",
-                osp_file_path,
-                exc,
-            )
-            return False
+            _log_corrupt_embedded_ost(osp_file_path, exc)
+            return _DAMAGED_OSP
         except Exception:
             logger.exception("Unexpected OSP import failure: %s", osp_file_path)
-            return False
+            return IMPORT_FAILED_UNEXPECTEDLY
 
     def import_osp_mutation(
         self,
@@ -239,6 +253,9 @@ class OspImporter:
                 )
         except _OspFormatError as exc:
             logger.error("Cannot import OSP %s: %s", osp_file_path, exc)
+            raise ValueError(OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED) from exc
+        except ET.ParseError as exc:
+            _log_corrupt_embedded_ost(osp_file_path, exc)
             raise ValueError(OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED) from exc
 
     @contextmanager

@@ -45,6 +45,7 @@ from ...utils.messagebox import (
 from ...utils.overlay_context_menu import IMAGE_FILE_FILTER
 from ...utils.persistent_header import PersistentHeaderController
 from ...utils.scales import ALL_SCALES, ARCH_SCALES, SCALES_BY_STYLE
+from ...utils.theme import get_app_error_text_color
 from ...utils.windows import PersistentDialogWindowState
 from ..areas_dialog import BidAreasDialog
 from ..employees_dialog import EmployeesDialog
@@ -147,8 +148,20 @@ class _PathLineEdit(QtWidgets.QLineEdit):
         super().__init__(parent)
         self._path = ""
         self._editing_path = False
+        self._path_problem = False
         self.setReadOnly(True)
         self.editingFinished.connect(self._finish_path_edit)
+
+    def set_path_problem(self, problem: bool) -> None:
+        self._path_problem = bool(problem)
+        self.apply_path_problem_color()
+
+    def apply_path_problem_color(self) -> None:
+        style = (
+            f"color: {get_app_error_text_color().name()};" if self._path_problem else ""
+        )
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
 
     def set_path(self, path: str) -> None:
         self._path = path or ""
@@ -189,7 +202,6 @@ class _PathLineEdit(QtWidgets.QLineEdit):
 
 class CoverSheetDialog(QtWidgets.QDialog):
     _ITEM_ROLE = QtCore.Qt.ItemDataRole.UserRole
-    _MISSING_PATH_COLOR = "#b00020"
     _PAGE_SIZE_COLUMN = 2
     _SCALE_COLUMN = 3
     _INDEX_COLUMN = 6
@@ -1559,10 +1571,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
         editor.set_path(path)
         probe = self._probe_file_path(path) if path else None
         if probe is None or (probe.exists and probe.is_file):
-            editor.setStyleSheet("")
+            editor.set_path_problem(False)
             editor.setToolTip(path)
             return
-        editor.setStyleSheet(f"color: {self._MISSING_PATH_COLOR};")
+        editor.set_path_problem(True)
         if probe.state is PathProbeState.INACCESSIBLE:
             editor.setToolTip(
                 COVER_SHEET_DIALOG_TOOLTIP_CANNOT_BE_ACCESSED.format(
@@ -2556,6 +2568,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 for js in self.data.job_statuses
             ],
         }
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            for editor in self.findChildren(_PathLineEdit):
+                editor.apply_path_problem_color()
 
     def showEvent(self, event: QtWidgets.QApplication.event) -> None:
         super().showEvent(event)

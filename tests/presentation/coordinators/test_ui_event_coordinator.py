@@ -14095,7 +14095,7 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
         warning.assert_called_once_with(
             "window",
             "Bid Areas",
-            "The SQL mutation queue is full.",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "The SQL mutation queue is full."),
         )
 
@@ -14463,7 +14463,7 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
                 warning.assert_called_once_with(
                     "window",
                     title,
-                    "The SQL mutation queue is full.",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                     Raised("RuntimeError", "The SQL mutation queue is full."),
                 )
 
@@ -15613,6 +15613,7 @@ from ost_visualizer.presentation.utils.messagebox import (
 )
 from tests.helpers.raised import Raised
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
 
@@ -16083,6 +16084,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             set_toggle_callback=Mock(),
             layer_added=_Sig(),
             layer_deleted=_Sig(),
+            layers_deleted=_Sig(),
             layer_usage_refresh_requested=_Sig(),
             layers_show_all=_Sig(),
             layer_moved=_Sig(),
@@ -16098,6 +16100,9 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         self.assertEqual(sidebar.layer_added.callbacks, [coordinator._on_layer_added])
         self.assertEqual(
             sidebar.layer_deleted.callbacks, [coordinator._on_layer_deleted]
+        )
+        self.assertEqual(
+            sidebar.layers_deleted.callbacks, [coordinator._on_layers_deleted]
         )
         self.assertEqual(
             sidebar.layers_show_all.callbacks, [coordinator._on_layers_show_all]
@@ -21357,7 +21362,17 @@ class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
                         BidRef("db.mdb", "8"), {}, lambda *_args: None
                     )
                 self.assertIs(returned, False)
-                self.assertEqual(shown, [("window", "Bid Areas", str(error), error)])
+                self.assertEqual(
+                    shown,
+                    [
+                        (
+                            "window",
+                            "Bid Areas",
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                            error,
+                        )
+                    ],
+                )
 
     def test_queue_receives_the_lease_handle_only_when_one_is_supplied(self):
         calls = []
@@ -22079,7 +22094,14 @@ class Sp3a5dQueuedMasterDataSaveTests(unittest.TestCase):
                 self.assertIs(started, False)
                 self.assertEqual(
                     env.warnings,
-                    [(env.window, EMPLOYEES_DIALOG_TITLE_EMPLOYEES, str(error), error)],
+                    [
+                        (
+                            env.window,
+                            EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                            error,
+                        )
+                    ],
                 )
                 self.assertEqual(env.criticals, [])
                 self.assertNotIn("completed", [c[0] for c in env.calls])
@@ -22172,7 +22194,15 @@ class Sp3a5dQueuedMasterDataSaveTests(unittest.TestCase):
                 started = self._start_layer(env, submit)
                 self.assertIs(started, False)
                 self.assertEqual(
-                    env.warnings, [(env.window, "Default Layers", str(error), error)]
+                    env.warnings,
+                    [
+                        (
+                            env.window,
+                            "Default Layers",
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                            error,
+                        )
+                    ],
                 )
                 self.assertEqual(env.calls, [])
 
@@ -22325,7 +22355,15 @@ class Sp3a5dQueuedMasterDataSaveTests(unittest.TestCase):
                 started, _ = self._start_condition_types(env)
                 self.assertIs(started, False)
                 self.assertEqual(
-                    env.warnings, [(env.window, "Condition Types", str(error), error)]
+                    env.warnings,
+                    [
+                        (
+                            env.window,
+                            "Condition Types",
+                            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                            error,
+                        )
+                    ],
                 )
                 self.assertNotIn("completed", [c[0] for c in env.calls])
 
@@ -31477,7 +31515,7 @@ class Sp3a5hPageSettingsAsyncTests(unittest.TestCase):
                     warning.assert_called_once_with(
                         coordinator.main_window,
                         SET_SCALE_DIALOG_TITLE_SET_SCALE,
-                        str(error),
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                         error,
                     )
                 else:
@@ -31596,7 +31634,10 @@ class Sp3a5hRenamePageAsyncTests(unittest.TestCase):
                 self.assertIs(result, False)
                 if expect_warning:
                     warning.assert_called_once_with(
-                        coordinator.main_window, "Rename Page", str(error), error
+                        coordinator.main_window,
+                        "Rename Page",
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                        error,
                     )
                 else:
                     warning.assert_not_called()
@@ -33394,6 +33435,21 @@ class _sp3a5i_WriteService:
     def queue_layer_delete(self, *args):
         return self._record("queue_layer_delete", args)
 
+    def delete_layers(self, *args):
+        result = self._record("delete_layers", args)
+        if isinstance(result, BatchWriteResult):
+            return result
+        uids = list(args[1])
+        return BatchWriteResult(
+            requested_uids=uids,
+            succeeded_uids=uids if result else [],
+            failed_uids=[] if result else uids,
+            reload_success=bool(result),
+        )
+
+    def queue_layers_delete(self, *args):
+        return self._record("queue_layers_delete", args)
+
     def swap_layer_sequence_result(self, *args):
         return self._written("swap_layer_sequence_result", args)
 
@@ -33412,6 +33468,8 @@ _sp3a5i_WRITE_NAMES = (
     "queue_layer_insert",
     "delete_layer_result",
     "queue_layer_delete",
+    "delete_layers",
+    "queue_layers_delete",
     "swap_layer_sequence_result",
     "queue_layer_reorder",
     "update_layer_name_result",
@@ -33455,6 +33513,10 @@ def _sp3a5i_layer_write_fixture(
             ),
             get_neighbor_uid=lambda direction: (
                 log.append(("sidebar.get_neighbor_uid", (direction,), {}))
+                or neighbor_uid
+            ),
+            uid_after_removal=lambda uids: (
+                log.append(("sidebar.uid_after_removal", (list(uids),), {}))
                 or neighbor_uid
             ),
         )
@@ -34538,6 +34600,168 @@ class Sp3a5iLayerDeleteTests(unittest.TestCase):
         self.assertIsNotNone(logs.records[0].exc_info)
         self.assertEqual(coordinator.log[-1], ("load_bid_layers_sidebar", (), {}))
         critical.assert_called_once()
+
+
+class Sp3a5iLayersBatchDeleteTests(unittest.TestCase):
+    """Several layers deleted from the sidebar in one action: one batch write
+    (all-or-nothing), one reload, the next layer selected; a locked bid is
+    refused silently; SQL bids use one queued change."""
+
+    UIDS = ["l1", "l2", "l3"]
+
+    def _stubbed(self, **kwargs):
+        coordinator = _sp3a5i_layer_write_fixture(**kwargs)
+        _sp3a5i_stub(coordinator, "_refuse_locked_layer_write")
+        return coordinator
+
+    def test_denied_page_settings_access_deletes_nothing_silently(self):
+        coordinator = self._stubbed(allowed=False)
+        with patch(_sp3a5i_MODULE + ".show_error") as error:
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(coordinator.checked_features, [Feature.EDIT_PAGE_SETTINGS])
+        self.assertEqual(coordinator.log, [])
+        error.assert_not_called()
+
+    def test_missing_selected_bid_or_failed_flush_deletes_nothing(self):
+        coordinator = self._stubbed(bid_ref=None)
+        coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(coordinator.log, [])
+        coordinator = self._stubbed(flush_ok=False)
+        coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(coordinator.log, [_sp3a5i_FLUSH])
+
+    def test_access_batch_is_one_write_and_selects_the_next_layer(self):
+        coordinator = self._stubbed(neighbor_uid="l4")
+        coordinator._project_write_service.results["delete_layers"] = True
+        with patch(_sp3a5i_MODULE + ".show_error") as error:
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(
+            _sp3a5i_writes(coordinator), [("delete_layers", ("a.mdb", self.UIDS), {})]
+        )
+        self.assertEqual(
+            coordinator.log[-1], ("sidebar.set_pending_selection", ("l4",), {})
+        )
+        self.assertNotIn("load_bid_layers_sidebar", _sp3a5i_names(coordinator))
+        error.assert_not_called()
+
+    def test_access_batch_with_no_layer_left_selects_nothing(self):
+        coordinator = self._stubbed(neighbor_uid=None)
+        coordinator._project_write_service.results["delete_layers"] = True
+        coordinator._on_layers_deleted(self.UIDS)
+        self.assertNotIn("sidebar.set_pending_selection", _sp3a5i_names(coordinator))
+
+    def test_access_batch_failure_reloads_the_list_and_reports_the_count(self):
+        coordinator = self._stubbed()
+        coordinator._project_write_service.results["delete_layers"] = False
+        with patch(_sp3a5i_MODULE + ".show_error") as error:
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(coordinator.log[-1], ("load_bid_layers_sidebar", (), {}))
+        error.assert_called_once()
+        self.assertIsNone(error.call_args.args[3])
+        self.assertEqual(
+            error.call_args.args[:3],
+            (
+                coordinator.main_window,
+                "Delete Layer",
+                f"Failed to delete 3 layers. No layer was deleted. {DB_LOCKED_HINT}",
+            ),
+        )
+        self.assertNotIn("sidebar.set_pending_selection", _sp3a5i_names(coordinator))
+
+    def test_access_batch_exception_is_reported_with_the_exception(self):
+        coordinator = self._stubbed()
+        failure = RuntimeError("driver detail")
+        coordinator._project_write_service.errors["delete_layers"] = failure
+        with patch(_sp3a5i_MODULE + ".show_error") as error:
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(error.call_args.args[3], failure)
+        self.assertEqual(
+            error.call_args.args[2],
+            f"Failed to delete 3 layers. No layer was deleted. {DB_LOCKED_HINT}",
+        )
+
+    def test_access_batch_written_but_not_refreshed_warns_once(self):
+        coordinator = self._stubbed()
+        coordinator._project_write_service.results["delete_layers"] = BatchWriteResult(
+            requested_uids=self.UIDS,
+            succeeded_uids=self.UIDS,
+            failed_uids=[],
+            reload_success=False,
+        )
+        with (
+            patch(_sp3a5i_MODULE + ".show_warning") as warning,
+            patch(_sp3a5i_MODULE + ".show_error") as error,
+        ):
+            coordinator._on_layers_deleted(self.UIDS)
+        error.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[1:],
+            (
+                "Refresh Error",
+                "The layers were deleted, but the layer list could not be refreshed. "
+                "Reopen the database to see the change.",
+            ),
+        )
+
+    def test_sql_batch_is_one_queued_change(self):
+        coordinator = self._stubbed(sql=True)
+        coordinator._on_layers_deleted(self.UIDS)
+        ((name, args, _kwargs),) = _sp3a5i_writes(coordinator)
+        self.assertEqual(name, "queue_layers_delete")
+        self.assertEqual(args[:3], ("a.mdb", "bid-1", self.UIDS))
+        self.assertTrue(callable(args[3]))
+
+    def test_sql_batch_completion_selects_the_next_layer_or_reports(self):
+        coordinator = self._stubbed(sql=True, neighbor_uid="l4")
+        _sp3a5i_stub(coordinator, "present_queued_mutation_error")
+        coordinator._on_layers_deleted(self.UIDS)
+        complete = _sp3a5i_writes(coordinator)[0][1][3]
+        complete(
+            QueuedMutationResult(
+                database_id="a.mdb",
+                runtime_generation=1,
+                operation_id="00000000-0000-0000-0000-000000000001",
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+            )
+        )
+        self.assertEqual(
+            coordinator.log[-1], ("sidebar.set_pending_selection", ("l4",), {})
+        )
+        with self.assertLogs(_sp3a5i_MODULE, level="WARNING"):
+            complete(
+                QueuedMutationResult(
+                    database_id="a.mdb",
+                    runtime_generation=1,
+                    operation_id="00000000-0000-0000-0000-000000000002",
+                    outcome_status=MutationOutcomeStatus.CONFLICT,
+                )
+            )
+        self.assertEqual(
+            _sp3a5i_names(coordinator)[-2:],
+            ["load_bid_layers_sidebar_from_memory", "present_queued_mutation_error"],
+        )
+
+    def test_sql_batch_refused_by_bid_lock_is_silent(self):
+        coordinator = self._stubbed(sql=True)
+        coordinator._project_write_service.errors["queue_layers_delete"] = (
+            ActiveBidLockedError("locked")
+        )
+        with patch(_sp3a5i_MODULE + ".show_error") as error:
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertEqual(
+            coordinator.log[-1], ("_refuse_locked_layer_write", ("Delete Layer",), {})
+        )
+        error.assert_not_called()
+        self.assertNotIn("delete_layers", _sp3a5i_names(coordinator))
+
+    def test_layer_deletion_pushes_no_undo_entry(self):
+        # Single layer deletion has no undo, so the batch has none either.
+        coordinator = self._stubbed()
+        coordinator._project_write_service.results["delete_layers"] = True
+        coordinator._on_layers_deleted(self.UIDS)
+        self.assertFalse(
+            any("undo" in name.lower() for name in _sp3a5i_names(coordinator))
+        )
 
 
 class Sp3a5iLayerMoveTests(unittest.TestCase):
@@ -37077,3 +37301,38 @@ class NativeViewOptionSyncTests(unittest.TestCase):
                     coordinator._app_config_presentation.applied, ["config"]
                 )
                 self.assertEqual(calls, ["sync", "menus"])
+
+
+class Sp3a5iLayersBatchDeleteEndTests(unittest.TestCase):
+    UIDS = Sp3a5iLayersBatchDeleteTests.UIDS
+    _stubbed = Sp3a5iLayersBatchDeleteTests._stubbed
+
+    def test_a_refresh_failure_after_the_delete_selects_nothing(self):
+        coordinator = self._stubbed(neighbor_uid="l4")
+        coordinator._project_write_service.results["delete_layers"] = BatchWriteResult(
+            requested_uids=self.UIDS,
+            succeeded_uids=self.UIDS,
+            failed_uids=[],
+            reload_success=False,
+        )
+        with patch(_sp3a5i_MODULE + ".show_warning"):
+            coordinator._on_layers_deleted(self.UIDS)
+        self.assertNotIn("sidebar.set_pending_selection", _sp3a5i_names(coordinator))
+
+    def test_a_committed_queued_delete_only_selects_the_next_layer(self):
+        coordinator = self._stubbed(sql=True, neighbor_uid="l4")
+        _sp3a5i_stub(coordinator, "_finish_queued_layer_write")
+        coordinator._on_layers_deleted(self.UIDS)
+        complete = _sp3a5i_writes(coordinator)[0][1][3]
+        complete(
+            QueuedMutationResult(
+                database_id="a.mdb",
+                runtime_generation=1,
+                operation_id="00000000-0000-0000-0000-000000000001",
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+            )
+        )
+        self.assertEqual(
+            coordinator.log[-1], ("sidebar.set_pending_selection", ("l4",), {})
+        )
+        self.assertNotIn("_finish_queued_layer_write", _sp3a5i_names(coordinator))

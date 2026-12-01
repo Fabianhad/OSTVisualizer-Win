@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 from typing import Callable, Optional
 from ..dtos.collaboration_dtos import ProjectImportPayload, QueuedMutationResult
+from ..dtos.import_result import ImportResult
 from ..interfaces.i_osp_importer import IOspImporter
 from ..interfaces.i_ost_importer import IOstImporter
 from .base_write_service import BaseWriteService
@@ -81,7 +82,7 @@ class ImportService(BaseWriteService):
         target_db_path: str,
         target_project_uid: Optional[str] = None,
         refresh: bool = True,
-    ) -> bool:
+    ) -> ImportResult:
         success = self._ost_importer.import_ost(
             ost_file_path, target_db_path, target_project_uid
         )
@@ -95,7 +96,7 @@ class ImportService(BaseWriteService):
         target_db_path: str,
         target_project_uid: Optional[str] = None,
         refresh: bool = True,
-    ) -> bool:
+    ) -> ImportResult:
         success = self._osp_importer.import_osp(
             osp_file_path, target_db_path, target_project_uid
         )

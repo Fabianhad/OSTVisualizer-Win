@@ -1,3 +1,4 @@
+import functools
 import logging
 import os
 import subprocess
@@ -40,6 +41,25 @@ def run_in_access_child(testcase) -> bool:
     )
     testcase.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     return True
+
+
+def in_access_child(test_method):
+    """Run an Access test in its own Python process.
+    The Access engine keeps process-level client tasks for every distinct
+    database a process has opened, even after its connections are closed; after
+    a few dozen generated databases (the full suite opens hundreds) a second
+    concurrent connection to one file fails with "Too many client tasks". A test
+    that needs concurrent connections to a generated database (a real window,
+    a reader plus a writer) therefore gets a fresh process.
+    """
+
+    @functools.wraps(test_method)
+    def run(testcase, *args, **kwargs):
+        if run_in_access_child(testcase):
+            return None
+        return test_method(testcase, *args, **kwargs)
+
+    return run
 
 
 def seed_access_bid(path: Path, pages, image_path: str = ""):

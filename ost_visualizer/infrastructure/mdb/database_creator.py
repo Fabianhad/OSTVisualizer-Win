@@ -1006,13 +1006,6 @@ class DatabaseCreator:
             cursor = conn.cursor()
             self._create_schema_tables(cursor, progress_callback)
             conn.commit()
-            if seed_name is not None:
-                self._apply_reference_schema_metadata(
-                    db_path,
-                    progress_callback=progress_callback,
-                )
-                self._insert_seed_rows(cursor, seed_name, progress_callback)
-                conn.commit()
         except Exception:
             operation_failed = True
             self._rollback_connection(conn, "schema creation")
@@ -1028,11 +1021,12 @@ class DatabaseCreator:
                 suppress_errors=operation_failed,
                 interrupt=interrupt,
             )
-        if seed_name is None:
-            self._apply_reference_schema_metadata(
-                db_path,
-                progress_callback=progress_callback,
-            )
+        self._apply_reference_schema_metadata(
+            db_path,
+            progress_callback=progress_callback,
+        )
+        if seed_name is not None:
+            self._insert_seed_data(db_path, seed_name, progress_callback)
 
     def _apply_reference_schema_metadata(
         self,

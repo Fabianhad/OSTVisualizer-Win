@@ -15,7 +15,13 @@ from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
 from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import DB_LOCKED_HINT, confirm, show_error, show_warning
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm,
+    queued_change_failure_message,
+    show_error,
+    show_warning,
+)
 from ..texts import (
     PROGRESS_DIALOG_LABEL_DUPLICATING,
     PROGRESS_DIALOG_LABEL_PASTING,
@@ -159,7 +165,7 @@ class ProjectWriteHandler:
             self._pending_sql_operations.discard(key)
             if on_failed is not None:
                 on_failed(None)
-            show_warning(self.window, title, str(exc), exc)
+            show_warning(self.window, title, queued_change_failure_message(exc), exc)
             return False
         except Exception:
             self._pending_sql_operations.discard(key)

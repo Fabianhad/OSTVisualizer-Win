@@ -1735,9 +1735,17 @@ class PageOperationsRealContractTests(unittest.TestCase):
             logs.records[0].getMessage(),
             "Failed to save page overlay rect for page 20 in x.mdb",
         )
+        from ost_visualizer.shared.texts import (
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+        )
+
         self.assertEqual(
             str(logs.records[0].exc_info[1]),
-            "This OST database has no writable columns for save_page_overlay_rect.",
+            MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+        )
+        self.assertEqual(
+            logs.records[0].exc_info[1].__notes__,
+            ["This OST database has no writable columns for save_page_overlay_rect."],
         )
 
     def test_overlay_rect_reports_the_translation_columns_it_had_to_skip(self):

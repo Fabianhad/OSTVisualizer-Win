@@ -146,6 +146,7 @@ from tests.helpers.sql.collaboration import (
     _UiThreadDispatcher,
 )
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     COLLABORATION_STORE_MESSAGE_THE_EDIT_LOCK_EXPIRED_AND_CAN,
     LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
@@ -1945,7 +1946,11 @@ class SqlCollaborationCoordinatorCollaborationTests(
                 "The SQL collaboration worker did not stop before the configured database-operation timeout.",
             ),
             (False, None, ""),
-            (False, RuntimeError("join failed"), "join failed"),
+            (
+                False,
+                RuntimeError("join failed"),
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+            ),
         ):
             with self.subTest(alive=alive, join_error=failure):
                 runtime = _DatabaseRuntime(descriptor.database_id, 1)
@@ -2749,7 +2754,7 @@ class SqlCollaborationCoordinatorProcessMutationRequestsTests(
                     results[0].message,
                     {
                         "rejected": "rejected geometry",
-                        "value_error": "invalid geometry",
+                        "value_error": SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                         "unexpected_error": (
                             SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_FAILED_BEFORE_IT
                         ),
@@ -4254,7 +4259,10 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
         self.assertEqual(len(results), 1)
         self.assertFalse(results[0].granted)
         self.assertIsNone(results[0].handle)
-        self.assertEqual(results[0].message, "second lock was denied")
+        self.assertEqual(
+            results[0].message,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        )
         # A denied batch leaves the session, locks and runtime ownership intact.
         runtime = coordinator._runtime(descriptor.database_id)
         self.assertFalse(store.closed.is_set())
@@ -4891,7 +4899,7 @@ class SqlCollaborationCoordinatorStartDatabaseTests(
             [
                 {
                     "database_id": descriptor.database_id,
-                    "reason": "invalid transaction marker",
+                    "reason": SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                 }
             ],
         )
@@ -9123,7 +9131,7 @@ class SqlCollaborationQueueIsolationTests(_SecondPassBase):
             [
                 (
                     MutationOutcomeStatus.REJECTED,
-                    "A pending mutation already uses this operation ID",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                     runtime.generation,
                 )
             ],
@@ -11762,8 +11770,14 @@ class SqlCollaborationWorkerRecoveryLoopTests(_SecondPassBase):
         self.assertEqual(
             states[-2:],
             [
-                ("disconnected", "invalid transaction marker"),
-                ("reconciliation_required", "invalid transaction marker"),
+                (
+                    "disconnected",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                ),
+                (
+                    "reconciliation_required",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                ),
             ],
         )
         self.assertTrue(store.closed.is_set())
@@ -14249,13 +14263,29 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
                     self.assertEqual(second, [])
                 else:
                     coordinator._process_edit_requests(runtime)
-                    self.assertEqual(second, [EditLeaseResult(False, str(error))])
+                    self.assertEqual(
+                        second,
+                        [
+                            EditLeaseResult(
+                                False,
+                                (
+                                    str(error)
+                                    if isinstance(error, DatabaseCatalogError)
+                                    else SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+                                ),
+                            )
+                        ],
+                    )
                     self.assertTrue(runtime.edit_requests.empty())
                 expected_message = (
                     "A file or network error stopped the change before it was saved. "
                     "Check the network connection and try again."
                     if isinstance(error, OSError)
-                    else str(error)
+                    else (
+                        str(error)
+                        if isinstance(error, DatabaseCatalogError)
+                        else SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+                    )
                 )
                 self.assertEqual(first, [EditLeaseResult(False, expected_message)])
                 self.assertEqual(
@@ -14290,7 +14320,7 @@ class SqlCollaborationEditProcessingTests(_SecondPassBase):
                         return locks
 
                     store.acquire_locks = acquire
-                    expected = "The local draft is no longer active"
+                    expected = SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
                 else:
                     original_activate = coordinator._local_drafts.activate
 
@@ -18423,4 +18453,184 @@ class SqlCollaborationCleanupLoggingTests(_SecondPassBase):
         self.assertEqual(_cleanup_error_text(OSError("socket")), "OSError: socket")
         self.assertEqual(
             _cleanup_error_text(ValueError("bad token")), "ValueError: bad token"
+        )
+
+
+class SqlCollaborationUserFacingFailureTextTests(_SecondPassBase):
+    """Queued-change results shown in dialogs carry a user sentence: a shared
+    texts sentence is kept, a developer RuntimeError or ValueError is replaced
+    by the generic sentence and its detail is logged with the traceback."""
+
+    COORDINATOR_LOGGER = (
+        "ost_visualizer.application.services.sql_collaboration_coordinator"
+    )
+
+    def _run(self, operation):
+        coordinator, runtime = self.ready_coordinator()
+        results = []
+        coordinator.queue_request(
+            _placement_request(runtime.database_id, "user-text"),
+            operation,
+            results.append,
+        )
+        coordinator._process_mutation_requests(runtime)
+        return results
+
+    def test_a_developer_error_before_commit_shows_the_generic_sentence(self):
+        from ost_visualizer.shared.texts import (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        )
+
+        def operation():
+            raise ValueError("SQL paste must use the collaboration queue")
+
+        with self.assertLogs(self.COORDINATOR_LOGGER, "WARNING") as logs:
+            results = self._run(operation)
+        self.assertEqual(
+            [(r.outcome_status, r.message) for r in results],
+            [
+                (
+                    MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                )
+            ],
+        )
+        self.assertTrue(any(record.exc_info for record in logs.records))
+        self.assertIn(
+            "SQL paste must use the collaboration queue", "\n".join(logs.output)
+        )
+
+    def test_a_shared_refusal_before_commit_is_shown_as_it_is(self):
+        from ost_visualizer.shared.texts import (
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )
+
+        def operation():
+            raise RuntimeError(
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE
+            )
+
+        with self.assertNoLogs(self.COORDINATOR_LOGGER, "WARNING"):
+            results = self._run(operation)
+        self.assertEqual(
+            results[0].message,
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )
+
+    def test_a_raw_submission_rejection_shows_the_generic_sentence(self):
+        from ost_visualizer.shared.texts import (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        )
+
+        coordinator, runtime = self.ready_coordinator()
+        results = []
+        with (
+            patch.object(
+                coordinator._pending_mutations,
+                "begin",
+                side_effect=ValueError("operation already pending: developer detail"),
+            ),
+            self.assertLogs(self.COORDINATOR_LOGGER, "WARNING"),
+        ):
+            coordinator.queue_request(
+                _placement_request(runtime.database_id, "raw-reject"),
+                lambda: _committed_execution("1"),
+                results.append,
+            )
+        self.assertEqual(
+            [r.message for r in results],
+            [SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE],
+        )
+
+
+class SqlCollaborationWorkerFailureTextTests(_SecondPassBase):
+    """The worker's disconnect message reaches the status panel and the open
+    callback: a file or network error shows its known-cause sentence, a developer
+    ValueError the generic sentence (also as the reconciliation reason), and the
+    detail is logged with the traceback."""
+
+    LOGGER = "ost_visualizer.application.services.sql_collaboration_coordinator"
+
+    def _fresh(self):
+        coordinator, _ready_runtime = self.ready_coordinator()
+        return coordinator, _DatabaseRuntime("sql-db", 1)
+
+    def _run(self, error):
+        coordinator, runtime = self._fresh()
+        failures, dispatched = [], []
+
+        def handle(runtime_arg, message, *state):
+            failures.append(message)
+            runtime_arg.stop_event.set()
+
+        with (
+            patch.object(coordinator._store, "start_session", side_effect=error),
+            patch.object(coordinator, "_handle_worker_failure", side_effect=handle),
+            patch.object(
+                coordinator._dispatcher,
+                "dispatch",
+                side_effect=lambda fn, payload: dispatched.append((fn, payload)),
+            ),
+            self.assertLogs(self.LOGGER, "WARNING") as logs,
+        ):
+            coordinator._run_worker(runtime)
+        self.assertTrue(any(record.exc_info for record in logs.records))
+        return coordinator, failures, dispatched
+
+    def test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence(
+        self,
+    ):
+        from ost_visualizer.shared.texts import (
+            FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
+        )
+
+        for error, expected in (
+            (
+                OSError(None, "network name gone", None, 64),
+                FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE,
+            ),
+            (
+                OSError("socket closed by peer"),
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
+            ),
+        ):
+            with self.subTest(error=str(error)):
+                _coordinator_unused, failures, _dispatched = self._run(error)
+                self.assertEqual(failures, [expected])
+
+    def test_a_developer_value_error_shows_the_generic_sentence_and_reason(self):
+        coordinator, failures, dispatched = self._run(
+            ValueError("feed row had no epoch")
+        )
+        generic = SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+        self.assertEqual(failures, [generic])
+        self.assertEqual(
+            dispatched,
+            [(coordinator._on_reconciliation_required, ("sql-db", 1, generic))],
+        )
+
+    def test_a_shared_refusal_value_error_is_kept(self):
+        from ost_visualizer.shared.texts import (
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )
+
+        coordinator, runtime = self._fresh()
+        failures = []
+
+        def handle(runtime_arg, message, *state):
+            failures.append(message)
+            runtime_arg.stop_event.set()
+
+        error = ValueError(
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE
+        )
+        with (
+            patch.object(coordinator._store, "start_session", side_effect=error),
+            patch.object(coordinator, "_handle_worker_failure", side_effect=handle),
+            patch.object(coordinator._dispatcher, "dispatch"),
+        ):
+            coordinator._run_worker(runtime)
+        self.assertEqual(
+            failures, [PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE]
         )

@@ -5,6 +5,7 @@ from typing import Iterable
 from PySide6 import QtWidgets
 from shiboken6 import isValid
 from ...application.dtos.application_info import APPLICATION_VERSION
+from ...application.utils.user_text import user_error_message
 from ...application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
     IDatabaseCatalog,
@@ -40,6 +41,7 @@ from ..texts import (
     SQL_DATABASE_DIALOG_LABEL_DATABASE,
     SQL_DATABASE_DIALOG_MESSAGE_DATABASE_SETUP_DID_NOT_COMPLETE_INSPECT,
     SQL_DATABASE_DIALOG_MESSAGE_SELECT_A_DATABASE,
+    SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY,
     SQL_DATABASE_DIALOG_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE_REACHED,
     SQL_DATABASE_DIALOG_MESSAGE_YOU_DO_NOT_HAVE_PERMISSION_TO,
@@ -181,14 +183,7 @@ class SqlDatabasePropertiesDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
             show_warning(
                 self,
                 SQL_DATABASE_DIALOG_TITLE_SQL_SERVER,
-                (
-                    user_failure_message(
-                        exc,
-                        SQL_DATABASE_DIALOG_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE_REACHED,
-                    )
-                    if isinstance(exc, OSError)
-                    else str(exc)
-                ),
+                self._failure_message(exc),
                 exc,
             )
             return
@@ -196,6 +191,22 @@ class SqlDatabasePropertiesDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
             return
         self._result_data = result
         self.accept()
+
+    def _failure_message(self, error: BaseException) -> str:
+        if isinstance(error, OSError):
+            return user_failure_message(
+                error, SQL_DATABASE_DIALOG_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE_REACHED
+            )
+        if isinstance(error, DatabaseCatalogError):
+            return str(error)
+        return user_error_message(
+            error,
+            (
+                SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING
+                if self._mode == SqlDatabasePropertiesMode.OPEN
+                else SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY
+            ),
+        )
 
     def _validate_open_selection(
         self, connection: SqlConnectionDialogResult
@@ -242,7 +253,18 @@ class SqlDatabasePropertiesDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
             )
             return None
         database_name = self.database_name_input.text().strip()
-        validate_sql_database_creation_name(database_name)
+        try:
+            validate_sql_database_creation_name(database_name)
+        except ValueError as exc:
+            show_warning(
+                self,
+                SQL_DATABASE_DIALOG_TITLE_SQL_SERVER,
+                user_error_message(
+                    exc, SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY
+                ),
+                validation=True,
+            )
+            return None
         credentials = SqlDatabaseRuntimeCredentials(
             connection.location.authentication_mode,
             connection.location.username,

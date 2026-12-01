@@ -103,6 +103,25 @@ def get_app_disabled_text_color() -> QtGui.QColor:
     return QtGui.QColor(120, 120, 120)
 
 
+_ERROR_TEXT_ON_LIGHT = QtGui.QColor(176, 0, 32)
+_ERROR_TEXT_ON_DARK = QtGui.QColor(255, 138, 128)
+
+
+def get_app_error_text_color(
+    background: Optional[QtGui.QColor] = None,
+) -> QtGui.QColor:
+    if background is None:
+        palette = _get_palette()
+        background = (
+            palette.color(QtGui.QPalette.ColorRole.Base)
+            if palette
+            else QtGui.QColor(255, 255, 255)
+        )
+    if background.lightnessF() < 0.5:
+        return QtGui.QColor(_ERROR_TEXT_ON_DARK)
+    return QtGui.QColor(_ERROR_TEXT_ON_LIGHT)
+
+
 def get_app_mid_color() -> QtGui.QColor:
     palette = _get_palette()
     if palette:

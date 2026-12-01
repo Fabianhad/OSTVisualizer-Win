@@ -149,7 +149,8 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
             ) as error, patch.object(
                 QtWidgets.QMessageBox, "question"
             ) as question, patch(
-                "ost_visualizer.presentation.dialogs.layers_dialog.confirm_multi_delete",
+                "ost_visualizer.presentation.dialogs.layers_dialog."
+                "confirm_all_or_nothing_delete",
                 side_effect=AssertionError("usage failure reached the confirmation"),
             ):
                 child._on_delete()

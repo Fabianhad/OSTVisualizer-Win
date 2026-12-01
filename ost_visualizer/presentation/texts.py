@@ -1393,6 +1393,9 @@ UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER = "Delete Layer"
 UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER = (
     "Failed to delete layer. {db_locked_hint}"
 )
+UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS = (
+    "Failed to delete {layer_count} layers. No layer was deleted. {db_locked_hint}"
+)
 UI_EVENT_COORDINATOR_TITLE_EDITING_UNAVAILABLE = "Editing Unavailable"
 UI_EVENT_COORDINATOR_TITLE_BID_AREAS = "Bid Areas"
 UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES = "Condition Types"
@@ -1412,6 +1415,10 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE = (
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_DELETED_BUT_THE = (
     "The layer was deleted, but the layer list could not be refreshed. Reopen the "
+    "database to see the change."
+)
+UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE = (
+    "The layers were deleted, but the layer list could not be refreshed. Reopen the "
     "database to see the change."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_USAGE_COULD_NOT_BE_CHECKED = (
@@ -1601,6 +1608,10 @@ SQL_CONNECTION_DIALOG_TITLE_CONNECT_TO_SQL_SERVER = "Connect to SQL Server"
 # Dialogs: dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_NEW_FOLDER = "New Folder"
 # Dialogs: dialogs.sql_database_dialog
+SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING = (
+    "An unexpected error stopped opening the database. Please try again; if the "
+    "problem continues, contact support."
+)
 SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY = (
     "SQL database setup failed unexpectedly. Inspect the server before retrying; no "
     "connection was registered or database dropped."
@@ -1740,9 +1751,6 @@ EDIT_CONDITION_DIALOG_TOOLTIP_CONDITION_STYLE_CANNOT_BE_CHANGED_AFTER = (
 )
 # Dialogs: dialogs.layers_dialog
 LAYERS_DIALOG_MESSAGE_FAILED_TO_RENAME_LAYER = "Failed to rename layer."
-LAYERS_DIALOG_MESSAGE_SOME_LAYERS_WERE_DELETED_BUT_ONE = (
-    "Some layers were deleted, but one or more deletes failed."
-)
 LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH = (
     "Layers were deleted, but the refresh failed."
 )

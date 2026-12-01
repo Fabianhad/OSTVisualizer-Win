@@ -68,7 +68,6 @@ def build_tower_crane_scene_data(
             cranes.append((crane, metadata))
     if not cranes:
         return None
-    # Only the kits that some crane uses are embedded, each once.
     kits: List[SceneTowerCraneKit] = []
     kit_index: Dict[str, Optional[int]] = {}
     placements: List[SceneTowerCranePlacement] = []
@@ -134,7 +133,6 @@ def build_tower_crane_scene_data(
         return None
     used = sorted({layout["kit"] for layout in layouts})
     if len(used) != len(kits):
-        # A kit whose every crane failed to lay out is not embedded.
         renumber = {old: new for new, old in enumerate(used)}
         kits = [kits[old] for old in used]
         for layout in layouts:

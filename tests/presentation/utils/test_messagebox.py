@@ -34,9 +34,10 @@ class DialogLifecycleTests(unittest.TestCase):
         app = _dialog_lifecycle_support__app()
         owner = QtWidgets.QWidget()
         try:
-            with patch.object(
-                QtWidgets.QMessageBox, "exec", return_value=0
-            ), patch.object(QtWidgets.QMessageBox, "clickedButton", return_value=None):
+            with (
+                patch.object(QtWidgets.QMessageBox, "exec", return_value=0),
+                patch.object(QtWidgets.QMessageBox, "clickedButton", return_value=None),
+            ):
                 for index in range(100):
                     self.assertEqual(
                         confirm_delete_conditions(
@@ -79,8 +80,11 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
                     selected["button"] = button
             return 0
 
-        with patch.object(QtWidgets.QMessageBox, "exec", pick), patch.object(
-            QtWidgets.QMessageBox, "clickedButton", lambda _box: selected["button"]
+        with (
+            patch.object(QtWidgets.QMessageBox, "exec", pick),
+            patch.object(
+                QtWidgets.QMessageBox, "clickedButton", lambda _box: selected["button"]
+            ),
         ):
             result = confirm_delete_conditions(owner, self.NAMES)
         return result, offered, list(remaining_choices)
@@ -120,8 +124,9 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
             texts.append(box.text())
             return 0
 
-        with patch.object(QtWidgets.QMessageBox, "exec", pick), patch.object(
-            QtWidgets.QMessageBox, "clickedButton", lambda _box: None
+        with (
+            patch.object(QtWidgets.QMessageBox, "exec", pick),
+            patch.object(QtWidgets.QMessageBox, "clickedButton", lambda _box: None),
         ):
             confirm_delete_conditions(owner, names)
         return texts
@@ -175,11 +180,13 @@ class ConfirmMultiDeleteTests(unittest.TestCase):
             self.assertIsNone(confirm_multi_delete(None, "Delete", self.ITEMS, {"1"}))
 
     def test_all_items_in_use_warns_without_asking(self):
-        with patch.object(QtWidgets.QMessageBox, "question") as ask, patch.object(
-            QtWidgets.QMessageBox, "warning"
-        ) as warn, self.assertLogs(
-            "ost_visualizer.presentation.utils.messagebox", "WARNING"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "question") as ask,
+            patch.object(QtWidgets.QMessageBox, "warning") as warn,
+            self.assertLogs(
+                "ost_visualizer.presentation.utils.messagebox", "WARNING"
+            ) as logs,
+        ):
             result = confirm_multi_delete(None, "Delete", self.ITEMS, {"1", "2"})
         self.assertIsNone(result)
         ask.assert_not_called()
@@ -271,9 +278,10 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_error_logs_at_error_with_the_traceback_and_shows_a_critical_box(self):
         exc = _raised("disk is full")
-        with patch.object(QtWidgets.QMessageBox, "critical") as box, self.assertLogs(
-            CALLER_LOGGER, "ERROR"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR") as logs,
+        ):
             show_error(None, "Save Failed", "Failed to save the bid.", exc)
         box.assert_called_once_with(None, "Save Failed", "Failed to save the bid.")
         self.assertEqual(len(logs.records), 1)
@@ -293,9 +301,10 @@ class ShowErrorTests(unittest.TestCase):
         )
         for helper, static, level in cases:
             with self.subTest(static):
-                with patch.object(
-                    QtWidgets.QMessageBox, static
-                ) as box, self.assertLogs(CALLER_LOGGER, "INFO") as logs:
+                with (
+                    patch.object(QtWidgets.QMessageBox, static) as box,
+                    self.assertLogs(CALLER_LOGGER, "INFO") as logs,
+                ):
                     helper(None, "Import", "The import finished with problems.")
                 box.assert_called_once_with(
                     None, "Import", "The import finished with problems."
@@ -308,9 +317,10 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_a_warning_dialog_for_a_failure_with_an_exception_logs_at_error(self):
         exc = _raised("connection reset")
-        with patch.object(QtWidgets.QMessageBox, "warning") as box, self.assertLogs(
-            CALLER_LOGGER, "WARNING"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as box,
+            self.assertLogs(CALLER_LOGGER, "WARNING") as logs,
+        ):
             show_warning(None, "Bid Areas", "The bid areas could not be saved.", exc)
         box.assert_called_once_with(
             None, "Bid Areas", "The bid areas could not be saved."
@@ -319,9 +329,10 @@ class ShowErrorTests(unittest.TestCase):
         self.assertIs(logs.records[0].exc_info[1], exc)
 
     def test_an_input_validation_warning_logs_at_info_and_shows_a_warning_box(self):
-        with patch.object(QtWidgets.QMessageBox, "warning") as box, self.assertLogs(
-            CALLER_LOGGER, "DEBUG"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as box,
+            self.assertLogs(CALLER_LOGGER, "DEBUG") as logs,
+        ):
             show_warning(
                 None, "Edit Condition", "Rise must be a number.", validation=True
             )
@@ -382,9 +393,10 @@ class ShowErrorTests(unittest.TestCase):
     def test_a_non_modal_warning_logs_and_opens_a_box_that_does_not_block(self):
         parent = QtWidgets.QWidget()
         try:
-            with patch.object(
-                QtWidgets.QMessageBox, "warning"
-            ) as blocking, self.assertLogs(CALLER_LOGGER, "WARNING") as logs:
+            with (
+                patch.object(QtWidgets.QMessageBox, "warning") as blocking,
+                self.assertLogs(CALLER_LOGGER, "WARNING") as logs,
+            ):
                 box = show_warning(
                     parent,
                     "Takeoff Placement",
@@ -438,16 +450,18 @@ class ShowErrorTests(unittest.TestCase):
                 messagebox._caller_logger(None, 1)
 
     def test_without_an_exception_the_record_has_no_traceback(self):
-        with patch.object(QtWidgets.QMessageBox, "critical"), self.assertLogs(
-            CALLER_LOGGER, "ERROR"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical"),
+            self.assertLogs(CALLER_LOGGER, "ERROR") as logs,
+        ):
             show_error(None, "Open", "The file could not be opened.")
         self.assertIsNone(logs.records[0].exc_info)
 
     def test_context_is_logged_with_the_shown_text_in_one_record(self):
-        with patch.object(QtWidgets.QMessageBox, "warning"), self.assertLogs(
-            CALLER_LOGGER, "WARNING"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning"),
+            self.assertLogs(CALLER_LOGGER, "WARNING") as logs,
+        ):
             show_warning(
                 None,
                 "Rename",
@@ -462,42 +476,48 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_an_explicit_logger_receives_the_record(self):
         named = logging.getLogger("tests.error_dialogs.explicit")
-        with patch.object(QtWidgets.QMessageBox, "critical"), self.assertLogs(
-            named, "ERROR"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical"),
+            self.assertLogs(named, "ERROR") as logs,
+        ):
             show_error(None, "Export", "Failed to export the PDF.", logger=named)
         self.assertEqual(logs.records[0].name, "tests.error_dialogs.explicit")
 
     def test_text_taken_from_the_exception_is_not_logged_twice(self):
         exc = _raised("The database is read-only.")
-        with patch.object(QtWidgets.QMessageBox, "critical") as box, self.assertLogs(
-            CALLER_LOGGER, "ERROR"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR") as logs,
+        ):
             show_error(None, "Save", str(exc), exc)
         box.assert_called_once_with(None, "Save", "The database is read-only.")
         self.assertEqual(logs.output[0].count("The database is read-only."), 1)
         self.assertNotIn("The database is read-only.", logs.records[0].getMessage())
 
     def test_a_missing_parent_shows_an_unparented_box(self):
-        with patch.object(QtWidgets.QMessageBox, "warning") as box, self.assertLogs(
-            CALLER_LOGGER, "WARNING"
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as box,
+            self.assertLogs(CALLER_LOGGER, "WARNING"),
         ):
             show_warning(None, "Paste", "Nothing to paste.")
         self.assertIsNone(box.call_args.args[0])
 
     def test_a_deleted_parent_falls_back_to_an_unparented_box(self):
         widget = QtWidgets.QWidget()
-        with patch.object(messagebox, "isValid", return_value=False), patch.object(
-            QtWidgets.QMessageBox, "critical"
-        ) as box, self.assertLogs(CALLER_LOGGER, "ERROR"):
+        with (
+            patch.object(messagebox, "isValid", return_value=False),
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR"),
+        ):
             show_error(widget, "Delete", "Failed to delete the page.")
         self.assertIsNone(box.call_args.args[0])
         widget.deleteLater()
 
     def test_a_valid_parent_is_kept(self):
         widget = QtWidgets.QWidget()
-        with patch.object(QtWidgets.QMessageBox, "critical") as box, self.assertLogs(
-            CALLER_LOGGER, "ERROR"
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR"),
         ):
             show_error(widget, "Delete", "Failed to delete the page.")
         self.assertIs(box.call_args.args[0], widget)
@@ -505,18 +525,22 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_a_failing_logger_still_shows_the_dialog_and_never_raises(self):
         broken = logging.getLogger("tests.error_dialogs.broken")
-        with patch.object(
-            broken, "log", side_effect=RuntimeError("handler down")
-        ), patch.object(QtWidgets.QMessageBox, "critical") as box:
+        with (
+            patch.object(broken, "log", side_effect=RuntimeError("handler down")),
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+        ):
             show_error(
                 None, "Save", "Failed to save the bid.", _raised("x"), logger=broken
             )
         box.assert_called_once_with(None, "Save", "Failed to save the bid.")
 
     def test_a_failing_dialog_never_raises_and_is_logged(self):
-        with patch.object(
-            QtWidgets.QMessageBox, "warning", side_effect=RuntimeError("no screen")
-        ), self.assertLogs(CALLER_LOGGER, "WARNING") as logs:
+        with (
+            patch.object(
+                QtWidgets.QMessageBox, "warning", side_effect=RuntimeError("no screen")
+            ),
+            self.assertLogs(CALLER_LOGGER, "WARNING") as logs,
+        ):
             show_warning(None, "Reload", "Reload the database.")
         self.assertEqual(logs.records[0].getMessage(), "Reload: Reload the database.")
         failure = [
@@ -525,18 +549,22 @@ class ShowErrorTests(unittest.TestCase):
         self.assertEqual(len(failure), 1)
 
     def test_an_interrupt_while_showing_is_not_swallowed(self):
-        with patch.object(
-            QtWidgets.QMessageBox, "critical", side_effect=KeyboardInterrupt
-        ), self.assertLogs(CALLER_LOGGER, "ERROR"):
+        with (
+            patch.object(
+                QtWidgets.QMessageBox, "critical", side_effect=KeyboardInterrupt
+            ),
+            self.assertLogs(CALLER_LOGGER, "ERROR"),
+        ):
             with self.assertRaises(KeyboardInterrupt):
                 show_error(None, "Save", "Failed to save the bid.")
 
     def test_no_dialog_during_application_shutdown_but_the_failure_is_logged(self):
         probe = _Probe(True)
         register_shutdown_probe(probe.check)
-        with patch.object(QtWidgets.QMessageBox, "critical") as box, self.assertLogs(
-            CALLER_LOGGER, "ERROR"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR") as logs,
+        ):
             show_error(None, "Save", "Failed to save the bid.")
         box.assert_not_called()
         self.assertEqual(
@@ -545,10 +573,10 @@ class ShowErrorTests(unittest.TestCase):
         )
 
     def test_no_dialog_while_qt_is_closing_down(self):
-        with patch.object(
-            QtCore.QCoreApplication, "closingDown", return_value=True
-        ), patch.object(QtWidgets.QMessageBox, "warning") as box, self.assertLogs(
-            CALLER_LOGGER, "WARNING"
+        with (
+            patch.object(QtCore.QCoreApplication, "closingDown", return_value=True),
+            patch.object(QtWidgets.QMessageBox, "warning") as box,
+            self.assertLogs(CALLER_LOGGER, "WARNING"),
         ):
             show_warning(None, "Close", "Failed to close the bid.")
         box.assert_not_called()
@@ -556,8 +584,9 @@ class ShowErrorTests(unittest.TestCase):
     def test_a_probe_that_is_not_shutting_down_lets_the_dialog_show(self):
         probe = _Probe(False)
         register_shutdown_probe(probe.check)
-        with patch.object(QtWidgets.QMessageBox, "critical") as box, self.assertLogs(
-            CALLER_LOGGER, "ERROR"
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as box,
+            self.assertLogs(CALLER_LOGGER, "ERROR"),
         ):
             show_error(None, "Save", "Failed to save the bid.")
         box.assert_called_once()
@@ -572,13 +601,12 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_a_user_notice_is_logged_once_without_any_dialog(self):
         exc = _raised("lock lost")
-        with patch.object(QtWidgets.QMessageBox, "critical") as critical, patch.object(
-            QtWidgets.QMessageBox, "warning"
-        ) as warning, patch.object(
-            QtWidgets.QMessageBox, "information"
-        ) as information, self.assertLogs(
-            CALLER_LOGGER, "WARNING"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as critical,
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch.object(QtWidgets.QMessageBox, "information") as information,
+            self.assertLogs(CALLER_LOGGER, "WARNING") as logs,
+        ):
             log_user_notice(
                 logging.WARNING, "Undo", "The change could not be undone.", exc
             )
@@ -603,9 +631,12 @@ class ShowErrorTests(unittest.TestCase):
             "def fail():\n    show_warning(None, 'Paste', 'Nothing to paste.')\n",
             namespace,
         )
-        with patch.object(QtWidgets.QMessageBox, "warning"), self.assertLogs(
-            "ost_visualizer.presentation.utils.messagebox", "WARNING"
-        ) as logs:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning"),
+            self.assertLogs(
+                "ost_visualizer.presentation.utils.messagebox", "WARNING"
+            ) as logs,
+        ):
             namespace["fail"]()
         self.assertEqual(logs.records[0].funcName, "fail")
 
@@ -628,13 +659,12 @@ class ShowErrorTests(unittest.TestCase):
         for name in helpers:
             for exc in (None, _raised("boom")):
                 with self.subTest(helper=name, exc=exc is not None):
-                    with patch.object(QtWidgets.QMessageBox, "critical"), patch.object(
-                        QtWidgets.QMessageBox, "warning"
-                    ), patch.object(
-                        QtWidgets.QMessageBox, "information"
-                    ), self.assertLogs(
-                        CALLER_LOGGER, "INFO"
-                    ) as logs:
+                    with (
+                        patch.object(QtWidgets.QMessageBox, "critical"),
+                        patch.object(QtWidgets.QMessageBox, "warning"),
+                        patch.object(QtWidgets.QMessageBox, "information"),
+                        self.assertLogs(CALLER_LOGGER, "INFO") as logs,
+                    ):
                         if name == "log_user_notice":
                             messagebox.log_user_notice(logging.WARNING, "T", "M", exc)
                         elif name == "show_info":
@@ -655,3 +685,82 @@ class ShowErrorTests(unittest.TestCase):
         owner = Broken()
         register_shutdown_probe(owner.check)
         self.assertFalse(application_shutting_down())
+
+
+class ConfirmAllOrNothingDeleteTests(unittest.TestCase):
+    """Bulk delete for Bid Areas and Layers: one confirmation that names the
+    count, and any blocked item refuses the whole selection before a write."""
+
+    MODULE = "ost_visualizer.presentation.utils.messagebox"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _run(self, items, blocked, reply=QtWidgets.QMessageBox.StandardButton.Yes):
+        from ost_visualizer.presentation.utils.messagebox import (
+            confirm_all_or_nothing_delete,
+        )
+
+        with (
+            patch.object(
+                QtWidgets.QMessageBox, "question", return_value=reply
+            ) as question,
+            patch(f"{self.MODULE}.show_warning") as warning,
+        ):
+            confirmed = confirm_all_or_nothing_delete(
+                "parent", "Delete Layer", items, blocked
+            )
+        return confirmed, question, warning
+
+    def test_one_item_asks_with_the_singular_text(self):
+        confirmed, question, warning = self._run([("Walls", "1")], set())
+        self.assertTrue(confirmed)
+        self.assertEqual(
+            question.call_args.args[:3], ("parent", "Delete Layer", "Delete 1 item?")
+        )
+        warning.assert_not_called()
+
+    def test_several_items_ask_once_with_the_plural_text(self):
+        confirmed, question, _warning = self._run(
+            [("Walls", "1"), ("Doors", "2"), ("Roof", "3")], set()
+        )
+        self.assertTrue(confirmed)
+        question.assert_called_once()
+        self.assertEqual(question.call_args.args[2], "Delete 3 items?")
+
+    def test_a_no_answer_deletes_nothing(self):
+        confirmed, _question, _warning = self._run(
+            [("Walls", "1"), ("Doors", "2")],
+            set(),
+            reply=QtWidgets.QMessageBox.StandardButton.No,
+        )
+        self.assertFalse(confirmed)
+
+    def test_one_blocked_item_refuses_the_whole_selection_without_asking(self):
+        confirmed, question, warning = self._run(
+            [("Walls", "1"), ("Doors", "2"), ("Roof", "3")], {"2"}
+        )
+        self.assertFalse(confirmed)
+        question.assert_not_called()
+        warning.assert_called_once_with(
+            "parent", "Delete Layer", 'Cannot delete "Doors" because it is in use.'
+        )
+
+    def test_every_blocked_item_is_named_with_its_own_sentence(self):
+        confirmed, question, warning = self._run(
+            [("Walls", "1"), ("Doors", "2"), ("Roof", "3")], {"1", "3"}
+        )
+        self.assertFalse(confirmed)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[2],
+            'Cannot delete "Walls" because it is in use.\n'
+            'Cannot delete "Roof" because it is in use.',
+        )
+
+    def test_an_empty_selection_asks_nothing(self):
+        confirmed, question, warning = self._run([], set())
+        self.assertFalse(confirmed)
+        question.assert_not_called()
+        warning.assert_not_called()

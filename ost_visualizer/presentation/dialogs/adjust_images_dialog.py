@@ -265,12 +265,16 @@ class AdjustImagesDialog(QtWidgets.QDialog):
         return True
 
     def _on_ok(self) -> None:
-        if self._dirty:
-            self._accept_after_save = True
-            if not self._apply_changes():
-                self._accept_after_save = False
+        if not self._dirty:
+            self.accept()
             return
-        self.accept()
+        self._accept_after_save = True
+        if not self._apply_changes():
+            self._accept_after_save = False
+            return
+        if self._accept_after_save and not self._save_pending:
+            self._accept_after_save = False
+            self.accept()
 
     def _on_apply(self) -> None:
         self._apply_changes()

@@ -13,7 +13,12 @@ from ..dialogs.cover_sheet.context import CoverSheetContext
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
-from ..utils.messagebox import DB_LOCKED_HINT, confirm, show_error
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm,
+    queued_change_failure_message,
+    show_error,
+)
 from ..utils.ost_blocking import exec_with_ost_blocking
 from ..texts import (
     COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
@@ -435,7 +440,7 @@ class CoverSheetHandler:
                     edit_lease_handle=edit_lease_handle,
                 )
         except (RuntimeError, ValueError) as exc:
-            show_error(self.window, title, str(exc), exc)
+            show_error(self.window, title, queued_change_failure_message(exc), exc)
             return False
         return True
 
@@ -492,7 +497,7 @@ class CoverSheetHandler:
             show_error(
                 self.window,
                 COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False
@@ -536,7 +541,12 @@ class CoverSheetHandler:
             logger.warning("Bid Areas blocked: the active bid is locked")
             return False
         except (RuntimeError, ValueError) as exc:
-            show_error(self.window, COVER_SHEET_HANDLER_TITLE_BID_AREAS, str(exc), exc)
+            show_error(
+                self.window,
+                COVER_SHEET_HANDLER_TITLE_BID_AREAS,
+                queued_change_failure_message(exc),
+                exc,
+            )
             return False
         return True
 
@@ -579,7 +589,7 @@ class CoverSheetHandler:
             show_error(
                 self.window,
                 COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False
@@ -627,7 +637,7 @@ class CoverSheetHandler:
             show_error(
                 self.window,
                 COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-                str(exc),
+                queued_change_failure_message(exc),
                 exc,
             )
             return False

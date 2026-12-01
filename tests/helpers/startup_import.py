@@ -11,6 +11,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
+from ost_visualizer.application.dtos.import_result import IMPORT_SUCCEEDED
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
@@ -78,12 +79,12 @@ class FakeImportService:
     def import_ost(self, source, target_db, project_uid, refresh=True):
         self.calls.append(("ost", source, target_db, project_uid, refresh))
         self._add_project(target_db)
-        return True
+        return IMPORT_SUCCEEDED
 
     def import_osp(self, source, target_db, project_uid, refresh=True):
         self.calls.append(("osp", source, target_db, project_uid, refresh))
         self._add_project(target_db)
-        return True
+        return IMPORT_SUCCEEDED
 
     def reload_and_notify(self, target_db):
         self.reloads.append(target_db)

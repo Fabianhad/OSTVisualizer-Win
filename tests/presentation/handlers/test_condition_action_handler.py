@@ -728,7 +728,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         warning.assert_called_once_with(
             "window",
             "Other Operation",
-            "Could not queue.",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("ValueError", "Could not queue."),
         )
         self.assertEqual(handler._pending_sql_operations, {key})
@@ -3446,7 +3446,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
         warning.assert_called_once_with(
             "window",
             "Rejected",
-            "The SQL mutation queue is full.",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "The SQL mutation queue is full."),
         )
         self.assertEqual(blocked, [True])
@@ -3790,7 +3790,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
             tree.setCurrentItem(tree.topLevelItem(0))
             tree.topLevelItem(0).setSelected(True)
             with patch(
-                f"{self.DIALOG}.confirm_multi_delete", return_value=[("Roads", "40")]
+                f"{self.DIALOG}.confirm_all_or_nothing_delete", return_value=True
             ):
                 dialog._on_delete()
         else:
@@ -4568,7 +4568,10 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
                 self.assertIs(started, False)
                 self.assertEqual((failed, blocked), ([], []))
                 harness.warning.assert_called_once_with(
-                    "window", "Title", str(error), error
+                    "window",
+                    "Title",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                    error,
                 )
                 self.assertEqual(harness.handler._pending_sql_operations, set())
 
@@ -9152,6 +9155,7 @@ from ost_visualizer.presentation.texts import (
 )
 from tests.helpers.raised import Raised
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
@@ -9503,7 +9507,7 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
                 harness.warning.assert_called_once_with(
                     harness.coordinator.conditions_sidebar.window(),
                     CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
-                    str(failure),
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
                     failure,
                 )
                 self.assertEqual(harness.plan_handler.aborted, 1)

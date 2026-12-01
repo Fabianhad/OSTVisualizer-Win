@@ -18,6 +18,7 @@ from ost_visualizer.presentation.dialogs.areas_dialog import (
     BidAreasDialog as MasterBidAreasDialog,
 )
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
     with_workspace_state,
@@ -322,8 +323,8 @@ class AreaDialogEditingTests(unittest.TestCase):
             self.assertEqual(item.data(0, dialog._UID_ROLE), "area-2")
             with patch(
                 "ost_visualizer.presentation.dialogs.areas_dialog."
-                "confirm_multi_delete",
-                return_value=None,
+                "confirm_all_or_nothing_delete",
+                return_value=False,
             ) as confirm:
                 dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
                 dialog._on_delete()
@@ -633,8 +634,8 @@ class AreaDialogEditingTests(unittest.TestCase):
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
             with patch(
                 "ost_visualizer.presentation.dialogs.areas_dialog."
-                "confirm_multi_delete",
-                return_value=None,
+                "confirm_all_or_nothing_delete",
+                return_value=False,
             ) as confirm:
                 dialog._on_delete()
             confirm.assert_called_once_with(
@@ -648,8 +649,8 @@ class AreaDialogEditingTests(unittest.TestCase):
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
             with patch(
                 "ost_visualizer.presentation.dialogs.areas_dialog."
-                "confirm_multi_delete",
-                return_value=[("Main", "area-1")],
+                "confirm_all_or_nothing_delete",
+                return_value=True,
             ):
                 dialog._on_delete()
             self.assertEqual(dialog.tree.topLevelItemCount(), 1)
@@ -892,3 +893,272 @@ class AreaDialogEditingTests(unittest.TestCase):
             dialog.close()
             dialog.cleanup()
             dialog.deleteLater()
+
+
+class BidAreasDialogMultiSelectDeleteTests(unittest.TestCase):
+    """Several areas can be selected (Ctrl+click, Shift+click, Ctrl+A, keyboard)
+    and deleted in one action; one confirmation names the count; any area in
+    use (or with sub-areas, refused as today) refuses the whole selection."""
+
+    HELPER = "ost_visualizer.presentation.utils.messagebox"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _dialog(self, used=(), areas=None, **options):
+        areas = areas or [
+            BidArea(f"area-{rank}", "bid-1", "", name, rank)
+            for rank, name in enumerate(("Main", "North", "South", "East"), start=1)
+        ]
+        save_calls = []
+        options.setdefault("save_fn", lambda changes: save_calls.append(changes) or {})
+        dialog = _master_data_support_MasterBidAreasDialog(
+            _master_data_support_FakeIconProvider(),
+            bid_areas=areas,
+            used_uids_fn=lambda: set(used),
+            **options,
+        )
+
+        def close():
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+        self.addCleanup(close)
+        dialog.show()
+        self.app.processEvents()
+        return dialog, save_calls
+
+    def _item(self, dialog, name):
+        return dialog.tree.findItems(
+            name, QtCore.Qt.MatchFlag.MatchExactly | QtCore.Qt.MatchFlag.MatchRecursive
+        )[0]
+
+    def _click(self, dialog, name, modifier=QtCore.Qt.KeyboardModifier.NoModifier):
+        rect = dialog.tree.visualItemRect(self._item(dialog, name))
+        QTest.mouseClick(
+            dialog.tree.viewport(),
+            QtCore.Qt.MouseButton.LeftButton,
+            modifier,
+            rect.center(),
+        )
+        self.app.processEvents()
+
+    def _names(self, dialog, selected=False):
+        items = []
+        iterator = QtWidgets.QTreeWidgetItemIterator(dialog.tree)
+        while iterator.value():
+            item = iterator.value()
+            if not selected or item.isSelected():
+                items.append(item.text(0))
+            iterator += 1
+        return items
+
+    def _delete(self, dialog, reply=QtWidgets.QMessageBox.StandardButton.Yes):
+        with (
+            patch.object(
+                QtWidgets.QMessageBox, "question", return_value=reply
+            ) as question,
+            patch(f"{self.HELPER}.show_warning") as warning,
+        ):
+            QTest.mouseClick(dialog.btn_delete, QtCore.Qt.MouseButton.LeftButton)
+            self.app.processEvents()
+        return question, warning
+
+    def test_every_selection_gesture_selects_several_areas(self):
+        dialog, _saves = self._dialog()
+        self._click(dialog, "Main")
+        self._click(dialog, "South", QtCore.Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self._names(dialog, selected=True), ["Main", "South"])
+        self._click(dialog, "East", QtCore.Qt.KeyboardModifier.ShiftModifier)
+        # Qt extends the range from the last clicked area and keeps the
+        # Ctrl+clicked one.
+        self.assertEqual(self._names(dialog, selected=True), ["Main", "South", "East"])
+        dialog.tree.setFocus()
+        QTest.keyClick(
+            dialog.tree, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ControlModifier
+        )
+        self.assertEqual(
+            self._names(dialog, selected=True), ["Main", "North", "South", "East"]
+        )
+        self._click(dialog, "North")
+        QTest.keyClick(
+            dialog.tree,
+            QtCore.Qt.Key.Key_Down,
+            QtCore.Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.assertEqual(self._names(dialog, selected=True), ["North", "South"])
+        self.assertTrue(dialog.btn_delete.isEnabled())
+        for button in (
+            dialog.btn_indent,
+            dialog.btn_outdent,
+            dialog.btn_move_up,
+            dialog.btn_move_down,
+        ):
+            self.assertFalse(button.isEnabled())
+
+    def test_several_unused_areas_are_deleted_in_one_action(self):
+        dialog, saves = self._dialog()
+        self._click(dialog, "Main")
+        self._click(dialog, "South", QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._click(dialog, "East", QtCore.Qt.KeyboardModifier.ControlModifier)
+        question, warning = self._delete(dialog)
+        question.assert_called_once()
+        self.assertEqual(
+            question.call_args.args[1:3],
+            (AREAS_DIALOG_TITLE_DELETE_BID_AREA, "Delete 3 items?"),
+        )
+        warning.assert_not_called()
+        self.assertEqual(self._names(dialog), ["North"])
+        self.assertEqual(self._names(dialog, selected=True), ["North"])
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual(len(saves), 1)
+        self.assertEqual(saves[0].deleted_uids, ["area-1", "area-3", "area-4"])
+
+    def test_an_area_in_use_refuses_the_whole_selection(self):
+        dialog, saves = self._dialog(used={"area-3"})
+        self._click(dialog, "Main")
+        self._click(dialog, "South", QtCore.Qt.KeyboardModifier.ControlModifier)
+        question, warning = self._delete(dialog)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[1:],
+            (
+                AREAS_DIALOG_TITLE_DELETE_BID_AREA,
+                'Cannot delete "South" because it is in use.',
+            ),
+        )
+        self.assertEqual(self._names(dialog), ["Main", "North", "South", "East"])
+        self.assertFalse(dialog._save_controller.pending)
+        self.assertEqual(saves, [])
+
+    def test_all_areas_in_use_are_each_named(self):
+        dialog, _saves = self._dialog(used={"area-1", "area-2"})
+        self._click(dialog, "Main")
+        self._click(dialog, "North", QtCore.Qt.KeyboardModifier.ShiftModifier)
+        question, warning = self._delete(dialog)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[2],
+            'Cannot delete "Main" because it is in use.\n'
+            'Cannot delete "North" because it is in use.',
+        )
+        self.assertEqual(len(self._names(dialog)), 4)
+
+    def test_an_area_with_sub_areas_is_refused_as_today_and_deletes_nothing(self):
+        areas = [
+            BidArea("area-1", "bid-1", "", "Main", 1),
+            BidArea("area-5", "bid-1", "area-1", "Main A", 1),
+            BidArea("area-2", "bid-1", "", "North", 2),
+        ]
+        dialog, saves = self._dialog(areas=areas)
+        self._click(dialog, "Main")
+        self._click(dialog, "North", QtCore.Qt.KeyboardModifier.ControlModifier)
+        question, warning = self._delete(dialog)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[2], 'Cannot delete "Main" because it is in use.'
+        )
+        self.assertEqual(self._names(dialog), ["Main", "Main A", "North"])
+        self.assertEqual(saves, [])
+
+    def test_a_non_interactive_dialog_deletes_nothing_silently(self):
+        dialog, saves = self._dialog(has_license=False)
+        dialog.tree.selectAll()
+        self.assertFalse(dialog.btn_delete.isEnabled())
+        with (
+            patch.object(QtWidgets.QMessageBox, "question") as question,
+            patch(f"{self.HELPER}.show_warning") as warning,
+        ):
+            dialog._on_delete()
+        question.assert_not_called()
+        warning.assert_not_called()
+        self.assertEqual(len(self._names(dialog)), 4)
+        self.assertEqual(saves, [])
+
+    def test_a_sql_bid_saves_the_whole_deletion_through_one_queued_change(self):
+        queued = []
+
+        def save_async(changes, completed):
+            queued.append(changes)
+            completed(True, {})
+            return True
+
+        dialog, _saves = self._dialog(save_async_fn=save_async)
+        self._click(dialog, "North")
+        self._click(dialog, "East", QtCore.Qt.KeyboardModifier.ShiftModifier)
+        self._delete(dialog)
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0].deleted_uids, ["area-2", "area-3", "area-4"])
+        self.assertEqual(self._names(dialog), ["Main"])
+
+    def test_a_single_selected_area_behaves_as_before(self):
+        dialog, saves = self._dialog()
+        self._click(dialog, "North")
+        question, _warning = self._delete(dialog)
+        self.assertEqual(question.call_args.args[2], "Delete 1 item?")
+        self.assertEqual(self._names(dialog), ["Main", "South", "East"])
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual(saves[0].deleted_uids, ["area-2"])
+
+    def test_a_no_answer_deletes_nothing(self):
+        dialog, saves = self._dialog()
+        dialog.tree.selectAll()
+        self._delete(dialog, reply=QtWidgets.QMessageBox.StandardButton.No)
+        self.assertEqual(len(self._names(dialog)), 4)
+        self.assertFalse(dialog._save_controller.pending)
+
+
+class BidAreasDialogDeleteSelectionTests(unittest.TestCase):
+    _dialog = BidAreasDialogMultiSelectDeleteTests._dialog
+    _item = BidAreasDialogMultiSelectDeleteTests._item
+    _click = BidAreasDialogMultiSelectDeleteTests._click
+    _names = BidAreasDialogMultiSelectDeleteTests._names
+    _delete = BidAreasDialogMultiSelectDeleteTests._delete
+    HELPER = BidAreasDialogMultiSelectDeleteTests.HELPER
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _current(self, dialog):
+        item = dialog.tree.currentItem()
+        return None if item is None else item.text(0)
+
+    def test_the_next_area_is_selected_after_a_delete_or_none(self):
+        dialog, _saves = self._dialog()
+        self._click(dialog, "North")
+        self._click(dialog, "South", QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._delete(dialog)
+        self.assertEqual(self._current(dialog), "East")
+        self.assertEqual(self._names(dialog, selected=True), ["East"])
+        self._delete(dialog)
+        self.assertEqual(self._current(dialog), "Main")
+        self.assertEqual(self._names(dialog, selected=True), ["Main"])
+        self._delete(dialog)
+        self.assertEqual(self._names(dialog), [])
+        self.assertIsNone(self._current(dialog))
+        self.assertEqual(self._names(dialog, selected=True), [])
+
+    def test_a_new_area_is_not_reported_as_deleted(self):
+        areas = [
+            BidArea("area-1", "bid-1", "", "Main", 1),
+            BidArea("new_9", "bid-1", "", "Draft", 2),
+        ]
+        dialog, _saves = self._dialog(areas=areas)
+        self._click(dialog, "Main")
+        self._click(dialog, "Draft", QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._delete(dialog)
+        self.assertEqual(dialog._deleted_uids, ["area-1"])
+
+    def test_an_unnamed_area_in_use_is_named_empty(self):
+        areas = [BidArea("area-1", "bid-1", "", "", 1)]
+        dialog, _saves = self._dialog(areas=areas, used=("area-1",))
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        question, warning = self._delete(dialog)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[2], 'Cannot delete "(empty)" because it is in use.'
+        )

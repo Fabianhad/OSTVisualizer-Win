@@ -99,3 +99,95 @@ class ActiveIndicatorStyleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _relative_luminance(color):
+    def channel(value):
+        value = value / 255.0
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    return (
+        0.2126 * channel(color.red())
+        + 0.7152 * channel(color.green())
+        + 0.0722 * channel(color.blue())
+    )
+
+
+def _contrast_ratio(first, second):
+    lighter, darker = sorted(
+        (_relative_luminance(first), _relative_luminance(second)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _dark_palette():
+    palette = QtGui.QPalette()
+    for role, value in (
+        (QtGui.QPalette.ColorRole.Window, "#2d2d2d"),
+        (QtGui.QPalette.ColorRole.WindowText, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.Base, "#1e1e1e"),
+        (QtGui.QPalette.ColorRole.Text, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.Button, "#3a3a3a"),
+        (QtGui.QPalette.ColorRole.ButtonText, "#f0f0f0"),
+    ):
+        palette.setColor(role, QtGui.QColor(value))
+    return palette
+
+
+def _light_palette():
+    palette = QtGui.QPalette()
+    for role, value in (
+        (QtGui.QPalette.ColorRole.Window, "#f0f0f0"),
+        (QtGui.QPalette.ColorRole.WindowText, "#000000"),
+        (QtGui.QPalette.ColorRole.Base, "#ffffff"),
+        (QtGui.QPalette.ColorRole.Text, "#000000"),
+        (QtGui.QPalette.ColorRole.Button, "#e0e0e0"),
+        (QtGui.QPalette.ColorRole.ButtonText, "#000000"),
+    ):
+        palette.setColor(role, QtGui.QColor(value))
+    return palette
+
+
+class ErrorTextColorTests(unittest.TestCase):
+    """The error text color follows the application palette and keeps a WCAG
+    AA contrast (4.5:1) against the text background in light and dark."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        original = self.app.palette()
+        self.addCleanup(lambda: self.app.setPalette(original))
+
+    def test_the_color_contrasts_with_the_base_in_both_themes(self):
+        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
+
+        for name, palette in (("light", _light_palette()), ("dark", _dark_palette())):
+            with self.subTest(theme=name):
+                self.app.setPalette(palette)
+                color = get_app_error_text_color()
+                base = palette.color(QtGui.QPalette.ColorRole.Base)
+                self.assertGreaterEqual(_contrast_ratio(color, base), 4.5)
+                self.assertGreater(color.red(), max(color.green(), color.blue()))
+
+    def test_the_color_follows_a_theme_switch(self):
+        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
+
+        self.app.setPalette(_light_palette())
+        light = get_app_error_text_color().name()
+        self.app.setPalette(_dark_palette())
+        dark = get_app_error_text_color().name()
+        self.assertNotEqual(light, dark)
+        self.app.setPalette(_light_palette())
+        self.assertEqual(get_app_error_text_color().name(), light)
+
+    def test_an_explicit_background_chooses_the_matching_color(self):
+        from ost_visualizer.presentation.utils.theme import get_app_error_text_color
+
+        for background in ("#ffffff", "#1e1e1e", "#3c3c3c", "#e0e0e0"):
+            with self.subTest(background=background):
+                color = get_app_error_text_color(QtGui.QColor(background))
+                self.assertGreaterEqual(
+                    _contrast_ratio(color, QtGui.QColor(background)), 4.5
+                )

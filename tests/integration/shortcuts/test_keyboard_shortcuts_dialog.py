@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
+from tests.helpers.qt_leaks import flush_deferred_deletes
 from ost_visualizer.presentation.actions.action_ids import ACTION_KEYBOARD_SHORTCUTS
 from ost_visualizer.presentation.dialogs.keyboard_shortcuts_dialog import (
     KeyboardShortcutsDialog,
@@ -246,6 +247,12 @@ class RealWindowShortcutTests(unittest.TestCase):
         try:
             cls.controller.cleanup()
         finally:
+            # The window is never shown and QTimer.singleShot is patched, so it
+            # cannot take the real close path; delete it so no top-level window
+            # outlives the class.
+            if isValid(cls.window):
+                delete(cls.window)
+            flush_deferred_deletes()
             cls._stack.close()
             cls._temporary.cleanup()
 

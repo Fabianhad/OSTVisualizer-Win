@@ -26,7 +26,7 @@ class DXFExporterTests(unittest.TestCase):
             exporter = DXFExporter(Mock(), Mock(), Mock())
         self.addCleanup(exporter.cleanup)
         writer = factory.return_value
-        writer.save.return_value = False
+        writer.save.return_value = True
         condition = Condition("c")
         positive = Takeoff("p", "c")
         negative = Takeoff("n", "c", is_negative=True)
@@ -59,7 +59,7 @@ class DXFExporterTests(unittest.TestCase):
         writer.add_layer.assert_called_once_with("red", "#ff0000")
         writer.add_line.assert_called_once_with((1, 2, 3), (4, 5, 6), "red")
         writer.save.assert_called_once_with("unused.dxf")
-        self.assertFalse(result)
+        self.assertTrue(result)
 
 
 class DXFExporterBooleanRuleTests(unittest.TestCase):
@@ -86,3 +86,94 @@ class DXFExporterBooleanRuleTests(unittest.TestCase):
             path = Path(directory) / "model.dxf"
             self.assertFalse(export_dxf(negative_only_takeoffs(), path))
             self.assertEqual(sorted(Path(directory).iterdir()), [])
+
+
+class DXFExporterWriteFailureMessageTests(unittest.TestCase):
+    """A failed DXF save is a write failure, not an empty export: it reaches the
+    person as the write-failure sentence (with the known cause where there is
+    one), while an export with nothing to draw keeps the nothing-to-export
+    sentence."""
+
+    def _message(self, error):
+        from ost_visualizer.application.services.export_service import (
+            export_write_failure_message,
+        )
+
+        return export_write_failure_message(error)
+
+    def test_a_save_into_a_missing_folder_names_the_missing_folder(self):
+        from ost_visualizer.shared.texts import (
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+            FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing" / "model.dxf"
+            with self.assertRaises(OSError) as raised:
+                export_dxf(other_type_negative_takeoffs(), path)
+        self.assertEqual(
+            self._message(raised.exception),
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON.format(
+                reason=FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND
+            ),
+        )
+
+    def test_a_save_failure_without_a_known_cause_shows_the_write_sentence(self):
+        from ost_visualizer.shared.texts import (
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+        )
+
+        module = "ost_visualizer.presentation.visualization.exporters.dxf_exporter"
+        with patch(module + ".ost_dxf.DXFWriter") as factory:
+            exporter = DXFExporter(Mock(), Mock(), Mock())
+        self.addCleanup(exporter.cleanup)
+        factory.return_value.save.return_value = False
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.dxf"
+            with self.assertRaises(OSError) as raised:
+                exporter._write_output(str(path), {}, {}, {}, "solid")
+            self.assertFalse(path.exists())
+        self.assertEqual(
+            self._message(raised.exception),
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+        )
+
+    def test_nothing_to_export_still_returns_false_without_raising(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing" / "model.dxf"
+            self.assertFalse(export_dxf([], path))
+
+
+class DXFExporterReadOnlyTargetTests(unittest.TestCase):
+    def test_a_read_only_target_names_the_denied_access(self):
+        import os
+        import stat
+        from ost_visualizer.application.services.export_service import (
+            export_write_failure_message,
+        )
+        from ost_visualizer.shared.texts import (
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+            FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
+        )
+
+        module = "ost_visualizer.presentation.visualization.exporters.dxf_exporter"
+        with patch(module + ".ost_dxf.DXFWriter") as factory:
+            exporter = DXFExporter(Mock(), Mock(), Mock())
+        self.addCleanup(exporter.cleanup)
+        factory.return_value.save.return_value = False
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.dxf"
+            path.write_bytes(b"old")
+            os.chmod(path, stat.S_IREAD)
+            try:
+                with self.assertRaises(PermissionError) as raised:
+                    exporter._write_output(str(path), {}, {}, {}, "solid")
+            finally:
+                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+            self.assertEqual(path.read_bytes(), b"old")
+        self.assertEqual(
+            export_write_failure_message(raised.exception),
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON.format(
+                reason=FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
+            ),
+        )

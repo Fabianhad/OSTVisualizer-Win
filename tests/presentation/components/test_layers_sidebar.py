@@ -475,7 +475,7 @@ class LayersSidebarCommentsNameTests(unittest.TestCase):
             lambda: sidebar.set_used_layer_uids(None)
         )
         with patch(
-            "ost_visualizer.presentation.components.layers_sidebar.confirm_multi_delete"
+            "ost_visualizer.presentation.components.layers_sidebar.confirm_all_or_nothing_delete"
         ) as confirm:
             sidebar._on_delete_clicked()
         confirm.assert_not_called()
@@ -485,3 +485,197 @@ class LayersSidebarCommentsNameTests(unittest.TestCase):
 from ost_visualizer.presentation.texts import (
     LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS,
 )
+
+
+class LayersSidebarMultiSelectDeleteTests(unittest.TestCase):
+    """Several layers can be selected (Ctrl+click, Shift+click, Ctrl+A, keyboard)
+    and deleted in one action with one confirmation; any layer in use refuses
+    the whole selection; template and locked layers are left out as today."""
+
+    HELPER = "ost_visualizer.presentation.utils.messagebox"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _sidebar(self, used=(), extra=()):
+        sidebar = BidLayersSidebar(None)
+        self.addCleanup(lambda: delete(sidebar))
+        layers = [
+            BidLayer(str(uid), "7", name, True, rank)
+            for rank, (uid, name) in enumerate(
+                ((1, "Walls"), (2, "Doors"), (3, "Roof"), (4, "Slab")), start=1
+            )
+        ] + list(extra)
+        sidebar.load_layers(layers)
+        sidebar.resize(260, 300)
+        sidebar.show()
+        self.app.processEvents()
+        sidebar.layer_usage_refresh_requested.connect(
+            lambda: sidebar.set_used_layer_uids(set(used))
+        )
+        self.single, self.many = [], []
+        sidebar.layer_deleted.connect(self.single.append)
+        sidebar.layers_deleted.connect(self.many.append)
+        return sidebar
+
+    def _click(self, sidebar, row, modifier=QtCore.Qt.KeyboardModifier.NoModifier):
+        table = sidebar.table
+        rect = table.visualItemRect(table.topLevelItem(row))
+        QTest.mouseClick(
+            table.viewport(), QtCore.Qt.MouseButton.LeftButton, modifier, rect.center()
+        )
+        self.app.processEvents()
+
+    def _selected_rows(self, sidebar):
+        table = sidebar.table
+        return sorted(table.indexOfTopLevelItem(i) for i in table.selectedItems())
+
+    def _delete(self, sidebar, reply=QtWidgets.QMessageBox.StandardButton.Yes):
+        with (
+            patch.object(
+                QtWidgets.QMessageBox, "question", return_value=reply
+            ) as question,
+            patch(f"{self.HELPER}.show_warning") as warning,
+        ):
+            QTest.mouseClick(sidebar._delete_btn, QtCore.Qt.MouseButton.LeftButton)
+            self.app.processEvents()
+        return question, warning
+
+    def test_every_selection_gesture_selects_several_layers(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 0)
+        self._click(sidebar, 2, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self._selected_rows(sidebar), [0, 2])
+        self._click(sidebar, 3, QtCore.Qt.KeyboardModifier.ShiftModifier)
+        # Qt extends the range from the last clicked row and keeps the
+        # Ctrl+clicked one.
+        self.assertEqual(self._selected_rows(sidebar), [0, 2, 3])
+        sidebar.table.setFocus()
+        QTest.keyClick(
+            sidebar.table,
+            QtCore.Qt.Key.Key_A,
+            QtCore.Qt.KeyboardModifier.ControlModifier,
+        )
+        self.assertEqual(self._selected_rows(sidebar), [0, 1, 2, 3])
+        self._click(sidebar, 1)
+        QTest.keyClick(
+            sidebar.table,
+            QtCore.Qt.Key.Key_Down,
+            QtCore.Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.assertEqual(self._selected_rows(sidebar), [1, 2])
+        self.assertTrue(sidebar._delete_btn.isEnabled())
+        self.assertFalse(sidebar._move_up_btn.isEnabled())
+        self.assertFalse(sidebar._move_down_btn.isEnabled())
+
+    def test_several_unused_layers_are_deleted_in_one_action(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 0)
+        self._click(sidebar, 2, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._click(sidebar, 3, QtCore.Qt.KeyboardModifier.ControlModifier)
+        question, warning = self._delete(sidebar)
+        question.assert_called_once()
+        self.assertEqual(question.call_args.args[2], "Delete 3 items?")
+        warning.assert_not_called()
+        self.assertEqual(self.many, [["1", "3", "4"]])
+        self.assertEqual(self.single, [])
+
+    def test_a_layer_in_use_refuses_the_whole_selection(self):
+        sidebar = self._sidebar(used={"3"})
+        self._click(sidebar, 0)
+        self._click(sidebar, 2, QtCore.Qt.KeyboardModifier.ControlModifier)
+        question, warning = self._delete(sidebar)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[1:],
+            ("Delete Layer", 'Cannot delete "Roof" because it is in use.'),
+        )
+        self.assertEqual((self.many, self.single), ([], []))
+
+    def test_all_layers_in_use_are_each_named(self):
+        sidebar = self._sidebar(used={"1", "2"})
+        self._click(sidebar, 0)
+        self._click(sidebar, 1, QtCore.Qt.KeyboardModifier.ShiftModifier)
+        question, warning = self._delete(sidebar)
+        question.assert_not_called()
+        self.assertEqual(
+            warning.call_args.args[2],
+            'Cannot delete "Walls" because it is in use.\n'
+            'Cannot delete "Doors" because it is in use.',
+        )
+        self.assertEqual((self.many, self.single), ([], []))
+
+    def test_template_and_locked_layers_are_left_out_as_today(self):
+        template = BidLayer(
+            "90", "7", "Comments", True, 5, is_template=True, is_locked=True
+        )
+        sidebar = self._sidebar(extra=[template])
+        self._click(sidebar, 4)
+        self.assertFalse(sidebar._delete_btn.isEnabled())
+        self._click(sidebar, 0, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._click(sidebar, 1, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(sidebar._delete_btn.isEnabled())
+        question, _warning = self._delete(sidebar)
+        self.assertEqual(question.call_args.args[2], "Delete 2 items?")
+        self.assertEqual(self.many, [["1", "2"]])
+
+    def test_a_single_selected_layer_behaves_as_before(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 1)
+        question, _warning = self._delete(sidebar)
+        self.assertEqual(question.call_args.args[2], "Delete 1 item?")
+        self.assertEqual((self.single, self.many), (["2"], []))
+        self.assertTrue(sidebar._move_up_btn.isEnabled())
+
+    def test_a_no_answer_or_a_non_interactive_sidebar_deletes_nothing(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 0)
+        self._click(sidebar, 1, QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._delete(sidebar, reply=QtWidgets.QMessageBox.StandardButton.No)
+        sidebar.set_interactive(False)
+        self.assertFalse(sidebar._delete_btn.isEnabled())
+        with patch.object(QtWidgets.QMessageBox, "question") as question:
+            sidebar._on_delete_clicked()
+        question.assert_not_called()
+        self.assertEqual((self.single, self.many), ([], []))
+
+    def test_the_next_layer_is_chosen_after_a_removal(self):
+        sidebar = self._sidebar()
+        self.assertEqual(sidebar.uid_after_removal(["2", "3"]), "4")
+        self.assertEqual(sidebar.uid_after_removal(["3", "4"]), "2")
+        self.assertEqual(sidebar.uid_after_removal(["1", "2", "3", "4"]), None)
+        self.assertEqual(sidebar.uid_after_removal([]), None)
+
+
+class LayersSidebarDeleteEdgeTests(unittest.TestCase):
+    """The next layer after a removal skips removed rows on both sides, and a
+    template or a locked layer alone can be neither deleted nor moved."""
+
+    _sidebar = LayersSidebarMultiSelectDeleteTests._sidebar
+    _click = LayersSidebarMultiSelectDeleteTests._click
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_the_next_layer_skips_removed_rows_on_both_sides(self):
+        sidebar = self._sidebar()
+        self.assertEqual(sidebar.uid_after_removal(["1", "3"]), "4")
+        self.assertEqual(sidebar.uid_after_removal(["2", "4"]), "3")
+        self.assertEqual(sidebar.uid_after_removal(["2", "3", "4"]), "1")
+        self.assertEqual(sidebar.uid_after_removal(["1"]), "2")
+
+    def test_a_template_or_a_locked_layer_alone_is_not_deletable_or_movable(self):
+        for label, layer in (
+            ("template", BidLayer("90", "7", "Shared", True, 5, is_template=True)),
+            ("locked", BidLayer("91", "7", "Fixed", True, 5, is_locked=True)),
+        ):
+            with self.subTest(label):
+                sidebar = self._sidebar(extra=[layer])
+                self._click(sidebar, 4)
+                self.assertFalse(sidebar._delete_btn.isEnabled())
+                self.assertFalse(sidebar._move_up_btn.isEnabled())
+                self._click(sidebar, 3)
+                self.assertTrue(sidebar._delete_btn.isEnabled())
+                self.assertTrue(sidebar._move_up_btn.isEnabled())

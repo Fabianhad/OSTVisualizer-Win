@@ -43,9 +43,11 @@ from tests.helpers.mdb.schema_support import (
     _unique_index_columns as _schema_support__unique_index_columns,
     _win32_client as _schema_support__win32_client,
 )
+from tests.integration.ai_takeoff.access_app_support import in_access_child
 
 
 class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
+    @in_access_child
     def test_routed_writer_duplicates_app_created_access_bid(self):
         if not _schema_support__access_available():
             self.skipTest("Access ODBC/ADOX metadata is not available")

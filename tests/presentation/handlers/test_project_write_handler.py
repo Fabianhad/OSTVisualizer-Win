@@ -1731,7 +1731,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
         warning.assert_called_once_with(
             None,
             "Move Bids",
-            "queue unavailable",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "queue unavailable"),
         )
         self.assertEqual(handler._pending_sql_operations, set())
@@ -2361,7 +2361,10 @@ class ProjectWriteHandlerSecondPassSubmitTests(unittest.TestCase):
                 self.assertEqual((failed, committed), ([None], []))
                 self.assertEqual(harness.handler._pending_sql_operations, set())
                 harness.warning.assert_called_once_with(
-                    "window", "Title", str(error), error
+                    "window",
+                    "Title",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                    error,
                 )
                 logger.warning.assert_not_called()
 
@@ -2624,7 +2627,7 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
         harness.warning.assert_called_once_with(
             "window",
             "Move Bids",
-            "queue closed",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "queue closed"),
         )
 
@@ -3772,6 +3775,7 @@ from ost_visualizer.presentation.texts import (
 )
 from tests.helpers.raised import Raised
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
 
@@ -4477,3 +4481,63 @@ def setUpModule():
 def tearDownModule():
     while _second_pass_modal_guards:
         _second_pass_modal_guards.pop().stop()
+
+
+class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
+    """A queue-submit failure shows a user sentence: shared refusals as they are,
+    developer RuntimeError and ValueError text replaced by the sentence a failed
+    queued change shows, always logged with the exception."""
+
+    MODULE = "ost_visualizer.presentation.handlers.project_write_handler"
+
+    def _submit(self, error):
+        from types import SimpleNamespace
+        from ost_visualizer.presentation.handlers.project_write_handler import (
+            ProjectWriteHandler,
+        )
+
+        handler = ProjectWriteHandler.__new__(ProjectWriteHandler)
+        handler.window = "window"
+        handler._pending_sql_operations = set()
+        handler._ui_event_coordinator = SimpleNamespace()
+
+        def submit(_complete):
+            raise error
+
+        with patch(f"{self.MODULE}.show_warning") as warning:
+            started = handler._submit_sql_hierarchy_operation(
+                "db.mdb", ("op", "1"), "Delete Bid", submit
+            )
+        self.assertFalse(started)
+        return warning
+
+    def test_a_developer_guard_shows_the_change_sentence_with_the_exception(self):
+        from ost_visualizer.shared.texts import (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        )
+
+        error = ValueError("A queued bid move requires at least one bid")
+        warning = self._submit(error)
+        self.assertEqual(
+            warning.call_args.args,
+            (
+                "window",
+                "Delete Bid",
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                error,
+            ),
+        )
+
+    def test_a_shared_refusal_is_shown_as_it_is(self):
+        from ost_visualizer.shared.texts import (
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )
+
+        error = RuntimeError(
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE
+        )
+        warning = self._submit(error)
+        self.assertEqual(
+            warning.call_args.args[2],
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )

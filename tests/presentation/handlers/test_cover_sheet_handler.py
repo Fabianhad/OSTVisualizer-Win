@@ -312,7 +312,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         critical.assert_called_once_with(
             handler.window,
             "Cover Sheet",
-            "queue is closed",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "queue is closed"),
         )
 
@@ -1241,7 +1241,7 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
         critical.assert_called_once_with(
             "window",
             "Bid Areas",
-            "The queue is full.",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "The queue is full."),
         )
         self.assertEqual(errors, [])
@@ -1333,7 +1333,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         critical.assert_called_once_with(
             "window",
             "Cover Sheet",
-            "The queue is full.",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "The queue is full."),
         )
         self.assertEqual(errors, [])
@@ -1883,6 +1883,7 @@ from ost_visualizer.presentation.texts import (
 )
 from tests.helpers.raised import Raised
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
 
@@ -2446,7 +2447,10 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 self.assertIs(started, False)
                 self.assertEqual(results, [])
                 critical.assert_called_once_with(
-                    harness.window, "Employees", str(error), error
+                    harness.window,
+                    "Employees",
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                    error,
                 )
 
     def test_create_bid_async_queues_with_the_lease_and_reports_each_outcome(self):
@@ -2502,7 +2506,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         critical.assert_called_once_with(
             harness.window,
             COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
-            "project is gone",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("ValueError", "project is gone"),
         )
 
@@ -2564,7 +2568,10 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             )
         self.assertIs(started, False)
         critical.assert_called_once_with(
-            harness.window, "Bid Areas", "area True", Raised("ValueError", "area True")
+            harness.window,
+            "Bid Areas",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+            Raised("ValueError", "area True"),
         )
 
     def test_cover_sheet_failure_without_a_coordinator_shows_the_message_or_a_default(
@@ -2667,7 +2674,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         critical.assert_called_once_with(
             harness.window,
             "Cover Sheet",
-            "queue closed",
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "queue closed"),
         )
 

@@ -26,7 +26,6 @@ from ....shared.texts import (
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE,
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_QUEUED,
-    IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_IS_DAMAGED,
 )
 
 
@@ -322,14 +321,14 @@ class ImportProjectFilesFromArgsUseCase:
             )
         try:
             if item.extension == PROJECT_IMPORT_EXTENSION_OST:
-                success = self._import_service.import_ost(
+                import_result = self._import_service.import_ost(
                     item.path,
                     target.file_path,
                     target.project_uid,
                     refresh=False,
                 )
             else:
-                success = self._import_service.import_osp(
+                import_result = self._import_service.import_osp(
                     item.path,
                     target.file_path,
                     target.project_uid,
@@ -342,11 +341,14 @@ class ImportProjectFilesFromArgsUseCase:
                 success=False,
                 message=IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED,
             )
-        if not success:
+        if not import_result:
             return ProjectFileImportResult(
                 source_path=item.path,
                 success=False,
-                message=IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_IS_DAMAGED,
+                message=(
+                    import_result.message
+                    or IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED
+                ),
             )
         return ProjectFileImportResult(
             source_path=item.path,

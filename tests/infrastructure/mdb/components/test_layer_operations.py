@@ -102,6 +102,10 @@ class _Cursor:
             row_type(11, 2),
         ]
 
+    def fetchone(self):
+        # The shared-template guard finds no locked template row here.
+        return None
+
     @property
     def rowcount(self):
         if self.forced_update_rowcount is not None:
@@ -2885,3 +2889,86 @@ class LayerSwapAndReadBackPinTests(_StrictTestCase):
                 for sql, _parameters in operations.cursor.executions
             )
         )
+
+
+class LayerWriteSharedTemplateGuardTests(_StrictTestCase):
+    """The Access writer refuses another bid's locked template layer on its own,
+    fail-closed, with the UI layer bypassed (the UI rule is
+    is_shared_template_layer). Columns: UID, BidUID, Name, Show, Sequence,
+    IsTemplate, IsLocked."""
+
+    def _db(self):
+        return _layer_db(
+            [
+                (10, 7, "Walls", 0, 1, 0, 0),
+                (11, 7, "Comments", 0, 2, -1, -1),
+                (12, 8, "Comments", 0, 1, -1, -1),
+                (13, 7, "Doors", 0, 3, 0, 0),
+                (14, 8, "Roof", 0, 2, 0, 0),
+            ]
+        )
+
+    def test_show_refuses_another_bids_locked_template_row(self):
+        conn = self._db()
+        ops = _SqliteMdbOps(conn)
+        self.assertIsFalse(ops.update_layer_show("bid.mdb", "12", True, bid_uid="7"))
+        self.assertEqual(_layer_rows(conn, "UID, Show")[2], (12, 0))
+
+    def test_show_refuses_a_locked_template_row_when_no_bid_is_given(self):
+        conn = self._db()
+        ops = _SqliteMdbOps(conn)
+        self.assertIsFalse(ops.update_layer_show("bid.mdb", "11", True))
+        self.assertIsFalse(ops.update_layer_show("bid.mdb", "12", True, bid_uid=None))
+        self.assertEqual([row[1] for row in _layer_rows(conn, "UID, Show")], [0] * 5)
+
+    def test_show_still_writes_own_rows_and_the_bids_own_locked_template_row(self):
+        conn = self._db()
+        ops = _SqliteMdbOps(conn)
+        self.assertIsTrue(ops.update_layer_show("bid.mdb", "10", True, bid_uid="7"))
+        self.assertIsTrue(ops.update_layer_show("bid.mdb", "11", True, bid_uid=7))
+        self.assertIsTrue(ops.update_layer_show("bid.mdb", "12", True, bid_uid="8"))
+        self.assertIsTrue(ops.update_layer_show("bid.mdb", "14", True))
+        self.assertEqual(
+            _layer_rows(conn, "UID, Show"),
+            [(10, -1), (11, -1), (12, -1), (13, 0), (14, -1)],
+        )
+
+    def test_swap_refuses_a_pair_with_another_bids_locked_template_row(self):
+        conn = self._db()
+        ops = _SqliteMdbOps(conn)
+        before = _layer_rows(conn, "UID, Sequence")
+        self.assertIsFalse(ops.swap_layer_sequence("bid.mdb", "12", "14", bid_uid="7"))
+        self.assertIsFalse(ops.swap_layer_sequence("bid.mdb", "14", "12"))
+        self.assertEqual(_layer_rows(conn, "UID, Sequence"), before)
+
+    def test_swap_still_exchanges_the_bids_own_rows(self):
+        conn = self._db()
+        ops = _SqliteMdbOps(conn)
+        self.assertIsTrue(ops.swap_layer_sequence("bid.mdb", "10", "13", bid_uid="7"))
+        self.assertIsTrue(ops.swap_layer_sequence("bid.mdb", "12", "14", bid_uid="8"))
+        self.assertEqual(
+            _layer_rows(conn, "UID, Sequence"),
+            [(10, 3), (11, 2), (12, 2), (13, 1), (14, 1)],
+        )
+
+
+class LayerWriteGuardOldSchemaTests(_StrictTestCase):
+    """Without IsTemplate or IsLocked there is no locked template row to guard."""
+
+    def test_show_and_swap_write_when_a_guard_column_is_missing(self):
+        for columns in (
+            "UID, BidUID, Name, Show, Sequence, IsTemplate",
+            "UID, BidUID, Name, Show, Sequence, IsLocked",
+        ):
+            with self.subTest(columns=columns):
+                conn = _layer_db(
+                    [(10, 7, "Walls", 0, 1, -1), (11, 7, "Doors", 0, 2, -1)],
+                    columns=columns,
+                )
+                ops = _SqliteMdbOps(conn)
+                self.assertIsTrue(ops.update_layer_show("bid.mdb", "10", True))
+                self.assertIsTrue(ops.swap_layer_sequence("bid.mdb", "10", "11"))
+                self.assertEqual(
+                    _layer_rows(conn, "UID, Show, Sequence"),
+                    [(10, -1, 2), (11, 0, 1)],
+                )

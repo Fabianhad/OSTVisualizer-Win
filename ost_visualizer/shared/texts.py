@@ -571,6 +571,10 @@ PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_WAS_INCOMPLETE = (
     "The condition update was incomplete."
 )
 # Application: application.services.sql_collaboration_coordinator
+SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE = (
+    "An unexpected error stopped the change. Please try again; if the problem "
+    "continues, contact support."
+)
 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR = (
     "SQL collaboration cleanup failed for {database_id}."
 )
@@ -880,9 +884,6 @@ IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_FILE_DOES_NOT_EXIST = (
 IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED = (
     "The file could not be imported."
 )
-IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_IS_DAMAGED = (
-    "The file is damaged or uses an unsupported format, so it cannot be imported."
-)
 IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_QUEUED = (
     "The file could not be queued."
 )
@@ -1182,15 +1183,22 @@ OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID = (
 OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID = (
     "Some takeoffs in the OST file are invalid, so it cannot be imported."
 )
+OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED = (
+    "The OST file is damaged or uses an unsupported format, so it cannot be imported."
+)
 OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED = (
     "The OSP file is damaged or uses an unsupported format, so it cannot be imported."
 )
 # Infrastructure: infrastructure.mdb.mdb_writer
-MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED = (
-    "This OST database is missing required writable columns {table}.{join} for "
+MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE = (
+    "This OST database is missing columns this version needs, so the change was "
+    "not saved. Contact support to update the database."
+)
+MDB_WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED = (
+    "This OST database is missing required writable columns {table}.{columns} for "
     "{operation}."
 )
-MDB_WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE = (
+MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE = (
     "This OST database has no writable columns for {operation}."
 )
 MDB_WRITER_MESSAGE_A_TAKEOFF_WAS_DELETED_OR_REPLACED = (
@@ -1480,11 +1488,15 @@ SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME = (
 WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER = (
     "This SQL item changed in another session. Reload it before saving."
 )
-WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED = (
+WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE = (
+    "This SQL Server database is missing columns this version needs, so the change "
+    "was not saved. Ask your database administrator to update the database."
+)
+WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED = (
     "This OST database is missing required writable columns {table}.{columns} "
     "for {operation}."
 )
-WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE = (
+WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE = (
     "This OST database has no writable columns for {operation}."
 )
 WRITER_MESSAGE_THE_CURRENT_SQL_SCHEMA_IS_MISSING = (

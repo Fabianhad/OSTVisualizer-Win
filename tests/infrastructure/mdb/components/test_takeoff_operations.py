@@ -1973,7 +1973,7 @@ class TakeoffFieldSavePersistenceTests(unittest.TestCase):
             "Failed to bulk save takeoff text properties in x.mdb",
         )
         self.assertRegex(
-            str(logs.records[0].exc_info[1]),
+            "\n".join(logs.records[0].exc_info[1].__notes__),
             "no writable columns for save_takeoff_text_properties",
         )
         self.assertEqual(self.rows(conn, "*"), before)

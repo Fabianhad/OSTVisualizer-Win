@@ -35,9 +35,16 @@ from ...shared.texts import (
     MDB_WRITER_MESSAGE_A_TAKEOFF_CHANGED_PAGE_OR_CONDITION,
     MDB_WRITER_MESSAGE_A_TAKEOFF_WAS_DELETED_OR_REPLACED,
     MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE,
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
+    MDB_WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
 )
+
+
+def _schema_refusal(detail: str) -> UnsupportedMdbSchemaError:
+    error = UnsupportedMdbSchemaError(MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE)
+    error.add_note(detail)
+    return error
 
 
 class MdbWriter(
@@ -266,14 +273,14 @@ class MdbWriter(
         )
         missing = [column for column in required_columns if column not in filtered]
         if missing:
-            raise UnsupportedMdbSchemaError(
-                MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED.format(
-                    table=table, join=", ".join(missing), operation=operation
+            raise _schema_refusal(
+                MDB_WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED.format(
+                    table=table, columns=", ".join(missing), operation=operation
                 )
             )
         if not filtered:
-            raise UnsupportedMdbSchemaError(
-                MDB_WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(
+            raise _schema_refusal(
+                MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(
                     operation=operation
                 )
             )
@@ -302,8 +309,8 @@ class MdbWriter(
         if not filtered:
             if allow_empty:
                 return False
-            raise UnsupportedMdbSchemaError(
-                MDB_WRITER_MESSAGE_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(
+            raise _schema_refusal(
+                MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE.format(
                     operation=operation
                 )
             )

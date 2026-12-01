@@ -216,21 +216,18 @@ class ImportHandler:
                         ),
                     )
             else:
+                message = (
+                    worker_result.message if worker_result is not None else ""
+                ) or IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT.format(
+                    format_name=format_name
+                )
                 if worker_error is None:
-                    show_error(
-                        self.window,
-                        IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-                        IMPORT_HANDLER_MESSAGE_THE_FILE_IS_DAMAGED_OR_USES.format(
-                            format_name=format_name
-                        ),
-                    )
+                    show_error(self.window, IMPORT_HANDLER_TITLE_IMPORT_ERROR, message)
                 else:
                     show_error(
                         self.window,
                         IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-                        IMPORT_HANDLER_MESSAGE_THE_FILE_IS_DAMAGED_OR_USES.format(
-                            format_name=format_name
-                        ),
+                        message,
                         worker_error,
                         context=f"{format_name} import worker raised: {worker_error}",
                     )

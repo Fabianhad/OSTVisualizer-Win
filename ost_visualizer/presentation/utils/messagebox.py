@@ -5,6 +5,10 @@ from typing import Callable, List, Optional, Sequence, Set, Tuple
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 from .qt_lifecycle import delete_later_if_valid
+from ...application.utils.user_text import user_error_message
+from ...shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
 from ..texts import (
     MESSAGEBOX_BUTTON_GO_BACK,
     MESSAGEBOX_BUTTON_SAVE_ANYWAY,
@@ -338,6 +342,47 @@ def confirm_multi_delete(
         if reply != QtWidgets.QMessageBox.StandardButton.Yes:
             return None
     return deletable
+
+
+def queued_change_failure_message(error: BaseException) -> str:
+    return user_error_message(
+        error, SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE
+    )
+
+
+def confirm_all_or_nothing_delete(
+    parent: QtWidgets.QWidget,
+    title: str,
+    items: List[Tuple[str, str]],
+    blocked_uids: Set[str],
+) -> bool:
+    if not items:
+        return False
+    blocked = [name for name, uid in items if str(uid) in blocked_uids]
+    if blocked:
+        show_warning(
+            parent,
+            title,
+            "\n".join(
+                MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE.format(name=name)
+                for name in blocked
+            ),
+        )
+        return False
+    message = (
+        MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM
+        if len(items) == 1
+        else MESSAGEBOX_MESSAGE_DELETE_ITEMS
+    ).format(item_count=len(items))
+    reply = QtWidgets.QMessageBox.question(
+        parent,
+        title,
+        message,
+        QtWidgets.QMessageBox.StandardButton.Yes
+        | QtWidgets.QMessageBox.StandardButton.No,
+        QtWidgets.QMessageBox.StandardButton.No,
+    )
+    return reply == QtWidgets.QMessageBox.StandardButton.Yes
 
 
 def confirm_delete_conditions(
