@@ -23,6 +23,9 @@ class Config:
     HOTLINK_TARGET_ANNOTATION: ClassVar[str] = "annotation"
     HOTLINK_TARGET_VIEW: ClassVar[str] = "view"
     HOTLINK_TARGET_MAIN: ClassVar[str] = "main"
+    PDF_PAGE_NAMING_EXTRACTED: ClassVar[str] = "extracted"
+    PDF_PAGE_NAMING_FILE_NAME: ClassVar[str] = "file_name"
+    DEFAULT_PDF_PAGE_NAMING: ClassVar[str] = PDF_PAGE_NAMING_EXTRACTED
     THEME_SYSTEM: ClassVar[str] = "system"
     THEME_DARK: ClassVar[str] = "dark"
     THEME_LIGHT: ClassVar[str] = "light"
@@ -113,6 +116,7 @@ class Config:
     default_hotlink_color: str = DEFAULT_HOTLINK_COLOR
     inactive_object_color: str = DEFAULT_INACTIVE_OBJECT_COLOR
     theme: str = DEFAULT_THEME
+    pdf_page_naming: str = DEFAULT_PDF_PAGE_NAMING
 
     @staticmethod
     def normalize_hidden_toolbar_items(values) -> tuple[str, ...]:
@@ -195,6 +199,7 @@ class Config:
             "default_hotlink_color": self.default_hotlink_color,
             "inactive_object_color": self.inactive_object_color,
             "theme": self.theme,
+            "pdf_page_naming": self.pdf_page_naming,
         }
 
     def elevation_callout_settings(self) -> ElevationCalloutSettings:
@@ -385,4 +390,6 @@ class Config:
             config.inactive_object_color = data["inactive_object_color"]
         if "theme" in data:
             config.theme = str(data["theme"])
+        if "pdf_page_naming" in data:
+            config.pdf_page_naming = str(data["pdf_page_naming"])
         return config

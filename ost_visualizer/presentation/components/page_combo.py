@@ -555,7 +555,7 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.lineEdit().installEventFilter(self)
+        self._open_popup_on_line_edit_press()
         self._draft_icon_default = IconManager.colored_icon(
             IconId.PAGE_TAKEOFF_INDICATOR,
             _TAKEOFF_INDICATOR_DEFAULT_COLOR,
@@ -694,16 +694,6 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self.hidePopup()
         self._select_uid(uid, emit=True)
 
-    def eventFilter(self, obj, event) -> bool:
-        if (
-            obj is self.lineEdit()
-            and event.type() == QtCore.QEvent.Type.MouseButtonPress
-            and event.button() == QtCore.Qt.MouseButton.LeftButton
-        ):
-            self.showPopup()
-            return True
-        return super().eventFilter(obj, event)
-
     def _select_uid(self, uid: str, emit: bool) -> None:
         self._selected_uid = uid or ""
         self._expansion.observe_selection(self._selected_uid or None)
@@ -750,4 +740,3 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self._pages_with_takeoffs = None
         self._selected_uid = ""
         self._page_delegate = None
-        self.lineEdit().removeEventFilter(self)

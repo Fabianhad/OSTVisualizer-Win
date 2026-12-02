@@ -287,6 +287,7 @@ def custom_config():
         default_hotlink_color="#191a1b",
         inactive_object_color="#1c1d1e",
         theme="dark",
+        pdf_page_naming="file_name",
     )
 
 

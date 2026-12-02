@@ -2348,7 +2348,9 @@ class CoverSheetDialogGetUpdatesTests(_DialogCoverSheetPathFixture):
                     ],
                     [
                         ("Level 1", 1, 25.0, 37.0, pdf_path),
-                        ("multi-page.pdf (2)", 2, 31.0, 43.0, pdf_path),
+                        # The added page takes its PDF page label, as on the
+                        # Import path (the label was ignored here before).
+                        ("Sheet B", 2, 31.0, 43.0, pdf_path),
                     ],
                 )
                 for row in range(dialog.plan_tree.topLevelItemCount()):
@@ -2797,6 +2799,86 @@ class CoverSheetDialogPopulateImportedPagesTests(_DialogCoverSheetPathFixture):
         finally:
             dialog.close()
             dialog.deleteLater()
+
+
+class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
+    """Options > Preferences > Name imported PDF pages: the extracted page name
+    (default) or the file name, on both import paths."""
+
+    def _dialog(self, mode_holder=None):
+        options = {}
+        if mode_holder is not None:
+            options["pdf_page_naming_fn"] = lambda: mode_holder[0]
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data_with_pages(),
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    @staticmethod
+    def _names(dialog):
+        return [page["name"] for page in dialog.get_updates()["pages"]]
+
+    LABELLED = [("C:/Plans/A102.pdf", [(42.0, 30.0, "S-1"), (42.0, 30.0, "S-2")])]
+
+    def test_the_default_keeps_the_extracted_page_names(self):
+        dialog = self._dialog()
+        dialog._populate_imported_pages(self.LABELLED)
+        self.assertEqual(self._names(dialog)[-2:], ["S-1", "S-2"])
+
+    def test_file_name_mode_names_pages_after_the_file(self):
+        dialog = self._dialog(["file_name"])
+        dialog._populate_imported_pages(
+            self.LABELLED + [("C:/Plans/B.png", [(42.0, 30.0, "")])]
+        )
+        self.assertEqual(self._names(dialog)[-3:], ["A102 (1)", "A102 (2)", "B"])
+
+    def test_switching_the_option_between_imports_affects_only_new_pages(self):
+        mode = ["extracted"]
+        dialog = self._dialog(mode)
+        dialog._populate_imported_pages(self.LABELLED)
+        mode[0] = "file_name"
+        dialog._populate_imported_pages(self.LABELLED)
+        self.assertEqual(
+            self._names(dialog),
+            ["Page 1", "Page 2", "Page 3", "S-1", "S-2", "A102 (1)", "A102 (2)"],
+        )
+
+    def test_a_long_or_blank_label_gives_a_name_the_database_accepts(self):
+        dialog = self._dialog()
+        dialog._populate_imported_pages(
+            [("C:/Plans/A.pdf", [(42.0, 30.0, "L" * 300), (42.0, 30.0, "   ")])]
+        )
+        self.assertEqual(self._names(dialog)[-2:], ["L" * 255, "A.pdf (2)"])
+
+    def test_a_multipage_expansion_follows_the_same_rule(self):
+        dialog = self._dialog(["file_name"])
+        dialog._add_missing_multipage_rows(
+            dialog._page_items["p2"],
+            "C:/Plans/Expanded.pdf",
+            [(42.0, 30.0, "E-1"), (42.0, 30.0, "E-2"), (42.0, 30.0, "E-3")],
+        )
+        self.assertEqual(self._names(dialog)[2:4], ["Expanded (2)", "Expanded (3)"])
+        extracted = self._dialog()
+        extracted._add_missing_multipage_rows(
+            extracted._page_items["p2"],
+            "C:/Plans/Expanded.pdf",
+            [(42.0, 30.0, "E-1"), (42.0, 30.0, "E-2"), (42.0, 30.0, "")],
+        )
+        self.assertEqual(self._names(extracted)[2:4], ["E-2", "Expanded.pdf (3)"])
+
+    def test_a_corrupt_pdf_is_named_after_its_file_in_both_modes(self):
+        for mode, expected in (("extracted", "Broken.pdf"), ("file_name", "Broken")):
+            with self.subTest(mode=mode):
+                dialog = self._dialog([mode])
+                dialog._read_pdf_page_sizes = lambda _path: []
+                sizes = dialog._read_import_page_sizes("C:/Plans/Broken.pdf")
+                dialog._populate_imported_pages([("C:/Plans/Broken.pdf", sizes)])
+                self.assertEqual(self._names(dialog)[-1], expected)
 
 
 class CoverSheetDialogAddNewPageTests(_DialogCoverSheetPathFixture):

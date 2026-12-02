@@ -13,8 +13,7 @@ class AreaComboBox(TreePopupComboBoxBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._line_edit_mouse_press_event = self.lineEdit().mousePressEvent
-        self.lineEdit().mousePressEvent = self._on_line_edit_mouse_press
+        self._open_popup_on_line_edit_press()
         self._area_items: Dict[str, QtGui.QStandardItem] = {}
         self._selected_uid: str = ""
         self._block_signals: bool = False
@@ -83,9 +82,6 @@ class AreaComboBox(TreePopupComboBoxBase):
         self.hidePopup()
         self._select_uid(uid, emit=True)
 
-    def _on_line_edit_mouse_press(self, _event) -> None:
-        self.showPopup()
-
     def _select_uid(self, uid: str, emit: bool) -> None:
         self._selected_uid = uid or ""
         self._sync_popup_current_item()
@@ -139,6 +135,4 @@ class AreaComboBox(TreePopupComboBoxBase):
         self._model.clear()
         self._area_items = None
         self._selected_uid = ""
-        self.lineEdit().mousePressEvent = self._line_edit_mouse_press_event
-        self._line_edit_mouse_press_event = None
         self.cleanup_popup()

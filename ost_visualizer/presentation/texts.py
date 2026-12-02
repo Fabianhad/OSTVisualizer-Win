@@ -163,6 +163,13 @@ OPTIONS_LABEL_HOTLINK_TARGET = "Open hotlinks in:"
 OPTIONS_LABEL_HOTLINK_VIEW = "View"
 OPTIONS_LABEL_HOTLINK_ANNOTATION = "Annotation"
 OPTIONS_LABEL_HOTLINK_MAIN = "Main"
+OPTIONS_LABEL_PDF_PAGE_NAMING = "Name imported PDF pages:"
+OPTIONS_LABEL_PDF_PAGE_NAMING_EXTRACTED = "Extracted page name"
+OPTIONS_LABEL_PDF_PAGE_NAMING_FILE_NAME = "File name"
+OPTIONS_TOOLTIP_PDF_PAGE_NAMING = (
+    "Name pages added from PDF files on the cover sheet after the page name "
+    "stored in the PDF or after the file name. Existing pages keep their names."
+)
 OPTIONS_LABEL_PAGE_INDEX = "Display page index with sheet name"
 OPTIONS_LABEL_SHEET_NUMBER = "Display sheet number with sheet name"
 OPTIONS_LABEL_DISABLE_HIGH_RESOLUTION_IMAGES = "Disable high resolution images"

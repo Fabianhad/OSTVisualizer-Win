@@ -31,6 +31,9 @@ class ConfigAggregate:
             Config.HOTLINK_TARGET_MAIN,
         }
     )
+    VALID_PDF_PAGE_NAMINGS = frozenset(
+        {Config.PDF_PAGE_NAMING_EXTRACTED, Config.PDF_PAGE_NAMING_FILE_NAME}
+    )
     VALID_THEMES = frozenset(
         {Config.THEME_SYSTEM, Config.THEME_DARK, Config.THEME_LIGHT}
     )
@@ -275,6 +278,17 @@ class ConfigAggregate:
             )
             theme = Config.DEFAULT_THEME
             config_changed = True
+        pdf_page_naming = config.pdf_page_naming
+        if pdf_page_naming not in self.VALID_PDF_PAGE_NAMINGS:
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                    field_name="pdf_page_naming",
+                    configured_value=config.pdf_page_naming,
+                    default=Config.DEFAULT_PDF_PAGE_NAMING,
+                )
+            )
+            pdf_page_naming = Config.DEFAULT_PDF_PAGE_NAMING
+            config_changed = True
         auto_zoom_level = int(config.default_auto_zoom_level)
         if auto_zoom_level < self.MIN_AUTO_ZOOM_LEVEL:
             auto_zoom_level = self.MIN_AUTO_ZOOM_LEVEL
@@ -324,6 +338,7 @@ class ConfigAggregate:
             config_changed = True
         validated = Config(
             theme=theme,
+            pdf_page_naming=pdf_page_naming,
             display_modes_synced=display_modes_synced,
             display_mode_3d=display_mode_3d,
             display_mode_2d=display_mode_2d,

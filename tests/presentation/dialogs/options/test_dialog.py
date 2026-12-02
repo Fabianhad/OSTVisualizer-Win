@@ -23,6 +23,7 @@ from ost_visualizer.presentation.config import (
     TAB_INDEX_TAKEOFF,
 )
 from ost_visualizer.presentation.texts import (
+    OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
     OPTIONS_DEFERRED_CONFIRMATION_CHECKS,
     OPTIONS_DEFERRED_PREFERENCE_CHECKS,
     OPTIONS_DIALOG_MESSAGE_FAILED_TO_APPLY_SETTINGS_REOPEN_OPTIONS,
@@ -1634,4 +1635,41 @@ class OptionsTabPreferenceColumnLayoutTests(unittest.TestCase):
         tab = self.tab_at_its_minimum_size()
         self.assertLessEqual(
             tab.minimumSizeHint().width(), OPTIONS_WINDOW_WIDTH - 2 * 9
+        )
+
+
+class OptionsPdfPageNamingTests(unittest.TestCase):
+    """Options > Preferences > Name imported PDF pages."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def dialog(self, config):
+        dialog = OptionsDialog(config)
+        self.addCleanup(lambda: delete(dialog) if isValid(dialog) else None)
+        return dialog
+
+    def test_the_default_selects_the_extracted_page_name(self):
+        dialog = self.dialog(Config())
+        self.assertTrue(dialog._pdf_page_naming_extracted_radio.isChecked())
+        self.assertFalse(dialog._pdf_page_naming_file_name_radio.isChecked())
+        self.assertEqual(dialog._collect_widget_config().pdf_page_naming, "extracted")
+
+    def test_a_saved_file_name_choice_is_shown_and_kept(self):
+        persisted = Config(pdf_page_naming=Config.PDF_PAGE_NAMING_FILE_NAME)
+        dialog = self.dialog(persisted)
+        self.assertTrue(dialog._pdf_page_naming_file_name_radio.isChecked())
+        self.assertEqual(dialog._collect_widget_config(), persisted)
+
+    def test_choosing_the_file_name_enables_apply_and_is_collected(self):
+        dialog = self.dialog(Config())
+        apply_button = _preferences_support__apply_button(dialog)
+        self.assertFalse(apply_button.isEnabled())
+        dialog._pdf_page_naming_file_name_radio.setChecked(True)
+        self.assertTrue(apply_button.isEnabled())
+        self.assertEqual(dialog._collect_widget_config().pdf_page_naming, "file_name")
+        self.assertEqual(
+            dialog._pdf_page_naming_file_name_radio.toolTip(),
+            OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
         )

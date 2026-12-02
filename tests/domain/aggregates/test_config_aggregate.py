@@ -1085,3 +1085,40 @@ class ThemeChoiceConfigTests(unittest.TestCase):
                     [f"Invalid theme '{value}' in config; using default 'system'"],
                 )
                 self.assertEqual(repository.saved[-1].theme, "system")
+
+
+class PdfPageNamingConfigTests(unittest.TestCase):
+    def test_the_choices_are_extracted_and_file_name_with_extracted_by_default(self):
+        self.assertEqual(
+            ConfigAggregate.VALID_PDF_PAGE_NAMINGS, {"extracted", "file_name"}
+        )
+        self.assertEqual(Config().pdf_page_naming, "extracted")
+        for value in ("extracted", "file_name"):
+            with self.subTest(value=value):
+                config = replace(Config(), pdf_page_naming=value)
+                self.assertEqual(
+                    Config.from_dict(config.to_dict()).pdf_page_naming, value
+                )
+                aggregate, repository = _loaded(config)
+                self.assertEqual(aggregate.snapshot().pdf_page_naming, value)
+                self.assertEqual(repository.saved, [])
+
+    def test_a_config_saved_before_the_setting_keeps_extracted_names(self):
+        legacy = Config().to_dict()
+        del legacy["pdf_page_naming"]
+        self.assertEqual(Config.from_dict(legacy).pdf_page_naming, "extracted")
+
+    def test_an_unknown_value_falls_back_to_extracted_with_one_warning(self):
+        data = Config().to_dict()
+        data["pdf_page_naming"] = "sheet_title"
+        logger = _RecordingLogger()
+        aggregate, repository = _loaded(Config.from_dict(data), logger)
+        self.assertEqual(aggregate.snapshot().pdf_page_naming, "extracted")
+        self.assertEqual(
+            logger.messages(),
+            [
+                "Invalid pdf_page_naming 'sheet_title' in config; using default "
+                "'extracted'"
+            ],
+        )
+        self.assertEqual(repository.saved[-1].pdf_page_naming, "extracted")

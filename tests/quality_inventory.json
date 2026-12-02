@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 655,
-  "method_count": 20015,
+  "module_count": 657,
+  "method_count": 20044,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -62576,6 +62576,51 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/architecture/test_qt_event_handler_assignment.py": {
+      "sha256": "1b9a2501dec19cabb91735df38717853b8080ced4d440dc9676a8bc94595463d",
+      "methods": [
+        {
+          "name": "QtEventHandlerAssignmentTests.test_the_rule_finds_an_assigned_handler",
+          "line": 54,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "assigned_event_handlers",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: production code assigns no Qt event handler on an existing widget (the Area combo did).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "QtEventHandlerAssignmentTests.test_production_code_assigns_no_qt_event_handler",
+          "line": 61,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "(REPO_ROOT / 'ost_visualizer').rglob",
+            "assigned_event_handlers",
+            "offenders.append",
+            "path.read_text",
+            "path.relative_to",
+            "path.relative_to(REPO_ROOT).as_posix",
+            "self.assertEqual",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: production code assigns no Qt event handler on an existing widget (the Area combo did).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/architecture/test_shared_texts_rules.py": {
       "sha256": "66ce88f6d2ce9c7b9343fed3157255336d60ab47a8af625028fb7cd7ce33dfa7",
       "methods": [
@@ -63288,7 +63333,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
-      "sha256": "aa33a79a396dea405fb7376751eb886a4149618835abb597502d960dd3c3b3af",
+      "sha256": "22b1b0052d52c86bd48f7d8d369da78346ca2159f97b251ef1ae55f40175805d",
       "methods": [
         {
           "name": "ConfigAggregateValidationTests.test_validation_constants_are_immutable_shared_state",
@@ -64379,6 +64424,74 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PdfPageNamingConfigTests.test_the_choices_are_extracted_and_file_name_with_extracted_by_default",
+          "line": 1091,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config.from_dict",
+            "_loaded",
+            "aggregate.snapshot",
+            "config.to_dict",
+            "replace",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names",
+          "line": 1106,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config().to_dict",
+            "Config.from_dict",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PdfPageNamingConfigTests.test_an_unknown_value_falls_back_to_extracted_with_one_warning",
+          "line": 1111,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "Config().to_dict",
+            "Config.from_dict",
+            "_RecordingLogger",
+            "_loaded",
+            "aggregate.snapshot",
+            "logger.messages",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -67393,7 +67506,7 @@
       "duplicate_method_names": []
     },
     "tests/domain/entities/test_config.py": {
-      "sha256": "389db2690f02fa6b7e183e8fc446822a19f906bd93ca654f21394b0b807e2d78",
+      "sha256": "f7d81e1cb724147781035de358c51083895cc00b299197094f5f7c114b0b3a4e",
       "methods": [
         {
           "name": "ConfigValidationTests.test_config_rejects_truthy_string_for_boolean_field",
@@ -67707,7 +67820,7 @@
         },
         {
           "name": "ConfigConstantTests.test_class_constants_are_the_persisted_vocabulary_and_defaults",
-          "line": 294,
+          "line": 295,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67734,7 +67847,7 @@
         },
         {
           "name": "ConfigConstantTests.test_font_defaults_match_the_original_ost_labels",
-          "line": 326,
+          "line": 327,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67753,7 +67866,7 @@
         },
         {
           "name": "ConfigConstantTests.test_defaults_that_are_not_pinned_elsewhere",
-          "line": 344,
+          "line": 345,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -67777,7 +67890,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_every_persisted_field_round_trips_individually_from_a_non_default_value",
-          "line": 357,
+          "line": 358,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67805,7 +67918,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_payload_uses_plain_json_types",
-          "line": 387,
+          "line": 388,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67827,7 +67940,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_empty_or_missing_payload_gives_defaults_without_sharing_state",
-          "line": 406,
+          "line": 407,
           "assertions": [
             "self.assertIsNot",
             "self.assertEqual"
@@ -67846,7 +67959,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_every_boolean_field_rejects_non_boolean_values_naming_the_key",
-          "line": 413,
+          "line": 414,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67872,7 +67985,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_text_and_number_fields_are_coerced_to_their_declared_types",
-          "line": 429,
+          "line": 430,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67892,7 +68005,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_default_color_fields_are_stored_without_coercion_for_the_aggregate_to_validate",
-          "line": 483,
+          "line": 484,
           "assertions": [
             "self.assertEqual"
           ],
@@ -67908,7 +68021,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_hidden_toolbar_items_are_trimmed_deduplicated_sorted_and_blank_free",
-          "line": 510,
+          "line": 511,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67933,7 +68046,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_caption_ids_must_be_a_list_and_are_kept_as_text_in_order",
-          "line": 528,
+          "line": 529,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67955,7 +68068,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_font_payloads_that_are_not_objects_become_the_invalid_empty_font",
-          "line": 549,
+          "line": 550,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -67974,7 +68087,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_font_definition_round_trips_and_keeps_wrong_typed_members_for_validation",
-          "line": 558,
+          "line": 559,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -67993,7 +68106,7 @@
         },
         {
           "name": "ConfigFullRoundTripTests.test_elevation_callout_settings_view_follows_the_include_flags",
-          "line": 568,
+          "line": 569,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -86308,6 +86421,138 @@
           "decorators": [],
           "review_status": "pending",
           "review_note": "",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/domain/services/test_imported_page_names.py": {
+      "sha256": "f5d3be9ffe1f645363bb3453a5099e467a2ce42f5e22a95a5255b9c7a39e031d",
+      "methods": [
+        {
+          "name": "ImportedPageNameTests.test_extracted_mode_keeps_todays_names",
+          "line": 12,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_file_name_mode_uses_the_name_without_extension",
+          "line": 18,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_an_unknown_mode_is_the_extracted_mode",
+          "line": 24,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_a_blank_label_falls_back_to_the_file_name",
+          "line": 27,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_unicode_names_are_kept",
+          "line": 31,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_a_name_never_exceeds_the_page_name_limit_and_keeps_its_number",
+          "line": 38,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "imported_page_name",
+            "len",
+            "name.endswith",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ImportedPageNameTests.test_a_file_name_without_a_stem_keeps_the_whole_name",
+          "line": 49,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "imported_page_name",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -295299,7 +295544,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/test_area_combo.py": {
-      "sha256": "b2e9ac422a7f35ac753e5382fea9c7893f712996388b3c749f5ad14e64a1f6ee",
+      "sha256": "ea863c3093925d64ef15abf6191235f9c0613f7b8dfefc22186f75a8c77bca68",
       "methods": [
         {
           "name": "AreaComboConditionBehaviorTests.test_area_combo_clears_deleted_selected_area_uid_on_reload",
@@ -295386,6 +295631,142 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Strengthened: added negative bold assertions for a non-takeoff area and the '(All Areas)' row so a 'bold everything' mutation fails (mutation bold_all killed). Existing assertions on the line-edit font stay.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_a_left_click_on_the_area_name_opens_the_list",
+          "line": 111,
+          "assertions": [
+            "self.assert_opens",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtTest.QTest.mouseClick",
+            "self.assertEqual",
+            "self.assert_opens",
+            "self.combo.lineEdit",
+            "self.combo.lineEdit().text"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_the_arrow_f4_and_alt_down_still_open_the_list",
+          "line": 121,
+          "assertions": [
+            "self.assert_opens",
+            "self.assert_opens",
+            "self.assert_opens"
+          ],
+          "calls": [
+            "QtCore.QPoint",
+            "QtTest.QTest.keyClick",
+            "QtTest.QTest.mouseClick",
+            "self.assert_opens",
+            "self.combo.height",
+            "self.combo.setFocus",
+            "self.combo.width"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_a_right_click_on_the_area_name_does_not_open_the_list",
+          "line": 143,
+          "assertions": [
+            "self.assertFalse"
+          ],
+          "calls": [
+            "QtTest.QTest.mouseClick",
+            "self.app.processEvents",
+            "self.assertFalse",
+            "self.combo._popup.isVisible",
+            "self.combo.hidePopup",
+            "self.combo.lineEdit"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_cleanup_removes_the_line_edit_filter",
+          "line": 151,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "AreaComboBox",
+            "QtTest.QTest.mouseClick",
+            "combo.cleanup",
+            "combo.lineEdit",
+            "combo.show",
+            "self.addCleanup",
+            "self.app.processEvents",
+            "self.assertFalse",
+            "self.assertIsNone"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_the_filter_consumes_only_left_presses_on_the_line_edit",
+          "line": 166,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertFalse",
+            "self.assertIs",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "QtCore.QPointF",
+            "QtGui.QMouseEvent",
+            "self.assertFalse",
+            "self.assertIs",
+            "self.assertTrue",
+            "self.combo._popup.isVisible",
+            "self.combo.eventFilter",
+            "self.combo.hidePopup",
+            "self.combo.lineEdit"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "AreaComboOpeningTests.test_the_main_page_combo_still_does_not_open_from_its_text",
+          "line": 181,
+          "assertions": [
+            "self.assertFalse"
+          ],
+          "calls": [
+            "PageComboBox",
+            "QtTest.QTest.mouseClick",
+            "combo._popup.isVisible",
+            "combo.lineEdit",
+            "combo.resize",
+            "combo.show",
+            "self.addCleanup",
+            "self.app.processEvents",
+            "self.assertFalse"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -313842,7 +314223,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/controllers/test_menu_controller.py": {
-      "sha256": "68b7aeeb8fce4fdebdea93b9b07060b424693e5e047140f9b4a785b611dffede",
+      "sha256": "cd59cb584c8214392f124eed5b11aea118a40742ca888e694913a3ea2c5df593",
       "methods": [
         {
           "name": "MenuControllerShutdownTests.test_file_exit_uses_window_close_path",
@@ -313900,7 +314281,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_access_new_project_stops_after_main_window_destruction",
-          "line": 324,
+          "line": 325,
           "assertions": [
             "self.assertEqual"
           ],
@@ -313926,7 +314307,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_access_new_project_accepted_creates_bid_from_dialog_updates",
-          "line": 466,
+          "line": 467,
           "assertions": [
             "self.assertEqual",
             "warning.assert_not_called",
@@ -313947,7 +314328,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_access_new_project_reports_refresh_and_create_failures",
-          "line": 479,
+          "line": 480,
           "assertions": [
             "self.assertEqual",
             "warning.assert_called_once_with",
@@ -313974,7 +314355,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_access_new_project_does_not_create_when_context_changes_or_is_declined",
-          "line": 502,
+          "line": 503,
           "assertions": [
             "self.assertEqual",
             "warning.assert_not_called",
@@ -313998,7 +314379,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_sql_new_project_denied_initial_lease_closes_session_without_dialog",
-          "line": 547,
+          "line": 548,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -314025,7 +314406,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_sql_new_project_nested_and_outer_saves_transfer_dialog_ownership",
-          "line": 616,
+          "line": 617,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314066,7 +314447,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_variable_sync_uses_registered_getter_and_restores_signal_block",
-          "line": 829,
+          "line": 830,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue"
@@ -314089,7 +314470,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_variable_sync_unchecks_when_getter_is_false",
-          "line": 840,
+          "line": 841,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -314114,7 +314495,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_variable_sync_clears_only_takeoff_scoped_actions_outside_takeoff",
-          "line": 852,
+          "line": 853,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -314139,7 +314520,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_radio_sync_updates_exclusive_group_ownership",
-          "line": 874,
+          "line": 875,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -314177,7 +314558,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_radio_clear_releases_exclusive_group_ownership",
-          "line": 901,
+          "line": 902,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -314214,7 +314595,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_summary_tab_disables_project_tree_creation_but_allows_import",
-          "line": 926,
+          "line": 927,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -314240,7 +314621,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_import_is_disabled_for_database_root_project_selection",
-          "line": 941,
+          "line": 942,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -314260,7 +314641,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_import_stays_disabled_when_context_permission_is_unavailable",
-          "line": 949,
+          "line": 950,
           "assertions": [
             "self.assertIs",
             "self.assertIs"
@@ -314279,7 +314660,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_menu_refresh_uses_explicit_backout_refresh_method",
-          "line": 960,
+          "line": 961,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314302,7 +314683,7 @@
         },
         {
           "name": "MenuControllerPreferenceTests.test_tool_actions_disable_outside_takeoff_and_restore_prior_state",
-          "line": 979,
+          "line": 980,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -314336,7 +314717,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_page_image_visibility_actions_follow_available_sources",
-          "line": 1023,
+          "line": 1024,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -314380,7 +314761,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_import_menu_remains_enabled_when_switching_across_all_tabs",
-          "line": 1080,
+          "line": 1081,
           "assertions": [
             "self.assertTrue"
           ],
@@ -314403,7 +314784,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_import_menu_is_disabled_without_import_capability",
-          "line": 1094,
+          "line": 1095,
           "assertions": [
             "self.assertFalse"
           ],
@@ -314424,7 +314805,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_bid_exports_disable_when_loaded_bid_is_not_selected",
-          "line": 1100,
+          "line": 1101,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -314458,7 +314839,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_bid_exports_disable_when_selected_bid_differs_from_loaded_bid",
-          "line": 1116,
+          "line": 1117,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -314485,7 +314866,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_bid_exports_follow_export_permissions_and_available_content",
-          "line": 1138,
+          "line": 1139,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314521,7 +314902,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_bid_exports_enable_from_matching_selected_loaded_bid",
-          "line": 1190,
+          "line": 1191,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -314556,7 +314937,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_pdf_export_accepts_tiff_pages_supported_by_raster_export",
-          "line": 1209,
+          "line": 1210,
           "assertions": [
             "self.assertTrue"
           ],
@@ -314576,7 +314957,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_pdf_export_enables_when_any_selected_page_is_valid",
-          "line": 1216,
+          "line": 1217,
           "assertions": [
             "self.assertTrue"
           ],
@@ -314597,7 +314978,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_pdf_export_disables_without_a_valid_selected_page",
-          "line": 1228,
+          "line": 1229,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -314622,7 +315003,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_select_current_area_menu_and_handler_require_selection_access",
-          "line": 1251,
+          "line": 1252,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -314651,7 +315032,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_select_current_area_runs_with_selection_access_and_takeoff_objects",
-          "line": 1309,
+          "line": 1310,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -314680,7 +315061,7 @@
         },
         {
           "name": "ExportMenuStateTests.test_select_current_area_warns_when_plan_view_is_gone",
-          "line": 1345,
+          "line": 1346,
           "assertions": [
             "warning.assert_called_once_with",
             "self.assertEqual"
@@ -314701,7 +315082,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_database_type_routes_sql_and_preserves_access_name_flow",
-          "line": 1366,
+          "line": 1367,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314743,7 +315124,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_database_stops_when_type_dialog_is_rejected_or_access_denied",
-          "line": 1527,
+          "line": 1528,
           "assertions": [],
           "calls": [
             "AssertionError",
@@ -314761,7 +315142,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_access_database_reports_creation_failure_without_loading",
-          "line": 1661,
+          "line": 1662,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314781,7 +315162,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_access_database_does_not_announce_file_when_load_fails",
-          "line": 1675,
+          "line": 1676,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314802,7 +315183,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_database_stops_when_type_dialog_destroys_main_window",
-          "line": 1687,
+          "line": 1688,
           "assertions": [],
           "calls": [
             "AssertionError",
@@ -314824,7 +315205,7 @@
         },
         {
           "name": "MenuControllerSqlDialogTests.test_new_access_database_stops_when_name_dialog_destroys_main_window",
-          "line": 1723,
+          "line": 1724,
           "assertions": [],
           "calls": [
             "AssertionError",
@@ -314845,7 +315226,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_shared_menu_callback_respects_enabled_state",
-          "line": 1771,
+          "line": 1772,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314865,7 +315246,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_new_folder_warns_when_create_succeeds_but_refresh_fails",
-          "line": 1784,
+          "line": 1785,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314891,7 +315272,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_new_folder_schedules_rename_with_target_database",
-          "line": 1836,
+          "line": 1837,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314915,7 +315296,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_new_folder_reports_write_failure_without_scheduling_rename",
-          "line": 1869,
+          "line": 1870,
           "assertions": [
             "warning.assert_not_called",
             "critical.assert_called_once_with",
@@ -314941,7 +315322,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_new_folder_blocked_without_permission_or_deferred_flush",
-          "line": 1909,
+          "line": 1910,
           "assertions": [
             "self.assertEqual"
           ],
@@ -314961,7 +315342,7 @@
         },
         {
           "name": "BidLockPermissionTests.test_new_folder_on_sql_database_creates_through_delete_handler",
-          "line": 1931,
+          "line": 1932,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -314988,7 +315369,7 @@
         },
         {
           "name": "MenuControllerRealMenuProjectionTests.test_menu_projection_follows_access_matrix_and_context",
-          "line": 2843,
+          "line": 2844,
           "assertions": [
             "self.assertLessEqual",
             "self.assertEqual",
@@ -315016,7 +315397,7 @@
         },
         {
           "name": "MenuControllerRealMenuProjectionTests.test_menu_projection_has_no_stale_enabled_state_across_context_changes",
-          "line": 2861,
+          "line": 2862,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -315049,7 +315430,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_recording_fakes_only_offer_names_of_the_real_collaborators",
-          "line": 2903,
+          "line": 2904,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue"
@@ -315069,7 +315450,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_constructor_keeps_every_collaborator_and_starts_empty",
-          "line": 2915,
+          "line": 2916,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315117,7 +315498,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_create_menu_publishes_the_built_menus_and_initial_check_state",
-          "line": 2971,
+          "line": 2972,
           "assertions": [
             "self.assertIs",
             "self.assertIsInstance",
@@ -315148,7 +315529,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_every_menu_refreshes_the_enabled_state_when_it_is_about_to_show",
-          "line": 3077,
+          "line": 3078,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -315170,7 +315551,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_menu_callbacks_route_every_command_to_its_collaborator",
-          "line": 3142,
+          "line": 3143,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315196,7 +315577,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_export_format_command_accepts_the_triggered_checked_flag",
-          "line": 3178,
+          "line": 3179,
           "assertions": [
             "self.assertEqual"
           ],
@@ -315214,7 +315595,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_real_menu_actions_trigger_their_handlers",
-          "line": 3187,
+          "line": 3188,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315238,7 +315619,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_state_getters_read_the_ui_state_page_and_window",
-          "line": 3221,
+          "line": 3222,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315262,7 +315643,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_display_mode_commands_follow_the_other_mode_only_when_synced",
-          "line": 3299,
+          "line": 3300,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -315282,7 +315663,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_sync_and_grayscale_toggles_report_the_stored_value",
-          "line": 3330,
+          "line": 3331,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -315310,7 +315691,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_toolbar_and_tab_commands_reach_the_window_and_resync_the_checks",
-          "line": 3356,
+          "line": 3357,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -315344,7 +315725,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_show_cover_sheet_requires_access_and_a_selected_bid",
-          "line": 3398,
+          "line": 3399,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -315364,7 +315745,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_select_objects_in_current_area_is_gated_by_access_and_plan_view",
-          "line": 3413,
+          "line": 3414,
           "assertions": [
             "self.assertEqual",
             "warning.assert_called_once_with",
@@ -315385,7 +315766,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_api_refreshes_state_and_blocks_disabled_or_forbidden_commands",
-          "line": 3433,
+          "line": 3434,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315413,7 +315794,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_trigger_menu_action_runs_callback_only_commands_when_enabled",
-          "line": 3470,
+          "line": 3471,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -315432,7 +315813,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_context_command_enabled_state_per_command_family",
-          "line": 3481,
+          "line": 3482,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -315469,7 +315850,7 @@
         },
         {
           "name": "MenuControllerRealMenuWiringTests.test_menu_action_state_describes_actions_and_callback_only_commands",
-          "line": 3513,
+          "line": 3514,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315496,7 +315877,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_flush_deferred_for_file_skips_unknown_files_and_reports_a_bool",
-          "line": 3579,
+          "line": 3580,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315524,7 +315905,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_project_tree_file_path_prefers_selection_then_project_then_only_file",
-          "line": 3597,
+          "line": 3598,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -315556,7 +315937,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_resolve_target_project_uid_ignores_the_database_root_selection",
-          "line": 3637,
+          "line": 3638,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315584,7 +315965,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_matches_normalized_paths_and_projects",
-          "line": 3663,
+          "line": 3664,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -315611,7 +315992,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_target_identity_is_current_only_for_the_same_objects",
-          "line": 3690,
+          "line": 3691,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315638,7 +316019,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_master_data_dialog_needs_a_database_context_and_permission",
-          "line": 3710,
+          "line": 3711,
           "assertions": [
             "self.assertIs"
           ],
@@ -315658,7 +316039,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_project_tree_creation_asks_the_access_manager_about_the_file_context",
-          "line": 3728,
+          "line": 3729,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315680,7 +316061,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_active_page_helpers_report_exact_values_and_do_not_query_without_a_page",
-          "line": 3744,
+          "line": 3745,
           "assertions": [
             "self.assertIsNone",
             "self.assertIs",
@@ -315716,7 +316097,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_predicates_return_booleans_for_every_context",
-          "line": 3771,
+          "line": 3772,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315756,7 +316137,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_export_command_enablement_is_a_strict_bool_for_every_family",
-          "line": 3804,
+          "line": 3805,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -315791,7 +316172,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_context_command_without_a_menu_action_follows_the_export_rules",
-          "line": 3855,
+          "line": 3856,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315819,7 +316200,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_import_enablement_is_a_strict_bool",
-          "line": 3877,
+          "line": 3878,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -315841,7 +316222,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_command_needs_access_and_a_selected_bid",
-          "line": 3891,
+          "line": 3892,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -315865,7 +316246,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_cover_sheet_and_areas_actions_need_a_selected_bid_even_if_access_allows",
-          "line": 3913,
+          "line": 3914,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -315893,7 +316274,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_html_export_options_menu_follows_the_html_export_state",
-          "line": 3932,
+          "line": 3933,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -315920,7 +316301,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_menus_that_are_always_available_are_re_enabled_by_every_update",
-          "line": 3944,
+          "line": 3945,
           "assertions": [
             "self.assertTrue"
           ],
@@ -315940,7 +316321,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_tool_actions_drop_stale_navigation_state_and_follow_external_enabling",
-          "line": 3955,
+          "line": 3956,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -315973,7 +316354,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_scoped_variables_are_cleared_outside_takeoff_and_others_follow_the_getter",
-          "line": 3991,
+          "line": 3992,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -316000,7 +316381,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_variable_action_without_data_checks_from_a_truthy_non_bool_value",
-          "line": 4025,
+          "line": 4026,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -316022,7 +316403,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_create_menu_applies_the_takeoff_context_to_the_freshly_built_menu",
-          "line": 4038,
+          "line": 4039,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -316048,7 +316429,7 @@
         },
         {
           "name": "MenuControllerSecondPassResolverTests.test_trigger_menu_callback_ignores_shared_actions_without_a_callback",
-          "line": 4050,
+          "line": 4051,
           "assertions": [
             "self.assertEqual"
           ],
@@ -316066,7 +316447,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_default_cover_sheet_data_for_a_new_project",
-          "line": 4235,
+          "line": 4239,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316102,7 +316483,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_configured_defaults_flow_into_the_cover_sheet_data_and_its_first_page",
-          "line": 4288,
+          "line": 4292,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316122,7 +316503,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_reads_defaults_and_master_data_from_the_snapshots",
-          "line": 4327,
+          "line": 4331,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -316156,13 +316537,14 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_receives_its_context_and_working_callbacks_on_access",
-          "line": 4372,
+          "line": 4376,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
             "self.assertEqual",
             "self.assertIs",
             "self.assertIs",
+            "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
@@ -316184,6 +316566,7 @@
             "options['employee_usage_fn']",
             "options['job_status_usage_fn']",
             "options['pay_class_usage_fn']",
+            "options['pdf_page_naming_fn']",
             "options['pdf_page_sizes_fn']",
             "options['reload_employees_fn']",
             "options['reload_job_statuses_fn']",
@@ -316203,7 +316586,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_dialog_saves_need_edit_permission_and_a_successful_deferred_flush",
-          "line": 4416,
+          "line": 4422,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316230,7 +316613,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_dialog_callbacks_use_the_snapshots",
-          "line": 4450,
+          "line": 4456,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316263,7 +316646,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_license_state_is_read_at_dialog_creation",
-          "line": 4487,
+          "line": 4493,
           "assertions": [
             "self.assertIs"
           ],
@@ -316281,7 +316664,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_exec_is_called_with_the_dialog_and_the_event_bus_and_the_dialog_is_released",
-          "line": 4498,
+          "line": 4504,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316299,7 +316682,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_target_is_validated_with_file_then_project_before_any_dialog",
-          "line": 4511,
+          "line": 4517,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316326,7 +316709,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_without_a_resolvable_database_does_nothing",
-          "line": 4538,
+          "line": 4544,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316345,7 +316728,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_at_does_not_require_the_tree_selection_to_stay",
-          "line": 4550,
+          "line": 4556,
           "assertions": [
             "self.assertEqual"
           ],
@@ -316363,7 +316746,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_public_new_project_creates_even_if_the_tree_selection_moved",
-          "line": 4559,
+          "line": 4565,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn"
@@ -316381,7 +316764,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_sql_new_project_never_creates_through_the_synchronous_path",
-          "line": 4578,
+          "line": 4584,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -316403,7 +316786,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_window_stops_the_flow_even_when_the_dialog_is_not_its_child",
-          "line": 4602,
+          "line": 4608,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -316425,7 +316808,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_destroyed_dialog_stops_the_flow_while_the_window_lives",
-          "line": 4623,
+          "line": 4629,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316450,7 +316833,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_reload_callbacks_use_the_service_of_the_backend",
-          "line": 4647,
+          "line": 4653,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316476,7 +316859,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_accepted_dialog_revalidates_the_target_with_the_same_argument_order",
-          "line": 4679,
+          "line": 4685,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316493,7 +316876,7 @@
         },
         {
           "name": "MenuControllerNewProjectContractTests.test_new_project_dialog_arguments_match_the_real_dialog_signature",
-          "line": 4692,
+          "line": 4698,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -316513,7 +316896,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_built_for_the_window_shown_and_disposed",
-          "line": 4712,
+          "line": 4718,
           "assertions": [
             "self.assertEqual"
           ],
@@ -316533,7 +316916,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_skips_cleanup_of_an_invalid_dialog_but_still_deletes_it",
-          "line": 4747,
+          "line": 4753,
           "assertions": [
             "self.assertEqual"
           ],
@@ -316552,7 +316935,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_about_dialog_is_deleted_even_when_cleanup_fails",
-          "line": 4780,
+          "line": 4786,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -316574,7 +316957,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_options_dialog_gets_the_config_window_and_both_callbacks",
-          "line": 4811,
+          "line": 4817,
           "assertions": [
             "self.assertEqual"
           ],
@@ -316595,7 +316978,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_reset_all_settings_applies_default_options_resets_the_window_and_reports",
-          "line": 4849,
+          "line": 4855,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -316621,7 +317004,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_name_dialog_is_prepared_before_it_runs_and_disposed_after",
-          "line": 4976,
+          "line": 4982,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -316640,7 +317023,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_type_dialog_is_cleaned_up_and_deleted_even_if_cleanup_fails",
-          "line": 5010,
+          "line": 5016,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -316667,7 +317050,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_with_sql_backend_creates_through_file_operations_only",
-          "line": 5031,
+          "line": 5037,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -316692,7 +317075,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_without_a_chosen_backend_stops_after_the_type_dialog",
-          "line": 5043,
+          "line": 5049,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual"
@@ -316714,7 +317097,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_accepted_type_dialog_without_backend_creates_nothing",
-          "line": 5061,
+          "line": 5067,
           "assertions": [
             "self.assertNotIn",
             "self.assertFalse"
@@ -316736,7 +317119,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_window_dies_but_the_type_dialog_lives",
-          "line": 5076,
+          "line": 5082,
           "assertions": [
             "self.assertNotIn",
             "self.assertIn"
@@ -316758,7 +317141,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_database_stops_when_the_type_dialog_dies_but_the_window_lives",
-          "line": 5092,
+          "line": 5098,
           "assertions": [
             "self.assertNotIn"
           ],
@@ -316780,7 +317163,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_window_dies_but_the_name_dialog_lives",
-          "line": 5115,
+          "line": 5121,
           "assertions": [
             "self.assertFalse",
             "self.assertIn"
@@ -316805,7 +317188,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_stops_when_the_name_dialog_dies_but_the_window_lives",
-          "line": 5138,
+          "line": 5144,
           "assertions": [
             "self.assertFalse"
           ],
@@ -316829,7 +317212,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_with_a_blank_name_asks_for_a_generated_one",
-          "line": 5169,
+          "line": 5175,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -316847,7 +317230,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_does_nothing_more_when_the_name_dialog_is_cancelled",
-          "line": 5184,
+          "line": 5190,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual"
@@ -316869,7 +317252,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_access_database_reports_a_failed_creation",
-          "line": 5197,
+          "line": 5203,
           "assertions": [
             "critical.assert_called_once_with",
             "self.assertFalse"
@@ -316892,7 +317275,7 @@
         },
         {
           "name": "MenuControllerDialogLifecycleTests.test_new_folder_command_needs_a_resolvable_database",
-          "line": 5223,
+          "line": 5229,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316910,7 +317293,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_every_state_refresh_re_syncs_the_checked_state_with_the_getters",
-          "line": 5242,
+          "line": 5248,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -316931,7 +317314,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_tab_visibility_commands_resync_the_check_even_when_it_was_unchecked_first",
-          "line": 5295,
+          "line": 5301,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -316956,7 +317339,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_html_export_options_stay_disabled_when_no_html_format_is_available",
-          "line": 5310,
+          "line": 5316,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -316981,7 +317364,7 @@
         },
         {
           "name": "MenuControllerSecondPassResidualTests.test_new_folder_schedules_the_rename_with_the_text_of_the_created_uid",
-          "line": 5323,
+          "line": 5329,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance"
@@ -317003,7 +317386,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_export_stays_disabled_for_an_empty_selection_whatever_the_project_data_says",
-          "line": 5360,
+          "line": 5366,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -317034,7 +317417,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_menu_actions_for_shared_commands_are_the_shared_toolbar_actions",
-          "line": 5381,
+          "line": 5387,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -317068,7 +317451,7 @@
         },
         {
           "name": "MenuControllerSecondPassSweepTests.test_project_tree_creation_guard_follows_the_real_permission_matrix",
-          "line": 5401,
+          "line": 5407,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -356895,7 +357278,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
-      "sha256": "18453aa316080534cc910a90ba513677a22eba6eded3d423b6ad20baff41a39f",
+      "sha256": "be3f58ac52e309aa37977c7d170785e28b28f27162c41a1321bbc38062ba3a52",
       "methods": [
         {
           "name": "DialogCoverSheetPathTests.test_cover_sheet_plan_header_uses_default_layout_without_saved_state",
@@ -359151,7 +359534,7 @@
         },
         {
           "name": "CoverSheetDialogGetUpdatesTests.test_cover_sheet_reselecting_same_pdf_does_not_duplicate_page_rows",
-          "line": 2377,
+          "line": 2379,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359184,7 +359567,7 @@
         },
         {
           "name": "CoverSheetDialogGetUpdatesTests.test_cover_sheet_save_preserves_selected_duplicate_master_uids",
-          "line": 2408,
+          "line": 2410,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359208,7 +359591,7 @@
         },
         {
           "name": "CoverSheetDialogDeleteSelectedTests.test_cover_sheet_removed_row_rejects_pending_pdf_metadata_result",
-          "line": 2435,
+          "line": 2437,
           "assertions": [
             "self.assertIsNone",
             "self.assertNotIn",
@@ -359253,7 +359636,7 @@
         },
         {
           "name": "CoverSheetDialogDeleteSelectedTests.test_cover_sheet_page_and_folder_with_same_uid_remain_typed",
-          "line": 2473,
+          "line": 2475,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359286,7 +359669,7 @@
         },
         {
           "name": "CoverSheetDialogDeleteSelectedTests.test_cover_sheet_page_delete_decline_skips_page_and_continues",
-          "line": 2498,
+          "line": 2500,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359317,7 +359700,7 @@
         },
         {
           "name": "CoverSheetDialogDeleteSelectedTests.test_cover_sheet_page_delete_never_deletes_external_source",
-          "line": 2556,
+          "line": 2558,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -359348,7 +359731,7 @@
         },
         {
           "name": "CoverSheetDialogDeleteSelectedTests.test_cover_sheet_bulk_delete_closes_without_modal_or_input_residue",
-          "line": 2577,
+          "line": 2579,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359396,7 +359779,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewFolderTests.test_cover_sheet_new_folder_node_uses_folder_icon",
-          "line": 2631,
+          "line": 2633,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -359427,7 +359810,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewFolderTests.test_cover_sheet_new_root_folder_uses_reopen_folder_order",
-          "line": 2649,
+          "line": 2651,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359451,7 +359834,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewFolderTests.test_cover_sheet_new_child_folder_stays_before_child_pages",
-          "line": 2666,
+          "line": 2668,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359481,7 +359864,7 @@
         },
         {
           "name": "CoverSheetDialogPopulateImportedPagesTests.test_cover_sheet_imported_image_pages_keep_visual_sequence",
-          "line": 2715,
+          "line": 2717,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359509,7 +359892,7 @@
         },
         {
           "name": "CoverSheetDialogPopulateImportedPagesTests.test_cover_sheet_import_inserts_ordered_block_after_selected_page",
-          "line": 2744,
+          "line": 2746,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359533,7 +359916,7 @@
         },
         {
           "name": "CoverSheetDialogPopulateImportedPagesTests.test_cover_sheet_import_skips_empty_sources_without_reordering_successes",
-          "line": 2777,
+          "line": 2779,
           "assertions": [
             "self.assertEqual"
           ],
@@ -359555,8 +359938,120 @@
           "second_pass_note": ""
         },
         {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_the_default_keeps_the_extracted_page_names",
+          "line": 2828,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._populate_imported_pages",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_file_name_mode_names_pages_after_the_file",
+          "line": 2833,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._populate_imported_pages",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_switching_the_option_between_imports_affects_only_new_pages",
+          "line": 2840,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._populate_imported_pages",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_a_long_or_blank_label_gives_a_name_the_database_accepts",
+          "line": 2851,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._populate_imported_pages",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_a_multipage_expansion_follows_the_same_rule",
+          "line": 2858,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._add_missing_multipage_rows",
+            "extracted._add_missing_multipage_rows",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetDialogImportedPageNamingTests.test_a_corrupt_pdf_is_named_after_its_file_in_both_modes",
+          "line": 2874,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dialog._populate_imported_pages",
+            "dialog._read_import_page_sizes",
+            "self._dialog",
+            "self._names",
+            "self.assertEqual",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "CoverSheetDialogAddNewPageTests.test_cover_sheet_new_page_inserts_after_selected_root_page",
-          "line": 2805,
+          "line": 2887,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359584,7 +360079,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewPageTests.test_cover_sheet_new_page_handles_first_last_and_no_selection",
-          "line": 2836,
+          "line": 2918,
           "assertions": [
             "self.assertEqual"
           ],
@@ -359611,7 +360106,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewPageTests.test_cover_sheet_multiple_selection_inserts_after_explicit_current_page",
-          "line": 2866,
+          "line": 2948,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359642,7 +360137,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewPageTests.test_cover_sheet_ambiguous_multiple_selection_falls_back_to_root_append",
-          "line": 2892,
+          "line": 2974,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359673,7 +360168,7 @@
         },
         {
           "name": "CoverSheetDialogAddNewPageTests.test_cover_sheet_folder_selection_appends_and_nested_page_inserts_after",
-          "line": 2915,
+          "line": 2997,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359702,7 +360197,7 @@
         },
         {
           "name": "CoverSheetDialogOpenBidAreasDialogTests.test_cover_sheet_bid_areas_dialog_refreshes_once_after_saved_changes",
-          "line": 2980,
+          "line": 3062,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -359739,7 +360234,7 @@
         },
         {
           "name": "CoverSheetDialogOpenBidAreasDialogTests.test_async_cover_sheet_bid_areas_uses_authoritative_projection",
-          "line": 3059,
+          "line": 3141,
           "assertions": [
             "self.assertEqual"
           ],
@@ -359762,7 +360257,7 @@
         },
         {
           "name": "CoverSheetDialogOpenBidAreasDialogTests.test_cover_sheet_bid_area_reload_failure_does_not_open_empty_editor",
-          "line": 3126,
+          "line": 3208,
           "assertions": [
             "areas_dialog.assert_not_called",
             "self.assertEqual",
@@ -359793,7 +360288,7 @@
         },
         {
           "name": "CoverSheetDialogOpenBidAreasDialogTests.test_cover_sheet_bid_area_refresh_failure_after_save_warns_once",
-          "line": 3210,
+          "line": 3292,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359810,7 +360305,7 @@
         },
         {
           "name": "CoverSheetDialogOpenBidAreasDialogTests.test_cover_sheet_bid_areas_without_saved_changes_does_not_refresh",
-          "line": 3226,
+          "line": 3308,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -359827,7 +360322,7 @@
         },
         {
           "name": "CoverSheetDialogOpenEmployeesDialogTests.test_employee_picker_cancel_restores_existing_estimator_selection",
-          "line": 3237,
+          "line": 3319,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359857,7 +360352,7 @@
         },
         {
           "name": "CoverSheetDialogOpenEmployeesDialogTests.test_employee_picker_reselects_duplicate_display_name_by_uid",
-          "line": 3282,
+          "line": 3364,
           "assertions": [
             "self.assertEqual"
           ],
@@ -359883,7 +360378,7 @@
         },
         {
           "name": "CoverSheetDialogOpenEmployeesDialogTests.test_employee_picker_return_stops_after_cover_sheet_is_destroyed",
-          "line": 3329,
+          "line": 3411,
           "assertions": [
             "self.assertEqual"
           ],
@@ -359909,7 +360404,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_measure_base_toggle_applies_metric_and_imperial_defaults",
-          "line": 3373,
+          "line": 3455,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -359947,7 +360442,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_bid_date_time_and_invalid_takeoff_increment_round_trip_to_updates",
-          "line": 3411,
+          "line": 3493,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -359982,7 +360477,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_real_dialog_updates_queue_the_bid_date_in_its_stored_text_form",
-          "line": 3439,
+          "line": 3521,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360009,7 +360504,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_unparseable_bid_date_defaults_to_today_at_eight",
-          "line": 3462,
+          "line": 3544,
           "assertions": [
             "self.assertEqual"
           ],
@@ -360034,7 +360529,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_create_mode_locks_bid_number_and_areas_and_submits_no_bid_number",
-          "line": 3476,
+          "line": 3558,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -360074,7 +360569,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_locked_job_status_locks_form_and_unlocks_on_status_change",
-          "line": 3500,
+          "line": 3582,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -360112,7 +360607,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_unlicensed_dialog_keeps_editors_disabled_after_unlock",
-          "line": 3541,
+          "line": 3623,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -360139,7 +360634,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_ok_with_unknown_job_status_clears_text_and_offers_to_add_it",
-          "line": 3563,
+          "line": 3645,
           "assertions": [
             "confirm.assert_called_once_with",
             "self.assertEqual",
@@ -360175,7 +360670,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_ok_with_unknown_estimator_clears_text_and_offers_to_add_it",
-          "line": 3598,
+          "line": 3680,
           "assertions": [
             "confirm.assert_called_once_with",
             "self.assertEqual",
@@ -360211,7 +360706,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_ok_with_known_selections_accepts_without_prompts",
-          "line": 3631,
+          "line": 3713,
           "assertions": [
             "confirm.assert_not_called",
             "self.assertEqual",
@@ -360239,7 +360734,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_async_save_success_closes_dialog_after_completion",
-          "line": 3652,
+          "line": 3734,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360268,7 +360763,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_async_save_not_started_keeps_dialog_open_and_interactive",
-          "line": 3672,
+          "line": 3754,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -360301,7 +360796,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_async_save_that_raises_reports_the_error_and_keeps_the_draft_open",
-          "line": 3693,
+          "line": 3775,
           "assertions": [
             "self.assertEqual",
             "critical.assert_called_once_with",
@@ -360356,7 +360851,7 @@
         },
         {
           "name": "CoverSheetDialogFormStateTests.test_pending_async_save_blocks_close_and_reject_until_completed",
-          "line": 3747,
+          "line": 3829,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -360393,7 +360888,7 @@
         },
         {
           "name": "CoverSheetMasterDataProjectionTests.test_remote_rename_delete_preserves_uid_and_parent_drafts",
-          "line": 3781,
+          "line": 3863,
           "assertions": [
             "employee_reload.assert_not_called",
             "self.assertEqual",
@@ -360455,7 +360950,7 @@
         },
         {
           "name": "CoverSheetDialogInaccessiblePathTests.test_dialog_opens_with_the_inaccessible_state_and_reason",
-          "line": 3920,
+          "line": 4002,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs"
@@ -360480,7 +360975,7 @@
         },
         {
           "name": "CoverSheetDialogInaccessiblePathTests.test_a_later_successful_probe_restores_the_normal_state",
-          "line": 3962,
+          "line": 4044,
           "assertions": [
             "self.assertTrue",
             "self.assertLogs",
@@ -360529,7 +361024,7 @@
         },
         {
           "name": "CoverSheetDialogInaccessiblePathTests.test_an_inaccessible_image_is_never_read_for_its_size",
-          "line": 4009,
+          "line": 4091,
           "assertions": [
             "self.assertLogs",
             "self.assertFalse",
@@ -360557,7 +361052,7 @@
         },
         {
           "name": "CoverSheetMissingPathColorThemeTests.test_a_theme_switch_recolors_the_missing_path_without_touching_data",
-          "line": 4081,
+          "line": 4163,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360603,11 +361098,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/dialogs/options/test_dialog.py": {
-      "sha256": "7db7a7f59004bc6370cb335c394cec44d8d1bd1bd4641939f0825f25a74ee5bc",
+      "sha256": "a37bd18bded9bb707ee18640711ad95eefa9c96477c437b256e19d27e653590e",
       "methods": [
         {
           "name": "DialogPreferenceTests.test_options_group_boxes_use_explicit_density_spacing",
-          "line": 100,
+          "line": 101,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360654,7 +361149,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_loads_persisted_preferences",
-          "line": 140,
+          "line": 141,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -360759,7 +361254,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_crosshair_color_preview_is_square_and_not_stylesheet_colored",
-          "line": 219,
+          "line": 220,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360790,7 +361285,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_does_not_show_auto_dimension_lines_preference",
-          "line": 230,
+          "line": 231,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -360813,7 +361308,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_crosshair_color_picker_accept_updates_pending_color_only",
-          "line": 240,
+          "line": 241,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360853,7 +361348,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_crosshair_color_picker_cancel_keeps_previous_color",
-          "line": 293,
+          "line": 294,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -360883,7 +361378,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_color_picker_stops_when_button_is_destroyed",
-          "line": 335,
+          "line": 336,
           "assertions": [
             "self.assertFalse"
           ],
@@ -360907,7 +361402,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_repeated_options_color_picker_cancellation_releases_dialogs",
-          "line": 356,
+          "line": 357,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -360934,7 +361429,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_removes_inactive_unsupported_options",
-          "line": 382,
+          "line": 383,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -360960,7 +361455,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_apply_button_starts_disabled",
-          "line": 394,
+          "line": 395,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertFalse"
@@ -360982,7 +361477,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_contains_reset_all_settings_button",
-          "line": 401,
+          "line": 402,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual"
@@ -361004,7 +361499,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_enables_apply_for_implemented_changes",
-          "line": 408,
+          "line": 409,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse"
@@ -361027,7 +361522,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_apply_success_commits_config_and_clears_pending",
-          "line": 417,
+          "line": 418,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361058,7 +361553,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_applies_the_edges_preference",
-          "line": 440,
+          "line": 441,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -361087,7 +361582,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_applies_the_tower_crane_preference",
-          "line": 452,
+          "line": 453,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361119,7 +361614,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_loads_saved_edges_and_tower_crane_settings",
-          "line": 468,
+          "line": 469,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -361144,7 +361639,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_applied_config_becomes_new_pending_baseline",
-          "line": 475,
+          "line": 476,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -361168,7 +361663,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_ok_without_changes_accepts_without_callback",
-          "line": 485,
+          "line": 486,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -361188,7 +361683,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_reset_all_settings_restores_defaults",
-          "line": 492,
+          "line": 493,
           "assertions": [
             "self.assertTrue",
             "reset_callback.assert_called_once",
@@ -361252,7 +361747,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_reset_all_settings_loads_callback_result",
-          "line": 546,
+          "line": 547,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361292,7 +361787,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_reset_all_settings_no_keeps_pending_changes",
-          "line": 571,
+          "line": 572,
           "assertions": [
             "self.assertTrue",
             "confirm.assert_called_once",
@@ -361326,7 +361821,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_apply_failure_keeps_pending_changes",
-          "line": 589,
+          "line": 590,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -361360,7 +361855,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_ok_failure_does_not_accept",
-          "line": 616,
+          "line": 617,
           "assertions": [
             "warning.assert_called_once_with",
             "self.assertNotEqual",
@@ -361394,7 +361889,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_uses_x_only_window_chrome",
-          "line": 642,
+          "line": 643,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -361423,7 +361918,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_contains_options_export_and_mcp_setup_tabs",
-          "line": 652,
+          "line": 653,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361448,7 +361943,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_export_tab_defaults_off_with_every_caption_unselected_and_disabled",
-          "line": 662,
+          "line": 663,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -361476,7 +361971,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_export_tab_callout_defaults_preserve_html_and_leave_pdf_disabled",
-          "line": 674,
+          "line": 675,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -361527,7 +362022,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_export_callout_options_ok_and_reset_use_existing_lifecycle",
-          "line": 703,
+          "line": 704,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -361568,7 +362063,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_export_callout_content_preserved_while_both_exports_disabled",
-          "line": 733,
+          "line": 734,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -361598,7 +362093,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_export_caption_selections_survive_master_disable_and_reenable",
-          "line": 746,
+          "line": 747,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -361634,7 +362129,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_mcp_setup_tab_contains_existing_setup_controls",
-          "line": 766,
+          "line": 767,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -361674,7 +362169,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_mcp_setup_tab_copy_action_preserves_options_apply_state",
-          "line": 793,
+          "line": 794,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361711,7 +362206,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_mcp_setup_tab_offers_an_opt_in_ai_takeoff_entry",
-          "line": 817,
+          "line": 818,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -361754,7 +362249,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_mcp_setup_tab_lays_out_the_ai_takeoff_section_in_order",
-          "line": 847,
+          "line": 848,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -361791,7 +362286,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_ai_takeoff_check_loads_saves_and_marks_apply_dirty",
-          "line": 881,
+          "line": 882,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -361819,7 +362314,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_result_path_runs_lifecycle_cleanup",
-          "line": 893,
+          "line": 894,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -361844,7 +362339,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_accept_and_close_paths_run_lifecycle_cleanup",
-          "line": 910,
+          "line": 911,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -361874,7 +362369,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_reset_failure_keeps_current_settings",
-          "line": 928,
+          "line": 929,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -361908,7 +362403,7 @@
         },
         {
           "name": "DialogPreferenceTests.test_options_dialog_disabled_controls_do_not_enable_apply",
-          "line": 956,
+          "line": 957,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361941,7 +362436,7 @@
         },
         {
           "name": "OptionsDialogFontColorTests.test_options_tab_order_rows_and_stable_ids",
-          "line": 993,
+          "line": 994,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -361977,7 +362472,7 @@
         },
         {
           "name": "OptionsDialogFontColorTests.test_options_font_color_values_are_staged_through_apply",
-          "line": 1040,
+          "line": 1041,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -362020,7 +362515,7 @@
         },
         {
           "name": "OptionsDialogFontColorTests.test_options_font_values_are_staged_through_apply",
-          "line": 1096,
+          "line": 1097,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -362058,7 +362553,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_both_checkboxes_live_in_the_export_tab_and_default_off",
-          "line": 1156,
+          "line": 1157,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -362094,7 +362589,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_the_option_labels_name_their_export",
-          "line": 1183,
+          "line": 1184,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -362117,7 +362612,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_enabling_the_ost_osp_option_warns_and_confirming_keeps_it",
-          "line": 1196,
+          "line": 1197,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -362153,7 +362648,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_cancelling_the_ost_osp_warning_leaves_the_option_off",
-          "line": 1213,
+          "line": 1214,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -362179,7 +362674,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_enabling_the_csv_option_warns_and_confirm_or_cancel_decide",
-          "line": 1223,
+          "line": 1224,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -362206,7 +362701,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_the_two_warnings_explain_their_own_option_and_the_unchanged_exports",
-          "line": 1237,
+          "line": 1238,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -362228,7 +362723,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_loading_a_saved_enabled_option_does_not_warn",
-          "line": 1250,
+          "line": 1251,
           "assertions": [
             "confirm.assert_not_called",
             "self.assertTrue",
@@ -362256,7 +362751,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_disabling_an_enabled_option_does_not_warn",
-          "line": 1264,
+          "line": 1265,
           "assertions": [
             "confirm.assert_not_called",
             "self.assertFalse",
@@ -362284,7 +362779,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_programmatic_changes_never_warn",
-          "line": 1281,
+          "line": 1282,
           "assertions": [
             "confirm.assert_not_called"
           ],
@@ -362303,7 +362798,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_reset_all_settings_turns_both_off_without_a_second_warning",
-          "line": 1288,
+          "line": 1289,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -362329,7 +362824,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_cancelling_the_dialog_after_confirming_discards_the_option",
-          "line": 1303,
+          "line": 1304,
           "assertions": [
             "self.assertEqual"
           ],
@@ -362348,7 +362843,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_the_two_options_change_independently_in_the_collected_config",
-          "line": 1310,
+          "line": 1311,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -362372,7 +362867,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_keyboard_activation_warns_exactly_like_a_click",
-          "line": 1327,
+          "line": 1328,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -362404,7 +362899,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_a_cancelled_warning_leaves_no_pending_changes_for_either_option",
-          "line": 1351,
+          "line": 1352,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -362433,7 +362928,7 @@
         },
         {
           "name": "ConditionElevationExportOptionDialogTests.test_the_checkboxes_are_labelled_focusable_and_follow_the_callout_controls",
-          "line": 1365,
+          "line": 1366,
           "assertions": [
             "self.assertEqual",
             "self.assertLess",
@@ -362464,7 +362959,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_captions_and_callouts_boxes_share_one_top_aligned_row",
-          "line": 1447,
+          "line": 1448,
           "assertions": [
             "self.assertEqual",
             "self.assertLess",
@@ -362495,7 +362990,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_condition_names_box_sits_below_and_spans_the_row",
-          "line": 1461,
+          "line": 1462,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -362531,7 +363026,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_nothing_is_clipped_at_the_dialog_size_and_at_larger_sizes",
-          "line": 1483,
+          "line": 1484,
           "assertions": [
             "self.assertGreaterEqual",
             "self.assert_nothing_clipped",
@@ -362558,7 +363053,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_export_tab_fits_at_its_own_minimum_size_and_when_widened",
-          "line": 1495,
+          "line": 1496,
           "assertions": [
             "self.assertLessEqual",
             "self.assert_nothing_clipped",
@@ -362585,7 +363080,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_tab_order_still_walks_the_controls_in_creation_order",
-          "line": 1511,
+          "line": 1512,
           "assertions": [
             "self.assertEqual"
           ],
@@ -362605,7 +363100,7 @@
         },
         {
           "name": "ExportTabSideBySideLayoutTests.test_group_boxes_keep_their_internal_spacing_and_the_tab_spacing",
-          "line": 1539,
+          "line": 1540,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -362627,7 +363122,7 @@
         },
         {
           "name": "OptionsTabPreferenceColumnLayoutTests.test_layout_at_the_default_dialog_size",
-          "line": 1627,
+          "line": 1628,
           "assertions": [
             "self.assert_layout"
           ],
@@ -362643,7 +363138,7 @@
         },
         {
           "name": "OptionsTabPreferenceColumnLayoutTests.test_layout_at_the_smallest_size",
-          "line": 1630,
+          "line": 1631,
           "assertions": [
             "self.assert_layout"
           ],
@@ -362659,7 +363154,7 @@
         },
         {
           "name": "OptionsTabPreferenceColumnLayoutTests.test_the_options_tab_still_fits_the_fixed_dialog_width",
-          "line": 1633,
+          "line": 1634,
           "assertions": [
             "self.assertLessEqual"
           ],
@@ -362672,6 +363167,78 @@
           "decorators": [],
           "review_status": "pending",
           "review_note": "",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OptionsPdfPageNamingTests.test_the_default_selects_the_extracted_page_name",
+          "line": 1653,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "dialog._collect_widget_config",
+            "dialog._pdf_page_naming_extracted_radio.isChecked",
+            "dialog._pdf_page_naming_file_name_radio.isChecked",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.dialog"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OptionsPdfPageNamingTests.test_a_saved_file_name_choice_is_shown_and_kept",
+          "line": 1659,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "dialog._collect_widget_config",
+            "dialog._pdf_page_naming_file_name_radio.isChecked",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.dialog"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OptionsPdfPageNamingTests.test_choosing_the_file_name_enables_apply_and_is_collected",
+          "line": 1665,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Config",
+            "_preferences_support__apply_button",
+            "apply_button.isEnabled",
+            "dialog._collect_widget_config",
+            "dialog._pdf_page_naming_file_name_radio.setChecked",
+            "dialog._pdf_page_naming_file_name_radio.toolTip",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.dialog"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -380220,7 +380787,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/handlers/test_cover_sheet_handler.py": {
-      "sha256": "0ae2f022b5bbe0040b21342e1010678c8c43c15e1281d4eaf57ece2968951fc6",
+      "sha256": "f97040c6cdbf6ce2542b6a5cc6affedc3fddf8c552bdb70a44dd44305217ca53",
       "methods": [
         {
           "name": "CoverSheetContentReadFailureTests.test_cover_sheet_stops_when_content_verification_is_unavailable",
@@ -380711,10 +381278,12 @@
           "assertions": [
             "self.assertEqual",
             "critical.assert_not_called",
-            "self.assertTrue"
+            "self.assertTrue",
+            "self.assertEqual"
           ],
           "calls": [
             "critical.assert_not_called",
+            "dialog.pdf_page_naming_fn",
             "self._open_mdb_cover_sheet",
             "self.assertEqual",
             "self.assertTrue"
@@ -380727,7 +381296,7 @@
         },
         {
           "name": "CoverSheetHandlerCoverSheetPathTests.test_mdb_cover_sheet_save_failure_is_reported",
-          "line": 1030,
+          "line": 1032,
           "assertions": [
             "self.assertEqual",
             "critical.assert_called_once_with",
@@ -380748,7 +381317,7 @@
         },
         {
           "name": "CoverSheetHandlerCoverSheetPathTests.test_mdb_locked_cover_sheet_saves_only_the_job_status",
-          "line": 1044,
+          "line": 1046,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -380767,7 +381336,7 @@
         },
         {
           "name": "CoverSheetHandlerCoverSheetPathTests.test_denied_initial_sql_lease_closes_session_and_never_opens_dialog",
-          "line": 1054,
+          "line": 1056,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -380809,7 +381378,7 @@
         },
         {
           "name": "CoverSheetBidAreasLockedBidTests.test_locked_bid_refusal_is_not_started_and_silent",
-          "line": 1207,
+          "line": 1209,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -380841,7 +381410,7 @@
         },
         {
           "name": "CoverSheetBidAreasLockedBidTests.test_other_queue_rejections_still_open_the_critical_dialog",
-          "line": 1234,
+          "line": 1236,
           "assertions": [
             "self.assertIs",
             "critical.assert_called_once_with",
@@ -380867,7 +381436,7 @@
         },
         {
           "name": "CoverSheetSaveLockedBidTests.test_locked_bid_refusal_is_not_started_and_silent",
-          "line": 1292,
+          "line": 1294,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -380900,7 +381469,7 @@
         },
         {
           "name": "CoverSheetSaveLockedBidTests.test_other_queue_rejections_still_open_the_critical_dialog",
-          "line": 1326,
+          "line": 1328,
           "assertions": [
             "self.assertIs",
             "critical.assert_called_once_with",
@@ -380924,7 +381493,7 @@
         },
         {
           "name": "CoverSheetSaveLockedBidTests.test_add_blank_page_refused_by_the_lock_is_silent",
-          "line": 1341,
+          "line": 1343,
           "assertions": [
             "self.assertEqual",
             "critical.assert_not_called",
@@ -380956,7 +381525,7 @@
         },
         {
           "name": "CoverSheetSaveLockedBidTests.test_the_real_dialog_keeps_its_draft_and_lease_after_a_locked_refusal",
-          "line": 1382,
+          "line": 1384,
           "assertions": [
             "self.assertEqual",
             "critical.assert_not_called",
@@ -381024,7 +381593,7 @@
         },
         {
           "name": "CoverSheetSaveUnexpectedFailureTests.test_failed_save_reports_once_keeps_the_draft_and_returns_the_lease",
-          "line": 1509,
+          "line": 1511,
           "assertions": [
             "self.assertEqual",
             "handler_critical.assert_not_called",
@@ -381098,7 +381667,7 @@
         },
         {
           "name": "CoverSheetBidLockedRejectionTests.test_the_fallback_without_a_coordinator_is_silent_only_for_the_reason",
-          "line": 1686,
+          "line": 1688,
           "assertions": [
             "critical.assert_not_called",
             "critical.assert_called_once_with"
@@ -381120,7 +381689,7 @@
         },
         {
           "name": "CoverSheetBidLockedRejectionTests.test_every_cover_sheet_save_completes_false_silently_and_once",
-          "line": 1699,
+          "line": 1701,
           "assertions": [
             "self.assertEqual",
             "critical.assert_not_called",
@@ -381156,7 +381725,7 @@
         },
         {
           "name": "CoverSheetBidLockedRejectionTests.test_a_cover_sheet_rejected_for_another_reason_keeps_its_critical_dialog",
-          "line": 1756,
+          "line": 1758,
           "assertions": [
             "warning.assert_called_once_with",
             "critical.assert_not_called",
@@ -381183,7 +381752,7 @@
         },
         {
           "name": "CoverSheetBidLockedRejectionTests.test_the_real_dialog_keeps_its_draft_and_gets_a_lease_after_a_rejection",
-          "line": 1774,
+          "line": 1776,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381253,7 +381822,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_open_reads_the_hydrated_state_of_the_selected_bid_only",
-          "line": 2166,
+          "line": 2168,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381285,7 +381854,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_access_open_reads_through_the_read_service_without_sql_wiring",
-          "line": 2208,
+          "line": 2210,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381318,7 +381887,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_dialog_usage_and_reload_callbacks_answer_from_hydrated_state",
-          "line": 2250,
+          "line": 2252,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381351,7 +381920,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_open_leases_the_cover_sheet_master_data_and_every_bid_area",
-          "line": 2288,
+          "line": 2290,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381372,7 +381941,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_accepted_dialog_saves_nothing_synchronously",
-          "line": 2314,
+          "line": 2316,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381395,7 +381964,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_a_lost_lease_rejects_the_open_dialog_and_the_session_still_closes",
-          "line": 2329,
+          "line": 2331,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381417,7 +381986,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_nested_master_data_saves_use_their_queue_title_family_and_lease",
-          "line": 2353,
+          "line": 2355,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -381438,7 +382007,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_committed_master_data_save_without_authoritative_result_maps_nothing",
-          "line": 2404,
+          "line": 2406,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -381461,7 +382030,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_master_data_queue_refusals_open_one_critical_dialog_and_return_false",
-          "line": 2425,
+          "line": 2427,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -381489,7 +382058,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_create_bid_async_queues_with_the_lease_and_reports_each_outcome",
-          "line": 2456,
+          "line": 2458,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -381521,7 +382090,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_create_bid_async_queue_refusal_opens_the_new_project_dialog_once",
-          "line": 2492,
+          "line": 2494,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -381547,7 +382116,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_bid_areas_save_maps_created_areas_and_titles_its_failures",
-          "line": 2513,
+          "line": 2515,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -381579,7 +382148,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_bid_areas_queue_refusal_with_a_lease_opens_the_critical_dialog",
-          "line": 2554,
+          "line": 2556,
           "assertions": [
             "self.assertIs",
             "critical.assert_called_once_with"
@@ -381605,7 +382174,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_cover_sheet_failure_without_a_coordinator_shows_the_message_or_a_default",
-          "line": 2577,
+          "line": 2579,
           "assertions": [
             "critical.assert_called_once_with"
           ],
@@ -381625,7 +382194,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_locked_bid_job_status_save_queues_only_a_changed_status",
-          "line": 2603,
+          "line": 2605,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -381664,7 +382233,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_locked_bid_job_status_queue_refusal_opens_the_critical_dialog",
-          "line": 2657,
+          "line": 2659,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -381691,7 +382260,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_sql_cover_sheet_dialog_save_follows_the_lock_state_at_open",
-          "line": 2681,
+          "line": 2683,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381717,7 +382286,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_locked_bid_dialog_without_a_status_change_completes_without_queueing",
-          "line": 2710,
+          "line": 2712,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381740,7 +382309,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_nested_bid_areas_save_goes_through_the_lease_session",
-          "line": 2730,
+          "line": 2732,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381769,7 +382338,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_access_locked_cover_sheet_saves_only_a_changed_job_status",
-          "line": 2755,
+          "line": 2757,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381791,7 +382360,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_locked_status_change_reports_failure_and_treats_none_like_empty",
-          "line": 2775,
+          "line": 2777,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -381820,7 +382389,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_add_blank_page_reads_the_selected_bid_and_reports_missing_data",
-          "line": 2823,
+          "line": 2825,
           "assertions": [
             "confirm.assert_called_once_with",
             "critical.assert_called_once_with",
@@ -381846,7 +382415,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_add_blank_page_ignores_pages_without_a_sheet_number",
-          "line": 2861,
+          "line": 2863,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -381867,7 +382436,7 @@
         },
         {
           "name": "CoverSheetHandlerSecondPassTests.test_add_blank_page_returns_false_without_a_selected_bid",
-          "line": 2874,
+          "line": 2876,
           "assertions": [
             "confirm.assert_not_called",
             "self.assertIs"
@@ -381885,6 +382454,42 @@
           "review_note": "Added (second pass): no selected Bid returns exactly False before asking for confirmation.",
           "second_pass_status": "second pass reviewed",
           "second_pass_note": "Added (second pass): no selected Bid returns exactly False before asking for confirmation."
+        },
+        {
+          "name": "CoverSheetHandlerPdfPageNamingTests.test_the_current_option_is_read_on_every_call",
+          "line": 2931,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "SimpleNamespace",
+            "handler._pdf_page_naming",
+            "self.assertEqual",
+            "self.handler"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: the handler reads the current option on every call and uses the extracted name without a config service.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CoverSheetHandlerPdfPageNamingTests.test_without_a_config_service_the_extracted_name_is_used",
+          "line": 2938,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.handler",
+            "self.handler(None)._pdf_page_naming"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: the handler reads the current option on every call and uses the extracted name without a config service.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
         }
       ],
       "duplicate_method_names": []
@@ -507050,95 +507655,5 @@
       ],
       "duplicate_method_names": []
     }
-  },
-  "discovery": {
-    "count": 20046,
-    "duplicate_ids": [],
-    "defined_but_not_discovered": [
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_part_bounds_in_the_metadata_match_the_geometry",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_parts_bake_their_edge_lines_and_the_rope_has_none",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_repeated_parts_are_one_pitch_long_between_their_cut_planes",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_counterjib_root_continues_exactly_into_a_section",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_default_layout_rebuilds_the_model_as_built",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_kit_carries_its_model_and_credit",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_kit_is_a_small_quantized_glb_with_one_node_per_part",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_native_parser_reads_the_kit_as_named_components",
-      "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_the_spec_reads_its_constants_from_this_kit",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_a_hook_height_puts_the_hook_that_far_above_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_a_rope_longer_than_the_crane_rests_the_hook_on_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_counterjib_sections_run_back_from_the_mast_and_the_end_follows",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_every_argument_changes_the_layout_and_only_what_it_should",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_every_layout_part_is_in_the_kit_and_the_spec_names_the_model",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_every_rope_is_as_long_as_the_gap_it_spans_and_never_mirrored",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_everything_above_the_mast_rises_with_it",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_extreme_cranes_still_assemble",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_hoist_ropes_join_the_trolley_to_the_hook_block",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_jib_bays_run_out_from_the_root_and_the_tip_closes_the_jib",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_layouts_are_cached_values_shared_by_equal_specs",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_mast_bays_stack_from_the_base_at_the_pitch_in_the_kits_cycle",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_pendants_run_from_the_tower_head_to_every_lug_on_each_side",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_the_trolley_rope_runs_along_the_jib_from_root_to_tip_through_the_trolley",
-      "tests.presentation.visualization.assets.test_tower_crane_layout._LayoutChecks.test_the_trolley_sits_at_the_specs_distance_and_the_hook_hangs_below"
-    ],
-    "discovered_without_local_definition": [
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_a_bridged_room_after_a_skipped_closures_pass_keeps_the_status",
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_a_closures_pass_over_the_cap_keeps_the_raster_region",
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_a_leak_check_over_the_cap_is_reported_not_passed",
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_nothing_found_over_the_cap_is_still_refused_with_the_hint",
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_the_closures_pass_reports_complete_or_not_run",
-      "tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests.test_the_leak_check_reports_complete_or_not_run",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_only_the_rope_is_marked_to_draw_no_edges",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_part_bounds_in_the_metadata_match_the_geometry",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_parts_bake_their_edge_lines_and_the_rope_has_none",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_repeated_parts_are_one_pitch_long_between_their_cut_planes",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_counterjib_root_continues_exactly_into_a_section",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_default_layout_rebuilds_the_model_as_built",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_kit_carries_its_model_and_credit",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_kit_is_a_small_quantized_glb_with_one_node_per_part",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_native_parser_reads_the_kit_as_named_components",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.ClassicKitTests.test_the_spec_reads_its_constants_from_this_kit",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_only_the_rope_is_marked_to_draw_no_edges",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_part_bounds_in_the_metadata_match_the_geometry",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_parts_bake_their_edge_lines_and_the_rope_has_none",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_repeated_parts_are_one_pitch_long_between_their_cut_planes",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_counterjib_root_continues_exactly_into_a_section",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_default_layout_rebuilds_the_model_as_built",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_kit_carries_its_model_and_credit",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_kit_is_a_small_quantized_glb_with_one_node_per_part",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_native_parser_reads_the_kit_as_named_components",
-      "tests.presentation.visualization.assets.test_tower_crane_asset.LiebherrKitTests.test_the_spec_reads_its_constants_from_this_kit",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_a_hook_height_puts_the_hook_that_far_above_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_a_rope_longer_than_the_crane_rests_the_hook_on_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_counterjib_sections_run_back_from_the_mast_and_the_end_follows",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_every_argument_changes_the_layout_and_only_what_it_should",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_every_layout_part_is_in_the_kit_and_the_spec_names_the_model",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_every_rope_is_as_long_as_the_gap_it_spans_and_never_mirrored",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_everything_above_the_mast_rises_with_it",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_extreme_cranes_still_assemble",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_hoist_ropes_join_the_trolley_to_the_hook_block",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_jib_bays_run_out_from_the_root_and_the_tip_closes_the_jib",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_layouts_are_cached_values_shared_by_equal_specs",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_mast_bays_stack_from_the_base_at_the_pitch_in_the_kits_cycle",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_pendants_run_from_the_tower_head_to_every_lug_on_each_side",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_the_trolley_rope_runs_along_the_jib_from_root_to_tip_through_the_trolley",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.ClassicLayoutTests.test_the_trolley_sits_at_the_specs_distance_and_the_hook_hangs_below",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_a_hook_height_puts_the_hook_that_far_above_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_a_rope_longer_than_the_crane_rests_the_hook_on_the_footing",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_counterjib_sections_run_back_from_the_mast_and_the_end_follows",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_every_argument_changes_the_layout_and_only_what_it_should",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_every_layout_part_is_in_the_kit_and_the_spec_names_the_model",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_every_rope_is_as_long_as_the_gap_it_spans_and_never_mirrored",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_everything_above_the_mast_rises_with_it",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_extreme_cranes_still_assemble",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_hoist_ropes_join_the_trolley_to_the_hook_block",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_jib_bays_run_out_from_the_root_and_the_tip_closes_the_jib",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_layouts_are_cached_values_shared_by_equal_specs",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_mast_bays_stack_from_the_base_at_the_pitch_in_the_kits_cycle",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_pendants_run_from_the_tower_head_to_every_lug_on_each_side",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_the_trolley_rope_runs_along_the_jib_from_root_to_tip_through_the_trolley",
-      "tests.presentation.visualization.assets.test_tower_crane_layout.LiebherrLayoutTests.test_the_trolley_sits_at_the_specs_distance_and_the_hook_hangs_below"
-    ],
-    "errors": []
   }
 }

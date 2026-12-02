@@ -166,6 +166,8 @@ class OptionsDialog(QtWidgets.QDialog):
         self._hotlink_view_radio = tab.hotlink_view_radio
         self._hotlink_annotation_radio = tab.hotlink_annotation_radio
         self._hotlink_main_radio = tab.hotlink_main_radio
+        self._pdf_page_naming_extracted_radio = tab.pdf_page_naming_extracted_radio
+        self._pdf_page_naming_file_name_radio = tab.pdf_page_naming_file_name_radio
         self._page_index_check = tab.page_index_check
         self._sheet_number_check = tab.sheet_number_check
         self._disable_high_res_check = tab.disable_high_res_check
@@ -228,6 +230,11 @@ class OptionsDialog(QtWidgets.QDialog):
         self._hotlink_main_radio.setChecked(
             self._applied_config.hotlink_target == Config.HOTLINK_TARGET_MAIN
         )
+        file_name_naming = (
+            self._applied_config.pdf_page_naming == Config.PDF_PAGE_NAMING_FILE_NAME
+        )
+        self._pdf_page_naming_file_name_radio.setChecked(file_name_naming)
+        self._pdf_page_naming_extracted_radio.setChecked(not file_name_naming)
         self._page_index_check.setChecked(
             self._applied_config.display_page_index_with_sheet_name
         )
@@ -347,6 +354,8 @@ class OptionsDialog(QtWidgets.QDialog):
             self._hotlink_view_radio,
             self._hotlink_annotation_radio,
             self._hotlink_main_radio,
+            self._pdf_page_naming_extracted_radio,
+            self._pdf_page_naming_file_name_radio,
             self._page_index_check,
             self._sheet_number_check,
             self._disable_high_res_check,
@@ -449,6 +458,11 @@ class OptionsDialog(QtWidgets.QDialog):
                 else Config.ROPING_SELECTION_TOUCHING
             ),
             hotlink_target=self._selected_hotlink_target(),
+            pdf_page_naming=(
+                Config.PDF_PAGE_NAMING_FILE_NAME
+                if self._pdf_page_naming_file_name_radio.isChecked()
+                else Config.PDF_PAGE_NAMING_EXTRACTED
+            ),
             display_page_index_with_sheet_name=self._page_index_check.isChecked(),
             display_sheet_number_with_sheet_name=self._sheet_number_check.isChecked(),
             disable_high_resolution_images=self._disable_high_res_check.isChecked(),

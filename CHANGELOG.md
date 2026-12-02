@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Name imported PDF pages after the file.** Options > Preferences > Name
+  imported PDF pages chooses between the page name stored in the PDF (as
+  before) and the file name. With the file name, a one-page file "A101.pdf"
+  becomes "A101", and the pages of a longer file become "A101 (1)",
+  "A101 (2)" and so on. Only new pages are named this way.
 - **Delete several items at once.** In the Bid Areas dialog, the Layers
   sidebar and the Layers dialog you can select several items (Ctrl+click,
   Shift+click) and delete them together. One confirmation names the count.
@@ -34,6 +39,12 @@
 
 ### Fixed
 
+- **Area list.** Clicking the area name now opens the list, like the arrow.
+- **Pages added from PDFs.** A page added because a page's image is a
+  multi-page PDF now takes the page name stored in the PDF, like the Import
+  button. A page name longer than 255 characters is shortened instead of
+  making the cover sheet save fail, and a blank page name in the PDF falls
+  back to the file name.
 - **SQL Server: stuck on "SQL: SYNCING".** When a saved change could not be
   shown on one computer while the same bid was open on another, the app could
   show "A committed SQL mutation could not be projected locally." and then stay

@@ -2631,6 +2631,20 @@
       "proof": "test failed first (see the round notes)",
       "fix": "an event filter on the line edit opens the popup and is removed in cleanup",
       "round": "2026-12-01 Pages combo tree expansion"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/area_combo.py",
+      "defect": "clicking the area name never opened the list: mousePressEvent was assigned on the Qt-created line edit, which PySide never calls",
+      "proof": "test failed first",
+      "fix": "TreePopupComboBoxBase._open_popup_on_line_edit_press installs an event filter, shared with the detached page combo",
+      "round": "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/cover_sheet/dialog.py",
+      "defect": "a multi-page expansion ignored the PDF page labels; a label longer than 255 characters made the Cover Sheet save fail; a blank label became a blank page name",
+      "proof": "test failed first",
+      "fix": "both import paths use imported_page_name (trimmed, 255-character limit, blank falls back to the file name)",
+      "round": "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file"
     }
   ],
   "removed_tests": [
@@ -17127,10 +17141,16 @@
         "AiTakeoffOptionAggregateTests.test_ai_takeoff_option_survives_validation_and_reload": "Added: ai takeoff option survives validation and reload. ai_takeoff_enabled survives aggregate validation, save and reload.",
         "ThemeChoiceConfigTests.test_the_theme_choices_are_system_dark_and_light_with_system_by_default": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first (no theme field): the three choices, system by default, round-trip through the file and the aggregate without a correction save.",
         "ThemeChoiceConfigTests.test_a_config_saved_before_the_theme_setting_follows_the_system": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: a config written before the theme setting existed loads as system.",
-        "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save."
+        "ThemeChoiceConfigTests.test_an_unknown_or_corrupt_theme_falls_back_to_system_with_one_warning": "ADDED 2026-11-28 (author note; not independently reviewed): 2026-11-28 View > Theme (System, Dark, Light): Failed first: purple, Dark, 5, None and a list each fall back to system with exactly one warning and a corrected save.",
+        "PdfPageNamingConfigTests.test_the_choices_are_extracted_and_file_name_with_extracted_by_default": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
+        "PdfPageNamingConfigTests.test_a_config_saved_before_the_setting_keeps_extracted_names": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning.",
+        "PdfPageNamingConfigTests.test_an_unknown_value_falls_back_to_extracted_with_one_warning": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: pdf_page_naming defaults to extracted, round-trips, an older config keeps extracted and an unknown value falls back with one warning."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: PdfPageNamingConfigTests added."
       ]
     },
     "tests/domain/aggregates/test_file_state_aggregate.py": {
@@ -17299,6 +17319,9 @@
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: custom_config sets pdf_page_naming to a non-default value."
       ]
     },
     "tests/domain/entities/test_database_descriptor.py": {
@@ -23974,8 +23997,17 @@
       "reviewed_tests": {
         "AreaComboConditionBehaviorTests.test_area_combo_clears_deleted_selected_area_uid_on_reload": "Strengthened: now also asserts the display text ('Area 1' then '(All Areas)') after a reload that deletes the selected area and after set_current_area_uid('deleted'), not only the UID. Mutation (ignoring the carried-over selected UID) is killed by the new sibling test.",
         "AreaComboConditionBehaviorTests.test_area_combo_popup_bold_state_does_not_style_display_text": "Strengthened: added negative bold assertions for a non-takeoff area and the '(All Areas)' row so a 'bold everything' mutation fails (mutation bold_all killed). Existing assertions on the line-edit font stay.",
-        "AreaComboConditionBehaviorTests.test_area_combo_reload_keeps_surviving_selection_and_rejects_unknown_uid": "New: load_areas(selected_uid=None) keeps a still-present selection and display text; an explicit unknown selected_uid falls back to '(All Areas)'. Mutation ignoring the stored selection is killed."
-      }
+        "AreaComboConditionBehaviorTests.test_area_combo_reload_keeps_surviving_selection_and_rejects_unknown_uid": "New: load_areas(selected_uid=None) keeps a still-present selection and display text; an explicit unknown selected_uid falls back to '(All Areas)'. Mutation ignoring the stored selection is killed.",
+        "AreaComboOpeningTests.test_a_left_click_on_the_area_name_opens_the_list": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+        "AreaComboOpeningTests.test_the_arrow_f4_and_alt_down_still_open_the_list": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+        "AreaComboOpeningTests.test_a_right_click_on_the_area_name_does_not_open_the_list": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+        "AreaComboOpeningTests.test_cleanup_removes_the_line_edit_filter": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+        "AreaComboOpeningTests.test_the_filter_consumes_only_left_presses_on_the_line_edit": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter.",
+        "AreaComboOpeningTests.test_the_main_page_combo_still_does_not_open_from_its_text": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: a left click on the area name opens the list (it did nothing: mousePressEvent was assigned on the Qt-created line edit); the arrow, F4 and Alt+Down still open it, a right click does not, the filter ignores other widgets, the main page combo still does not open from its text, cleanup removes the filter."
+      },
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: AreaComboOpeningTests added."
+      ]
     },
     "tests/presentation/components/test_color_button.py": {
       "status": "reviewed; final fresh pass pending",
@@ -25934,6 +25966,9 @@
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed.",
         "2026-11-28 Keyboard Shortcuts dialog and registry: the callback pin lists show_keyboard_shortcuts; no assertion removed."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: the new-bid dialog receives pdf_page_naming_fn from the config service; the fake dialog accepts it."
       ]
     },
     "tests/presentation/coordinators/test_event_coordinator.py": {
@@ -30088,7 +30123,13 @@
         "CoverSheetDialogInaccessiblePathTests.test_dialog_opens_with_the_inaccessible_state_and_reason": "ADDED 2026-11-20 (author note; not independently reviewed): Dialog construction (the open_cover_sheet crash path) with the probe stat raising 1326/53/5: both path editors show the reason tooltip and the missing colour; one exact probe warning.",
         "CoverSheetDialogInaccessiblePathTests.test_a_later_successful_probe_restores_the_normal_state": "ADDED 2026-11-20 (author note; not independently reviewed): Recovery to the normal state; folder and missing paths read 'not found' (image and overlay labels); an empty path is never probed.",
         "CoverSheetDialogInaccessiblePathTests.test_an_inaccessible_image_is_never_read_for_its_size": "ADDED 2026-11-20 (author note; not independently reviewed): An inaccessible image is not read for raster or PDF sizes.",
-        "CoverSheetMissingPathColorThemeTests.test_a_theme_switch_recolors_the_missing_path_without_touching_data": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: shown dialog: a theme switch recolours the missing path with the theme error colour and leaves the model data unchanged."
+        "CoverSheetMissingPathColorThemeTests.test_a_theme_switch_recolors_the_missing_path_without_touching_data": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: shown dialog: a theme switch recolours the missing path with the theme error colour and leaves the model data unchanged.",
+        "CoverSheetDialogImportedPageNamingTests.test_the_default_keeps_the_extracted_page_names": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+        "CoverSheetDialogImportedPageNamingTests.test_file_name_mode_names_pages_after_the_file": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+        "CoverSheetDialogImportedPageNamingTests.test_switching_the_option_between_imports_affects_only_new_pages": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+        "CoverSheetDialogImportedPageNamingTests.test_a_long_or_blank_label_gives_a_name_the_database_accepts": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+        "CoverSheetDialogImportedPageNamingTests.test_a_multipage_expansion_follows_the_same_rule": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file.",
+        "CoverSheetDialogImportedPageNamingTests.test_a_corrupt_pdf_is_named_after_its_file_in_both_modes": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the Cover Sheet names imported pages from the option on both paths (Import and multi-page expansion), reads it on every import, shortens long and replaces blank labels, names a corrupt PDF after its file."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -30105,6 +30146,9 @@
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: the missing-path colour assertion reads get_app_error_text_color() instead of the removed _MISSING_PATH_COLOR.",
         "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the theme test switches the application palette again (the real path; the dialog-only workaround of the first round is removed now that the leaking widget is fixed); no assertion changed."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: the multi-page expansion test expects the PDF page label for the added page (the expansion path ignored labels; both paths now share imported_page_name)."
       ]
     },
     "tests/presentation/dialogs/options/test_dialog.py": {
@@ -30170,7 +30214,10 @@
         "ExportTabSideBySideLayoutTests.test_group_boxes_keep_their_internal_spacing_and_the_tab_spacing": "NEW. Tab layout spacing stays RELAXED_SPACING and all three group layouts keep COMPACT_SPACING.",
         "DialogPreferenceTests.test_mcp_setup_tab_offers_an_opt_in_ai_takeoff_entry": "Added: mcp setup tab offers an opt in ai takeoff entry. MCP Setup tab offers the opt-in AI takeoff check and setup JSON; the check loads, saves and marks Apply dirty; copying does not.",
         "DialogPreferenceTests.test_ai_takeoff_check_loads_saves_and_marks_apply_dirty": "Added: ai takeoff check loads saves and marks apply dirty. MCP Setup tab offers the opt-in AI takeoff check and setup JSON; the check loads, saves and marks Apply dirty; copying does not.",
-        "DialogPreferenceTests.test_mcp_setup_tab_lays_out_the_ai_takeoff_section_in_order": "Added (2026-10-07 HEAD~2..HEAD audit, proxy group, mutation/coverage): mcp setup tab lays out the ai takeoff section in order. Written to kill surviving in-memory mutants or cover lines the commits added; verified with the in-memory mutant harness."
+        "DialogPreferenceTests.test_mcp_setup_tab_lays_out_the_ai_takeoff_section_in_order": "Added (2026-10-07 HEAD~2..HEAD audit, proxy group, mutation/coverage): mcp setup tab lays out the ai takeoff section in order. Written to kill surviving in-memory mutants or cover lines the commits added; verified with the in-memory mutant harness.",
+        "OptionsPdfPageNamingTests.test_the_default_selects_the_extracted_page_name": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
+        "OptionsPdfPageNamingTests.test_a_saved_file_name_choice_is_shown_and_kept": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change.",
+        "OptionsPdfPageNamingTests.test_choosing_the_file_name_enables_apply_and_is_collected": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: Options shows and collects Name imported PDF pages and enables Apply on a change."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -30179,6 +30226,9 @@
         "2026-11-26: wording consistency round: hard-coded texts that changed wording now use the texts.py constant (or the new wording where the production text is still a literal); asserted behaviour unchanged, no assertion removed.",
         "2026-11-26: error-reporting migration: helper calls now carry the caught exception and the folded developer context; tests assert them exactly (tests.helpers.raised.Raised compares type name and text), tests that mock QMessageBox also check the matching log record, and lambdas standing in for the helpers accept the new arguments. No assertion removed.",
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: OptionsPdfPageNamingTests added."
       ]
     },
     "tests/presentation/dialogs/options/test_font_dialog.py": {
@@ -31467,7 +31517,9 @@
         "CoverSheetHandlerSecondPassTests.test_add_blank_page_reads_the_selected_bid_and_reports_missing_data": "Added (second pass): SQL and Access: confirm text/title, the read arguments, the exact 'Failed to load cover sheet data' critical and no queue call.",
         "CoverSheetHandlerSecondPassTests.test_add_blank_page_ignores_pages_without_a_sheet_number": "Added (second pass): a page with sheet_no None is skipped by the numbering ('00001', sequence 2).",
         "CoverSheetHandlerSecondPassTests.test_add_blank_page_returns_false_without_a_selected_bid": "Added (second pass): no selected Bid returns exactly False before asking for confirmation.",
-        "CoverSheetSaveUnexpectedFailureTests.test_failed_save_reports_once_keeps_the_draft_and_returns_the_lease": "ADDED 2026-11-20 (author note; not independently reviewed): Real handler, dialog and ModalEditLeaseSession: an unexpected queue TypeError shows one dialog error (none from the handler), keeps the draft, returns the lease to the session and close() ends it."
+        "CoverSheetSaveUnexpectedFailureTests.test_failed_save_reports_once_keeps_the_draft_and_returns_the_lease": "ADDED 2026-11-20 (author note; not independently reviewed): Real handler, dialog and ModalEditLeaseSession: an unexpected queue TypeError shows one dialog error (none from the handler), keeps the draft, returns the lease to the session and close() ends it.",
+        "CoverSheetHandlerPdfPageNamingTests.test_the_current_option_is_read_on_every_call": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: the handler reads the current option on every call and uses the extracted name without a config service.",
+        "CoverSheetHandlerPdfPageNamingTests.test_without_a_config_service_the_extracted_name_is_used": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: New behaviour; asserts the requested result: the handler reads the current option on every call and uses the extracted name without a config service."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -31542,6 +31594,9 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit critical dialogs that pinned raw text now expect the generic change sentence."
+      ],
+      "changes_2026-12-02": [
+        "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: the rejected MDB Cover Sheet test also checks that the dialog receives the naming option."
       ]
     },
     "tests/presentation/handlers/test_export_handler.py": {
@@ -43914,6 +43969,25 @@
         "SinglePageComboExpansionTests.test_detached_combo_opened_by_mouse_follows_the_rules": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (a click on the page name did not open the popup: the instance mousePressEvent assignment never reaches a Qt-created line edit): a click on the line edit opens the popup with only the selection path expanded.",
         "AreaComboStillExpandsAllTests.test_other_tree_popups_keep_expanding_every_node": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Already passing, kept as a guard: the base tree popup (Area combo and other users) still expands every node."
       }
+    },
+    "tests/architecture/test_qt_event_handler_assignment.py": {
+      "status": "added 2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "QtEventHandlerAssignmentTests.test_the_rule_finds_an_assigned_handler": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: production code assigns no Qt event handler on an existing widget (the Area combo did).",
+        "QtEventHandlerAssignmentTests.test_production_code_assigns_no_qt_event_handler": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: production code assigns no Qt event handler on an existing widget (the Area combo did)."
+      }
+    },
+    "tests/domain/services/test_imported_page_names.py": {
+      "status": "added 2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ImportedPageNameTests.test_extracted_mode_keeps_todays_names": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_file_name_mode_uses_the_name_without_extension": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_an_unknown_mode_is_the_extracted_mode": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_a_blank_label_falls_back_to_the_file_name": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_unicode_names_are_kept": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_a_name_never_exceeds_the_page_name_limit_and_keeps_its_number": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix.",
+        "ImportedPageNameTests.test_a_file_name_without_a_stem_keeps_the_whole_name": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: Failed first against the unfixed code: the imported page name rule: extracted labels with today's file-name fallback, file name without extension numbered (N) for multi-page files, trimming, blank labels, unicode, the 255-character limit keeping the suffix."
+      }
     }
   },
   "subsystems": {
@@ -43964,7 +44038,8 @@
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind.",
     "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child.",
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
-    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py)."
+    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py).",
+    "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn."
   },
   "pending_findings": [
     {
@@ -44732,6 +44807,15 @@
         "result": "OK",
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
       }
+    },
+    "round_2026-12-02_area_combo_and_pdf_page_naming": {
+      "command": "python -B -X faulthandler -m unittest discover -s tests -t . (repo folder, scratch HOME/USERPROFILE/TEMP)",
+      "ran": 20023,
+      "skipped": 47,
+      "failures": 0,
+      "errors": 0,
+      "seconds": 1123.7,
+      "date": "2026-12-02"
     }
   },
   "skip_observations": [

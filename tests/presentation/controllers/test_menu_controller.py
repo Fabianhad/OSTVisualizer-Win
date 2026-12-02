@@ -241,6 +241,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 save_cover_sheet_async_fn=None,
                 get_used_area_uids_fn=None,
                 pdf_page_sizes_fn=None,
+                pdf_page_naming_fn=None,
                 bid_ref=None,
                 create_mode=False,
                 pages_with_takeoffs=None,
@@ -4109,6 +4110,9 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
         controller.icon_provider = SimpleNamespace(name="icons")
         controller._event_bus = SimpleNamespace(name="events")
         controller._workspace_state_model = make_workspace_state_model()
+        controller.config_service = SimpleNamespace(
+            get_config_snapshot=lambda: SimpleNamespace(pdf_page_naming="file_name")
+        )
         controller._infrastructure_provider = SimpleNamespace(
             get_pdf_page_sizes=lambda path: [path]
         )
@@ -4381,6 +4385,8 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
             options["workspace_state_model"], run.controller._workspace_state_model
         )
         self.assertEqual(options["pdf_page_sizes_fn"]("x.pdf"), ["x.pdf"])
+        # The new-bid Cover Sheet names imported pages from the current option.
+        self.assertEqual(options["pdf_page_naming_fn"](), "file_name")
         self.assertEqual(options["employee_usage_fn"](), {"read-usage"})
         self.assertEqual(options["pay_class_usage_fn"](), {"read-usage"})
         self.assertEqual(options["job_status_usage_fn"](), {"read-usage"})

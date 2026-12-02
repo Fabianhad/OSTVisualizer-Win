@@ -9,6 +9,7 @@ from ...application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ...application.dtos.collaboration_resource_catalog import CollaborationResourceType
+from ...domain.entities.config import Config
 from ..dialogs.cover_sheet.context import CoverSheetContext
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog
 from ..managers.ui_access_manager import Feature
@@ -54,6 +55,7 @@ class CoverSheetHandler:
         ui_access_manager,
         deferred_persistence_manager,
         workspace_state_model,
+        config_service=None,
     ) -> None:
         self.window = window
         self.icon_provider = icon_provider
@@ -66,10 +68,16 @@ class CoverSheetHandler:
         self._event_bus = event_bus
         self._deferred_persistence = deferred_persistence_manager
         self._workspace_state_model = workspace_state_model
+        self._config_service = config_service
         self._ui_event_coordinator = None
 
     def set_ui_event_coordinator(self, coordinator) -> None:
         self._ui_event_coordinator = coordinator
+
+    def _pdf_page_naming(self) -> str:
+        if self._config_service is None:
+            return Config.DEFAULT_PDF_PAGE_NAMING
+        return self._config_service.get_config_snapshot().pdf_page_naming
 
     @staticmethod
     def _master_data_edit_resources(data) -> tuple[ResourceRef, ...]:
@@ -362,6 +370,7 @@ class CoverSheetHandler:
                 self._project_data.get_assigned_area_uids_with_stored_takeoff
             ),
             pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
+            pdf_page_naming_fn=self._pdf_page_naming,
             pages_with_takeoffs=pages_with_takeoffs,
             pages_requiring_delete_confirmation=pages_requiring_delete_confirmation,
             workspace_state_model=self._workspace_state_model,

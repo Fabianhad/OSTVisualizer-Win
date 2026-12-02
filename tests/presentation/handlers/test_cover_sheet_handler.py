@@ -1026,6 +1026,8 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         self.assertEqual((saved, status_updates), ([], []))
         critical.assert_not_called()
         self.assertTrue(dialog.deleted)
+        # The dialog reads the import naming option through the handler.
+        self.assertEqual(dialog.pdf_page_naming_fn(), "extracted")
 
     def test_mdb_cover_sheet_save_failure_is_reported(self):
         saved, _status_updates, critical, window, dialog = self._open_mdb_cover_sheet(
@@ -2916,3 +2918,22 @@ def setUpModule():
 def tearDownModule():
     while _second_pass_modal_guards:
         _second_pass_modal_guards.pop().stop()
+
+
+class CoverSheetHandlerPdfPageNamingTests(unittest.TestCase):
+    """The Cover Sheet reads Options > Name imported PDF pages on each import."""
+
+    def handler(self, config_service):
+        handler = CoverSheetHandler.__new__(CoverSheetHandler)
+        handler._config_service = config_service
+        return handler
+
+    def test_the_current_option_is_read_on_every_call(self):
+        snapshot = SimpleNamespace(pdf_page_naming="file_name")
+        handler = self.handler(SimpleNamespace(get_config_snapshot=lambda: snapshot))
+        self.assertEqual(handler._pdf_page_naming(), "file_name")
+        snapshot.pdf_page_naming = "extracted"
+        self.assertEqual(handler._pdf_page_naming(), "extracted")
+
+    def test_without_a_config_service_the_extracted_name_is_used(self):
+        self.assertEqual(self.handler(None)._pdf_page_naming(), "extracted")

@@ -33,6 +33,9 @@ from ...texts import (
     OPTIONS_LABEL_GRAYSCALE,
     OPTIONS_LABEL_HOTLINK_ANNOTATION,
     OPTIONS_LABEL_HOTLINK_MAIN,
+    OPTIONS_LABEL_PDF_PAGE_NAMING,
+    OPTIONS_LABEL_PDF_PAGE_NAMING_EXTRACTED,
+    OPTIONS_LABEL_PDF_PAGE_NAMING_FILE_NAME,
     OPTIONS_LABEL_HOTLINK_TARGET,
     OPTIONS_LABEL_HOTLINK_VIEW,
     OPTIONS_LABEL_INTELLIGENT_PASTE,
@@ -54,6 +57,7 @@ from ...texts import (
     OPTIONS_MOUSE_SNAP_ANGLE_LABELS,
     OPTIONS_TAB_TITLE_CROSSHAIR_COLOR,
     OPTIONS_TOOLTIP_EDGES,
+    OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
     OPTIONS_TOOLTIP_TOWER_CRANE,
 )
 from .components import disabled_check
@@ -185,6 +189,28 @@ class OptionsTab(QtWidgets.QWidget):
                 self.hotlink_view_radio,
                 self.hotlink_annotation_radio,
                 self.hotlink_main_radio,
+            ),
+        )
+        self.pdf_page_naming_extracted_radio = QtWidgets.QRadioButton(
+            OPTIONS_LABEL_PDF_PAGE_NAMING_EXTRACTED
+        )
+        self.pdf_page_naming_file_name_radio = QtWidgets.QRadioButton(
+            OPTIONS_LABEL_PDF_PAGE_NAMING_FILE_NAME
+        )
+        for radio in (
+            self.pdf_page_naming_extracted_radio,
+            self.pdf_page_naming_file_name_radio,
+        ):
+            radio.setToolTip(OPTIONS_TOOLTIP_PDF_PAGE_NAMING)
+        self.pdf_page_naming_group = QtWidgets.QButtonGroup(self)
+        self.pdf_page_naming_group.addButton(self.pdf_page_naming_extracted_radio)
+        self.pdf_page_naming_group.addButton(self.pdf_page_naming_file_name_radio)
+        self._add_labeled_radio_row(
+            left_column,
+            OPTIONS_LABEL_PDF_PAGE_NAMING,
+            (
+                self.pdf_page_naming_extracted_radio,
+                self.pdf_page_naming_file_name_radio,
             ),
         )
         left_column.addStretch()

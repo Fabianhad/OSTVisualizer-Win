@@ -890,6 +890,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ui_access_manager=self.ui_access_manager,
             deferred_persistence_manager=self._deferred_persistence_manager,
             workspace_state_model=self._workspace_state_model,
+            config_service=self._config_service,
         )
         handlers.ui_event = UIEventCoordinator(
             main_window=self,

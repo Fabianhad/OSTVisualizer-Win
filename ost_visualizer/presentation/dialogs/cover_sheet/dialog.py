@@ -15,7 +15,9 @@ from ....application.utils.path_probe import (
 )
 from ....domain.entities.cover_sheet import CoverSheetData
 from ....domain.entities.employee import Employee
+from ....domain.entities.config import Config
 from ....domain.entities.file_extensions import is_pdf_suffix
+from ....domain.services.imported_page_names import imported_page_name
 from ....domain.entities.identity_refs import BidRef
 from ...components.progress_dialog import ProgressDialog, ProgressReporter
 from ...config import (
@@ -237,6 +239,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         save_cover_sheet_async_fn=None,
         get_used_area_uids_fn=None,
         pdf_page_sizes_fn: Optional[Callable[[str], List[PdfPageSize]]] = None,
+        pdf_page_naming_fn: Optional[Callable[[], str]] = None,
         bid_ref: Optional[BidRef] = None,
         create_mode: bool = False,
         pages_with_takeoffs: Optional[set] = None,
@@ -264,6 +267,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             if pages_requiring_delete_confirmation is not None
             else self._pages_with_takeoffs
         )
+        self._pdf_page_naming_fn = pdf_page_naming_fn
         self._dialog_generation = next(_DIALOG_GENERATIONS)
         self._next_metadata_request = itertools.count(1)
         self._metadata_loader = PdfMetadataLoader(
@@ -1638,7 +1642,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
     ) -> None:
         if len(page_sizes) <= 1:
             return
-        filename = Path(path).name
+        naming = self._pdf_page_naming()
         parent_item, folder_uid, insertion_index = self._insertion_point_for_item(item)
         if insertion_index is None:
             return
@@ -1648,7 +1652,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             path,
         )
         next_sheet_no = int(self._next_sheet_no())
-        for page_number, (width, height, _label) in enumerate(
+        for page_number, (width, height, label) in enumerate(
             page_sizes[1:],
             start=2,
         ):
@@ -1668,7 +1672,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 new_uid,
                 folder_uid,
                 f"{next_sheet_no:05d}",
-                f"{filename} ({page_number})",
+                imported_page_name(path, label, page_number, len(page_sizes), naming),
                 parent_item,
                 insertion_index=insertion_index,
             )
@@ -1987,6 +1991,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
         return sizes or [(42.0, 30.0, "")]
 
+    def _pdf_page_naming(self) -> str:
+        if self._pdf_page_naming_fn is None:
+            return Config.DEFAULT_PDF_PAGE_NAMING
+        return self._pdf_page_naming_fn()
+
     def _populate_imported_pages(
         self, file_sizes: List[Tuple[str, List[PdfPageSize]]]
     ) -> None:
@@ -1994,19 +2003,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
         def_scale = self.combo_pref_scale.currentData() or (0.125, 12.0)
         last_item = None
         next_sheet_no = int(self._next_sheet_no())
+        naming = self._pdf_page_naming()
         for file_path, page_sizes in file_sizes:
             num_pages = len(page_sizes)
-            filename = Path(file_path).name
             for page_idx, (pg_w, pg_h, label) in enumerate(page_sizes):
                 page_number = page_idx + 1
                 new_uid = f"new_{self._new_page_counter}"
                 self._new_page_counter += 1
-                if label:
-                    page_name = label
-                elif num_pages == 1:
-                    page_name = filename
-                else:
-                    page_name = f"{filename} ({page_number})"
+                page_name = imported_page_name(
+                    file_path, label, page_number, num_pages, naming
+                )
                 item = self._create_new_page_item(
                     new_uid,
                     folder_uid,

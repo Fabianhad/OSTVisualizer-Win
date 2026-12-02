@@ -12,6 +12,7 @@ class TreePopupComboBoxBase(QtWidgets.QComboBox):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._line_edit_opens_popup = False
         self._model = QtGui.QStandardItemModel(self)
         self._tree = QtWidgets.QTreeView()
         self._tree.setHeaderHidden(True)
@@ -35,6 +36,21 @@ class TreePopupComboBoxBase(QtWidgets.QComboBox):
         self._popup.resized.connect(self.popup_size_changed)
         self.setEditable(True)
         self.lineEdit().setReadOnly(True)
+
+    def _open_popup_on_line_edit_press(self) -> None:
+        self._line_edit_opens_popup = True
+        self.lineEdit().installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            self._line_edit_opens_popup
+            and obj is self.lineEdit()
+            and event.type() == QtCore.QEvent.Type.MouseButtonPress
+            and event.button() == QtCore.Qt.MouseButton.LeftButton
+        ):
+            self.showPopup()
+            return True
+        return super().eventFilter(obj, event)
 
     def showPopup(self) -> None:
         if self._popup is None or self._tree is None:
@@ -95,6 +111,9 @@ class TreePopupComboBoxBase(QtWidgets.QComboBox):
         self._popup.resize(width, height)
 
     def cleanup_popup(self) -> None:
+        if self._line_edit_opens_popup:
+            self._line_edit_opens_popup = False
+            self.lineEdit().removeEventFilter(self)
         if self._popup is None:
             return
         self.hidePopup()

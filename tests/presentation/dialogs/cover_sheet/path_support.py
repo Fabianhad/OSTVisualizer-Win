@@ -502,6 +502,7 @@ class _FakeCoverSheetDialog:
         save_cover_sheet_async_fn=None,
         get_used_area_uids_fn=None,
         pdf_page_sizes_fn=None,
+        pdf_page_naming_fn=None,
         bid_ref=None,
         create_mode=False,
         pages_with_takeoffs=None,
@@ -522,6 +523,7 @@ class _FakeCoverSheetDialog:
             "save_bid_areas_async_fn": save_bid_areas_async_fn,
             "save_cover_sheet_async_fn": save_cover_sheet_async_fn,
         }
+        self.pdf_page_naming_fn = pdf_page_naming_fn
         type(self).instance = self
 
     def deleteLater(self):

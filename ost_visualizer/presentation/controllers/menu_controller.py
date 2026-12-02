@@ -1025,6 +1025,9 @@ class MenuController:
                 else None
             ),
             pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
+            pdf_page_naming_fn=lambda: (
+                self.config_service.get_config_snapshot().pdf_page_naming
+            ),
             create_mode=True,
             workspace_state_model=self._workspace_state_model,
         )
