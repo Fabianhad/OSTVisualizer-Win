@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 657,
-  "method_count": 20044,
+  "module_count": 659,
+  "method_count": 20090,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -217419,7 +217419,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/shortcuts/test_keyboard_shortcuts_dialog.py": {
-      "sha256": "62d5845934f3f93fc87e436811aaacbefb31a1c46690809d8cb4de76fd3fe8b8",
+      "sha256": "d7428bd0d9fb1871dd9fef597b6ff24d5ba0b36a1bd9028cca6fc501d68b1adb",
       "methods": [
         {
           "name": "KeyboardShortcutsDialogTests.test_the_dialog_lists_every_entry_under_its_category",
@@ -217627,6 +217627,9 @@
             "self.assertEqual"
           ],
           "calls": [
+            "QtCore.QKeyCombination",
+            "QtGui.QKeySequence",
+            "QtGui.QKeySequence(QtCore.QKeyCombination(entry.modifiers, entry.key)).toString",
             "ShortcutManager.sequence",
             "ShortcutManager.sequence(entry.action_key).toString",
             "self._live_window_sequences",
@@ -217642,7 +217645,7 @@
         },
         {
           "name": "RealWindowShortcutTests.test_every_registry_action_shortcut_has_a_live_action_or_shortcut",
-          "line": 279,
+          "line": 288,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -217677,7 +217680,7 @@
         },
         {
           "name": "RealWindowShortcutTests.test_the_dialog_shows_the_keys_of_the_live_actions",
-          "line": 317,
+          "line": 326,
           "assertions": [
             "self.assertGreaterEqual",
             "self.assertEqual"
@@ -217703,7 +217706,7 @@
         },
         {
           "name": "RealWindowShortcutTests.test_help_lists_keyboard_shortcuts_before_about_and_opens_the_dialog",
-          "line": 335,
+          "line": 344,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -310006,8 +310009,485 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/presentation/components/test_project_filter.py": {
+      "sha256": "d777fd273024c50126da6826f747c8146421bd3f94128734d239efe102eddb59",
+      "methods": [
+        {
+          "name": "ProjectFilterTests.test_an_empty_filter_is_inactive_and_matches_everything",
+          "line": 17,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter().is_active",
+            "ProjectFilter().matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_text_filters_match_case_insensitive_parts_and_combine_with_and",
+          "line": 21,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(job_no='j-1').matches",
+            "ProjectFilter(name='PITAL').matches",
+            "ProjectFilter(name='hosp').matches",
+            "ProjectFilter(name='hosp', job_no='100').matches",
+            "ProjectFilter(name='hosp', job_no='200').matches",
+            "ProjectFilter(name='school').matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_combos_match_the_exact_value_and_combine_with_the_text",
+          "line": 29,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertFalse",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(estimator='Ann', status='Bidding').matches",
+            "ProjectFilter(estimator='Bob').matches",
+            "ProjectFilter(name='hosp', estimator='Bob').matches",
+            "ProjectFilter(status='Won').matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_surrounding_spaces_in_the_filter_are_ignored",
+          "line": 36,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(name='   ').is_active",
+            "ProjectFilter(name='  hosp  ').matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_regex_and_special_characters_are_plain_text",
+          "line": 40,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(job_no='51\\\\x').matches",
+            "ProjectFilter(name='(a+b)').matches",
+            "ProjectFilter(name='.*z').matches",
+            "ProjectFilter(name='[phase] .*').matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_unicode_matches_without_case",
+          "line": 47,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(name='STRASSE').matches",
+            "ProjectFilter(name='\u00e9cole').matches",
+            "_fields",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_the_project_folder_name_also_matches_the_name_filter",
+          "line": 52,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "BidFilterFields",
+            "ProjectFilter",
+            "ProjectFilter(name='marri').matches",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterTests.test_a_bid_without_estimator_or_status_matches_only_the_all_entries",
+          "line": 58,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "ProjectFilter(estimator='Ann').matches",
+            "ProjectFilter(name='hosp').matches",
+            "_fields",
+            "self.assertFalse",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the filter rule: AND across filters, case-insensitive contains on the bid or project folder name and the job number, exact estimator and job status, regex and special characters taken literally, unicode, surrounding spaces, missing values.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "DistinctChoicesTests.test_choices_are_distinct_trimmed_non_empty_and_sorted_without_case",
+          "line": 65,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "distinct_choices",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: combo choices are the distinct trimmed non-empty values, sorted case-insensitively and stable.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/presentation/components/test_project_filter_bar.py": {
+      "sha256": "1844054d6ec53dcc750ccc4d1dcdddd61b6bc8ce1566e3975453610b3347a205",
+      "methods": [
+        {
+          "name": "ProjectFilterBarTests.test_the_bar_shows_the_four_labelled_controls_in_order",
+          "line": 40,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "label.text",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.bar.current_filter",
+            "self.bar.estimator_combo.itemText",
+            "self.bar.findChildren",
+            "self.bar.status_combo.itemText",
+            "self.bar.tab_order",
+            "widget.accessibleName",
+            "widget.toolTip"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_typing_applies_once_after_a_short_pause",
+          "line": 68,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "QtTest.QTest.keyClicks",
+            "self.assertEqual",
+            "self.settle"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_the_x_button_clears_its_box_and_returns_focus_to_it",
+          "line": 74,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "QtTest.QTest.mouseClick",
+            "self.app.processEvents",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.bar.estimator_combo.setFocus",
+            "self.bar.job_no_edit.hasFocus",
+            "self.bar.job_no_edit.setText",
+            "self.bar.job_no_edit.text",
+            "self.settle"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_escape_clears_a_filled_box_and_is_not_consumed_when_empty",
+          "line": 84,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "QtTest.QTest.keyClick",
+            "self.assertEqual",
+            "self.bar.name_edit.setFocus",
+            "self.bar.name_edit.setText",
+            "self.bar.name_edit.text"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_combos_list_present_values_after_the_all_entry",
+          "line": 91,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "range",
+            "self.assertEqual",
+            "self.bar.estimator_combo.count",
+            "self.bar.estimator_combo.itemText",
+            "self.bar.set_choices",
+            "self.bar.status_combo.count",
+            "self.bar.status_combo.itemText"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_a_chosen_value_that_disappears_falls_back_to_all",
+          "line": 102,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "self.assertEqual",
+            "self.bar.current_filter",
+            "self.bar.estimator_combo.setCurrentIndex",
+            "self.bar.set_choices"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_clear_resets_every_control",
+          "line": 111,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "self.assertEqual",
+            "self.bar.clear",
+            "self.bar.current_filter",
+            "self.bar.estimator_combo.setCurrentIndex",
+            "self.bar.name_edit.setText",
+            "self.bar.set_choices"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_escape_is_consumed_only_by_a_filled_box",
+          "line": 118,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertIs",
+            "self.assertFalse",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QKeyEvent",
+            "press",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertIs",
+            "self.bar.eventFilter",
+            "self.bar.job_no_edit.setText",
+            "self.bar.job_no_edit.text",
+            "self.bar.name_edit.hasFocus",
+            "self.bar.name_edit.setText"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_the_x_button_cancels_a_pending_report",
+          "line": 136,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "QtTest.QTest.keyClicks",
+            "QtTest.QTest.mouseClick",
+            "self.assertEqual",
+            "self.settle"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_focusing_project_name_selects_its_text",
+          "line": 142,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.bar.focus_name",
+            "self.bar.name_edit.selectedText",
+            "self.bar.name_edit.setText"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_refreshing_the_choices_reports_nothing",
+          "line": 147,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.bar.estimator_combo.setCurrentIndex",
+            "self.bar.set_choices",
+            "self.changes.clear"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectFilterBarTests.test_clear_resets_every_control_and_reports_once",
+          "line": 155,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ProjectFilter",
+            "self.assertEqual",
+            "self.bar.clear",
+            "self.bar.estimator_combo.setCurrentIndex",
+            "self.bar.job_no_edit.setText",
+            "self.bar.name_edit.setText",
+            "self.bar.set_choices",
+            "self.bar.status_combo.setCurrentIndex",
+            "self.changes.clear",
+            "self.settle"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/presentation/components/test_project_tree_view.py": {
-      "sha256": "f35b62649723546dd4a0cb77a36620094f3fbc1078d9609b0028429ccdda4835",
+      "sha256": "df65cae2bcac9c1af6020a6933778736aba721a448deba0a2b1ec8bd7a565575",
       "methods": [
         {
           "name": "ProjectTreeReactivationTests.test_project_tree_hidden_refresh_preserves_logical_viewport",
@@ -312072,6 +312552,516 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Strengthened: positive control when destination callback approves, negative when no callback is installed.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_the_bar_sits_above_the_tree_and_tab_goes_from_the_bar_to_the_tree",
+          "line": 2143,
+          "assertions": [
+            "self.assertIs",
+            "self.assertGreater",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "QtTest.QTest.keyClick",
+            "QtTest.QTest.qWaitForWindowActive",
+            "layout.indexOf",
+            "layout.itemAt",
+            "layout.itemAt(0).widget",
+            "self.assertGreater",
+            "self.assertIs",
+            "self.assertTrue",
+            "self.bar.status_combo.setFocus",
+            "self.view.layout",
+            "self.view.top_tree.hasFocus",
+            "self.window.activateWindow"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_name_and_job_no_filter_as_you_type_and_combine",
+          "line": 2153,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtTest.QTest.keyClicks",
+            "self.assertEqual",
+            "self.settle",
+            "self.visible_bids",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_the_project_folder_name_matches_and_empty_folders_hide",
+          "line": 2161,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "empty.isHidden",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.bar.name_edit.setText",
+            "self.settle",
+            "self.view._find_project_item",
+            "self.visible_bids",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_combos_come_from_the_loaded_bids_and_fall_back_after_a_refresh",
+          "line": 2168,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "combo.count",
+            "combo.currentIndex",
+            "combo.itemText",
+            "combo.setCurrentIndex",
+            "len",
+            "range",
+            "self.assertEqual",
+            "self.files",
+            "self.view.build_complete_structure",
+            "self.visible_bids",
+            "statuses.count",
+            "statuses.itemText"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_status_includes_bids_without_a_status",
+          "line": 2184,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.bar.status_combo.findText",
+            "self.bar.status_combo.setCurrentIndex",
+            "self.visible_bids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_a_filtered_out_selection_is_cleared_and_a_kept_one_stays",
+          "line": 2189,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.bar.name_edit.setText",
+            "self.select",
+            "self.settle",
+            "self.view.top_tree.selectedItems"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_the_sort_column_and_order_stay_while_filtering",
+          "line": 2201,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "header.sortIndicatorOrder",
+            "header.sortIndicatorSection",
+            "self.assertEqual",
+            "self.bar.name_edit.clear",
+            "self.bar.name_edit.setText",
+            "self.settle",
+            "self.view.top_tree.header",
+            "self.view.top_tree.sortByColumn"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_the_count_and_the_empty_state_show_only_while_filtering",
+          "line": 2213,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "label.isHidden",
+            "label.text",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.bar.name_edit.clear",
+            "self.bar.name_edit.setText",
+            "self.settle"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_enter_in_a_filter_box_never_opens_a_project",
+          "line": 2227,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtTest.QTest.keyClick",
+            "self.assertEqual",
+            "self.bar.name_edit.setFocus",
+            "self.select"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_ctrl_f_focuses_the_project_name_box",
+          "line": 2234,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "QtTest.QTest.keyClick",
+            "QtTest.QTest.qWaitForWindowActive",
+            "self.app.processEvents",
+            "self.assertTrue",
+            "self.bar.name_edit.hasFocus",
+            "self.view.top_tree.setFocus",
+            "self.window.activateWindow"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_a_refresh_keeps_the_filters_and_the_selection",
+          "line": 2246,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "self.assertEqual",
+            "self.bar.name_edit.setText",
+            "self.bar.name_edit.text",
+            "self.files",
+            "self.select",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.visible_bids",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_grouped_rows_show_a_group_with_a_match_and_expand_it",
+          "line": 2257,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "parent.isExpanded",
+            "parent.isHidden",
+            "parent.parent",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.bar.name_edit.clear",
+            "self.bar.name_edit.setText",
+            "self.bid_item",
+            "self.bid_item('b2').parent",
+            "self.bid_item('b2').parent().isExpanded",
+            "self.files",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.view.collapse_all_nodes",
+            "self.view.set_group_by_job_status",
+            "self.visible_bids",
+            "set"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_an_empty_list_and_a_theme_switch_keep_working",
+          "line": 2275,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtGui.QColor",
+            "QtGui.QPalette",
+            "QtWidgets.QApplication.instance",
+            "app.palette",
+            "app.setPalette",
+            "dark.setColor",
+            "self.addCleanup",
+            "self.app.processEvents",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.bar.name_edit.setText",
+            "self.bar.name_edit.text",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.view.top_tree.topLevelItem",
+            "self.view.top_tree.topLevelItem(0).isHidden"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_duplicate_and_very_long_names_both_show",
+          "line": 2290,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "self.assertEqual",
+            "self.bar.name_edit.setText",
+            "self.files",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.visible_bids",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_thousands_of_projects_filter_quickly_in_memory",
+          "line": 2305,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertLess"
+          ],
+          "calls": [
+            "Bid",
+            "LoadedFile",
+            "Project",
+            "len",
+            "range",
+            "self.assertEqual",
+            "self.assertLess",
+            "self.bar.name_edit.setText",
+            "self.view.apply_filter",
+            "self.view.build_complete_structure",
+            "self.visible_bids",
+            "time.perf_counter"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_no_filter_never_expands_or_collapses_the_tree",
+          "line": 2335,
+          "assertions": [
+            "self.assertFalse"
+          ],
+          "calls": [
+            "root.isExpanded",
+            "self.assertFalse",
+            "self.view.apply_filter",
+            "self.view.collapse_all_nodes",
+            "self.view.top_tree.topLevelItem"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_typing_more_keeps_the_matching_folders_expanded",
+          "line": 2341,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "self.assertTrue",
+            "self.bar.name_edit.setText",
+            "self.bid_item",
+            "self.bid_item('b1').parent",
+            "self.bid_item('b1').parent().isExpanded",
+            "self.settle",
+            "self.view.collapse_all_nodes"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_orphan_bids_and_empty_values_take_part",
+          "line": 2349,
+          "assertions": [
+            "self.assertIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "combo.count",
+            "combo.itemText",
+            "loaded[0].orphan_bids.append",
+            "loaded[0].projects[0].bids.append",
+            "range",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.bar.job_no_edit.setText",
+            "self.files",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.visible_bids",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_a_job_status_group_name_does_not_match_project_name",
+          "line": 2364,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "loaded[0].orphan_bids.append",
+            "self.assertEqual",
+            "self.bar.name_edit.setText",
+            "self.files",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.view.set_group_by_job_status",
+            "self.visible_bids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_one_project_uses_the_singular_count",
+          "line": 2373,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "Bid",
+            "LoadedFile",
+            "Project",
+            "self.assertEqual",
+            "self.bar.name_edit.setText",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.view.filter_status_label.text"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ProjectTreeFilterTests.test_an_empty_list_empties_the_choices_and_shows_no_match",
+          "line": 2387,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.bar.estimator_combo.count",
+            "self.bar.name_edit.setText",
+            "self.settle",
+            "self.view.build_complete_structure",
+            "self.view.filter_status_label.text"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the Projects list filter: placement above the grid and Tab into it, each filter, folder-name match, empty folders hidden, combos from loaded and orphan bids with fallback after a refresh, unassigned status, selection kept or cleared with the buttons, sort kept, matching/total count (singular and plural) and empty state, Enter never opens, Ctrl+F, SQL refresh keeps filters and selection, grouped rows expand without touching the expansion memory, a status group name is not a project name, empty list, theme switch, duplicate and long names, 3000 bids under a second.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -449411,7 +450401,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/utils/test_qt_log_handler.py": {
-      "sha256": "73c0daafc92a252a9006a9bf20ca0bb5e17e6c7a4502ac3a9cc34225ac2e830b",
+      "sha256": "9904db6f8eafe9e21a15c5681859bbab7e3d4ebe9dc1f3d3be8308d9f08eae8f",
       "methods": [
         {
           "name": "UnreadableMonitorWarningTests.test_warning_is_dropped_and_logged_once_per_display_at_debug",
@@ -449561,6 +450551,100 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "Sound.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EmptyImagePainterBurstTests.test_a_burst_logs_one_warning_and_drops_the_inactive_painter_lines",
+          "line": 169,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertIn",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "len",
+            "range",
+            "record.getMessage",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs",
+            "self.send"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: Failed first against the unfixed code: a burst of QPainter begin/Painter not active warnings is one warning a minute naming the innermost ost_visualizer frame and the number held back; other warnings still pass through.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EmptyImagePainterBurstTests.test_the_warning_names_the_innermost_application_frame",
+          "line": 182,
+          "assertions": [
+            "self.assertIn",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "Path",
+            "Path(qt_log_handler.__file__).resolve",
+            "logs.records[0].getMessage",
+            "patch.object",
+            "self.assertIn",
+            "self.assertLogs",
+            "self.send",
+            "str",
+            "traceback.FrameSummary"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: Failed first against the unfixed code: a burst of QPainter begin/Painter not active warnings is one warning a minute naming the innermost ost_visualizer frame and the number held back; other warnings still pass through.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EmptyImagePainterBurstTests.test_after_a_minute_one_more_warning_counts_the_held_back_ones",
+          "line": 200,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "len",
+            "logs.records[1].getMessage",
+            "range",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs",
+            "self.send"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: Failed first against the unfixed code: a burst of QPainter begin/Painter not active warnings is one warning a minute naming the innermost ost_visualizer frame and the number held back; other warnings still pass through.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "EmptyImagePainterBurstTests.test_other_painter_and_qt_warnings_still_pass_through",
+          "line": 211,
+          "assertions": [
+            "logger.warning.assert_any_call",
+            "logger.warning.assert_any_call",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "logger.warning.assert_any_call",
+            "patch.object",
+            "self.assertEqual",
+            "self.send"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: Failed first against the unfixed code: a burst of QPainter begin/Painter not active warnings is one warning a minute naming the innermost ost_visualizer frame and the number held back; other warnings still pass through.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }

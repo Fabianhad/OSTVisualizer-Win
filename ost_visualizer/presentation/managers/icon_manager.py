@@ -47,6 +47,7 @@ class IconId(Enum):
     ADD = "add"
     EDIT = "edit"
     DELETE = "delete"
+    CLOSE = "close"
     COPY = "copy"
     CUT = "cut"
     PASTE = "paste"
@@ -115,6 +116,7 @@ ICON_SPECS: Dict[IconId, IconSpec] = {
     IconId.ADD: IconSpec("add_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
     IconId.EDIT: IconSpec("edit_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
     IconId.DELETE: IconSpec("delete_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
+    IconId.CLOSE: IconSpec("close_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
     IconId.COPY: IconSpec("content_copy_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
     IconId.CUT: IconSpec("content_cut_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),
     IconId.PASTE: IconSpec("content_paste_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"),

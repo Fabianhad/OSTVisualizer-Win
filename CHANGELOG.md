@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Filter the Projects list.** Above the Projects list, type part of a
+  project name or job number, or choose an estimator or job status, to show
+  only the matching projects. The filters combine, the list keeps its sort,
+  and a line shows how many projects match. Press Ctrl+F to jump to Project
+  Name; Escape or the X button clears a box.
 - **Name imported PDF pages after the file.** Options > Preferences > Name
   imported PDF pages chooses between the page name stored in the PDF (as
   before) and the file name. With the file name, a one-page file "A101.pdf"
@@ -39,6 +44,9 @@
 
 ### Fixed
 
+- **Log file.** A burst of "QPainter ... Painter not active" warnings (seen
+  when switching to the Takeoff tab) is now one warning a minute that says
+  where the paint came from and how many were left out.
 - **Area list.** Clicking the area name now opens the list, like the arrow.
 - **Pages added from PDFs.** A page added because a page's image is a
   multi-page PDF now takes the page name stored in the PDF, like the Import

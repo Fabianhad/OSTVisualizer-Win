@@ -271,6 +271,15 @@ class RealWindowShortcutTests(unittest.TestCase):
             ShortcutManager.sequence(entry.action_key).toString()
             for entry in registry.SHORTCUT_ENTRIES
             if entry.action_key is not None
+        } | {
+            # Key entries with a modifier are window shortcuts too (Ctrl+F in
+            # the Projects list).
+            QtGui.QKeySequence(
+                QtCore.QKeyCombination(entry.modifiers, entry.key)
+            ).toString()
+            for entry in registry.SHORTCUT_ENTRIES
+            if entry.key is not None
+            and entry.modifiers != QtCore.Qt.KeyboardModifier.NoModifier
         }
         live = self._live_window_sequences()
         self.assertTrue(live)

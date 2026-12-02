@@ -2033,3 +2033,362 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertTrue(tree._move_bids_allowed(target))
         tree.on_can_move_bids = None
         self.assertFalse(tree._move_bids_allowed(target))
+
+
+class ProjectTreeFilterTests(unittest.TestCase):
+    """The filter bar above the Projects tree (Project Name, Estimator, Job No.,
+    Job Status): in-memory, AND-combined, keeps sort and matching selection."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _project_tree_support__app()
+
+    def setUp(self):
+        self.window = QtWidgets.QWidget()
+        self.addCleanup(lambda: delete(self.window) if isValid(self.window) else None)
+        layout = QtWidgets.QVBoxLayout(self.window)
+        self.selected = []
+        self.activated = []
+        self.view = ProjectView(
+            self.window,
+            _project_tree_support__EventBus(),
+            on_bid_selection=self.selected.append,
+            on_bid_activated=self.activated.append,
+        )
+        layout.addWidget(self.view)
+        self.window.resize(900, 500)
+        self.window.show()
+        self.bar = self.view.filter_bar
+        self.view.build_complete_structure(self.files())
+
+    @staticmethod
+    def files(extra_bid=None, estimator_of_b2="Bob"):
+        bids = [
+            Bid(
+                uid="b1",
+                name="Hospital",
+                bid_no=3,
+                job_id="25-051",
+                estimator="Ann",
+                status="Bidding",
+            ),
+            Bid(
+                uid="b2",
+                name="School",
+                bid_no=1,
+                job_id="25-052",
+                estimator=estimator_of_b2,
+                status="Won",
+            ),
+            Bid(
+                uid="b3",
+                name="hospital annex",
+                bid_no=2,
+                job_id="24-001",
+                estimator="",
+                status="",
+            ),
+        ]
+        annex = bids[2:]
+        if extra_bid is not None:
+            annex.append(extra_bid)
+        return [
+            LoadedFile(
+                file_path="C:/jobs/test.mdb",
+                display_name="test.mdb",
+                projects=[
+                    Project(uid="project-1", name="Marriott", bids=bids[:2]),
+                    Project(uid="project-2", name="Annex", bids=annex),
+                    Project(uid="project-3", name="Empty", bids=[]),
+                ],
+            )
+        ]
+
+    def settle(self):
+        QtTest.QTest.qWait(self.bar.DEBOUNCE_MS + 60)
+
+    def visible_bids(self):
+        found = []
+
+        def walk(item, hidden):
+            hidden = hidden or item.isHidden()
+            kind, uid, _path = self.view._get_item_info(item)
+            if kind == "bid" and not hidden:
+                found.append(uid)
+            for index in range(item.childCount()):
+                walk(item.child(index), hidden)
+
+        for index in range(self.view.top_tree.topLevelItemCount()):
+            walk(self.view.top_tree.topLevelItem(index), False)
+        return found
+
+    def bid_item(self, uid):
+        found = []
+
+        def walk(item):
+            if self.view._get_item_info(item)[:2] == ("bid", uid):
+                found.append(item)
+            for index in range(item.childCount()):
+                walk(item.child(index))
+
+        for index in range(self.view.top_tree.topLevelItemCount()):
+            walk(self.view.top_tree.topLevelItem(index))
+        return found[0]
+
+    def select(self, uid):
+        item = self.bid_item(uid)
+        self.view.top_tree.setCurrentItem(item)
+        item.setSelected(True)
+
+    def test_the_bar_sits_above_the_tree_and_tab_goes_from_the_bar_to_the_tree(self):
+        layout = self.view.layout()
+        self.assertIs(layout.itemAt(0).widget(), self.bar)
+        self.assertGreater(layout.indexOf(self.view.top_tree), layout.indexOf(self.bar))
+        self.window.activateWindow()
+        QtTest.QTest.qWaitForWindowActive(self.window)
+        self.bar.status_combo.setFocus()
+        QtTest.QTest.keyClick(self.bar.status_combo, QtCore.Qt.Key.Key_Tab)
+        self.assertTrue(self.view.top_tree.hasFocus())
+
+    def test_name_and_job_no_filter_as_you_type_and_combine(self):
+        QtTest.QTest.keyClicks(self.bar.name_edit, "HOSP")
+        self.settle()
+        self.assertEqual(sorted(self.visible_bids()), ["b1", "b3"])
+        QtTest.QTest.keyClicks(self.bar.job_no_edit, "25-")
+        self.settle()
+        self.assertEqual(self.visible_bids(), ["b1"])
+
+    def test_the_project_folder_name_matches_and_empty_folders_hide(self):
+        self.bar.name_edit.setText("marriott")
+        self.settle()
+        self.assertEqual(sorted(self.visible_bids()), ["b1", "b2"])
+        empty = self.view._find_project_item("project-3", "C:/jobs/test.mdb")[0]
+        self.assertTrue(empty.isHidden())
+
+    def test_combos_come_from_the_loaded_bids_and_fall_back_after_a_refresh(self):
+        combo = self.bar.estimator_combo
+        self.assertEqual(
+            [combo.itemText(i) for i in range(1, combo.count())], ["Ann", "Bob"]
+        )
+        statuses = self.bar.status_combo
+        self.assertEqual(
+            [statuses.itemText(i) for i in range(1, statuses.count())],
+            ["(unassigned)", "Bidding", "Won"],
+        )
+        combo.setCurrentIndex(2)
+        self.assertEqual(self.visible_bids(), ["b2"])
+        self.view.build_complete_structure(self.files(estimator_of_b2="Cy"))
+        self.assertEqual(combo.currentIndex(), 0)
+        self.assertEqual(len(self.visible_bids()), 3)
+
+    def test_status_includes_bids_without_a_status(self):
+        index = self.bar.status_combo.findText("(unassigned)")
+        self.bar.status_combo.setCurrentIndex(index)
+        self.assertEqual(self.visible_bids(), ["b3"])
+
+    def test_a_filtered_out_selection_is_cleared_and_a_kept_one_stays(self):
+        self.select("b1")
+        self.assertEqual(self.selected[-1].bid_uid, "b1")
+        self.bar.name_edit.setText("hosp")
+        self.settle()
+        self.assertEqual(self.view.current_bid_ref.bid_uid, "b1")
+        self.bar.name_edit.setText("school")
+        self.settle()
+        self.assertEqual(self.view.top_tree.selectedItems(), [])
+        self.assertIsNone(self.view.current_bid_ref)
+        self.assertIsNone(self.selected[-1])
+
+    def test_the_sort_column_and_order_stay_while_filtering(self):
+        self.view.top_tree.sortByColumn(1, QtCore.Qt.SortOrder.DescendingOrder)
+        self.bar.name_edit.setText("o")
+        self.settle()
+        self.bar.name_edit.clear()
+        self.settle()
+        header = self.view.top_tree.header()
+        self.assertEqual(header.sortIndicatorSection(), 1)
+        self.assertEqual(
+            header.sortIndicatorOrder(), QtCore.Qt.SortOrder.DescendingOrder
+        )
+
+    def test_the_count_and_the_empty_state_show_only_while_filtering(self):
+        label = self.view.filter_status_label
+        self.assertTrue(label.isHidden())
+        self.bar.name_edit.setText("hosp")
+        self.settle()
+        self.assertFalse(label.isHidden())
+        self.assertEqual(label.text(), "2 of 3 projects")
+        self.bar.name_edit.setText("nothing like it")
+        self.settle()
+        self.assertEqual(label.text(), "No projects match the filters.")
+        self.bar.name_edit.clear()
+        self.settle()
+        self.assertTrue(label.isHidden())
+
+    def test_enter_in_a_filter_box_never_opens_a_project(self):
+        self.select("b1")
+        self.bar.name_edit.setFocus()
+        QtTest.QTest.keyClick(self.bar.name_edit, QtCore.Qt.Key.Key_Return)
+        QtTest.QTest.keyClick(self.bar.job_no_edit, QtCore.Qt.Key.Key_Enter)
+        self.assertEqual(self.activated, [])
+
+    def test_ctrl_f_focuses_the_project_name_box(self):
+        self.window.activateWindow()
+        QtTest.QTest.qWaitForWindowActive(self.window)
+        self.view.top_tree.setFocus()
+        QtTest.QTest.keyClick(
+            self.view.top_tree,
+            QtCore.Qt.Key.Key_F,
+            QtCore.Qt.KeyboardModifier.ControlModifier,
+        )
+        self.app.processEvents()
+        self.assertTrue(self.bar.name_edit.hasFocus())
+
+    def test_a_refresh_keeps_the_filters_and_the_selection(self):
+        self.select("b1")
+        self.bar.name_edit.setText("hosp")
+        self.settle()
+        self.view.build_complete_structure(
+            self.files(extra_bid=Bid(uid="b4", name="Hospice", bid_no=4))
+        )
+        self.assertEqual(self.bar.name_edit.text(), "hosp")
+        self.assertEqual(sorted(self.visible_bids()), ["b1", "b3", "b4"])
+        self.assertEqual(self.view.current_bid_ref.bid_uid, "b1")
+
+    def test_grouped_rows_show_a_group_with_a_match_and_expand_it(self):
+        self.view.set_group_by_job_status(True, notify=False)
+        self.view.build_complete_structure(self.files())
+        self.view.collapse_all_nodes()
+        remembered = set(self.view.expanded_nodes)
+        self.bar.name_edit.setText("school")
+        self.settle()
+        self.assertEqual(self.visible_bids(), ["b2"])
+        parent = self.bid_item("b2").parent()
+        while parent is not None:
+            self.assertTrue(parent.isExpanded())
+            self.assertFalse(parent.isHidden())
+            parent = parent.parent()
+        self.assertEqual(self.view.expanded_nodes, remembered)
+        self.bar.name_edit.clear()
+        self.settle()
+        self.assertFalse(self.bid_item("b2").parent().isExpanded())
+
+    def test_an_empty_list_and_a_theme_switch_keep_working(self):
+        self.bar.name_edit.setText("x")
+        self.settle()
+        self.view.build_complete_structure([])
+        self.assertEqual(self.bar.name_edit.text(), "x")
+        self.assertFalse(self.view.top_tree.topLevelItem(0).isHidden())
+        app = QtWidgets.QApplication.instance()
+        palette = app.palette()
+        self.addCleanup(app.setPalette, palette)
+        dark = QtGui.QPalette(palette)
+        dark.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor("#202020"))
+        app.setPalette(dark)
+        self.app.processEvents()
+        self.assertEqual(self.bar.name_edit.text(), "x")
+
+    def test_duplicate_and_very_long_names_both_show(self):
+        long_name = "Tower " + "x" * 400
+        self.view.build_complete_structure(
+            self.files(extra_bid=Bid(uid="b4", name=long_name, bid_no=4))
+        )
+        self.bar.name_edit.setText("x" * 300)
+        self.settle()
+        self.assertEqual(self.visible_bids(), ["b4"])
+        self.view.build_complete_structure(
+            self.files(extra_bid=Bid(uid="b4", name="Hospital", bid_no=4))
+        )
+        self.bar.name_edit.setText("Hospital")
+        self.settle()
+        self.assertEqual(sorted(self.visible_bids()), ["b1", "b3", "b4"])
+
+    def test_thousands_of_projects_filter_quickly_in_memory(self):
+        import time
+
+        bids = [
+            Bid(
+                uid=f"m{index}",
+                name=f"Project {index}",
+                bid_no=index,
+                job_id=f"J-{index:05d}",
+                estimator=f"Estimator {index % 7}",
+                status=("Bidding", "Won", "Lost")[index % 3],
+            )
+            for index in range(3000)
+        ]
+        self.view.build_complete_structure(
+            [
+                LoadedFile(
+                    file_path="C:/jobs/big.mdb",
+                    display_name="big.mdb",
+                    projects=[Project(uid="p", name="All", bids=bids)],
+                )
+            ]
+        )
+        started = time.perf_counter()
+        self.bar.name_edit.setText("Project 12")
+        self.view.apply_filter()
+        elapsed = time.perf_counter() - started
+        self.assertEqual(len(self.visible_bids()), 111)
+        self.assertLess(elapsed, 1.0)
+
+    def test_no_filter_never_expands_or_collapses_the_tree(self):
+        self.view.collapse_all_nodes()
+        self.view.apply_filter()
+        root = self.view.top_tree.topLevelItem(0)
+        self.assertFalse(root.isExpanded())
+
+    def test_typing_more_keeps_the_matching_folders_expanded(self):
+        self.view.collapse_all_nodes()
+        self.bar.name_edit.setText("hosp")
+        self.settle()
+        self.bar.name_edit.setText("hospi")
+        self.settle()
+        self.assertTrue(self.bid_item("b1").parent().isExpanded())
+
+    def test_orphan_bids_and_empty_values_take_part(self):
+        loaded = self.files()
+        loaded[0].orphan_bids.append(
+            Bid(uid="o1", name="Loose", bid_no=9, job_id=None, estimator="Dee")
+        )
+        loaded[0].projects[0].bids.append(
+            Bid(uid="n1", name=None, bid_no=8, job_id=None, estimator=None)
+        )
+        self.view.build_complete_structure(loaded)
+        combo = self.bar.estimator_combo
+        self.assertIn("Dee", [combo.itemText(i) for i in range(combo.count())])
+        self.bar.job_no_edit.setText("25")
+        self.settle()
+        self.assertEqual(sorted(self.visible_bids()), ["b1", "b2"])
+
+    def test_a_job_status_group_name_does_not_match_project_name(self):
+        loaded = self.files()
+        loaded[0].orphan_bids.append(Bid(uid="o1", name="Loose", status="Won"))
+        self.view.set_group_by_job_status(True, notify=False)
+        self.view.build_complete_structure(loaded)
+        self.bar.name_edit.setText("won")
+        self.settle()
+        self.assertEqual(self.visible_bids(), [])
+
+    def test_one_project_uses_the_singular_count(self):
+        self.view.build_complete_structure(
+            [
+                LoadedFile(
+                    file_path="C:/jobs/one.mdb",
+                    display_name="one.mdb",
+                    projects=[Project(uid="p", name="P", bids=[Bid(uid="x", name="X")])],
+                )
+            ]
+        )
+        self.bar.name_edit.setText("x")
+        self.settle()
+        self.assertEqual(self.view.filter_status_label.text(), "1 of 1 project")
+
+    def test_an_empty_list_empties_the_choices_and_shows_no_match(self):
+        self.bar.name_edit.setText("x")
+        self.settle()
+        self.view.build_complete_structure([])
+        self.assertEqual(self.bar.estimator_combo.count(), 1)
+        self.assertEqual(
+            self.view.filter_status_label.text(), "No projects match the filters."
+        )

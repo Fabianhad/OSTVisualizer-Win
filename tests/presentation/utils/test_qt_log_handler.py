@@ -140,3 +140,80 @@ class QtLogHandlerTests(unittest.TestCase):
         with patch.object(QtCore, "qInstallMessageHandler") as install:
             qt_log_handler.install_qt_message_handler()
         install.assert_called_once_with(qt_log_handler._qt_message_handler)
+
+
+BURST = (
+    "QPainter::begin: Paint device returned engine == 0, type: 3",
+    "QPainter::setCompositionMode: Painter not active",
+    "QPainter::fillRect: Painter not active",
+    "QPainter::end: Painter not active, aborted",
+)
+
+
+class EmptyImagePainterBurstTests(unittest.TestCase):
+    """A paint on an empty image makes Qt log four lines per paint, many times a
+    second (reported 2026-12-02 when switching to the Takeoff tab)."""
+
+    def setUp(self):
+        self.now = [100.0]
+        for patcher in (
+            patch.object(qt_log_handler, "_painter_burst", qt_log_handler._PainterBurst()),
+            patch.object(qt_log_handler.time, "monotonic", lambda: self.now[0]),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def send(self, message, mode=QtCore.QtMsgType.QtWarningMsg):
+        qt_log_handler._qt_message_handler(mode, None, message)
+
+    def test_a_burst_logs_one_warning_and_drops_the_inactive_painter_lines(self):
+        with self.assertLogs("ost_visualizer.qt", level="DEBUG") as logs:
+            for _ in range(13):
+                for line in BURST:
+                    self.send(line)
+        self.assertEqual(len(logs.records), 1)
+        record = logs.records[0]
+        self.assertEqual(record.levelname, "WARNING")
+        self.assertIn("Qt could not paint on an empty image", record.getMessage())
+        self.assertIn("engine == 0, type: 3", record.getMessage())
+        self.assertIn("0 more since the last report", record.getMessage())
+        self.assertIn("no application frame", record.getMessage())
+
+    def test_the_warning_names_the_innermost_application_frame(self):
+        import traceback
+        from pathlib import Path
+
+        package = Path(qt_log_handler.__file__).resolve().parents[2]
+        app_frame = traceback.FrameSummary(
+            str(package / "presentation" / "components" / "page_combo.py"), 42, "paint"
+        )
+        outer = traceback.FrameSummary("C:/Python311/Lib/runpy.py", 1, "_run")
+        with patch.object(
+            qt_log_handler.traceback, "extract_stack", return_value=[outer, app_frame]
+        ), self.assertLogs("ost_visualizer.qt", level="WARNING") as logs:
+            self.send(BURST[0])
+        self.assertIn(
+            "ost_visualizer/presentation/components/page_combo.py:42 in paint",
+            logs.records[0].getMessage(),
+        )
+
+    def test_after_a_minute_one_more_warning_counts_the_held_back_ones(self):
+        with self.assertLogs("ost_visualizer.qt", level="DEBUG") as logs:
+            for _ in range(13):
+                for line in BURST:
+                    self.send(line)
+            self.now[0] += 61
+            for line in BURST:
+                self.send(line)
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("12 more since the last report", logs.records[1].getMessage())
+
+    def test_other_painter_and_qt_warnings_still_pass_through(self):
+        with patch.object(qt_log_handler, "_qt_logger") as logger:
+            self.send("QPainter::fillRect: Painter not active")
+            for line in BURST:
+                self.send(line)
+            self.send("QWidget::repaint: Recursive repaint detected")
+        logger.warning.assert_any_call("QPainter::fillRect: Painter not active")
+        logger.warning.assert_any_call("QWidget::repaint: Recursive repaint detected")
+        self.assertEqual(logger.warning.call_count, 3)

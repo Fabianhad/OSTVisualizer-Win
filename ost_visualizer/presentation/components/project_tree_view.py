@@ -24,9 +24,12 @@ from ..config import NO_MARGINS, NO_SPACING
 from ..managers.context_menu_manager import ContextActionId, ContextMenuManager
 from ..managers.icon_manager import IconId, IconManager
 from ..managers.shortcut_manager import ShortcutManager
+from ..managers.shortcut_registry import KEY_FIND_PROJECT
 from ..managers.ui_access_manager import Feature
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.dialog import exec_transient_menu
+from .project_filter import BidFilterFields
+from .project_filter_bar import ProjectFilterBar
 from ..texts import (
     PROJECT_TREE_VIEW_ACTION_COLLAPSE_ALL,
     PROJECT_TREE_VIEW_ACTION_COPY,
@@ -67,6 +70,9 @@ from ..texts import (
     PROJECT_TREE_VIEW_MENU_EXPORT,
     PROJECT_TREE_VIEW_MENU_IMPORT,
     PROJECT_TREE_VIEW_MENU_NEW,
+    PROJECT_TREE_VIEW_MESSAGE_NO_PROJECTS_MATCH_THE_FILTERS,
+    PROJECT_TREE_VIEW_STATUS_SHOWN_OF_ONE_PROJECT,
+    PROJECT_TREE_VIEW_STATUS_SHOWN_OF_TOTAL_PROJECTS,
 )
 
 SortValue = Union[int, float, datetime, str, None]
@@ -76,6 +82,8 @@ _RIGHT_ALIGNED_BID_COLS = frozenset({0, 6, 7})
 _UNASSIGNED_STATUS_LABEL = "(unassigned)"
 _NO_STATUS_UID_KEY_KIND = "legacy-label"
 _BID_STATUS_UID_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
+_BID_FILTER_ROLE = QtCore.Qt.ItemDataRole.UserRole + 3
+_FILTER_BAR_MARGINS = (6, 4, 6, 4)
 
 
 def _same_file_path(left: Optional[str], right: Optional[str]) -> bool:
@@ -421,6 +429,7 @@ class ProjectView(QtWidgets.QWidget):
         self._group_by_job_status = False
         self._selected_node_state: Optional[dict] = None
         self._tree_revision = 0
+        self._filter_was_active = False
         self._build_ui()
         self._connect_signals()
 
@@ -445,6 +454,14 @@ class ProjectView(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(*NO_MARGINS)
         layout.setSpacing(NO_SPACING)
+        self.filter_bar = ProjectFilterBar(self)
+        self.filter_bar.setContentsMargins(*_FILTER_BAR_MARGINS)
+        self.filter_bar.filter_changed.connect(self.apply_filter)
+        layout.addWidget(self.filter_bar)
+        self.filter_status_label = QtWidgets.QLabel(self)
+        self.filter_status_label.setContentsMargins(*_FILTER_BAR_MARGINS)
+        self.filter_status_label.hide()
+        layout.addWidget(self.filter_status_label)
         self.top_tree = _BidTreeWidget(self)
         apply_tree_indentation(self.top_tree)
         headers = [
@@ -495,6 +512,17 @@ class ProjectView(QtWidgets.QWidget):
         self.top_tree.sortByColumn(0, QtCore.Qt.SortOrder.AscendingOrder)
         self.top_tree.setUniformRowHeights(True)
         layout.addWidget(self.top_tree)
+        QtWidgets.QWidget.setTabOrder(self.filter_bar.status_combo, self.top_tree)
+        self._find_shortcut = QtGui.QShortcut(
+            QtGui.QKeySequence(
+                QtCore.QKeyCombination(
+                    QtCore.Qt.KeyboardModifier.ControlModifier, KEY_FIND_PROJECT
+                )
+            ),
+            self,
+        )
+        self._find_shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
+        self._find_shortcut.activated.connect(self.filter_bar.focus_name)
 
     def _connect_signals(self) -> None:
         self.top_tree.itemSelectionChanged.connect(self._on_top_selection_change)
@@ -522,6 +550,8 @@ class ProjectView(QtWidgets.QWidget):
             )
             item.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
             self.top_tree.addTopLevelItem(item)
+            self._refresh_filter_choices()
+            self.apply_filter()
             return
         auto_scroll = self.top_tree.hasAutoScroll()
         if top_key:
@@ -540,6 +570,8 @@ class ProjectView(QtWidgets.QWidget):
                 self._walk_items(restore_anchor)
         finally:
             self.top_tree.setAutoScroll(auto_scroll)
+        self._refresh_filter_choices()
+        self.apply_filter()
         if self._pending_rename_uid:
             self._start_pending_rename()
 
@@ -687,6 +719,18 @@ class ProjectView(QtWidgets.QWidget):
         self._apply_bid_alignments(bid_item)
         self._set_item_info(bid_item, "bid", bid.uid, file_path)
         bid_item.setData(0, _BID_STATUS_UID_ROLE, bid.status_uid)
+        parent_kind = self._get_item_info(parent_item)[0]
+        bid_item.setData(
+            0,
+            _BID_FILTER_ROLE,
+            BidFilterFields(
+                name=bid.name or PROJECT_TREE_VIEW_ITEM_BID.format(uid=bid.uid),
+                job_no=bid.job_id or "",
+                estimator=bid.estimator or "",
+                status=self._display_status(bid.status),
+                project_name=parent_item.text(0) if parent_kind == "project" else "",
+            ),
+        )
         self._apply_item_icon(bid_item, IconId.PROJECT_TREE_BID)
         parent_item.addChild(bid_item)
 
@@ -754,6 +798,91 @@ class ProjectView(QtWidgets.QWidget):
     @staticmethod
     def _apply_item_icon(item: QtWidgets.QTreeWidgetItem, icon_id: IconId) -> None:
         IconManager.apply_to_item(item, 0, icon_id)
+
+    def _refresh_filter_choices(self) -> None:
+        estimators: List[str] = []
+        statuses: List[str] = []
+        for loaded_file in self._loaded_files:
+            bids = [bid for project in loaded_file.projects for bid in project.bids]
+            bids.extend(loaded_file.orphan_bids)
+            for bid in bids:
+                estimators.append(bid.estimator or "")
+                statuses.append(self._display_status(bid.status))
+        self.filter_bar.set_choices(estimators, statuses)
+
+    def apply_filter(self) -> None:
+        project_filter = self.filter_bar.current_filter()
+        active = project_filter.is_active()
+        counts = [0, 0]
+
+        def visit(item: QtWidgets.QTreeWidgetItem) -> bool:
+            kind = self._get_item_info(item)[0]
+            if kind == "bid":
+                counts[1] += 1
+                fields = item.data(0, _BID_FILTER_ROLE)
+                visible = not active or (
+                    fields is not None and project_filter.matches(fields)
+                )
+                counts[0] += int(visible)
+            else:
+                children = [visit(item.child(i)) for i in range(item.childCount())]
+                visible = not active or kind is None or any(children)
+                if active and any(children):
+                    item.setExpanded(True)
+            item.setHidden(not visible)
+            return visible
+
+        selected_before = list(self.top_tree.selectedItems())
+        signals_were_blocked = self.top_tree.blockSignals(True)
+        self.top_tree.setUpdatesEnabled(False)
+        try:
+            for index in range(self.top_tree.topLevelItemCount()):
+                visit(self.top_tree.topLevelItem(index))
+            if not active and self._filter_was_active:
+                self._restore_expanded_nodes()
+        finally:
+            self.top_tree.setUpdatesEnabled(True)
+            self.top_tree.blockSignals(signals_were_blocked)
+        self._filter_was_active = active
+        self._drop_hidden_selection()
+        if list(self.top_tree.selectedItems()) != selected_before:
+            self._on_top_selection_change()
+        self._show_filter_status(active, counts[0], counts[1])
+
+    @staticmethod
+    def _is_shown(item: QtWidgets.QTreeWidgetItem) -> bool:
+        while item is not None:
+            if item.isHidden():
+                return False
+            item = item.parent()
+        return True
+
+    def _drop_hidden_selection(self) -> None:
+        hidden = [
+            item for item in self.top_tree.selectedItems() if not self._is_shown(item)
+        ]
+        current = self.top_tree.currentItem()
+        if current is not None and not self._is_shown(current):
+            self.top_tree.setCurrentItem(
+                None, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+            )
+        for item in hidden:
+            item.setSelected(False)
+
+    def _show_filter_status(self, active: bool, shown: int, total: int) -> None:
+        if not active:
+            self.filter_status_label.hide()
+            return
+        if shown == 0:
+            text = PROJECT_TREE_VIEW_MESSAGE_NO_PROJECTS_MATCH_THE_FILTERS
+        elif total == 1:
+            text = PROJECT_TREE_VIEW_STATUS_SHOWN_OF_ONE_PROJECT.format(shown=shown)
+        else:
+            text = PROJECT_TREE_VIEW_STATUS_SHOWN_OF_TOTAL_PROJECTS.format(
+                shown=shown, total=total
+            )
+        self.filter_status_label.setText(text)
+        self.filter_status_label.show()
 
     def _start_pending_rename(self) -> None:
         if not isValid(self):

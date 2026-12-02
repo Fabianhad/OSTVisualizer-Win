@@ -222,6 +222,8 @@ SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ACTIVE_TOOL = (
 SHORTCUTS_LABEL_CONTEXT_3D_VIEW_WITH_SELECTION = "3D view, with items selected"
 SHORTCUTS_LABEL_CONTEXT_POPUP_PANELS = "Popup panels"
 SHORTCUTS_LABEL_CONTEXT_COVER_SHEET_PATH = "Cover Sheet, while editing an image path"
+SHORTCUTS_LABEL_CONTEXT_PROJECTS_LIST = "Projects list"
+SHORTCUTS_LABEL_CONTEXT_PROJECT_FILTER_BOX = "Projects filter box"
 SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW = "Plan view"
 SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ADVANCED_MOUSE = (
     "Plan view, with advanced mouse controls on"
@@ -246,6 +248,8 @@ SHORTCUTS_LABEL_ACTION_MOVE_SELECTION = "Move the selected items by the snap inc
 SHORTCUTS_LABEL_ACTION_DELETE_3D_SELECTION = "Delete the selected items"
 SHORTCUTS_LABEL_ACTION_CLOSE_PANEL = "Close the panel"
 SHORTCUTS_LABEL_ACTION_CANCEL_PATH_EDIT = "Cancel editing the image path"
+SHORTCUTS_LABEL_ACTION_FIND_PROJECT_BY_NAME = "Find a project by name"
+SHORTCUTS_LABEL_ACTION_CLEAR_FILTER_BOX = "Clear the filter box"
 SHORTCUTS_LABEL_ACTION_ZOOM_CURSOR = "Show the zoom cursor"
 SHORTCUTS_LABEL_ACTION_SCROLL_VERTICALLY = (
     "Scroll up and down, or zoom with the Zoom tool"
@@ -1260,6 +1264,27 @@ PROJECT_TREE_VIEW_MENU_IMPORT = "Import"
 PROJECT_TREE_VIEW_MENU_EXPORT = "Export"
 PROJECT_TREE_VIEW_MENU_CHANGE_JOB_STATUS = "Change Job Status"
 PROJECT_TREE_VIEW_ITEM_NO_PROJECTS_AVAILABLE = "No projects available"
+PROJECT_TREE_VIEW_MESSAGE_NO_PROJECTS_MATCH_THE_FILTERS = (
+    "No projects match the filters."
+)
+PROJECT_TREE_VIEW_STATUS_SHOWN_OF_ONE_PROJECT = "{shown} of 1 project"
+PROJECT_TREE_VIEW_STATUS_SHOWN_OF_TOTAL_PROJECTS = "{shown} of {total} projects"
+# Components: components.project_filter_bar
+PROJECT_FILTER_BAR_LABEL_PROJECT_NAME = "Project Name"
+PROJECT_FILTER_BAR_LABEL_ESTIMATOR = "Estimator"
+PROJECT_FILTER_BAR_LABEL_JOB_NO = "Job No."
+PROJECT_FILTER_BAR_LABEL_JOB_STATUS = "Job Status"
+PROJECT_FILTER_BAR_LABEL_ALL_ESTIMATORS = "(All Estimators)"
+PROJECT_FILTER_BAR_LABEL_ALL_JOB_STATUSES = "(All Job Statuses)"
+PROJECT_FILTER_BAR_LABEL_CLEAR_PROJECT_NAME = "Clear Project Name"
+PROJECT_FILTER_BAR_LABEL_CLEAR_JOB_NO = "Clear Job No."
+PROJECT_FILTER_BAR_TOOLTIP_PROJECT_NAME = (
+    "Show projects whose name or project folder contains this text."
+)
+PROJECT_FILTER_BAR_TOOLTIP_ESTIMATOR = "Show the projects of one estimator."
+PROJECT_FILTER_BAR_TOOLTIP_JOB_NO = "Show projects whose job number contains this text."
+PROJECT_FILTER_BAR_TOOLTIP_JOB_STATUS = "Show the projects with one job status."
+PROJECT_FILTER_BAR_TOOLTIP_CLEAR = "Clear the box."
 PROJECT_TREE_VIEW_ACTION_COPY = "Copy"
 PROJECT_TREE_VIEW_ACTION_PASTE = "Paste"
 # Components: components.toolbar_overflow
@@ -1291,6 +1316,12 @@ MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN = (
     "(not shown: the application is shutting down)"
 )
 MESSAGEBOX_LOG_THE_EXCEPTION_TEXT_BELOW = "(the exception text below)"
+# Utils: utils.qt_log_handler
+QT_LOG_HANDLER_LOG_QT_COULD_NOT_PAINT_ON_AN_EMPTY_IMAGE = (
+    "Qt could not paint on an empty image ({message}) while painting from "
+    "{frame}; {repeats} more since the last report were not logged."
+)
+QT_LOG_HANDLER_LOG_NO_APPLICATION_FRAME = "Qt code (no application frame on the stack)"
 MESSAGEBOX_TITLE_DELETE_VERIFICATION = "Delete Verification"
 MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE = (
     'Cannot delete "{name}" because it is in use.'
