@@ -7,6 +7,7 @@ from ...domain.entities.page import Page
 from ..config import VIEWER_PAGE_COMBO_MIN_WIDTH
 from ..managers.icon_manager import IconId, IconManager
 from ..utils.theme import get_app_disabled_text_color
+from .page_tree_expansion import PageTreeExpansionMixin
 from .tree_popup_combo import TreePopupComboBoxBase
 from ..texts import PAGE_COMBO_LABEL_PAGES
 
@@ -131,7 +132,7 @@ class _FolderItem(QtGui.QStandardItem):
         return super().data(role)
 
 
-class PageComboBox(TreePopupComboBoxBase):
+class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
     page_selection_changed = QtCore.Signal(list)
     active_page_changed = QtCore.Signal(object)
     navigation_state_changed = QtCore.Signal()
@@ -166,19 +167,10 @@ class PageComboBox(TreePopupComboBoxBase):
         self._model.itemChanged.connect(self._on_item_changed)
         self._model.dataChanged.connect(self._on_model_data_changed)
         self._tree.viewport().installEventFilter(self)
+        self._init_page_tree_expansion(_ITEM_ROLE_KIND, _ITEM_ROLE_UID)
 
-    def _scroll_popup_to_current_item(self) -> None:
-        item = self._page_items.get(self._active_uid)
-        if item is None:
-            return
-        index = item.index()
-        if not index.isValid():
-            return
-        self._tree.setCurrentIndex(index)
-        self._tree.scrollTo(
-            index,
-            QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter,
-        )
+    def _expansion_selected_page_uid(self) -> Optional[str]:
+        return self._active_uid
 
     def load_bid(
         self, bid: Bid, pages_with_takeoffs: Optional[Set[str]] = None
@@ -211,6 +203,7 @@ class PageComboBox(TreePopupComboBoxBase):
         self._bid_uid = bid_uid
         self._block_signals = False
         self._update_display_text()
+        self._sync_expansion_with_model(preserve_navigation)
         self.navigation_state_changed.emit()
 
     def set_page_has_takeoffs(self, page_uid: str, has_takeoffs: bool = True) -> None:
@@ -422,6 +415,7 @@ class PageComboBox(TreePopupComboBoxBase):
     def _set_active(self, uid: Optional[str]) -> None:
         prev = self._active_uid
         self._active_uid = uid
+        self._expansion.observe_selection(uid)
         self._update_bold(prev)
         self._update_bold(uid)
         self._update_display_text()
@@ -471,6 +465,7 @@ class PageComboBox(TreePopupComboBoxBase):
         if not resolved_active and self._selected_uids:
             resolved_active = self._selected_uids[0]
         self._active_uid = resolved_active
+        self._expansion.observe_selection(resolved_active)
         if old_active and old_active != resolved_active:
             self._update_bold(old_active)
         self._update_bold(resolved_active)
@@ -524,6 +519,7 @@ class PageComboBox(TreePopupComboBoxBase):
         self._selected_uids = []
         self._active_uid = None
         self._bid_uid = None
+        self._expansion.reset()
         self._block_signals = False
         self._update_display_text()
         self.navigation_state_changed.emit()
@@ -554,13 +550,12 @@ class PageComboBox(TreePopupComboBoxBase):
         self._page_delegate = None
 
 
-class SinglePageComboBox(TreePopupComboBoxBase):
+class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
     page_activated = QtCore.Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._line_edit_mouse_press_event = self.lineEdit().mousePressEvent
-        self.lineEdit().mousePressEvent = self._on_line_edit_mouse_press
+        self.lineEdit().installEventFilter(self)
         self._draft_icon_default = IconManager.colored_icon(
             IconId.PAGE_TAKEOFF_INDICATOR,
             _TAKEOFF_INDICATOR_DEFAULT_COLOR,
@@ -572,17 +567,24 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         self._page_items: Dict[str, QtGui.QStandardItem] = {}
         self._pages_with_takeoffs: Set[str] = set()
         self._selected_uid: str = ""
+        self._bid_uid: Optional[str] = None
         self._block_signals: bool = False
         self._show_page_index: bool = False
         self._show_sheet_number: bool = False
         self._page_delegate = _PageComboItemDelegate(self._tree)
         self._tree.setItemDelegate(self._page_delegate)
         self._tree.clicked.connect(self._on_tree_clicked)
+        self._init_page_tree_expansion(_ITEM_ROLE_KIND, _ITEM_ROLE_UID)
+
+    def _expansion_selected_page_uid(self) -> Optional[str]:
+        return self._selected_uid or None
 
     def load_bid(
         self, bid: Bid, pages_with_takeoffs: Optional[Set[str]] = None
     ) -> None:
         previous_uid = self._selected_uid
+        same_bid = self._bid_uid == str(bid.uid)
+        self._bid_uid = str(bid.uid)
         self._block_signals = True
         self._model.clear()
         self._page_items.clear()
@@ -595,23 +597,12 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         self._selected_uid = previous_uid if previous_uid in self._page_items else ""
         self._block_signals = False
         self._update_display_text()
-
-    def _scroll_popup_to_current_item(self) -> None:
-        item = self._page_items.get(self._selected_uid)
-        if item is None:
-            return
-        index = item.index()
-        if not index.isValid():
-            return
-        self._tree.setCurrentIndex(index)
-        self._tree.scrollTo(
-            index,
-            QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter,
-        )
+        self._sync_expansion_with_model(same_bid)
 
     def _add_folder_item(self, parent: QtGui.QStandardItem, folder: Folder) -> None:
         item = _FolderItem(folder.name)
         item.setData("folder", _ITEM_ROLE_KIND)
+        item.setData(folder.uid, _ITEM_ROLE_UID)
         item.setEditable(False)
         item.setSelectable(False)
         font = item.font()
@@ -703,11 +694,19 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         self.hidePopup()
         self._select_uid(uid, emit=True)
 
-    def _on_line_edit_mouse_press(self, _event) -> None:
-        self.showPopup()
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            obj is self.lineEdit()
+            and event.type() == QtCore.QEvent.Type.MouseButtonPress
+            and event.button() == QtCore.Qt.MouseButton.LeftButton
+        ):
+            self.showPopup()
+            return True
+        return super().eventFilter(obj, event)
 
     def _select_uid(self, uid: str, emit: bool) -> None:
         self._selected_uid = uid or ""
+        self._expansion.observe_selection(self._selected_uid or None)
         self._update_display_text()
         if emit and not self._block_signals:
             self.page_activated.emit(self._selected_uid)
@@ -731,6 +730,8 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         self._page_items.clear()
         self._pages_with_takeoffs.clear()
         self._selected_uid = ""
+        self._bid_uid = None
+        self._expansion.reset()
         self._block_signals = False
         self._update_display_text()
 
@@ -749,5 +750,4 @@ class SinglePageComboBox(TreePopupComboBoxBase):
         self._pages_with_takeoffs = None
         self._selected_uid = ""
         self._page_delegate = None
-        self.lineEdit().mousePressEvent = self._line_edit_mouse_press_event
-        self._line_edit_mouse_press_event = None
+        self.lineEdit().removeEventFilter(self)

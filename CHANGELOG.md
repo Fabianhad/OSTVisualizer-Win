@@ -12,6 +12,12 @@
 
 ### Changed
 
+- **Pages list opens tidy.** The Pages list now opens with only the folders
+  that lead to the current page expanded, with that page in view. Folders
+  you expand or collapse stay that way each time you open the list until you
+  open another bid or reload; a newly selected page always has its folders
+  opened. In the Annotation and View Window, clicking the page name now opens
+  the list too.
 - **Clearer error messages.** A failed SQL change, a change that could not be
   queued, an import of a damaged or invalid OST or OSP file and a database
   that is missing columns now show one sentence that says what happened

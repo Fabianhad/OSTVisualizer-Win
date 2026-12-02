@@ -2472,6 +2472,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             def restore_selection(self, _page_uids, _active_uid):
                 pass
 
+            def reset_expansion_memory(self):
+                pass
+
         class Sidebar:
             def load_bid_layers_sidebar(self):
                 pass
@@ -18305,7 +18308,7 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
         coordinator.takeoff_sidebar = _Sp3a5bRecorder(
             "takeoff_sidebar",
             log,
-            {"restore_selection"},
+            {"restore_selection", "reset_expansion_memory"},
             {"restore_selection": restore_result},
         )
         coordinator._page_settings_bar = _Sp3a5bRecorder("bar", log, {"load_bid_areas"})
@@ -18379,6 +18382,7 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
         self.assertEqual(
             log,
             [
+                ("takeoff_sidebar", "reset_expansion_memory", (), {}),
                 (
                     "bar",
                     "load_bid_areas",
@@ -18409,6 +18413,11 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
         )
         self.assertEqual(coordinator._takeoff_workspace_bid_ref, _SP3A5B_BID)
 
+    def test_an_already_hydrated_workspace_keeps_the_page_tree_memory(self):
+        coordinator, log = self._build(sql=True, workspace_bid=_SP3A5B_BID)
+        coordinator._activate_takeoff_workspace()
+        self.assertNotIn(("takeoff_sidebar", "reset_expansion_memory", (), {}), log)
+
     def test_activation_remembers_a_fallback_page_as_not_picked_by_the_user(self):
         coordinator, _log = self._build(resolved=(["p1"], "p1", True))
         coordinator._activate_takeoff_workspace()
@@ -18435,6 +18444,7 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
         self.assertEqual(
             log,
             [
+                ("takeoff_sidebar", "reset_expansion_memory", (), {}),
                 (
                     "bar",
                     "load_bid_areas",
@@ -18464,7 +18474,8 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
         for staged, expected in (("area-3", "area-3"), ("", None)):
             coordinator, log = self._build(sql=True, pending_area=staged)
             coordinator._activate_takeoff_workspace()
-            self.assertEqual(log[0][3]["selected_uid"], expected)
+            bar_call = next(entry for entry in log if entry[0] == "bar")
+            self.assertEqual(bar_call[3]["selected_uid"], expected)
         coordinator, log = self._build(sql=True)
         coordinator._page_settings_bar = None
         coordinator._activate_takeoff_workspace()

@@ -1158,8 +1158,6 @@ class UIEventCoordinator:
             self._reload_sql_database(database_id)
 
     def _reload_sql_database(self, database_id: str) -> bool:
-        """The person asked for a Reload (status bar or conflict dialog):
-        drop deferred writes and start a new recovery attempt."""
         self._deferred_persistence.cancel_for_file(database_id)
         return self._sql_collaboration.request_reload(database_id)
 
@@ -1312,6 +1310,7 @@ class UIEventCoordinator:
             return
         needs_hydration = self._takeoff_workspace_bid_ref != bid_ref
         if needs_hydration:
+            self.takeoff_sidebar.reset_expansion_memory()
             if self._page_settings_bar:
                 self._page_settings_bar.load_bid_areas(
                     bid_ref,
@@ -4019,9 +4018,6 @@ class UIEventCoordinator:
     def _on_full_reconciliation_required(
         self, database_id: str = "", reason: str = ""
     ) -> None:
-        # A background failure: resume the automatic recovery if this incident
-        # still has it; otherwise the coordinator retries with backoff and the
-        # status bar shows the state (and offers Reload). Never a dialog.
         del reason
         self._deferred_persistence.cancel_for_file(database_id)
         self._sql_collaboration.resume_controlled_recovery(database_id)

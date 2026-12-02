@@ -53,8 +53,6 @@ _RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
 
 
 class StatusPanel(QtWidgets.QWidget):
-    # "SQL: RELOAD REQUIRED" is clickable: the person can always ask for a
-    # Reload of the selected SQL database from the status bar.
     reload_requested = QtCore.Signal()
 
     def __init__(self, parent=None):

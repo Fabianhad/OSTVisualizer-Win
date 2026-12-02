@@ -139,9 +139,6 @@ from ...shared.texts import (
 )
 
 logger = logging.getLogger(__name__)
-# Automatic reloads after the first automatic recovery of an incident failed;
-# each waits reconnect_backoff_seconds[n] first. After the last one the status
-# bar asks for a Reload.
 CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
 _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
@@ -188,9 +185,6 @@ def _cleanup_error_text(error: BaseException) -> str:
 
 @dataclass(frozen=True)
 class _ProjectionFailure:
-    """What a failed projection was about, for its single WARNING: entity
-    types and operations only, never payloads or names."""
-
     source: str
     entity_types: tuple[str, ...] = ()
     operations: tuple[str, ...] = ()
@@ -358,8 +352,6 @@ class SqlCollaborationCoordinator:
                 Callable[[QueuedMutationResult], None],
             ],
         ] = {}
-        # Failed local projections by operation ID, logged once when the
-        # failure reaches the recovery request (UI thread only).
         self._projection_failures: dict[str, _ProjectionFailure] = {}
         self._supported_schema_version = supported_schema_version
         self._polling_policy = polling_policy
@@ -436,11 +428,6 @@ class SqlCollaborationCoordinator:
             )
 
     def request_reload(self, database_id: str) -> bool:
-        """An explicit Reload (the conflict dialog's answer, the status bar,
-        a database reload): a recovery that is requested but not ready starts a
-        new attempt with a fresh automatic retry budget, even when an earlier
-        attempt of the same incident already used the automatic resume. A
-        Reload while an attempt is pending or running changes nothing."""
         runtime = self._runtime(database_id)
         if runtime is None:
             return False
@@ -2271,8 +2258,6 @@ class SqlCollaborationCoordinator:
             pending is not None
             and result.outcome_status == MutationOutcomeStatus.COMMITTED
         ):
-            # A committed result whose callback failed enters recovery, and
-            # that request logs the error once.
             logger.error(
                 "SQL queued-mutation completion callback failed",
                 exc_info=callback_error,
@@ -2346,8 +2331,6 @@ class SqlCollaborationCoordinator:
                 (pending.request, state, result.message)
             )
         if projection_failure is not None:
-            # The projection failed for an operation that no recovery picks up
-            # any more; still report it once instead of dropping it.
             self._log_projection_failure(
                 projection_failure,
                 result.message,
@@ -3016,8 +2999,6 @@ class SqlCollaborationCoordinator:
             runtime.healthy = False
             recovery_requested = runtime.recovery_requested
         if not recovery_requested:
-            # A recovery requested while this session started keeps its own
-            # state; "catching up" would hide that the worker now waits for it.
             self._set_state(
                 database_id,
                 SynchronizationState.CATCHING_UP,
@@ -3308,8 +3289,6 @@ class SqlCollaborationCoordinator:
         projection_barrier: RemoteProjectionBarrier | None = None,
         errors: Optional[list] = None,
     ) -> ReconciliationResult:
-        # With `errors` the caller reports the exception in its single
-        # projection-failure warning instead of a second log line.
         try:
             return self._reconciliation.apply(hydrated, projection_barrier)
         except Exception as exc:
@@ -3346,11 +3325,6 @@ class SqlCollaborationCoordinator:
     def _on_reconciliation_required(
         self, payload, failure: Optional[_ProjectionFailure] = None
     ) -> None:
-        """One recovery request per incident. The first attempt of an incident
-        resumes automatically (FULL_RECONCILIATION_REQUIRED); a request after
-        that attempt failed schedules up to CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
-        more with backoff, then the status asks for a Reload (request_reload).
-        A background failure never opens a dialog."""
         database_id, generation, reason = payload
         runtime = self._runtime(database_id, generation)
         if runtime is None:
@@ -3463,8 +3437,6 @@ class SqlCollaborationCoordinator:
             if not runtime.recovery_requested or runtime.recovery_ready:
                 return
             runtime.recovery_attempted = False
-        # The presentation cancels its deferred writes and resumes; resume
-        # here as well so the retry never depends on a subscriber.
         self._event_bus.publish(
             AppEvents.FULL_RECONCILIATION_REQUIRED,
             database_id=database_id,

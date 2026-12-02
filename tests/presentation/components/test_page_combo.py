@@ -1309,6 +1309,7 @@ class PageComboPointerTests(_ComboTestCase):
         combo.load_bid(bid or PageComboPreferenceTests._folder_bid())
         combo.show()
         combo.showPopup()
+        combo._tree.expandAll()
         self.app.processEvents()
         return combo
 
@@ -1567,6 +1568,7 @@ class SinglePageComboInteractionTests(_ComboTestCase):
         combo.load_bid(PageComboPreferenceTests._folder_bid())
         combo.show()
         combo.showPopup()
+        combo._tree.expandAll()
         self.app.processEvents()
         return combo
 
@@ -1622,23 +1624,22 @@ class SinglePageComboInteractionTests(_ComboTestCase):
         self.assertEqual(combo.lineEdit().text(), "")
         self.assertEqual(activated, [])
 
-    def test_pressing_the_line_edit_opens_the_popup_and_cleanup_restores_the_handler(
+    def test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter(
         self,
     ):
         combo = self.make(SinglePageComboBox)
         combo.load_bid(_two_page_bid())
         combo.set_current_page_uid("p1")
         combo.show()
-        original = combo._line_edit_mouse_press_event
-        self.assertEqual(
-            combo.lineEdit().mousePressEvent, combo._on_line_edit_mouse_press
-        )
         self.assertFalse(combo._popup.isVisible())
-        combo.lineEdit().mousePressEvent(None)
+        QTest.mouseClick(combo.lineEdit(), QtCore.Qt.MouseButton.LeftButton)
         self.assertTrue(combo._popup.isVisible())
+        combo.hidePopup()
+        line_edit = combo.lineEdit()
         combo.cleanup()
-        self.assertEqual(combo.lineEdit().mousePressEvent, original)
-        self.assertIsNone(combo._line_edit_mouse_press_event)
+        self.assertIsNone(combo._popup)
+        QTest.mouseClick(line_edit, QtCore.Qt.MouseButton.LeftButton)
+        self.assertIsNone(combo._popup)
         self.assertIsNone(combo._page_delegate)
         self.assertEqual(combo._selected_uid, "")
 

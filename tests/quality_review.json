@@ -2624,6 +2624,13 @@
       "proof": "test failed first (see the round notes)",
       "fix": "tower_crane_layout(spec) moved to tower_crane_models (it needs the kit), so the layout module no longer imports the models module and build_tower_crane_layout is imported at the top; callers import tower_crane_layout from tower_crane_models",
       "round": "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/page_combo.py",
+      "defect": "SinglePageComboBox replaced lineEdit().mousePressEvent on the instance; the line edit is created by Qt, so PySide never dispatched the press to it and clicking the page name in a detached window did not open the list",
+      "proof": "test failed first (see the round notes)",
+      "fix": "an event filter on the line edit opens the popup and is removed in cleanup",
+      "round": "2026-12-01 Pages combo tree expansion"
     }
   ],
   "removed_tests": [
@@ -2834,6 +2841,10 @@
     {
       "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::Sp3a5bWiringTests.test_set_status_panel_stores_the_panel",
       "reason": "2026-12-01 third round: the panel's reload signal is now connected; renamed to test_set_status_panel_stores_the_panel_and_connects_its_reload."
+    },
+    {
+      "test": "tests/presentation/components/test_page_combo.py::SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_restores_the_handler",
+      "reason": "2026-12-01 Pages combo tree expansion: renamed to test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter; the instance mousePressEvent assignment it pinned never reached the Qt-created line edit and was replaced by an event filter."
     }
   ],
   "evidence": [
@@ -26984,10 +26995,14 @@
         "PageComboPreferenceTests.test_single_page_combo_clears_deleted_selected_page_on_reload": "Deleted selected page clears selection and text; missing uid ignored. Sound.",
         "PageComboPreferenceTests.test_single_page_combo_same_page_reload_keeps_selection_without_activation": "NEW. Sibling success path: reload keeps the selected page and emits no page_activated (killed by clearing selection on reload).",
         "PageScaleSurfaceSyncRegressionTests.test_page_combo_reports_whether_active_page_signal_was_emitted": "restore_selection returns True the first time and False when nothing changed, with exactly one active_page_changed. Sound.",
-        "RefreshScopeTests.test_page_label_projection_keeps_qt_items_selection_and_signals": "Strengthened: also asserts model dataChanged/itemChanged stay silent (previously only modelReset and selection signals were watched, so removing QSignalBlocker was invisible), the stored Page object is the refreshed one, and the display text equals the new label exactly instead of assertIn. Signal-blocker mutation killed."
+        "RefreshScopeTests.test_page_label_projection_keeps_qt_items_selection_and_signals": "Strengthened: also asserts model dataChanged/itemChanged stay silent (previously only modelReset and selection signals were watched, so removing QSignalBlocker was invisible), the stored Page object is the refreshed one, and the display text equals the new label exactly instead of assertIn. Signal-blocker mutation killed.",
+        "SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter": "CHANGED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first against the old instance assignment: a real mouse press on the line edit opens the popup, cleanup removes the event filter (a press afterwards does nothing) and clears the delegate and selection."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 Pages combo tree expansion: the pointer and single-combo helpers expand the tree after opening, as a user would, because folders now open collapsed; the line edit test pins the event filter; no other assertion changed."
       ]
     },
     "tests/presentation/components/test_page_settings_bar.py": {
@@ -28512,7 +28527,8 @@
         "Sp3a5eFullReconciliationTests.test_active_database_without_recovery_shows_no_dialog": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
         "Sp3a5eFullReconciliationTests.test_active_database_without_reason_shows_no_dialog": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
         "Sp3a5jOrderingTests.test_a_refused_recovery_neither_prepares_the_plan_nor_warns": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
-        "Sp3a5bWiringTests.test_set_status_panel_stores_the_panel_and_connects_its_reload": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal."
+        "Sp3a5bWiringTests.test_set_status_panel_stores_the_panel_and_connects_its_reload": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "Sp3a5bActivateTakeoffWorkspaceTests.test_an_already_hydrated_workspace_keeps_the_page_tree_memory": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first: an activation of the already hydrated bid does not reset the page tree memory."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -29955,7 +29971,8 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw RuntimeError/ValueError text now expect the generic change sentence; the fake write service has delete_layers and queue_layers_delete, the fixture sidebar uid_after_removal, and the registration test lists layers_deleted.",
-        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal."
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "2026-12-01 Pages combo tree expansion: both hydration order pins start with reset_expansion_memory, the staged-area test finds the area bar call by name, and the local TakeoffSidebar fake gains reset_expansion_memory; no assertion removed."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -43871,6 +43888,32 @@
         "TwoSessionModelTests.test_two_clients_open_with_distinct_sessions_and_converge": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: two clients open with distinct sessions and converge; a seed always gives the same sequence.",
         "TwoSessionModelTests.test_a_seed_always_gives_the_same_sequence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: two clients open with distinct sessions and converge; a seed always gives the same sequence."
       }
+    },
+    "tests/presentation/components/test_page_tree_expansion.py": {
+      "status": "added 2026-12-01 (2026-12-01 Pages combo tree expansion); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "PageComboExpansionTests.test_first_open_expands_only_the_path_to_the_selected_page": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): with a page three folders deep selected, only A, A1 and A11 are expanded and the page is the current, visible row.",
+        "PageComboExpansionTests.test_first_open_without_a_selection_collapses_every_folder": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): with no active page every folder is collapsed.",
+        "PageComboExpansionTests.test_a_folder_the_user_expands_is_remembered": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a folder the user expands stays expanded on the next open next to the selection path.",
+        "PageComboExpansionTests.test_a_folder_the_user_collapses_is_remembered": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a folder the user expands and later collapses stays collapsed.",
+        "PageComboExpansionTests.test_collapsing_the_selection_path_holds_until_the_selection_changes": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): collapsing the folder that holds the selected page holds on reopen, the highlight moves to that folder, another selection expands its own path while the collapse stays, and selecting the page again re-expands and shows it.",
+        "PageComboExpansionTests.test_a_new_selection_adds_its_path_to_the_remembered_state": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a new selection expands its path on top of the remembered folders and the old path returns to its remembered state.",
+        "PageComboExpansionTests.test_keyboard_expand_and_collapse_are_remembered": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): Right and Left on a folder row are remembered like mouse toggles.",
+        "PageComboExpansionTests.test_type_to_search_does_not_change_the_remembered_state": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): typing in the tree (keyboard search) does not record or change any folder state.",
+        "PageComboExpansionTests.test_opening_with_the_keyboard_follows_the_same_rules": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): F4 opens the popup with only the selection path expanded.",
+        "PageComboExpansionTests.test_opening_with_the_mouse_follows_the_same_rules": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a click on the arrow opens the popup with only the selection path expanded and the page in view.",
+        "PageComboExpansionTests.test_rapid_open_and_close_keeps_the_state": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): five quick close and open cycles keep the remembered folders.",
+        "PageComboExpansionTests.test_another_bid_resets_the_memory": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): loading another bid forgets the remembered folders.",
+        "PageComboExpansionTests.test_closing_the_bid_or_an_explicit_reset_clears_the_memory": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): clear() empties the memory at once and reset_expansion_memory() forgets it; the next open shows only the selection path.",
+        "PageComboExpansionTests.test_a_refresh_keeps_the_memory_and_selection_and_prunes_deleted_folders": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a reload of the same bid keeps the selection and the remembered folders, drops a deleted folder from the memory, and a folder added by the refresh starts collapsed; a folder that comes back starts collapsed too.",
+        "PageComboExpansionTests.test_a_refresh_while_open_reapplies_the_state_for_a_moved_page": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): a refresh while the popup is open, with the selected page moved to another folder, expands the new path and keeps the page in view.",
+        "PageComboExpansionTests.test_a_theme_switch_keeps_the_expansion_and_the_selection": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): an application palette switch keeps the open folders and the selection, also after reopening.",
+        "PageComboExpansionTests.test_an_empty_bid_and_a_single_page_open_without_folders": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Already passing, kept as a guard: an empty bid and a single loose page open without errors and the single page is the current visible row.",
+        "SinglePageComboExpansionTests.test_detached_combo_opens_with_only_the_selection_path": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): the detached combo opens with only the path to its page expanded and the page in view.",
+        "SinglePageComboExpansionTests.test_detached_combo_remembers_collapse_and_resets_on_another_bid": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (every folder expanded on open): the detached combo remembers an expanded folder and a collapsed selection path across a same-bid refresh and forgets them for another bid.",
+        "SinglePageComboExpansionTests.test_detached_combo_opened_by_mouse_follows_the_rules": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first (a click on the page name did not open the popup: the instance mousePressEvent assignment never reaches a Qt-created line edit): a click on the line edit opens the popup with only the selection path expanded.",
+        "AreaComboStillExpandsAllTests.test_other_tree_popups_keep_expanding_every_node": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Already passing, kept as a guard: the base tree popup (Area combo and other users) still expands every node."
+      }
     }
   },
   "subsystems": {
@@ -44677,6 +44720,18 @@
       "errors": 0,
       "seconds": 1080.3,
       "date": "2026-12-01"
+    },
+    "round_2026-12-01_pages_combo_tree": {
+      "scope": "Pages combo popups open with only the selection path expanded and remember user expansion in memory per bid; reset on another bid, clear and workspace hydration, kept and pruned on same-bid refresh; the detached combo opens from its page name.",
+      "mutations": "13 in-memory mutants, 13 killed",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 19994,
+        "skips": 47,
+        "seconds": 945.5,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      }
     }
   },
   "skip_observations": [

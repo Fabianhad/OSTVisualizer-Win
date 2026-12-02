@@ -43,8 +43,11 @@ class TreePopupComboBoxBase(QtWidgets.QComboBox):
         self._popup.move(self._popup_position())
         self._popup.show()
         self._tree.setFocus(QtCore.Qt.FocusReason.PopupFocusReason)
-        self._tree.expandAll()
+        self._apply_popup_expansion()
         self._scroll_popup_to_current_item()
+
+    def _apply_popup_expansion(self) -> None:
+        self._tree.expandAll()
 
     def _scroll_popup_to_current_item(self) -> None:
         current = self._tree.currentIndex()

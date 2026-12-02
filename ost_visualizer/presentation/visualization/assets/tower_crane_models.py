@@ -83,8 +83,6 @@ def tower_crane_kit(model_id: str) -> Optional[TowerCraneKit]:
     return next((kit for kit in tower_crane_kits() if kit.model.id == model_id), None)
 
 
-# Lives here, not in tower_crane_layout: it needs the kit, and the layout
-# module must not import this one (this module imports the layout at its top).
 @lru_cache(maxsize=256)
 def tower_crane_layout(spec: TowerCraneSpec) -> TowerCraneLayout:
     kit = tower_crane_kit(spec.model)
