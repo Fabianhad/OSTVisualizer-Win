@@ -26,14 +26,12 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     tower_crane_kit_parts,
     tower_crane_parts_without_edges,
 )
-from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
-    tower_crane_layout,
-)
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     TOWER_CRANE_KIT_FILES,
     TOWER_CRANE_MODELS_DIR,
     tower_crane_catalog,
     tower_crane_kit,
+    tower_crane_layout,
 )
 
 REPO = Path(__file__).resolve().parents[4]

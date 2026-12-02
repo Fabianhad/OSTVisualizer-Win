@@ -1583,14 +1583,18 @@ class ProjectWriteHandlerCommittedCallbackFailureTests(
         )
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
-            level="ERROR",
+            level="WARNING",
         ) as logged:
             coordinator._complete_mutation_request((complete, committed))
+        # The committed operation enters recovery; its one warning names the
+        # failing callback and keeps the traceback.
         (record,) = logged.records
-        self.assertEqual(
-            record.getMessage(), "SQL queued-mutation completion callback failed"
+        self.assertTrue(
+            record.getMessage().startswith(
+                "SQL changes could not be shown (completion callback)"
+            )
         )
-        self.assertEqual(record.levelname, "ERROR")
+        self.assertEqual(record.levelname, "WARNING")
         self.assertIsInstance(record.exc_info[1], RuntimeError)
         self.assertEqual(str(record.exc_info[1]), "on_committed failed")
         self.assertEqual(calls, [request.operation_id])

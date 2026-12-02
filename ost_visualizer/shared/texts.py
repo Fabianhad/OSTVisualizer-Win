@@ -582,7 +582,14 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTAT
     "SQL collaboration stopped before the mutation was queued."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE = (
-    "Recovering the authoritative SQL state."
+    "Reloading the latest changes from the database."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN = (
+    "The latest changes could not be shown. Reloading them from the database "
+    "again in a moment."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW = (
+    "The latest changes could not be shown. Reload the database to show them."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_DATABASE_OPENING_WAS_STOPPED = (
     "SQL database opening was stopped."
@@ -675,7 +682,7 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_TH
     "The collaboration session expired while the computer was suspended."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT = (
-    "A committed SQL mutation could not be projected locally."
+    "A change was saved to the database but could not be shown here."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLOAD = (
     "The SQL session-start reconciliation payload was malformed."
@@ -2006,6 +2013,26 @@ PAGE_OPERATIONS_LOG_SKIPPING_PAGE_SCALE_RESCALE_FOR_UID = (
 PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN = "Job status {bid_status_uid!r} of a bid in {file_path} could not be resolved; treating the bid as locked"
 SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN = (
     "SQL collaboration worker stopped after an unexpected {error_type}."
+)
+SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN = (
+    "SQL changes could not be shown ({source}): entity types {entity_types}, "
+    "operations {operations}, revision {revision}, local revision "
+    "{local_revision}; {recovery}. Reason: {reason}"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED = (
+    "an automatic reload was started"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED = (
+    "automatic reload {attempt} of {attempts} starts in {delay:.0f} s"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_NO_AUTOMATIC_RELOAD_IS_LEFT = (
+    "no automatic reload is left, so the status bar asks for a Reload"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING = (
+    "a reload is already pending"
+)
+SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED = (
+    "no reload was started because the operation is no longer pending"
 )
 TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS = "Access resource limit while deleting {takeoff_count} takeoffs with chunk size {chunk_size}; retrying row-by-row in a fresh transaction."
 TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_SAVING_FOR = "Access resource limit while saving {label} for {takeoff_count} takeoffs with chunk size {chunk_size}; retrying row-by-row in a fresh transaction."

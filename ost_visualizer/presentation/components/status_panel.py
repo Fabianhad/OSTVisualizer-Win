@@ -17,6 +17,7 @@ from ..texts import (
     STATUS_PANEL_STATUS_SQL_SIGN_IN_REQUIRED,
     STATUS_PANEL_STATUS_SQL_SYNCING,
     STATUS_PANEL_STATUS_SQL_VIEWING_EDITING,
+    STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE,
     STATUS_PANEL_TOOLTIP_USER_EDITING,
     STATUS_PANEL_TOOLTIP_USER_VIEWING,
 )
@@ -48,9 +49,14 @@ _PENDING_MUTATION_LABELS = {
     "queued": STATUS_PANEL_STATUS_SQL_SAVING,
     "executing": STATUS_PANEL_STATUS_SQL_SAVING,
 }
+_RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
 
 
 class StatusPanel(QtWidgets.QWidget):
+    # "SQL: RELOAD REQUIRED" is clickable: the person can always ask for a
+    # Reload of the selected SQL database from the status bar.
+    reload_requested = QtCore.Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QtWidgets.QHBoxLayout(self)
@@ -65,6 +71,7 @@ class StatusPanel(QtWidgets.QWidget):
         )
         self.collaboration_label = QtWidgets.QLabel("")
         self.collaboration_label.hide()
+        self.collaboration_label.installEventFilter(self)
         self._collaboration_state = "stopped"
         self._collaboration_message = ""
         self._collaboration_users = []
@@ -109,6 +116,20 @@ class StatusPanel(QtWidgets.QWidget):
         self._pending_mutation_count = max(0, int(pending_count))
         self._render_collaboration_state()
 
+    def reload_offered(self) -> bool:
+        return self._collaboration_state == _RELOADABLE_COLLABORATION_STATE
+
+    def eventFilter(self, watched, event):
+        if (
+            watched is self.collaboration_label
+            and event.type() == QtCore.QEvent.Type.MouseButtonRelease
+            and event.button() == QtCore.Qt.MouseButton.LeftButton
+            and self.reload_offered()
+        ):
+            self.reload_requested.emit()
+            return True
+        return super().eventFilter(watched, event)
+
     def _render_collaboration_state(self) -> None:
         projection = self._collaboration_projection()
         if projection == self._rendered_collaboration:
@@ -118,6 +139,10 @@ class StatusPanel(QtWidgets.QWidget):
         self.collaboration_label.setText(text)
         self.collaboration_label.setToolTip(tooltip)
         self.collaboration_label.setVisible(visible)
+        if self.reload_offered():
+            self.collaboration_label.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        else:
+            self.collaboration_label.unsetCursor()
 
     def _collaboration_projection(self) -> tuple[str, str, bool]:
         if self._collaboration_state == "stopped":
@@ -131,7 +156,13 @@ class StatusPanel(QtWidgets.QWidget):
         if self._collaboration_state in _TERMINAL_COLLABORATION_STATES:
             return (
                 _COLLABORATION_STATE_LABELS[self._collaboration_state],
-                self._collaboration_message,
+                (
+                    STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE.format(
+                        message=self._collaboration_message
+                    ).strip()
+                    if self.reload_offered()
+                    else self._collaboration_message
+                ),
                 True,
             )
         if self._pending_mutation_count:

@@ -608,7 +608,7 @@ class NativeInstancedModelTests(unittest.TestCase):
         from ost_visualizer.domain.entities.tower_crane_spec import (
             resolve_tower_crane,
         )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
+        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
             tower_crane_layout,
         )
         from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
@@ -673,7 +673,7 @@ class NativeInstancedModelTests(unittest.TestCase):
         from ost_visualizer.domain.entities.tower_crane_spec import (
             default_tower_crane_spec,
         )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
+        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
             tower_crane_layout,
         )
         from ost_visualizer.presentation.visualization.assets.tower_crane_models import (

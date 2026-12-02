@@ -7,10 +7,11 @@ from typing import Dict, Mapping, Optional, Tuple
 from ....domain.entities.tower_crane_spec import (
     TowerCraneCatalog,
     TowerCraneModel,
+    TowerCraneSpec,
     default_tower_crane_spec,
 )
 from .tower_crane_asset import tower_crane_kit_metadata, tower_crane_parts_without_edges
-from .tower_crane_layout import build_tower_crane_layout
+from .tower_crane_layout import TowerCraneLayout, build_tower_crane_layout
 
 logger = logging.getLogger(__name__)
 TOWER_CRANE_MODELS_DIR = Path(__file__).resolve().parents[3] / "resources" / "models"
@@ -80,6 +81,16 @@ def tower_crane_kits() -> Tuple[TowerCraneKit, ...]:
 
 def tower_crane_kit(model_id: str) -> Optional[TowerCraneKit]:
     return next((kit for kit in tower_crane_kits() if kit.model.id == model_id), None)
+
+
+# Lives here, not in tower_crane_layout: it needs the kit, and the layout
+# module must not import this one (this module imports the layout at its top).
+@lru_cache(maxsize=256)
+def tower_crane_layout(spec: TowerCraneSpec) -> TowerCraneLayout:
+    kit = tower_crane_kit(spec.model)
+    if kit is None:
+        raise ValueError(f"there is no tower crane kit for model {spec.model!r}")
+    return build_tower_crane_layout(spec, kit.metadata)
 
 
 @lru_cache(maxsize=1)

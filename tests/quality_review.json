@@ -2596,6 +2596,34 @@
       "proof": "test failed first (see the round notes)",
       "fix": "known-cause or generic sentences, the detail logged with the traceback",
       "round": "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers"
+    },
+    {
+      "file": "ost_visualizer/application/services/sql_collaboration_coordinator.py",
+      "defect": "a recovery request after the incident's automatic resume was used got no resume; the session start then replaced the recovery state with CATCHING_UP and the worker waited for ever (SQL: SYNCING, editing off)",
+      "proof": "test failed first (see the round notes)",
+      "fix": "bounded automatic retries with backoff, then RELOAD REQUIRED; request_reload starts a new attempt for every explicit Reload; the session start keeps a recovery requested meanwhile; one WARNING per failed projection",
+      "round": "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)"
+    },
+    {
+      "file": "ost_visualizer/presentation/coordinators/ui_event_coordinator.py",
+      "defect": "a refused automatic resume opened a modal for a background failure, and the conflict dialog's Reload was refused during a running recovery",
+      "proof": "test failed first (see the round notes)",
+      "fix": "the background handler only resumes; the conflict Reload and the status bar use _reload_sql_database (request_reload)",
+      "round": "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/status_panel.py",
+      "defect": "nothing offered a Reload when the SQL state needed one",
+      "proof": "test failed first (see the round notes)",
+      "fix": "SQL: RELOAD REQUIRED is clickable and emits reload_requested",
+      "round": "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)"
+    },
+    {
+      "file": "ost_visualizer/presentation/visualization/assets/tower_crane_models.py",
+      "defect": "a module-level import of tower_crane_layout made a cycle; main_window and the app could not import",
+      "proof": "test failed first (see the round notes)",
+      "fix": "tower_crane_layout(spec) moved to tower_crane_models (it needs the kit), so the layout module no longer imports the models module and build_tower_crane_layout is imported at the top; callers import tower_crane_layout from tower_crane_models",
+      "round": "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)"
     }
   ],
   "removed_tests": [
@@ -2782,6 +2810,30 @@
     {
       "test": "tests/infrastructure/mdb/test_database_creator.py::DatabaseCreatorFailureAtomicityTests.test_a_metadata_failure_rolls_back_closes_and_never_seeds",
       "reason": "2026-12-01 second round: the schema connection is now closed before the DAO step, so there is no rollback; renamed to test_a_metadata_failure_after_the_closed_schema_connection_never_seeds."
+    },
+    {
+      "test": "tests/application/services/test_sql_collaboration_coordinator.py::SqlCollaborationRecoveryRetryTests.test_the_automatic_retry_of_a_failed_recovery_stays_single_shot",
+      "reason": "2026-12-01 third round: pinned the single-shot automatic retry that left the worker waiting; renamed to test_automatic_reloads_stop_after_the_retry_budget."
+    },
+    {
+      "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::UIEventCoordinatorTakeoffsChangedTests.test_active_database_reconciliation_warns_when_recovery_cannot_start",
+      "reason": "2026-12-01 third round: pinned the background modal; renamed to test_active_database_reconciliation_never_warns_when_recovery_cannot_start."
+    },
+    {
+      "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::Sp3a5eFullReconciliationTests.test_active_database_without_recovery_warns_after_releasing_edits",
+      "reason": "2026-12-01 third round: pinned the background modal; renamed to test_active_database_without_recovery_shows_no_dialog."
+    },
+    {
+      "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::Sp3a5eFullReconciliationTests.test_active_database_without_reason_uses_the_default_message",
+      "reason": "2026-12-01 third round: pinned the background modal and its removed default text; renamed to test_active_database_without_reason_shows_no_dialog."
+    },
+    {
+      "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::Sp3a5jOrderingTests.test_the_recovery_warning_is_shown_after_the_plan_was_prepared",
+      "reason": "2026-12-01 third round: pinned the background modal; renamed to test_a_refused_recovery_neither_prepares_the_plan_nor_warns."
+    },
+    {
+      "test": "tests/presentation/coordinators/test_ui_event_coordinator.py::Sp3a5bWiringTests.test_set_status_panel_stores_the_panel",
+      "reason": "2026-12-01 third round: the panel's reload signal is now connected; renamed to test_set_status_panel_stores_the_panel_and_connects_its_reload."
     }
   ],
   "evidence": [
@@ -16697,7 +16749,8 @@
         "SqlCollaborationUserFacingFailureTextTests.test_a_raw_submission_rejection_shows_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: a developer ValueError before commit and a raw submission rejection give the generic change sentence with a WARNING log carrying the traceback; a shared refusal is shown as it is.",
         "SqlCollaborationWorkerFailureTextTests.test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
         "SqlCollaborationWorkerFailureTextTests.test_a_developer_value_error_shows_the_generic_sentence_and_reason": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
-        "SqlCollaborationWorkerFailureTextTests.test_a_shared_refusal_value_error_is_kept": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback."
+        "SqlCollaborationWorkerFailureTextTests.test_a_shared_refusal_value_error_is_kept": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
+        "SqlCollaborationRecoveryRetryTests.test_automatic_reloads_stop_after_the_retry_budget": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the recovery-retry class expects the bounded automatic retries and RELOAD REQUIRED with the Reload sentence (the single-shot test is renamed, see removed_tests); the projection and completion-callback failure tests expect the single WARNING instead of the separate ERROR line; one stub accepts the new failure keyword."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -17047,7 +17100,8 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: five assertions that pinned raw developer ValueError text in dialogs ('invalid geometry', 'second lock was denied', 'A pending mutation already uses this operation ID', 'bad lock request', 'The local draft is no longer active') now expect the generic change sentence; DatabaseCatalogError and OSError texts unchanged.",
-        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the drain test's raw 'join failed' message and the two feed-error tests' raw 'invalid transaction marker' state message and reconciliation reason now expect the generic sentence (developer text no longer reaches the status panel or the shutdown dialog)."
+        "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the drain test's raw 'join failed' message and the two feed-error tests' raw 'invalid transaction marker' state message and reconciliation reason now expect the generic sentence (developer text no longer reaches the status panel or the shutdown dialog).",
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the recovery-retry class expects the bounded automatic retries and RELOAD REQUIRED with the Reload sentence (the single-shot test is renamed, see removed_tests); the projection and completion-callback failure tests expect the single WARNING instead of the separate ERROR line; one stub accepts the new failure keyword."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -25543,6 +25597,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed."
+      ],
+      "changes_2026-12-01": [
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the RELOAD REQUIRED tooltip ends with the click-to-reload line."
       ]
     },
     "tests/presentation/components/test_takeoff_toolbar_visibility.py": {
@@ -28450,7 +28507,12 @@
         "Sp3a5iLayersBatchDeleteTests.test_sql_batch_refused_by_bid_lock_is_silent": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
         "Sp3a5iLayersBatchDeleteTests.test_layer_deletion_pushes_no_undo_entry": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: New behaviour; asserts the requested result: coordinator batch path: lock check first and silent, flush, one Access write or one queued SQL change, next layer selected, count reported on failure, refresh failure warned once, no undo entry.",
         "Sp3a5iLayersBatchDeleteEndTests.test_a_refresh_failure_after_the_delete_selects_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a refresh failure after the delete selects nothing; a committed queued delete only selects the next layer.",
-        "Sp3a5iLayersBatchDeleteEndTests.test_a_committed_queued_delete_only_selects_the_next_layer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a refresh failure after the delete selects nothing; a committed queued delete only selects the next layer."
+        "Sp3a5iLayersBatchDeleteEndTests.test_a_committed_queued_delete_only_selects_the_next_layer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Added after the mutation sweep: a refresh failure after the delete selects nothing; a committed queued delete only selects the next layer.",
+        "UIEventCoordinatorTakeoffsChangedTests.test_active_database_reconciliation_never_warns_when_recovery_cannot_start": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "Sp3a5eFullReconciliationTests.test_active_database_without_recovery_shows_no_dialog": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "Sp3a5eFullReconciliationTests.test_active_database_without_reason_shows_no_dialog": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "Sp3a5jOrderingTests.test_a_refused_recovery_neither_prepares_the_plan_nor_warns": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal.",
+        "Sp3a5bWiringTests.test_set_status_panel_stores_the_panel_and_connects_its_reload": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -29892,7 +29954,8 @@
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
       ],
       "changes_2026-12-01": [
-        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw RuntimeError/ValueError text now expect the generic change sentence; the fake write service has delete_layers and queue_layers_delete, the fixture sidebar uid_after_removal, and the registration test lists layers_deleted."
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw RuntimeError/ValueError text now expect the generic change sentence; the fake write service has delete_layers and queue_layers_delete, the fixture sidebar uid_after_removal, and the registration test lists layers_deleted.",
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the background recovery tests expect no dialog and no plan preparation (four renamed, see removed_tests); the conflict dialog's Reload tests expect _reload_sql_database; set_status_panel connects the panel's reload signal."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -31325,7 +31388,8 @@
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
       ],
       "changes_2026-12-01": [
-        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence; the multi-delete patch target is confirm_all_or_nothing_delete."
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence; the multi-delete patch target is confirm_all_or_nothing_delete.",
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): a failing on_committed callback is reported once as the recovery WARNING with its traceback."
       ]
     },
     "tests/presentation/handlers/test_cover_sheet_handler.py": {
@@ -33361,7 +33425,8 @@
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
       ],
       "changes_2026-12-01": [
-        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence."
+        "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: queue-submit warnings that pinned raw text now expect the generic change sentence.",
+        "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): a failing on_committed callback is reported once as the recovery WARNING with its traceback."
       ]
     },
     "tests/presentation/managers/test_app_config_presentation_manager.py": {
@@ -43763,6 +43828,49 @@
         "RealWindowResourceTests.test_unloading_the_database_closes_its_connections_and_lock_file": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: real window in its own process: unloading the database and closing the window leave no pooled connection, lock file or render worker.",
         "RealWindowResourceTests.test_closing_the_window_closes_every_connection_and_render_worker": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: real window in its own process: unloading the database and closing the window leave no pooled connection, lock file or render worker."
       }
+    },
+    "tests/integration/sql/test_two_session_recovery.py": {
+      "status": "added 2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "SecondRecoveryRequestDuringTheAutomaticAttemptTests.test_the_client_recovers_without_a_dialog_and_never_stays_syncing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: the reported failure on the UI-thread dispatcher: a second committed-projection failure while the automatic recovery starts its session ends HEALTHY with both operations COMMITTED, no dialog and never CATCHING_UP while a recovery is requested; unfixed it stayed without a session, waiting for a resume.",
+        "SecondRecoveryRequestDuringTheAutomaticAttemptTests.test_the_session_start_keeps_a_recovery_request_that_arrived_meanwhile": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: the reported failure on the UI-thread dispatcher: a second committed-projection failure while the automatic recovery starts its session ends HEALTHY with both operations COMMITTED, no dialog and never CATCHING_UP while a recovery is requested; unfixed it stayed without a session, waiting for a resume.",
+        "TwoSessionSequenceRegressionTests.test_the_conflict_dialogs_reload_always_starts_a_new_recovery": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: minimal sequences of the seeded two-client hunt (conflict Reload refused, a second conflict during a recovery, reopening a bid with a queued projection) leave no violation.",
+        "TwoSessionSequenceRegressionTests.test_a_second_conflict_during_a_recovery_ends_healthy": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: minimal sequences of the seeded two-client hunt (conflict Reload refused, a second conflict during a recovery, reopening a bid with a queued projection) leave no violation.",
+        "TwoSessionSequenceRegressionTests.test_reopening_a_bid_with_a_queued_projection_opens_no_dialog": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: minimal sequences of the seeded two-client hunt (conflict Reload refused, a second conflict during a recovery, reopening a bid with a queued projection) leave no violation.",
+        "RecoveryBudgetTests.test_failed_automatic_reloads_end_in_reload_required_and_reload_works": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: every recovery attempt fails: the first resume plus CONTROLLED_RECOVERY_AUTOMATIC_RETRIES retries, then RELOAD REQUIRED with the Reload sentence and no dialog; request_reload recovers; a Reload during a running attempt changes nothing.",
+        "RecoveryBudgetTests.test_a_feed_read_that_always_fails_stops_at_reload_required": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: every recovery attempt fails: the first resume plus CONTROLLED_RECOVERY_AUTOMATIC_RETRIES retries, then RELOAD REQUIRED with the Reload sentence and no dialog; request_reload recovers; a Reload during a running attempt changes nothing.",
+        "RecoveryBudgetTests.test_a_reload_while_an_attempt_runs_changes_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: every recovery attempt fails: the first resume plus CONTROLLED_RECOVERY_AUTOMATIC_RETRIES retries, then RELOAD REQUIRED with the Reload sentence and no dialog; request_reload recovers; a Reload during a running attempt changes nothing.",
+        "ProjectionFailureLogTests.test_a_failed_projection_logs_one_warning_with_its_context": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: a failed projection logs one WARNING with source, entity types, operations, revision, local revision, the recovery decision and the traceback, without payload data.",
+        "RecoveryRetryDetailTests.test_a_request_after_a_used_attempt_schedules_a_delayed_retry": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_request_reload_resets_the_retry_budget": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_a_due_retry_resumes_once_without_any_subscriber": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_a_projection_failure_without_details_logs_dashes": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_a_recovery_request_for_a_closed_database_still_logs_once": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_apply_reconciliation_logs_only_without_an_error_list": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_a_failing_callback_without_a_pending_entry_logs_its_error": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "RecoveryRetryDetailTests.test_a_committed_result_turned_into_a_failure_names_its_request": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: retry bookkeeping found by the mutation sweep: the delayed retry and its CONNECTING message, the budget reset of request_reload, a due retry resuming once without subscribers, dash fallbacks and the closed-database branch of the log, the error-list branch of _apply_reconciliation, callback and committed-result failure logs.",
+        "AutomaticRetrySuccessTests.test_a_successful_automatic_retry_restores_the_full_budget": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: a successful automatic retry ends HEALTHY, restores the full retry budget and logs the local-completion and session-start failures once each.",
+        "StatusBarReloadTests.test_reload_required_is_clickable_and_asks_for_a_reload": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: SQL: RELOAD REQUIRED is clickable (pointing cursor, tooltip line) and asks the coordinator to reload the selected database.",
+        "StatusBarReloadTests.test_the_status_reload_reloads_the_selected_sql_database": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: SQL: RELOAD REQUIRED is clickable (pointing cursor, tooltip line) and asks the coordinator to reload the selected database."
+      }
+    },
+    "tests/architecture/test_fresh_imports.py": {
+      "status": "added 2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "FreshImportTests.test_each_module_imports_in_a_fresh_interpreter": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): Failed first against the unfixed code: the tower crane modules and main_window import in a fresh interpreter (HEAD had a module-level import cycle)."
+      }
+    },
+    "tests/helpers/sql/test_two_session_model.py": {
+      "status": "added 2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "TurnstileTests.test_a_parked_waiter_runs_exactly_once_per_grant": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: a parked worker runs exactly one iteration per grant and runs freely after release.",
+        "ModelDatabaseTests.test_a_commit_is_one_version_and_an_operation_commits_once": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: the fake database commits one version per transaction, commits an operation once, refuses another session's lock and a deleted row, cascades a page delete and hydrates current rows.",
+        "ModelDatabaseTests.test_another_sessions_lock_is_a_conflict_and_a_deleted_row_is_refused": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: the fake database commits one version per transaction, commits an operation once, refuses another session's lock and a deleted row, cascades a page delete and hydrates current rows.",
+        "ModelDatabaseTests.test_a_page_delete_cascades_to_its_takeoffs": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: the fake database commits one version per transaction, commits an operation once, refuses another session's lock and a deleted row, cascades a page delete and hydrates current rows.",
+        "ModelDatabaseTests.test_hydration_reads_the_rows_as_they_are_now": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: the fake database commits one version per transaction, commits an operation once, refuses another session's lock and a deleted row, cascades a page delete and hydrates current rows.",
+        "TwoSessionModelTests.test_two_clients_open_with_distinct_sessions_and_converge": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: two clients open with distinct sessions and converge; a seed always gives the same sequence.",
+        "TwoSessionModelTests.test_a_seed_always_gives_the_same_sequence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): New behaviour; asserts the requested result: two clients open with distinct sessions and converge; a seed always gives the same sequence."
+      }
     }
   },
   "subsystems": {
@@ -43812,7 +43920,8 @@
     "tests/presentation/dialogs/sql_dialog_support.py": "2026-11-26: the no-modal warning stand-in accepts the helper's exc and context arguments.",
     "tests/integration/selection/real_window_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): RealWindow closes through MainWindow.close() and waits for the shutdown to finish, refuses to start outside an Access child process and fails a test that leaves pooled connections, lock files, render workers or top-level widgets behind.",
     "tests/integration/ai_takeoff/access_app_support.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): in_access_child decorator added next to run_in_access_child.",
-    "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py)."
+    "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
+    "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py)."
   },
   "pending_findings": [
     {
@@ -44559,6 +44668,15 @@
         "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . from the repository folder (QT_QPA_PLATFORM=offscreen, HOME, USERPROFILE and TEMP in the session scratch folder)"
       },
       "real_files": "both C:/OCS Documents/OST databases and four of the six ~/.ost_visualizer files unchanged; license_cache.json (14:11) and workspace_state.json (14:13) changed during the round while an app session imported the whole package with bytecode writing on at 13:51 (638 .pyc in ost_visualizer, main.cpython-311.pyc included); every test and script of this round ran with a scratch HOME/USERPROFILE and bytecode writing disabled"
+    },
+    "round_2026-12-01_two_client_recovery": {
+      "command": "python -B -X faulthandler -m unittest discover -s tests -t . (repo folder, scratch HOME/USERPROFILE/TEMP)",
+      "ran": 19972,
+      "skipped": 47,
+      "failures": 0,
+      "errors": 0,
+      "seconds": 1080.3,
+      "date": "2026-12-01"
     }
   },
   "skip_observations": [

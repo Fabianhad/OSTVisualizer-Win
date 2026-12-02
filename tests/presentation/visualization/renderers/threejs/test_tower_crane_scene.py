@@ -36,13 +36,11 @@ from ost_visualizer.presentation.visualization.renderers.threejs.tower_crane_sce
     build_tower_crane_scene_data,
 )
 from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
-from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
-    tower_crane_layout,
-)
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     TowerCraneKit,
     tower_crane_catalog,
     tower_crane_kit,
+    tower_crane_layout,
 )
 from tests.presentation.visualization.renderers.threejs.test_threejs_renderer import (
     _MINIMAL_SCENE,

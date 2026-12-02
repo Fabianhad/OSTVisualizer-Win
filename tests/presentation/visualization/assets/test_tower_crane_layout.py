@@ -8,11 +8,11 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
 )
 from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
     build_tower_crane_layout,
-    tower_crane_layout,
 )
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     tower_crane_catalog,
     tower_crane_kit,
+    tower_crane_layout,
 )
 from tests.presentation.visualization.assets.glb_positions import glb_positions
 

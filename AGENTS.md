@@ -1347,10 +1347,30 @@ Database backends:
   permission or schema trust and other errors need an explicit Reconnect or
   credential re-entry.
   A controlled recovery resumes automatically once per attempt
-  (`FULL_RECONCILIATION_REQUIRED`); a `DATABASE_REFRESHED` (Reload) while a
-  recovery is requested but not ready starts a new attempt, so a failed attempt
-  never leaves the worker waiting for a resume that every Reload refuses. A Reload
-  while an attempt is still pending or running changes nothing.
+  (`FULL_RECONCILIATION_REQUIRED`). A recovery request that arrives after the
+  incident's automatic resume was used (that attempt failed, or a second failure
+  arrived while it was starting its session) schedules up to
+  `CONTROLLED_RECOVERY_AUTOMATIC_RETRIES` (3) more attempts, each after
+  `reconnect_backoff_seconds[n]` (`_dispatch_due_recovery_retry`; the status is
+  CONNECTING with `SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN`).
+  After the last one the state is RECONCILIATION_REQUIRED with
+  `SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW`, and the
+  status bar's "SQL: RELOAD REQUIRED" is clickable (`StatusPanel.reload_requested`
+  to `UIEventCoordinator._reload_sql_database`). Every explicit Reload (that
+  click, the conflict dialog's Reload, a `DATABASE_REFRESHED`) goes through
+  `request_reload`: a recovery that is requested but not ready starts a new
+  attempt with a fresh retry budget, so a failed attempt never leaves the worker
+  waiting for a resume that every Reload refuses. A Reload while an attempt is
+  still pending or running changes nothing. A background recovery request never
+  opens a dialog (`_on_full_reconciliation_required` only cancels deferred writes
+  and resumes), and the session start never replaces a recovery that was
+  requested meanwhile with CATCHING_UP (that hid a waiting worker behind
+  "SQL: SYNCING"). Each failed projection logs one WARNING
+  (`_log_projection_failure`, `SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN`):
+  its source (local completion, remote batch, session start, completion
+  callback), entity types, operations, revision, local revision, whether a
+  reload was started, and the exception with its traceback; never payloads or
+  names. A projection failure no recovery picks up any more still logs once.
   A failed remote session close or lock release is logged with its failure kind
   (`_cleanup_error_text`). Application shutdown still reports it (the shutdown
   state is `CLEANUP_FAILED`), but `MainWindow` shows it once and closes anyway:
@@ -1768,11 +1788,25 @@ C++ extensions:
   escape: it logs and shows it and keeps the dialog open with its draft.
   `ModalEditLeaseSession.submit_mutation` returns the lease to the session on
   any exception, interrupts included, so `close()` ends it.
-- A controlled recovery (`resume_controlled_recovery`, the Reload answer of
-  the synchronization-conflict dialog) clears the resource conflicts before
-  it reloads the authoritative state, like `DATABASE_REFRESHED`: the old
-  session's drafts are discarded, so a stale conflict on
-  `conditions_collection` must not keep Condition structure edits blocked.
+- A controlled recovery (`resume_controlled_recovery`; the Reload answer of
+  the synchronization-conflict dialog goes through `request_reload`) clears the
+  resource conflicts before it reloads the authoritative state, like
+  `DATABASE_REFRESHED`: the old session's drafts are discarded, so a stale
+  conflict on `conditions_collection` must not keep Condition structure edits
+  blocked.
+- Two-client testing (2026-12-01): `tests/helpers/sql/two_session_model.py`
+  runs two real `SqlCollaborationCoordinator`s (same user, distinct sessions)
+  over one shared fake database with a Change Tracking style feed, markers,
+  sessions and locks. Each worker waits on a `Turnstile`, so `step()` runs one
+  loop iteration; callbacks run only when the test pumps the client's
+  `_UiThreadDispatcher`; the coordinator module's monotonic clock and the
+  server clock are manual. Its hydration returns the rows as they are when the
+  batch is read, like the real SNAPSHOT read. `random_sequence(seed)` and
+  `run_sequence()` replay seeded interleavings and check convergence, residue
+  (locks, drafts, pending operations, journal), one terminal status per
+  operation, no background dialog and no stuck state; keep a minimized failing
+  sequence as a regression test in `tests/integration/sql/test_two_session_recovery.py`.
+  A live check against a real server is never part of the suite.
 - The 3D control strip (`SectionCutControls`: section cuts, Edges, Tower
   crane) is one row with a Fixed vertical policy. Its height follows the
   toolbar given to `set_height_reference` (the takeoff page/tool/zoom/scale

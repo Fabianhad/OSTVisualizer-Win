@@ -23,9 +23,22 @@
   as an input problem.
 - **Missing cover sheet paths** are shown in a red that stays readable in the
   dark theme and follows a theme change.
+- **Reload from the status bar.** When "SQL: RELOAD REQUIRED" shows, click it
+  to reload the SQL Server database.
 
 ### Fixed
 
+- **SQL Server: stuck on "SQL: SYNCING".** When a saved change could not be
+  shown on one computer while the same bid was open on another, the app could
+  show "A committed SQL mutation could not be projected locally." and then stay
+  on "SQL: SYNCING" with editing turned off until it was closed. It now reloads
+  the latest changes by itself (up to three more times, a few seconds apart),
+  shows no message box for it, and if that still fails the status bar says
+  "SQL: RELOAD REQUIRED". The Reload answer of the "changed in another session"
+  message now always reloads; before, a second conflict during a reload left
+  the bid on "SQL: CONFLICT".
+- **Opening the app.** The app could not start after the tower crane update
+  (a module import loop); it starts again.
 - **Adjust Images.** OK closes the dialog with one click (or Enter) after a
   change; before, the first click only saved and a second click was needed.
 - **Creating Access databases.** After about 16 new Access databases in one

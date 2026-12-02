@@ -1566,9 +1566,6 @@ MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEMS = (
     "{in_use_lines}\n\nDelete the other {item_count} items?"
 )
 # Coordinators: coordinators.ui_event_coordinator
-UI_EVENT_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE = (
-    "The SQL database could not be reconciled safely."
-)
 UI_EVENT_COORDINATOR_MESSAGE_THE_COMMITTED_UPDATE_REQUIRES_AUTHORITATIVE_SQL = (
     "The committed update requires authoritative SQL recovery."
 )
@@ -1723,6 +1720,9 @@ STATUS_PANEL_STATUS_SQL_VIEWING_EDITING = (
 )
 STATUS_PANEL_TOOLTIP_USER_VIEWING = "{user_name} (viewing, {application_version})"
 STATUS_PANEL_TOOLTIP_USER_EDITING = "{user_name} (editing, {application_version})"
+STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE = (
+    "{message}\nClick to reload the database."
+)
 # Coordinators: coordinators.toolbar_state_coordinator
 TOOLBAR_STATE_COORDINATOR_TOOLTIP_CREATE_A_BACKOUT_IN_THE_SELECTED = (
     "Create a backout in the selected area takeoff"

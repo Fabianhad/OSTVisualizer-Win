@@ -109,7 +109,12 @@ class StatusPanelTests(unittest.TestCase):
                 panel.set_collaboration_state(state, f"{state} message")
                 self.assertEqual(panel.collaboration_label.text(), text)
                 self.assertEqual(
-                    panel.collaboration_label.toolTip(), f"{state} message"
+                    panel.collaboration_label.toolTip(),
+                    (
+                        f"{state} message\nClick to reload the database."
+                        if state == "reconciliation_required"
+                        else f"{state} message"
+                    ),
                 )
                 self.assertFalse(panel.collaboration_label.isHidden())
         panel.deleteLater()
@@ -137,7 +142,8 @@ class StatusPanelTests(unittest.TestCase):
             panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED
         )
         self.assertEqual(
-            panel.collaboration_label.toolTip(), "Authoritative recovery failed."
+            panel.collaboration_label.toolTip(),
+            "Authoritative recovery failed.\nClick to reload the database.",
         )
         panel.set_collaboration_state("disconnected", "Connection unavailable")
         self.assertEqual(panel.collaboration_label.text(), "SQL: DISCONNECTED")
@@ -177,7 +183,8 @@ class StatusPanelTests(unittest.TestCase):
             panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED
         )
         self.assertEqual(
-            panel.collaboration_label.toolTip(), "Authoritative recovery failed."
+            panel.collaboration_label.toolTip(),
+            "Authoritative recovery failed.\nClick to reload the database.",
         )
         panel.deleteLater()
 

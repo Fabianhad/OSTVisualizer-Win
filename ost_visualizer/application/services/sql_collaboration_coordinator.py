@@ -68,6 +68,12 @@ from .remote_change_reconciliation_service import RemoteChangeReconciliationServ
 from .synchronization_conflict_publisher import publish_synchronization_conflict
 from ..utils.user_text import shared_user_text, user_error_message
 from ...shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING,
+    SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED,
+    SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED,
+    SQL_COLLABORATION_COORDINATOR_LOG_NO_AUTOMATIC_RELOAD_IS_LEFT,
+    SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED,
+    SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
@@ -84,6 +90,8 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SOME_PENDING_CHANGES_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_CLOSING,
@@ -131,6 +139,10 @@ from ...shared.texts import (
 )
 
 logger = logging.getLogger(__name__)
+# Automatic reloads after the first automatic recovery of an incident failed;
+# each waits reconnect_backoff_seconds[n] first. After the last one the status
+# bar asks for a Reload.
+CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
 _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
 _MAX_QUEUED_MUTATIONS = 64
@@ -172,6 +184,43 @@ def _cleanup_error_text(error: BaseException) -> str:
         ]
         return f"{error} [{', '.join(flags) or 'not retryable'}]"
     return f"{type(error).__name__}: {error}"
+
+
+@dataclass(frozen=True)
+class _ProjectionFailure:
+    """What a failed projection was about, for its single WARNING: entity
+    types and operations only, never payloads or names."""
+
+    source: str
+    entity_types: tuple[str, ...] = ()
+    operations: tuple[str, ...] = ()
+    revision: Optional[int] = None
+    error: Optional[BaseException] = None
+
+    @classmethod
+    def of_batch(cls, source, hydrated, error=None) -> "_ProjectionFailure":
+        batch = hydrated.batch
+        changes = tuple(batch.changes)
+        return cls(
+            source=source,
+            entity_types=tuple(
+                sorted({change.resource.resource_type for change in changes})
+            ),
+            operations=tuple(sorted({change.operation.value for change in changes})),
+            revision=batch.delivered_through_version,
+            error=error,
+        )
+
+    @classmethod
+    def of_request(cls, source, request, error=None) -> "_ProjectionFailure":
+        return cls(
+            source=source,
+            entity_types=tuple(
+                sorted({resource.resource_type for resource in request.resources})
+            ),
+            operations=(request.mutation_type.value,),
+            error=error,
+        )
 
 
 class _WorkerEndReason(Enum):
@@ -227,6 +276,8 @@ class _DatabaseRuntime:
         default_factory=dict
     )
     recovery_attempted: bool = False
+    recovery_retry_count: int = 0
+    recovery_retry_at: Optional[float] = None
     bid_uid: Optional[int] = None
     page_uid: Optional[int] = None
     mode: PresenceMode = PresenceMode.VIEWING
@@ -307,6 +358,9 @@ class SqlCollaborationCoordinator:
                 Callable[[QueuedMutationResult], None],
             ],
         ] = {}
+        # Failed local projections by operation ID, logged once when the
+        # failure reaches the recovery request (UI thread only).
+        self._projection_failures: dict[str, _ProjectionFailure] = {}
         self._supported_schema_version = supported_schema_version
         self._polling_policy = polling_policy
         self._clock = clock
@@ -373,20 +427,29 @@ class SqlCollaborationCoordinator:
             elif recoverable:
                 self._restart_ended_worker(file_path)
             return
-        with runtime.lock:
-            if (
-                runtime.recovery_requested
-                and runtime.recovery_attempted
-                and not runtime.recovery_ready
-            ):
-                runtime.recovery_attempted = False
-        if self.resume_controlled_recovery(file_path):
+        if self.request_reload(file_path):
             return
         if had_resource_conflicts:
             self._event_bus.publish(
                 AppEvents.DATABASE_CAPABILITIES_CHANGED,
                 file_path=file_path,
             )
+
+    def request_reload(self, database_id: str) -> bool:
+        """An explicit Reload (the conflict dialog's answer, the status bar,
+        a database reload): a recovery that is requested but not ready starts a
+        new attempt with a fresh automatic retry budget, even when an earlier
+        attempt of the same incident already used the automatic resume. A
+        Reload while an attempt is pending or running changes nothing."""
+        runtime = self._runtime(database_id)
+        if runtime is None:
+            return False
+        with runtime.lock:
+            if runtime.recovery_requested and not runtime.recovery_ready:
+                runtime.recovery_attempted = False
+                runtime.recovery_retry_count = 0
+                runtime.recovery_retry_at = None
+        return self.resume_controlled_recovery(database_id)
 
     def resume_controlled_recovery(self, database_id: str) -> bool:
         runtime = self._runtime(database_id)
@@ -1291,6 +1354,7 @@ class SqlCollaborationCoordinator:
                     if runtime.session is not None:
                         self._reset_session(runtime)
                     if not recovery_ready:
+                        self._dispatch_due_recovery_retry(runtime)
                         runtime.command_event.wait(0.25)
                         runtime.command_event.clear()
                         continue
@@ -1392,6 +1456,8 @@ class SqlCollaborationCoordinator:
                     with runtime.lock:
                         runtime.established = True
                         runtime.recovery_attempted = False
+                        runtime.recovery_retry_count = 0
+                        runtime.recovery_retry_at = None
                     self._clear_restart_backoff(runtime.database_id)
                     self._sessions.register(
                         runtime.database_id, active_session.session_id
@@ -2089,11 +2155,21 @@ class SqlCollaborationCoordinator:
                 message=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_AFTER_ITS,
                 commit_attempted=True,
             )
+            self._projection_failures[result.operation_id] = (
+                _ProjectionFailure.of_batch(
+                    "local completion after a new session", hydrated
+                )
+            )
             self._complete_mutation_request((callback, stale_result))
             return
         if not self._reconciliation.navigation_owner_is_current(
             result.database_id, navigation_owner
         ):
+            self._projection_failures[result.operation_id] = (
+                _ProjectionFailure.of_batch(
+                    "local completion after navigation", hydrated
+                )
+            )
             self._finish_local_mutation_result(callback, result, False)
             return
         pending = self._pending_mutations.get(result.operation_id)
@@ -2130,10 +2206,16 @@ class SqlCollaborationCoordinator:
                 projection_barrier=barrier,
                 local_completion=True,
             )
-        except Exception:
-            logger.exception("SQL local-completion reconciliation failed")
+        except Exception as exc:
+            self._projection_failures[result.operation_id] = (
+                _ProjectionFailure.of_batch("local completion", hydrated, exc)
+            )
             attempt = ReconciliationResult(applied=False)
         if not attempt.applied:
+            self._projection_failures.setdefault(
+                result.operation_id,
+                _ProjectionFailure.of_batch("local completion", hydrated),
+            )
             barrier.fail()
         barrier.seal()
 
@@ -2177,12 +2259,24 @@ class SqlCollaborationCoordinator:
                 commit_attempted=True,
             )
         callback_failed = False
+        callback_error: Optional[BaseException] = None
         try:
             callback(result)
-        except Exception:
+        except Exception as exc:
             callback_failed = True
-            logger.exception("SQL queued-mutation completion callback failed")
+            callback_error = exc
         pending = self._pending_mutations.get(result.operation_id)
+        projection_failure = self._projection_failures.pop(result.operation_id, None)
+        if callback_error is not None and not (
+            pending is not None
+            and result.outcome_status == MutationOutcomeStatus.COMMITTED
+        ):
+            # A committed result whose callback failed enters recovery, and
+            # that request logs the error once.
+            logger.error(
+                "SQL queued-mutation completion callback failed",
+                exc_info=callback_error,
+            )
         lifecycle_critical = bool(
             pending is not None and pending.request.lifecycle_critical
         )
@@ -2231,16 +2325,34 @@ class SqlCollaborationCoordinator:
                     PendingMutationState.RECOVERING,
                 )
                 state = PendingMutationState.RECOVERING
+                if callback_failed and projection_failure is None:
+                    projection_failure = _ProjectionFailure.of_request(
+                        "completion callback", pending.request, callback_error
+                    )
                 self._request_committed_projection_recovery(
                     result.database_id,
                     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
+                    projection_failure
+                    or _ProjectionFailure.of_request(
+                        "committed result", pending.request
+                    ),
                 )
+                projection_failure = None
             else:
                 self._pending_mutations.finish(result.operation_id)
                 self._remove_operation_record(result.operation_id)
                 state = PendingMutationState.QUEUED
             self._publish_pending_mutation_state(
                 (pending.request, state, result.message)
+            )
+        if projection_failure is not None:
+            # The projection failed for an operation that no recovery picks up
+            # any more; still report it once instead of dropping it.
+            self._log_projection_failure(
+                projection_failure,
+                result.message,
+                None,
+                SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED,
             )
         if lifecycle_critical and result.outcome_status in {
             MutationOutcomeStatus.REJECTED,
@@ -2813,7 +2925,8 @@ class SqlCollaborationCoordinator:
             )
             runtime.ready_event.set()
             return
-        attempt = self._apply_reconciliation(hydrated)
+        errors: list = []
+        attempt = self._apply_reconciliation(hydrated, errors=errors)
         if not attempt.applied:
             self._on_reconciliation_required(
                 (
@@ -2825,7 +2938,10 @@ class SqlCollaborationCoordinator:
                         == ReconciliationFailureKind.MALFORMED_PAYLOAD
                         else SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE
                     ),
-                )
+                ),
+                failure=_ProjectionFailure.of_batch(
+                    "session start", hydrated, errors[0] if errors else None
+                ),
             )
             runtime.ready_event.set()
             return
@@ -2898,10 +3014,14 @@ class SqlCollaborationCoordinator:
             )
         with runtime.lock:
             runtime.healthy = False
-        self._set_state(
-            database_id,
-            SynchronizationState.CATCHING_UP,
-        )
+            recovery_requested = runtime.recovery_requested
+        if not recovery_requested:
+            # A recovery requested while this session started keeps its own
+            # state; "catching up" would hide that the worker now waits for it.
+            self._set_state(
+                database_id,
+                SynchronizationState.CATCHING_UP,
+            )
         runtime.ready_event.set()
 
     def _dispatch_recovered_mutation_result(
@@ -3115,9 +3235,15 @@ class SqlCollaborationCoordinator:
                 started,
                 attempt.failure_kind,
                 projection_success,
+                _ProjectionFailure.of_batch(
+                    "remote batch", hydrated, errors[0] if errors else None
+                ),
             ),
         )
-        attempt = self._apply_reconciliation(hydrated, projection_barrier=barrier)
+        errors: list = []
+        attempt = self._apply_reconciliation(
+            hydrated, projection_barrier=barrier, errors=errors
+        )
         if not attempt.applied:
             barrier.fail()
         barrier.seal()
@@ -3134,6 +3260,7 @@ class SqlCollaborationCoordinator:
         started: float,
         failure_kind: ReconciliationFailureKind | None,
         applied: bool,
+        failure: Optional[_ProjectionFailure] = None,
     ) -> None:
         runtime = self._session_runtime(database_id, generation, session_generation)
         if runtime is None:
@@ -3171,56 +3298,179 @@ class SqlCollaborationCoordinator:
                         if failure_kind == ReconciliationFailureKind.MALFORMED_PAYLOAD
                         else SQL_COLLABORATION_COORDINATOR_MESSAGE_A_REMOTE_SQL_CATCH_UP_CHANGE
                     ),
-                )
+                ),
+                failure=failure,
             )
 
     def _apply_reconciliation(
         self,
         hydrated,
         projection_barrier: RemoteProjectionBarrier | None = None,
+        errors: Optional[list] = None,
     ) -> ReconciliationResult:
+        # With `errors` the caller reports the exception in its single
+        # projection-failure warning instead of a second log line.
         try:
             return self._reconciliation.apply(hydrated, projection_barrier)
-        except Exception:
-            logger.exception("SQL main-thread reconciliation failed")
+        except Exception as exc:
+            if errors is None:
+                logger.exception("SQL main-thread reconciliation failed")
+            else:
+                errors.append(exc)
             return ReconciliationResult(applied=False)
 
     def _request_committed_projection_recovery(
-        self, database_id: str, reason: str
+        self,
+        database_id: str,
+        reason: str,
+        failure: Optional[_ProjectionFailure] = None,
     ) -> None:
         runtime = self._runtime(database_id)
         if runtime is None:
+            self._log_projection_failure(
+                failure,
+                reason,
+                None,
+                SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING,
+            )
             self._event_bus.publish(
                 AppEvents.FULL_RECONCILIATION_REQUIRED,
                 database_id=database_id,
                 reason=reason,
             )
             return
-        self._on_reconciliation_required((database_id, runtime.generation, reason))
+        self._on_reconciliation_required(
+            (database_id, runtime.generation, reason), failure=failure
+        )
 
-    def _on_reconciliation_required(self, payload) -> None:
+    def _on_reconciliation_required(
+        self, payload, failure: Optional[_ProjectionFailure] = None
+    ) -> None:
+        """One recovery request per incident. The first attempt of an incident
+        resumes automatically (FULL_RECONCILIATION_REQUIRED); a request after
+        that attempt failed schedules up to CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
+        more with backoff, then the status asks for a Reload (request_reload).
+        A background failure never opens a dialog."""
         database_id, generation, reason = payload
         runtime = self._runtime(database_id, generation)
         if runtime is None:
             return
+        retry_delay: Optional[float] = None
         with runtime.lock:
-            if runtime.recovery_requested:
-                return
-            runtime.healthy = False
-            runtime.pending_delivery = True
-            runtime.recovery_requested = True
-            runtime.recovery_ready = False
-            runtime.command_event.set()
-        self._set_state(
-            database_id,
-            SynchronizationState.RECONCILIATION_REQUIRED,
-            reason,
-        )
+            already_requested = runtime.recovery_requested
+            local_revision = runtime.acknowledged_version
+            automatic = not already_requested and not runtime.recovery_attempted
+            if not already_requested:
+                runtime.healthy = False
+                runtime.pending_delivery = True
+                runtime.recovery_requested = True
+                runtime.recovery_ready = False
+                if (
+                    not automatic
+                    and runtime.recovery_retry_count
+                    < CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
+                ):
+                    retry_delay = self._reconnect_delay(
+                        min(
+                            runtime.recovery_retry_count,
+                            len(self._polling_policy.reconnect_backoff_seconds) - 1,
+                        )
+                    )
+                    runtime.recovery_retry_count += 1
+                    runtime.recovery_retry_at = self._clock() + retry_delay
+                retry_number = runtime.recovery_retry_count
+                runtime.command_event.set()
+        if already_requested:
+            recovery = SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING
+        elif automatic:
+            recovery = SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_WAS_STARTED
+        elif retry_delay is not None:
+            recovery = SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED.format(
+                attempt=retry_number,
+                attempts=CONTROLLED_RECOVERY_AUTOMATIC_RETRIES,
+                delay=retry_delay,
+            )
+        else:
+            recovery = SQL_COLLABORATION_COORDINATOR_LOG_NO_AUTOMATIC_RELOAD_IS_LEFT
+        self._log_projection_failure(failure, reason, local_revision, recovery)
+        if already_requested:
+            return
+        if automatic:
+            self._set_state(
+                database_id,
+                SynchronizationState.RECONCILIATION_REQUIRED,
+                reason,
+            )
+        elif retry_delay is not None:
+            self._set_state(
+                database_id,
+                SynchronizationState.CONNECTING,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN,
+            )
+        else:
+            self._set_state(
+                database_id,
+                SynchronizationState.RECONCILIATION_REQUIRED,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
+            )
         self._event_bus.publish(
             AppEvents.FULL_RECONCILIATION_REQUIRED,
             database_id=database_id,
             reason=reason,
         )
+
+    @staticmethod
+    def _log_projection_failure(
+        failure: Optional[_ProjectionFailure],
+        reason: str,
+        local_revision: Optional[int],
+        recovery: str,
+    ) -> None:
+        failure = failure or _ProjectionFailure(source="recovery request")
+        logger.warning(
+            SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN.format(
+                source=failure.source,
+                entity_types=", ".join(failure.entity_types) or "-",
+                operations=", ".join(failure.operations) or "-",
+                revision="-" if failure.revision is None else failure.revision,
+                local_revision="-" if local_revision is None else local_revision,
+                recovery=recovery,
+                reason=reason,
+            ),
+            exc_info=failure.error,
+        )
+
+    def _dispatch_due_recovery_retry(self, runtime: _DatabaseRuntime) -> None:
+        with runtime.lock:
+            due = (
+                runtime.recovery_retry_at is not None
+                and self._clock() >= runtime.recovery_retry_at
+            )
+            if due:
+                runtime.recovery_retry_at = None
+        if due:
+            self._dispatcher.dispatch(
+                self._retry_controlled_recovery,
+                (runtime.database_id, runtime.generation),
+            )
+
+    def _retry_controlled_recovery(self, payload) -> None:
+        database_id, generation = payload
+        runtime = self._runtime(database_id, generation)
+        if runtime is None:
+            return
+        with runtime.lock:
+            if not runtime.recovery_requested or runtime.recovery_ready:
+                return
+            runtime.recovery_attempted = False
+        # The presentation cancels its deferred writes and resumes; resume
+        # here as well so the retry never depends on a subscriber.
+        self._event_bus.publish(
+            AppEvents.FULL_RECONCILIATION_REQUIRED,
+            database_id=database_id,
+            reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_AGAIN,
+        )
+        self.resume_controlled_recovery(database_id)
 
     def _on_session_reconciliation_required(
         self, payload, *, navigation_replaced: bool = False

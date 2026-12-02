@@ -17,13 +17,11 @@ from ost_visualizer.presentation.components.section_cut_controls import (
 )
 from ost_visualizer.presentation.components.tower_crane_toggle import TowerCraneToggle
 from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
-from ost_visualizer.presentation.visualization.assets.tower_crane_layout import (
-    tower_crane_layout,
-)
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     TowerCraneKit,
     tower_crane_catalog,
     tower_crane_kit,
+    tower_crane_layout,
 )
 from ost_visualizer.presentation.texts import TOWER_CRANE_TOGGLE_LABEL
 from PySide6 import QtWidgets

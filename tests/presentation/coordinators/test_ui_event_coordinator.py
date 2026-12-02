@@ -1471,7 +1471,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         self.assertEqual(cancelled, ["database"])
         self.assertEqual(resumed, ["database"])
 
-    def test_active_database_reconciliation_warns_when_recovery_cannot_start(self):
+    def test_active_database_reconciliation_never_warns_when_recovery_cannot_start(
+        self,
+    ):
         reloads = []
         prepared = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -1492,18 +1494,10 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         with patch.object(ui_event_coordinator, "show_warning") as show_warning:
             coordinator._on_full_reconciliation_required("database", "gap")
             coordinator._on_full_reconciliation_required("database", "")
-        self.assertEqual(prepared, ["database", "database"])
+        # A background failure updates the status bar; it never opens a dialog.
+        self.assertEqual(prepared, [])
         self.assertEqual(reloads, [])
-        self.assertEqual(
-            [call.args[1:] for call in show_warning.call_args_list],
-            [
-                (UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION, "gap"),
-                (
-                    UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
-                    "The SQL database could not be reconciled safely.",
-                ),
-            ],
-        )
+        show_warning.assert_not_called()
 
     def test_plan_conflict_restores_select_mode_before_modal_dialog(self):
         sequence = []
@@ -1601,7 +1595,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator.main_window = window
         coordinator.event_bus = EventBus()
         coordinator._prepare_for_modal_mutation_error = lambda _database_id: None
-        coordinator._on_full_reconciliation_required = lambda *_args: self.fail(
+        coordinator._reload_sql_database = lambda *_args: self.fail(
             "destroyed conflict dialog must not start reconciliation"
         )
 
@@ -17903,11 +17897,15 @@ class Sp3a5bWiringTests(unittest.TestCase):
         for signal_name, slot in expected.items():
             self.assertEqual(getattr(view, signal_name).callbacks, [slot], signal_name)
 
-    def test_set_status_panel_stores_the_panel(self):
+    def test_set_status_panel_stores_the_panel_and_connects_its_reload(self):
         coordinator = _sp3a5b_bare()
-        panel = object()
+        connected = []
+        panel = SimpleNamespace(
+            reload_requested=SimpleNamespace(connect=connected.append)
+        )
         coordinator.set_status_panel(panel)
         self.assertIs(coordinator._status_panel, panel)
+        self.assertEqual(connected, [coordinator._on_status_reload_requested])
 
     def test_set_tab_widget_registers_connects_and_syncs_renderer_exposure(self):
         log = []
@@ -25705,31 +25703,23 @@ class Sp3a5eFullReconciliationTests(unittest.TestCase):
         self.assertEqual(_sp3a5e_calls(log, "_prepare_for_modal_mutation_error"), [])
         warning.assert_not_called()
 
-    def test_active_database_without_recovery_warns_after_releasing_edits(self):
+    def test_active_database_without_recovery_shows_no_dialog(self):
+        # A refused automatic resume is a background failure: the coordinator
+        # retries with backoff and the status bar offers Reload.
         log = []
         coordinator = self._coordinator(log, current="db-a", recovery_started=False)
         warning = self._reconcile(coordinator, reason="broken")
         self.assertEqual(
             _sp3a5e_names(log),
-            [
-                "deferred.cancel_for_file",
-                "sql.resume_controlled_recovery",
-                "_prepare_for_modal_mutation_error",
-            ],
+            ["deferred.cancel_for_file", "sql.resume_controlled_recovery"],
         )
-        warning.assert_called_once_with(
-            "main-window", UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION, "broken"
-        )
+        warning.assert_not_called()
 
-    def test_active_database_without_reason_uses_the_default_message(self):
+    def test_active_database_without_reason_shows_no_dialog(self):
         log = []
         coordinator = self._coordinator(log, current="db-a", recovery_started=False)
         warning = self._reconcile(coordinator)
-        warning.assert_called_once_with(
-            "main-window",
-            UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
-            "The SQL database could not be reconciled safely.",
-        )
+        warning.assert_not_called()
 
 
 class Sp3a5eRemoteHierarchyTests(unittest.TestCase):
@@ -26377,7 +26367,7 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
         coordinator.main_window = "window"
         coordinator.event_bus = "bus"
         _sp3a5e_stub(coordinator, log, "_prepare_for_modal_mutation_error")
-        _sp3a5e_stub(coordinator, log, "_on_full_reconciliation_required")
+        _sp3a5e_stub(coordinator, log, "_reload_sql_database")
 
         def make_dialog(icons, message, actions, parent):
             log.append(("dialog.create", (icons, message, actions, parent), {}))
@@ -26502,7 +26492,7 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
             log[-2:],
             [
                 ("sql.discard_local_draft", ("db-a", "draft-1"), {}),
-                ("_on_full_reconciliation_required", ("db-a", "Conflict"), {}),
+                ("_reload_sql_database", ("db-a",), {}),
             ],
         )
 
@@ -26515,7 +26505,7 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
         )
         names = _sp3a5e_names(log)
         self.assertNotIn("sql.discard_local_draft", names)
-        self.assertNotIn("_on_full_reconciliation_required", names)
+        self.assertNotIn("_reload_sql_database", names)
 
 
 _SP3A5F_MODULE = "ost_visualizer.presentation.coordinators.ui_event_coordinator"
@@ -26582,7 +26572,7 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         _sp3a5f_stub(
             coordinator,
             log,
-            ("_prepare_for_modal_mutation_error", "_on_full_reconciliation_required"),
+            ("_prepare_for_modal_mutation_error", "_reload_sql_database"),
         )
         dialog = _Sp3a5FConflictDialog(log, action)
         created = []
@@ -26678,7 +26668,7 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         )
         self.assertEqual(_sp3a5f_calls(log, "dialog.selected_action"), [])
         self.assertEqual(_sp3a5f_calls(log, "sql.discard_local_draft"), [])
-        self.assertEqual(_sp3a5f_calls(log, "_on_full_reconciliation_required"), [])
+        self.assertEqual(_sp3a5f_calls(log, "_reload_sql_database"), [])
         self.assertEqual(
             _sp3a5f_calls(log, "delete_later"), [("delete_later", (dialog,), {})]
         )
@@ -26692,7 +26682,7 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         )
         self.assertEqual(_sp3a5f_calls(log, "dialog.selected_action"), [])
         self.assertEqual(_sp3a5f_calls(log, "sql.discard_local_draft"), [])
-        self.assertEqual(_sp3a5f_calls(log, "_on_full_reconciliation_required"), [])
+        self.assertEqual(_sp3a5f_calls(log, "_reload_sql_database"), [])
         self.assertEqual(
             _sp3a5f_calls(log, "delete_later"), [("delete_later", (dialog,), {})]
         )
@@ -26713,14 +26703,13 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         tail = [
             entry
             for entry in log
-            if entry[0]
-            in ("sql.discard_local_draft", "_on_full_reconciliation_required")
+            if entry[0] in ("sql.discard_local_draft", "_reload_sql_database")
         ]
         self.assertEqual(
             tail,
             [
                 ("sql.discard_local_draft", ("db", "draft-1"), {}),
-                ("_on_full_reconciliation_required", ("db", "Lost"), {}),
+                ("_reload_sql_database", ("db",), {}),
             ],
         )
 
@@ -26732,8 +26721,8 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         )
         self.assertEqual(_sp3a5f_calls(log, "sql.discard_local_draft"), [])
         self.assertEqual(
-            _sp3a5f_calls(log, "_on_full_reconciliation_required"),
-            [("_on_full_reconciliation_required", ("db", "Lost"), {})],
+            _sp3a5f_calls(log, "_reload_sql_database"),
+            [("_reload_sql_database", ("db",), {})],
         )
 
     def test_cancel_read_only_neither_discards_nor_reconciles(self):
@@ -26743,7 +26732,7 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
             draft_id="draft-1",
         )
         self.assertEqual(_sp3a5f_calls(log, "sql.discard_local_draft"), [])
-        self.assertEqual(_sp3a5f_calls(log, "_on_full_reconciliation_required"), [])
+        self.assertEqual(_sp3a5f_calls(log, "_reload_sql_database"), [])
 
 
 class Sp3a5FRestoreProjectTreeBidSelectionTests(unittest.TestCase):
@@ -35662,7 +35651,7 @@ class Sp3a5jOrderingTests(unittest.TestCase):
         coordinator._sync_undo_bid()
         self.assertEqual(seen, [bid_ref, None])
 
-    def test_the_recovery_warning_is_shown_after_the_plan_was_prepared(self):
+    def test_a_refused_recovery_neither_prepares_the_plan_nor_warns(self):
         log = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.project_data = SimpleNamespace(
@@ -35683,13 +35672,7 @@ class Sp3a5jOrderingTests(unittest.TestCase):
             side_effect=lambda *args, **_options: log.append(("warning", args[1:])),
         ):
             coordinator._on_full_reconciliation_required("database", "gap")
-        self.assertEqual(
-            log,
-            [
-                ("prepare", "database"),
-                ("warning", (UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION, "gap")),
-            ],
-        )
+        self.assertEqual(log, [])
 
     def test_a_failed_page_delete_clears_the_staged_selection_before_the_dialog(self):
         log = []

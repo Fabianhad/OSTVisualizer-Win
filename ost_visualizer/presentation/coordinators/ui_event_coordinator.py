@@ -146,7 +146,6 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE,
-    UI_EVENT_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
@@ -1151,6 +1150,18 @@ class UIEventCoordinator:
 
     def set_status_panel(self, panel) -> None:
         self._status_panel = panel
+        panel.reload_requested.connect(self._on_status_reload_requested)
+
+    def _on_status_reload_requested(self) -> None:
+        database_id = self.ui_state_manager.selected_file_path or ""
+        if database_id:
+            self._reload_sql_database(database_id)
+
+    def _reload_sql_database(self, database_id: str) -> bool:
+        """The person asked for a Reload (status bar or conflict dialog):
+        drop deferred writes and start a new recovery attempt."""
+        self._deferred_persistence.cancel_for_file(database_id)
+        return self._sql_collaboration.request_reload(database_id)
 
     def set_tab_widget(self, tab_widget) -> None:
         self._tab_widget = tab_widget
@@ -4008,20 +4019,12 @@ class UIEventCoordinator:
     def _on_full_reconciliation_required(
         self, database_id: str = "", reason: str = ""
     ) -> None:
+        # A background failure: resume the automatic recovery if this incident
+        # still has it; otherwise the coordinator retries with backoff and the
+        # status bar shows the state (and offers Reload). Never a dialog.
+        del reason
         self._deferred_persistence.cancel_for_file(database_id)
-        recovery_started = self._sql_collaboration.resume_controlled_recovery(
-            database_id
-        )
-        if database_id != self.project_data.get_current_file_path():
-            return
-        if recovery_started:
-            return
-        self._prepare_for_modal_mutation_error(database_id)
-        show_warning(
-            self.main_window,
-            UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
-            reason or UI_EVENT_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE,
-        )
+        self._sql_collaboration.resume_controlled_recovery(database_id)
 
     def _on_remote_hierarchy_changed(
         self,
@@ -4255,7 +4258,7 @@ class UIEventCoordinator:
         }:
             if draft_id:
                 self._sql_collaboration.discard_local_draft(database_id, draft_id)
-            self._on_full_reconciliation_required(database_id, message)
+            self._reload_sql_database(database_id)
 
     def _restore_project_tree_bid_selection_if_needed(self) -> None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()

@@ -35,8 +35,10 @@ from ..utils.view_context_menu import (
     add_reassign_condition_submenu,
 )
 from ..visualization.assets.tower_crane_asset import tower_crane_kit_parts
-from ..visualization.assets.tower_crane_layout import tower_crane_layout
-from ..visualization.assets.tower_crane_models import tower_crane_kit
+from ..visualization.assets.tower_crane_models import (
+    tower_crane_kit,
+    tower_crane_layout,
+)
 from ..visualization.native_page_plane import NativePageImagePlaneData
 from ..visualization.render_surface_metrics import RenderSurfaceMetrics
 from . import ost_renderer

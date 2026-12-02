@@ -1,0 +1,1356 @@
+"""Two real SQL collaboration coordinators on one shared fake database.
+The same Windows user runs OST Visualizer on two machines and opens the same
+bid. Each machine is a real SqlCollaborationCoordinator with its own worker
+thread, UI-thread dispatcher, local draft registry and event bus. They share
+one ModelDatabase: the ostv.Sessions/ostv.Locks model of _FakeSqlServerState
+plus entity rows, a Change Tracking style feed (one commit version per
+transaction), ChangeTransactions markers per operation ID and the
+initial-reconciliation snapshot.
+The run is deterministic: every worker waits on a Turnstile instead of its
+command event, so it runs exactly one loop iteration per `step()`; callbacks
+run only when the test pumps a client's dispatcher; the coordinator module's
+monotonic clock and the server clock are both advanced by the test. Nothing
+here touches SQL Server, settings or the file system.
+This is a fake of the store contract only (no T-SQL, isolation levels,
+sp_getapplock waits or deadlocks). The model reconciliation projects rows into
+a dict and keeps the real conflict check of LocalDraftRegistry; it is not the
+production RemoteChangeReconciliationService.
+"""
+
+from __future__ import annotations
+import itertools
+import json
+import random
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
+from typing import Optional
+from unittest.mock import patch
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
+    ChangeOperation,
+    CollaborationMutationType,
+    CollaborationPollingPolicy,
+    DatabaseChange,
+    DatabaseChangeBatch,
+    DatabaseChangePollResult,
+    DatabaseSession,
+    DurableOperationResult,
+    HydratedDatabaseChangeBatch,
+    MutationExecutionResult,
+    MutationOutcomeStatus,
+    QueuedMutationRequest,
+    ReconciliationResult,
+    ResourceRef,
+    SynchronizationState,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
+)
+from ost_visualizer.application.services import (
+    sql_collaboration_coordinator as coordinator_module,
+)
+from ost_visualizer.application.services.database_capability_service import (
+    DatabaseCapabilityService,
+)
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
+)
+from ost_visualizer.application.services.pending_mutation_registry import (
+    PendingMutationRegistry,
+)
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
+)
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from tests.helpers.sql.collaboration import (
+    _EventBus,
+    _FakeSqlServerState,
+    _PendingOperationJournal,
+    _PermissionProbe,
+    _ServerBackedStore,
+    _token_service,
+    _UiThreadDispatcher,
+)
+
+BID = 8
+TERMINAL_STATUSES = frozenset(
+    {
+        MutationOutcomeStatus.COMMITTED,
+        MutationOutcomeStatus.REJECTED,
+        MutationOutcomeStatus.CONFLICT,
+        MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        MutationOutcomeStatus.CANCELLED_BEFORE_START,
+    }
+)
+STEPPED_POLICY = CollaborationPollingPolicy(
+    selected_database_seconds=0.05,
+    active_edit_seconds=0.05,
+    inactive_database_seconds=0.05,
+    heartbeat_seconds=0.5,
+    jitter_ratio=0.0,
+    reconnect_backoff_seconds=(0.01,),
+)
+_COLLECTION_OF = {
+    "takeoff": "takeoffs_collection",
+    "condition": "conditions_collection",
+    "page": "pages_collection",
+    "layer": "layers_collection",
+    "area": "areas_collection",
+    "annotation": "annotations_collection",
+}
+
+
+class ModelRefusal(Exception):
+    def __init__(self, status: MutationOutcomeStatus, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class ManualClock:
+    """The coordinator module's monotonic clock; only the test advances it."""
+
+    def __init__(self) -> None:
+        self.now = 10_000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+class Turnstile(threading.Event):
+    """A worker's command event: wait() parks the worker until the test grants
+    exactly one more loop iteration (or frees the turnstile for shutdown)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._gate = threading.Condition()
+        self._grants = 0
+        self.parked = False
+        self.free = False
+
+    def wait(self, timeout=None):
+        with self._gate:
+            self.parked = True
+            self._gate.notify_all()
+            while not self.free and self._grants == 0:
+                self._gate.wait(0.05)
+            if self._grants:
+                self._grants -= 1
+            self.parked = False
+            self._gate.notify_all()
+        return self.is_set()
+
+    def grant(self) -> None:
+        with self._gate:
+            self._grants += 1
+            self._gate.notify_all()
+
+    def release_all(self) -> None:
+        with self._gate:
+            self.free = True
+            self._gate.notify_all()
+
+    def is_parked(self) -> bool:
+        with self._gate:
+            return self.parked and self._grants == 0
+
+
+class WatchedEvent(threading.Event):
+    """The ready event: records whether the worker is waiting on it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = False
+
+    def wait(self, timeout=None):
+        self.waiting = True
+        try:
+            return super().wait(timeout)
+        finally:
+            self.waiting = False
+
+
+@dataclass
+class _SteppedRuntime(coordinator_module._DatabaseRuntime):
+    ready_event: threading.Event = field(default_factory=WatchedEvent)
+    command_event: threading.Event = field(default_factory=Turnstile)
+
+
+@dataclass(frozen=True)
+class ModelHydrated(HydratedDatabaseChangeBatch):
+    """A hydrated batch that carries the model rows of a snapshot."""
+
+    rows: tuple = ()
+    full: bool = False
+
+
+class ModelDatabase:
+    def __init__(self, server: Optional[_FakeSqlServerState] = None) -> None:
+        self.server = server or _FakeSqlServerState()
+        self.guard = self.server.guard
+        self.rows: dict[tuple[str, str], dict] = {}
+        self.deleted: set[tuple[str, str]] = set()
+        self.changes: list[DatabaseChange] = []
+        self.version = 0
+        self.markers: dict[str, dict] = {}
+        self.commit_attempts: dict[str, int] = {}
+        self.epoch = "model-epoch"
+        self._uids = itertools.count(1000)
+
+    def seed(self, resource_type: str, fields: dict, uid: str = "") -> str:
+        uid = uid or str(next(self._uids))
+        if resource_type == "annotation" and "/" not in uid:
+            uid = f"text/{uid}"
+        self.rows[(resource_type, uid)] = dict(fields, version=0)
+        return uid
+
+    def live(self, resource_type: str) -> list[str]:
+        with self.guard:
+            return sorted(uid for (kind, uid) in self.rows if kind == resource_type)
+
+    def snapshot(self) -> dict:
+        with self.guard:
+            return {key: dict(row) for key, row in self.rows.items()}
+
+    def commit(
+        self, session_id: str, request: QueuedMutationRequest, steps, consumed=()
+    ):
+        with self.guard:
+            self.commit_attempts[request.operation_id] = (
+                self.commit_attempts.get(request.operation_id, 0) + 1
+            )
+            if request.operation_id in self.markers:
+                raise ModelRefusal(
+                    MutationOutcomeStatus.REJECTED,
+                    "The operation was already committed.",
+                )
+            if not self.server._session_is_active(session_id):
+                raise DatabaseCatalogError(
+                    "The SQL collaboration session expired.", session_expired=True
+                )
+            live = self.server._live_locks()
+            for resource in request.resources:
+                held = live.get(resource.lease_identity)
+                if held is not None and held["owner"] != session_id:
+                    raise ModelRefusal(
+                        MutationOutcomeStatus.CONFLICT,
+                        "Another session is editing the item.",
+                    )
+            planned = []
+            created = []
+            for step in steps:
+                kind = step[0]
+                if kind == "create":
+                    _kind, resource_type, fields = step
+                    for dependency in fields.get("_requires", ()):
+                        if tuple(dependency) not in self.rows:
+                            raise ModelRefusal(
+                                MutationOutcomeStatus.REJECTED,
+                                "A required item was deleted.",
+                            )
+                    uid = str(next(self._uids))
+                    if resource_type == "annotation":
+                        uid = f"text/{uid}"
+                    row = {k: v for k, v in fields.items() if k != "_requires"}
+                    planned.append(("create", (resource_type, uid), row))
+                    created.append(uid)
+                elif kind in {"update", "delete"}:
+                    key = tuple(step[1])
+                    if key not in self.rows:
+                        raise ModelRefusal(
+                            MutationOutcomeStatus.REJECTED,
+                            "The item was deleted by another session.",
+                        )
+                    base = step[3] if kind == "update" else step[2]
+                    if base is not None and self.rows[key]["version"] != base:
+                        raise ModelRefusal(
+                            MutationOutcomeStatus.CONFLICT,
+                            "The item changed in another session.",
+                        )
+                    planned.append((kind, key, step[2] if kind == "update" else None))
+                else:
+                    raise AssertionError(f"unknown model step {step!r}")
+            for kind, key, _fields in list(planned):
+                if kind != "delete" or key[0] not in {"page", "condition"}:
+                    continue
+                owner_field = key[0]
+                for row_key, row in self.rows.items():
+                    if (
+                        row_key[0] == "takeoff"
+                        and row.get(owner_field) == key[1]
+                        and all(item[1] != row_key for item in planned)
+                    ):
+                        planned.append(("delete", row_key, None))
+            self.version += 1
+            version = self.version
+            changes = []
+            for kind, key, fields in planned:
+                if kind == "create":
+                    self.rows[key] = dict(fields, version=version)
+                    operation = ChangeOperation.CREATE
+                elif kind == "update":
+                    self.rows[key] = dict(self.rows[key], **fields, version=version)
+                    operation = ChangeOperation.UPDATE
+                else:
+                    del self.rows[key]
+                    self.deleted.add(key)
+                    operation = ChangeOperation.DELETE
+                row = self.rows.get(key)
+                changes.append(
+                    DatabaseChange(
+                        sequence=len(self.changes) + len(changes) + 1,
+                        commit_version=version,
+                        transaction_id=request.operation_id,
+                        source_session_id=session_id,
+                        resource=ResourceRef(key[0], key[1], BID),
+                        operation=operation,
+                        changed_fields=tuple(sorted(fields or ())),
+                        payload=json.dumps(row, sort_keys=True) if row else "",
+                    )
+                )
+            for key, lock in list(self.server.locks.items()):
+                if lock["token"] in consumed and lock["owner"] == session_id:
+                    del self.server.locks[key]
+            self.changes.extend(changes)
+            self.markers[request.operation_id] = {
+                "mutation_type": request.mutation_type.value,
+                "request_hash": request.request_hash,
+                "payload": json.dumps(
+                    {"value": created, "value_available": True},
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ),
+                "changes": tuple(changes),
+                "version": version,
+            }
+            return tuple(created)
+
+    def hydrate(self, changes) -> tuple:
+        """Like the real hydration (one SNAPSHOT transaction), a change carries
+        the row as it is now, not as it was at its commit."""
+        with self.guard:
+            hydrated = []
+            for change in changes:
+                row = self.rows.get(change.resource.lease_identity)
+                hydrated.append(
+                    replace(
+                        change,
+                        payload=json.dumps(row, sort_keys=True) if row else "",
+                    )
+                )
+            return tuple(hydrated)
+
+    def batch(self, after: int, limit: int, excluding):
+        with self.guard:
+            observed = []
+            for change in self.changes:
+                if change.commit_version <= after:
+                    continue
+                if len(observed) >= limit and change.commit_version != (
+                    observed[-1].commit_version
+                ):
+                    break
+                observed.append(change)
+            high_water = self.version
+            truncated = bool(observed) and observed[-1].commit_version < high_water
+            truncated = truncated and len(observed) >= limit
+            delivered = observed[-1].commit_version if truncated else high_water
+            remote = tuple(
+                change for change in observed if change.source_session_id != excluding
+            )
+            return observed, remote, high_water, max(delivered, after)
+
+
+class ModelStore(_ServerBackedStore):
+    """One machine's SqlCollaborationStore over the shared ModelDatabase."""
+
+    def __init__(self, database: ModelDatabase) -> None:
+        super().__init__(database.server)
+        self.database = database
+        self.faults: dict[str, list] = {}
+
+    def arm(self, name: str, error) -> None:
+        self.faults.setdefault(name, []).append(error)
+
+    def _fault(self, name: str) -> None:
+        pending = self.faults.get(name)
+        if pending:
+            raise pending.pop(0)
+
+    def start_session(self, database_id, session_id, *args, **kwargs):
+        self._fault("start_session")
+        super().start_session(database_id, session_id, *args, **kwargs)
+        with self.database.guard:
+            version = self.database.version
+        return DatabaseSession(
+            database_id=database_id,
+            session_id=session_id,
+            last_acknowledged_version=version,
+        )
+
+    def heartbeat(self, *args):
+        self._fault("heartbeat")
+        return super().heartbeat(*args)
+
+    def poll_changes(self, database_id, after_version, limit, excluding_session_id):
+        self._fault("poll_changes")
+        self.polled.set()
+        observed, remote, high_water, delivered = self.database.batch(
+            after_version, limit, excluding_session_id
+        )
+
+        def make(changes):
+            return DatabaseChangeBatch(
+                database_id=database_id,
+                feed_epoch=self.database.epoch,
+                minimum_valid_version=0,
+                high_water_version=high_water,
+                delivered_through_version=delivered,
+                changes=tuple(changes),
+            )
+
+        return DatabaseChangePollResult(
+            observed_batch=make(observed),
+            remote_batch=ModelHydrated(make(self.database.hydrate(remote))),
+        )
+
+    def hydrate_operation(self, database_id, operation_id):
+        self._fault("hydrate_operation")
+        with self.database.guard:
+            marker = self.database.markers[operation_id]
+        version = marker["version"]
+        return ModelHydrated(
+            DatabaseChangeBatch(
+                database_id=database_id,
+                feed_epoch=self.database.epoch,
+                minimum_valid_version=0,
+                high_water_version=version,
+                delivered_through_version=version,
+                changes=self.database.hydrate(marker["changes"]),
+            )
+        )
+
+    def query_operation(self, database_id, operation_id):
+        self._fault("query_operation")
+        with self.database.guard:
+            marker = self.database.markers.get(operation_id)
+        if marker is None:
+            return DurableOperationResult(
+                database_id=database_id, operation_id=operation_id, found=False
+            )
+        return DurableOperationResult(
+            database_id=database_id,
+            operation_id=operation_id,
+            found=True,
+            mutation_type=marker["mutation_type"],
+            request_hash=marker["request_hash"],
+            result_format_version=1,
+            result_payload=marker["payload"],
+        )
+
+
+class ModelRemoteReader:
+    def __init__(self, database: ModelDatabase) -> None:
+        self.database = database
+
+    def initial_reconciliation(self, database_id, bid_uid, checkpoint):
+        with self.database.guard:
+            high_water = self.database.version
+            rows = tuple(sorted(self.database.snapshot().items()))
+        return ModelHydrated(
+            DatabaseChangeBatch(
+                database_id=database_id,
+                feed_epoch="",
+                minimum_valid_version=checkpoint,
+                high_water_version=high_water,
+                delivered_through_version=checkpoint,
+                changes=tuple(
+                    DatabaseChange(
+                        sequence=high_water,
+                        commit_version=high_water,
+                        transaction_id="initial-reconciliation",
+                        source_session_id=None,
+                        resource=ResourceRef(name, str(BID), BID),
+                        operation=ChangeOperation.BULK_REFRESH,
+                    )
+                    for name in sorted(set(_COLLECTION_OF.values()))
+                ),
+            ),
+            rows=rows,
+            full=True,
+        )
+
+
+class ModelReconciliation:
+    """Projects model rows into `local`; keeps the real draft-conflict refusal.
+    `fail_next` holds (kind, how) pairs: kind is "local", "remote", "full" or
+    "any"; how is "raise" (apply raises) or "refuse" (applied=False).
+    """
+
+    def __init__(self, drafts, event_bus) -> None:
+        self.drafts = drafts
+        self.event_bus = event_bus
+        self.local: dict[tuple[str, str], dict] = {}
+        self.fail_next: list[tuple[str, str]] = []
+        self.applied: list[str] = []
+
+    def capture_navigation_owner(self, _database_id):
+        return None
+
+    def navigation_owner_is_current(self, _database_id, owner):
+        return owner is None
+
+    def apply(self, hydrated, projection_barrier=None, *, local_completion=False):
+        full = getattr(hydrated, "full", False)
+        kind = "full" if full else ("local" if local_completion else "remote")
+        for index, (wanted, how) in enumerate(self.fail_next):
+            if wanted in {kind, "any"}:
+                del self.fail_next[index]
+                if how == "raise":
+                    raise RuntimeError(f"model {kind} projection failed")
+                return ReconciliationResult(applied=False)
+        batch = hydrated.batch
+        conflicts = self.drafts.conflicts_for_changes(batch.database_id, batch.changes)
+        if conflicts:
+            for conflict in conflicts:
+                resource = conflict.changed_resource
+                self.event_bus.publish(
+                    AppEvents.SYNCHRONIZATION_CONFLICT,
+                    database_id=batch.database_id,
+                    resource_type=resource.resource_type,
+                    resource_id=resource.resource_id,
+                    bid_uid=str(resource.bid_uid or ""),
+                    message="This item changed in another session.",
+                    blocks_database=False,
+                    draft_id=conflict.draft_id,
+                    allowed_actions=["reload", "discard_draft"],
+                )
+            return ReconciliationResult(applied=False)
+        if full:
+            self.local = {tuple(key): dict(row) for key, row in hydrated.rows}
+        else:
+            for change in batch.changes:
+                key = change.resource.lease_identity
+                if change.payload:
+                    self.local[key] = json.loads(change.payload)
+                else:
+                    self.local.pop(key, None)
+        self.applied.append(kind)
+        return ReconciliationResult(applied=True)
+
+
+@dataclass
+class Operation:
+    name: str
+    operation_id: str
+    results: list = field(default_factory=list)
+
+
+class Client:
+    """One machine: a real coordinator plus the presentation stand-ins."""
+
+    def __init__(self, name, database, clock, ui_handlers) -> None:
+        self.name = name
+        self.database = database
+        self.dispatcher = _UiThreadDispatcher()
+        self.events = _EventBus()
+        descriptors = DatabaseDescriptorRegistry()
+        self.descriptor = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="model-server", database="MODEL"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        descriptors.register(self.descriptor)
+        self.database_id = self.descriptor.database_id
+        self.capabilities = DatabaseCapabilityService(descriptors, _PermissionProbe())
+        self.capabilities.mark_connected(self.database_id)
+        tokens, self.drafts = _token_service()
+        self.store = ModelStore(database)
+        self.reconciliation = ModelReconciliation(self.drafts, self.events)
+        self.pending = PendingMutationRegistry()
+        self.journal = _PendingOperationJournal()
+        self.coordinator = coordinator_module.SqlCollaborationCoordinator(
+            descriptors,
+            self.store,
+            ModelRemoteReader(database),
+            self.dispatcher,
+            self.reconciliation,
+            self.capabilities,
+            DatabaseSessionRegistry(),
+            tokens,
+            self.drafts,
+            self.events,
+            SQL_SCHEMA_V1.version,
+            STEPPED_POLICY,
+            pending_mutations=self.pending,
+            operation_journal=self.journal,
+            clock=clock.monotonic,
+        )
+        self.operations: dict[str, Operation] = {}
+        self.leases: dict[tuple[str, str], object] = {}
+        self.states: list[tuple[str, str]] = []
+        self.background_dialogs: list[str] = []
+        self.user_dialogs: list[str] = []
+        self.next_fault: Optional[str] = None
+        self.events.subscribe(
+            AppEvents.COLLABORATION_STATE_CHANGED,
+            lambda database_id="", state="", message="", **_p: self.states.append(
+                (state, message)
+            ),
+        )
+        self.events.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_lease_lost)
+        ui_handlers(self)
+
+    def runtime(self):
+        return self.coordinator._runtime(self.database_id)
+
+    def worker_alive(self) -> bool:
+        runtime = self.runtime()
+        return bool(
+            runtime is not None
+            and runtime.thread is not None
+            and runtime.thread.is_alive()
+        )
+
+    def pump(self) -> int:
+        return self.dispatcher.pump_idle(is_busy=lambda: False, max_callbacks=500)
+
+    def step(self, timeout: float = 5.0) -> None:
+        """Let the worker run exactly one loop iteration (pumping the UI while
+        it waits for the session-start projection)."""
+        runtime = self.runtime()
+        if runtime is None or not self.worker_alive():
+            return
+        turnstile = runtime.command_event
+        turnstile.grant()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.worker_alive():
+                return
+            if runtime.ready_event.waiting and not runtime.ready_event.is_set():
+                self.pump()
+            if turnstile.is_parked():
+                return
+            time.sleep(0.0005)
+        raise AssertionError(f"{self.name}: the worker did not finish its step")
+
+    def free(self) -> None:
+        runtime = self.runtime()
+        if runtime is not None:
+            runtime.command_event.release_all()
+
+    def state(self) -> SynchronizationState:
+        return self.coordinator.status(self.database_id).state
+
+    def local_uids(self, resource_type: str) -> list[str]:
+        return sorted(
+            uid for (kind, uid) in self.reconciliation.local if kind == resource_type
+        )
+
+    def local_version(self, resource_type: str, uid: str):
+        row = self.reconciliation.local.get((resource_type, uid))
+        return None if row is None else row.get("version")
+
+    def select(self, resource: ResourceRef) -> None:
+        def granted(result):
+            if result.granted:
+                self.leases[resource.lease_identity] = result.handle
+
+        self.coordinator.request_local_edit(
+            self.database_id, (resource,), granted, owning_surface="main-plan"
+        )
+
+    def deselect(self, identity) -> None:
+        handle = self.leases.pop(identity, None)
+        if handle is not None:
+            self.coordinator.end_edit_lease(handle)
+
+    def deselect_all(self) -> None:
+        for identity in list(self.leases):
+            self.deselect(identity)
+
+    def _on_lease_lost(self, loss=None, **_payload) -> None:
+        for resource in loss.resources:
+            handle = self.leases.get(resource.lease_identity)
+            if handle is not None and handle.draft_id == loss.draft_id:
+                del self.leases[resource.lease_identity]
+
+    def submit(
+        self,
+        name,
+        resources,
+        steps,
+        *,
+        mutation_type=CollaborationMutationType.PROJECT_WRITE,
+        use_lease=None,
+    ) -> Operation:
+        fault, self.next_fault = self.next_fault, None
+        operation_id = str(uuid.uuid4())
+        record = Operation(name, operation_id)
+        self.operations[operation_id] = record
+        request = QueuedMutationRequest(
+            database_id=self.database_id,
+            operation_id=operation_id,
+            mutation_type=mutation_type,
+            owning_surface="main-plan",
+            resources=tuple(resources),
+            payload={"model": name, "id": operation_id},
+            edit_lease_handle=use_lease,
+        )
+        database = self.database
+        coordinator = self.coordinator
+        consumed_tokens = tuple(
+            lock.lock_token for lock in (use_lease.locks if use_lease else ())
+        )
+        if use_lease is not None:
+            for identity, handle in list(self.leases.items()):
+                if handle is use_lease:
+                    del self.leases[identity]
+
+        def operation():
+            session_id = coordinator._runtime(self.database_id).session.session_id
+            if fault == "fail_after_lock":
+                raise OSError(10054, "model connection reset before commit")
+            try:
+                created = database.commit(
+                    session_id, request, steps, consumed=consumed_tokens
+                )
+            except ModelRefusal as refusal:
+                return MutationExecutionResult(
+                    outcome_status=refusal.status, message=str(refusal)
+                )
+            if fault == "lost_reply":
+                return MutationExecutionResult(
+                    outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                    message="The connection was lost while committing.",
+                    commit_attempted=True,
+                )
+            return MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                created_resource_ids=created,
+                authoritative_result=AuthoritativeMutationResult(
+                    created_resource_ids=created
+                ),
+                consumed_lock_tokens=consumed_tokens,
+            )
+
+        coordinator.queue_request(request, operation, record.results.append)
+        return record
+
+
+def model_ui_handlers(ui_event_type):
+    """Presentation stand-ins: the real UIEventCoordinator handlers for the
+    background recovery event and the conflict dialog's Reload answer, with a
+    fake `self`; show_warning is recorded as a background or user dialog."""
+
+    def install(client: Client) -> None:
+        from ost_visualizer.presentation.coordinators import (
+            ui_event_coordinator as ui_module,
+        )
+
+        ui = SimpleNamespace(
+            _deferred_persistence=SimpleNamespace(cancel_for_file=lambda _id: None),
+            _sql_collaboration=client.coordinator,
+            project_data=SimpleNamespace(
+                get_current_file_path=lambda: client.database_id
+            ),
+            _prepare_for_modal_mutation_error=lambda _id: None,
+            main_window=None,
+            _status_panel=None,
+        )
+
+        def recorder(target):
+            return lambda _window, _title, text, *args, **kwargs: target.append(text)
+
+        def on_required(database_id="", reason="", **_payload):
+            with patch.object(
+                ui_module, "show_warning", recorder(client.background_dialogs)
+            ):
+                ui_event_type._on_full_reconciliation_required(
+                    ui, database_id=database_id, reason=reason
+                )
+
+        def conflict_reload(database_id, message):
+            reload = getattr(ui_event_type, "_reload_sql_database", None)
+            if reload is not None:
+                reload(ui, database_id)
+            else:  # the handler before the 2026-12-01 recovery fix
+                ui_event_type._on_full_reconciliation_required(ui, database_id, message)
+
+        def on_conflict(
+            database_id="",
+            resource_type="",
+            resource_id="",
+            bid_uid="",
+            message="",
+            blocks_database=True,
+            draft_id="",
+            **_payload,
+        ):
+            if blocks_database:
+                client.coordinator.enter_conflict(database_id, message)
+            else:
+                client.coordinator.enter_resource_conflict(
+                    database_id,
+                    ResourceRef(
+                        resource_type, resource_id, int(bid_uid) if bid_uid else None
+                    ),
+                    message,
+                )
+            # The person answers the conflict dialog with Reload.
+            if draft_id:
+                client.coordinator.discard_local_draft(database_id, draft_id)
+            with patch.object(ui_module, "show_warning", recorder(client.user_dialogs)):
+                conflict_reload(database_id, message)
+
+        client.events.subscribe(AppEvents.FULL_RECONCILIATION_REQUIRED, on_required)
+        client.events.subscribe(AppEvents.SYNCHRONIZATION_CONFLICT, on_conflict)
+
+    return install
+
+
+class TwoSessionModel:
+    """Owns the patches, the shared database and both clients."""
+
+    def __init__(self, ui_handlers=None) -> None:
+        self.clock = ManualClock()
+        self.database = ModelDatabase()
+        self._patches = [
+            patch.object(coordinator_module, "_DatabaseRuntime", _SteppedRuntime),
+            patch.object(
+                coordinator_module,
+                "time",
+                SimpleNamespace(
+                    monotonic=self.clock.monotonic,
+                    perf_counter=time.perf_counter,
+                    time=time.time,
+                    sleep=time.sleep,
+                ),
+            ),
+        ]
+        for active in self._patches:
+            active.start()
+        if ui_handlers is None:
+            from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+                UIEventCoordinator,
+            )
+
+            ui_handlers = model_ui_handlers(UIEventCoordinator)
+        self.ui_handlers = ui_handlers
+        self.clients: list[Client] = []
+        self.closed = False
+
+    def seed_bid(self, takeoffs: int = 3) -> None:
+        database = self.database
+        pages = [database.seed("page", {"name": f"P{i}"}) for i in range(2)]
+        conditions = [database.seed("condition", {"name": f"C{i}"}) for i in range(2)]
+        for index, name in enumerate(("Layer A", "Layer B")):
+            database.seed("layer", {"name": name, "order": index, "show": True})
+        database.seed("area", {"name": "Area 1"})
+        database.seed("annotation", {"page": pages[0], "text": "Note"})
+        database.seed("cover_sheet", {"estimator": "E"}, uid=str(BID))
+        for index in range(takeoffs):
+            database.seed(
+                "takeoff",
+                {
+                    "page": pages[index % 2],
+                    "condition": conditions[index % 2],
+                    "x": index,
+                },
+            )
+
+    def add_client(self, name: str) -> Client:
+        client = Client(name, self.database, self.clock, self.ui_handlers)
+        self.clients.append(client)
+        return client
+
+    def open(self, client: Client, *, rounds: int = 30) -> None:
+        if not client.coordinator.start_database(client.database_id):
+            raise AssertionError(f"{client.name}: start_database refused")
+        for _ in range(rounds):
+            # Time passes for everyone while the bid opens: the other client
+            # keeps its heartbeat and a scheduled recovery retry can come due.
+            self.round()
+            if client.state() == SynchronizationState.HEALTHY:
+                return
+        raise AssertionError(
+            f"{client.name}: never became healthy: {describe(client)} "
+            f"states {client.states[-6:]}"
+        )
+
+    def tick(self, seconds: float = 1.0) -> None:
+        self.clock.now += seconds
+        self.database.server.advance(seconds)
+
+    def round(self, seconds: float = 1.0, skip=()) -> None:
+        self.tick(seconds)
+        for client in self.clients:
+            if client in skip:
+                continue
+            client.pump()
+            client.step()
+            client.pump()
+
+    def quiet(self, client: Client) -> bool:
+        runtime = client.runtime()
+        if runtime is None:
+            return True
+        with self.database.guard:
+            version = self.database.version
+        return (
+            client.state() == SynchronizationState.HEALTHY
+            and not client.pending.for_database(client.database_id)
+            and runtime.acknowledged_version >= version
+            and not runtime.pending_delivery
+            and client.dispatcher._queue.empty()
+        )
+
+    def settle(self, *, rounds: int = 120) -> bool:
+        for _ in range(rounds):
+            self.round()
+            if all(self.quiet(client) for client in self.clients):
+                return True
+        return False
+
+    def close(self) -> list[str]:
+        """Shut both coordinators down; return the shutdown failures."""
+        if self.closed:
+            return []
+        self.closed = True
+        failures = []
+        try:
+            for client in self.clients:
+                client.free()
+                done = threading.Event()
+                results = []
+                client.coordinator.request_shutdown(
+                    lambda success, message, results=results, done=done: (
+                        results.append((success, message)),
+                        done.set(),
+                    )
+                )
+                if not client.dispatcher.pump_until(done.is_set, 10):
+                    failures.append(f"{client.name}: shutdown did not complete")
+                elif results and not results[0][0]:
+                    failures.append(f"{client.name}: shutdown failed: {results[0][1]}")
+        finally:
+            for active in reversed(self._patches):
+                active.stop()
+        return failures
+
+
+def collection(resource_type: str) -> ResourceRef:
+    return ResourceRef(_COLLECTION_OF[resource_type], str(BID), BID)
+
+
+def entity(resource_type: str, uid: str) -> ResourceRef:
+    return ResourceRef(resource_type, uid, BID)
+
+
+# ------------------------------------------------------- invariants ---------
+def terminal_violations(client: Client) -> list[str]:
+    """Each operation reports exactly one terminal status, last."""
+    found = []
+    for record in client.operations.values():
+        statuses = [result.outcome_status for result in record.results]
+        terminals = [status for status in statuses if status in TERMINAL_STATUSES]
+        if len(terminals) != 1 or statuses[-1] not in TERMINAL_STATUSES:
+            found.append(
+                f"{client.name}: operation {record.name} reported "
+                f"{[status.value for status in statuses]}"
+            )
+    return found
+
+
+def convergence_violations(model: TwoSessionModel) -> list[str]:
+    found = []
+    expected = model.database.snapshot()
+    for client in model.clients:
+        local = client.reconciliation.local
+        if local != expected:
+            missing = sorted(set(expected) - set(local))
+            extra = sorted(set(local) - set(expected))
+            stale = sorted(
+                key for key in set(expected) & set(local) if expected[key] != local[key]
+            )
+            found.append(
+                f"{client.name}: local state differs from the database "
+                f"(missing {missing[:3]}, extra {extra[:3]}, stale {stale[:3]})"
+            )
+        resurrected = sorted(set(local) & model.database.deleted - set(expected))
+        if resurrected:
+            found.append(f"{client.name}: deleted items are back {resurrected[:3]}")
+    return found
+
+
+def residue_violations(model: TwoSessionModel) -> list[str]:
+    found = []
+    live = model.database.server.live_lock_tokens()
+    if live:
+        found.append(f"locks left on the server: {sorted(live)[:3]}")
+    for client in model.clients:
+        runtime = client.runtime()
+        if runtime is not None and runtime.owned_locks:
+            found.append(
+                f"{client.name}: runtime still owns {sorted(runtime.owned_locks)[:3]}"
+            )
+        drafts = list(client.drafts._drafts.values())
+        if drafts:
+            found.append(
+                f"{client.name}: drafts left {[draft.draft_type for draft in drafts][:3]}"
+            )
+        pending = client.pending.for_database(client.database_id)
+        if pending:
+            found.append(
+                f"{client.name}: pending operations left "
+                f"{[entry.state.value for entry in pending]}"
+            )
+        if client.journal.records:
+            found.append(
+                f"{client.name}: journal records left {len(client.journal.records)}"
+            )
+        if client.coordinator._uncertain_callbacks:
+            found.append(f"{client.name}: recovery callbacks left")
+    for operation_id, attempts in model.database.commit_attempts.items():
+        if operation_id in model.database.markers and attempts > 1:
+            found.append(
+                f"operation {operation_id} reached the database {attempts} times"
+            )
+    return found
+
+
+def describe(client: Client) -> str:
+    runtime = client.runtime()
+    if runtime is None:
+        return f"{client.name}: no runtime"
+    pending = client.pending.for_database(client.database_id)
+    return (
+        f"{client.name}: state={client.state().value} "
+        f"session={runtime.session is not None} "
+        f"requested={runtime.recovery_requested} ready={runtime.recovery_ready} "
+        f"attempted={runtime.recovery_attempted} healthy={runtime.healthy} "
+        f"pending_delivery={runtime.pending_delivery} "
+        f"ack={runtime.acknowledged_version} alive={client.worker_alive()} "
+        f"pending={[entry.state.value for entry in pending]} "
+        f"dialogs={client.background_dialogs + client.user_dialogs}"
+    )
+
+
+# ------------------------------------------------- seeded interleavings -----
+OPERATIONS = (
+    ("create_takeoff", 10),
+    ("select", 10),
+    ("deselect", 8),
+    ("move_selected", 8),
+    ("edit_takeoff", 6),
+    ("delete_takeoffs", 6),
+    ("create_condition", 3),
+    ("rename_condition", 3),
+    ("delete_condition", 2),
+    ("create_page", 2),
+    ("rename_page", 2),
+    ("delete_page", 2),
+    ("reorder_layers", 2),
+    ("toggle_layer", 2),
+    ("create_annotation", 2),
+    ("edit_annotation", 2),
+    ("delete_annotation", 2),
+    ("cover_sheet", 2),
+    ("reload", 2),
+    ("fault_lost_reply", 2),
+    ("fault_fail_after_lock", 2),
+    ("fault_projection", 3),
+    ("fault_poll", 1),
+    ("sleep", 1),
+    ("close_reopen", 1),
+    ("wait", 4),
+)
+_OPERATION_NAMES = tuple(name for name, _weight in OPERATIONS)
+_OPERATION_WEIGHTS = tuple(weight for _name, weight in OPERATIONS)
+
+
+def random_sequence(seed: int, length: int = 30) -> list[tuple]:
+    """A reproducible list of (client index, operation, choice, interleave)."""
+    rng = random.Random(seed)
+    return [
+        (
+            rng.randrange(2),
+            rng.choices(_OPERATION_NAMES, _OPERATION_WEIGHTS)[0],
+            rng.randrange(1_000_000),
+            rng.randrange(4),
+        )
+        for _ in range(length)
+    ]
+
+
+def _pick(items, choice):
+    return items[choice % len(items)] if items else None
+
+
+def _write_type(resource_type: str) -> CollaborationMutationType:
+    if resource_type == "annotation":
+        return CollaborationMutationType.ANNOTATION_UPDATE
+    return CollaborationMutationType.PROJECT_WRITE
+
+
+def perform(model: TwoSessionModel, client: Client, name: str, choice: int) -> None:
+    """Run one presentation-level action on `client`, choosing targets from
+    what that client currently shows (which may be stale)."""
+    takeoffs = client.local_uids("takeoff")
+    if name == "create_takeoff":
+        page = _pick(client.local_uids("page"), choice)
+        condition = _pick(client.local_uids("condition"), choice // 7)
+        if page is None or condition is None:
+            return
+        client.submit(
+            "create takeoff",
+            (collection("takeoff"),),
+            [
+                (
+                    "create",
+                    "takeoff",
+                    {
+                        "page": page,
+                        "condition": condition,
+                        "x": choice % 100,
+                        "_requires": [("page", page), ("condition", condition)],
+                    },
+                )
+            ],
+            mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT,
+        )
+    elif name == "select":
+        uid = _pick(takeoffs, choice)
+        if uid is not None and ("takeoff", uid) not in client.leases:
+            client.select(entity("takeoff", uid))
+    elif name == "deselect":
+        identity = _pick(sorted(client.leases), choice)
+        if identity is not None:
+            client.deselect(identity)
+    elif name == "move_selected":
+        identity = _pick(sorted(client.leases), choice)
+        if identity is None:
+            return
+        client.submit(
+            "move takeoff",
+            (entity(*identity),),
+            [("update", identity, {"x": choice % 100}, None)],
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            use_lease=client.leases[identity],
+        )
+    elif name == "edit_takeoff":
+        uid = _pick(takeoffs, choice)
+        if uid is None or ("takeoff", uid) in client.leases:
+            return
+        client.submit(
+            "edit takeoff",
+            (entity("takeoff", uid),),
+            [
+                (
+                    "update",
+                    ("takeoff", uid),
+                    {"x": choice % 97},
+                    client.local_version("takeoff", uid),
+                )
+            ],
+            mutation_type=CollaborationMutationType.TAKEOFF_PROPERTIES,
+        )
+    elif name == "delete_takeoffs":
+        chosen = sorted(
+            {
+                uid
+                for offset in range(1 + choice % 3)
+                for uid in [_pick(takeoffs, choice + offset)]
+                if uid is not None and ("takeoff", uid) not in client.leases
+            }
+        )
+        if chosen:
+            client.submit(
+                "delete takeoffs",
+                tuple(entity("takeoff", uid) for uid in chosen),
+                [("delete", ("takeoff", uid), None) for uid in chosen],
+                mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
+            )
+    elif name in {"create_condition", "create_page", "create_annotation"}:
+        resource_type = name.split("_", 1)[1]
+        fields = {"name": f"N{choice % 50}"}
+        if resource_type == "annotation":
+            page = _pick(client.local_uids("page"), choice)
+            if page is None:
+                return
+            fields = {
+                "page": page,
+                "text": f"T{choice % 50}",
+                "_requires": [("page", page)],
+            }
+        client.submit(
+            name.replace("_", " "),
+            (collection(resource_type),),
+            [("create", resource_type, fields)],
+            mutation_type=_write_type(resource_type),
+        )
+    elif name in {"rename_condition", "rename_page", "edit_annotation", "toggle_layer"}:
+        resource_type = {
+            "rename_condition": "condition",
+            "rename_page": "page",
+            "edit_annotation": "annotation",
+            "toggle_layer": "layer",
+        }[name]
+        uid = _pick(client.local_uids(resource_type), choice)
+        if uid is None:
+            return
+        fields = (
+            {"show": bool(choice % 2)}
+            if resource_type == "layer"
+            else {"name": f"R{choice % 50}"}
+        )
+        client.submit(
+            name.replace("_", " "),
+            (entity(resource_type, uid),),
+            [
+                (
+                    "update",
+                    (resource_type, uid),
+                    fields,
+                    client.local_version(resource_type, uid),
+                )
+            ],
+            mutation_type=_write_type(resource_type),
+        )
+    elif name in {"delete_condition", "delete_page", "delete_annotation"}:
+        resource_type = name.split("_", 1)[1]
+        uid = _pick(client.local_uids(resource_type), choice)
+        if uid is None:
+            return
+        cascade = ()
+        if resource_type in {"page", "condition"}:
+            cascade = tuple(
+                entity("takeoff", takeoff)
+                for takeoff in takeoffs
+                if client.reconciliation.local[("takeoff", takeoff)].get(resource_type)
+                == uid
+            )
+        client.submit(
+            name.replace("_", " "),
+            (entity(resource_type, uid), *cascade),
+            [("delete", (resource_type, uid), None)],
+            mutation_type=_write_type(resource_type),
+        )
+    elif name == "reorder_layers":
+        layers = client.local_uids("layer")
+        if len(layers) < 2:
+            return
+        client.submit(
+            "reorder layers",
+            (collection("layer"),),
+            [
+                (
+                    "update",
+                    ("layer", uid),
+                    {"order": (index + choice) % len(layers)},
+                    None,
+                )
+                for index, uid in enumerate(layers)
+            ],
+        )
+    elif name == "cover_sheet":
+        client.submit(
+            "save cover sheet",
+            (entity("cover_sheet", str(BID)),),
+            [
+                (
+                    "update",
+                    ("cover_sheet", str(BID)),
+                    {"estimator": f"E{choice % 9}"},
+                    client.local_version("cover_sheet", str(BID)),
+                )
+            ],
+        )
+    elif name == "reload":
+        client.events.publish(
+            AppEvents.DATABASE_REFRESHED, file_path=client.database_id
+        )
+    elif name == "fault_lost_reply":
+        client.next_fault = "lost_reply"
+    elif name == "fault_fail_after_lock":
+        client.next_fault = "fail_after_lock"
+    elif name == "fault_projection":
+        client.reconciliation.fail_next.append(
+            (
+                ("local", "remote", "full")[choice % 3],
+                ("refuse", "raise")[(choice // 3) % 2],
+            )
+        )
+    elif name == "fault_poll":
+        client.store.arm("poll_changes", OSError(10054, "model poll connection reset"))
+    elif name == "sleep":
+        # The machine sleeps past the 45 s session lease while the other one
+        # keeps working; on resume its worker sees the gap.
+        for _ in range(12):
+            model.round(5.0, skip=(client,))
+    elif name == "close_reopen":
+        client.deselect_all()
+        client.free()
+        done = threading.Event()
+        client.coordinator.stop_database_async(
+            client.database_id, callback=lambda *_result: done.set()
+        )
+        if not client.dispatcher.pump_until(done.is_set, 10):
+            raise AssertionError(f"{client.name}: closing the bid did not finish")
+        client.reconciliation.local = {}
+        model.open(client)
+    elif name == "wait":
+        model.round()
+    else:
+        raise AssertionError(f"unknown operation {name}")
+
+
+def run_sequence(sequence, *, takeoffs: int = 3) -> tuple[list[str], TwoSessionModel]:
+    """Replay a sequence on a fresh model; return the violations found."""
+    model = TwoSessionModel()
+    violations: list[str] = []
+    try:
+        model.seed_bid(takeoffs)
+        clients = (model.add_client("A"), model.add_client("B"))
+        for client in clients:
+            model.open(client)
+        for client_index, name, choice, interleave in sequence:
+            client = clients[client_index]
+            perform(model, client, name, choice)
+            for offset in range(interleave):
+                target = clients[(choice + offset) % 2]
+                target.step()
+                if (choice >> offset) & 1:
+                    target.pump()
+        if not model.settle():
+            for client in clients:
+                if not model.quiet(client):
+                    violations.append(f"STUCK before Reload: {describe(client)}")
+            for client in clients:
+                client.events.publish(
+                    AppEvents.DATABASE_REFRESHED, file_path=client.database_id
+                )
+            if not model.settle():
+                for client in clients:
+                    if not model.quiet(client):
+                        violations.append(f"STUCK after Reload: {describe(client)}")
+        for client in clients:
+            client.deselect_all()
+        model.settle()
+        violations += convergence_violations(model)
+        violations += residue_violations(model)
+        for client in clients:
+            violations += terminal_violations(client)
+            if client.background_dialogs:
+                violations.append(
+                    f"{client.name}: background dialogs {client.background_dialogs}"
+                )
+    finally:
+        violations += model.close()
+    return violations, model

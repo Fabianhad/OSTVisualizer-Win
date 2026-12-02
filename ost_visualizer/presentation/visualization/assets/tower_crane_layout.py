@@ -1,12 +1,10 @@
 from __future__ import annotations
 import math
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import List, Mapping, Sequence, Tuple
 from ....domain.entities.tower_crane_spec import TowerCraneSpec
 from ....domain.services.notes_tags import FEET_PER_METRE
 from .tower_crane_asset import Bounds3
-from .tower_crane_models import tower_crane_kit
 
 Matrix = Tuple[float, ...]
 Point = Tuple[float, float, float]
@@ -210,11 +208,3 @@ def build_tower_crane_layout(spec: TowerCraneSpec, kit: Mapping) -> TowerCraneLa
         if _determinant(matrix) <= 0.0:
             raise ValueError(f"tower crane layout mirrors or flattens {part}")
     return TowerCraneLayout(tuple(items), _bounds(items, kit["parts"]))
-
-
-@lru_cache(maxsize=256)
-def tower_crane_layout(spec: TowerCraneSpec) -> TowerCraneLayout:
-    kit = tower_crane_kit(spec.model)
-    if kit is None:
-        raise ValueError(f"there is no tower crane kit for model {spec.model!r}")
-    return build_tower_crane_layout(spec, kit.metadata)

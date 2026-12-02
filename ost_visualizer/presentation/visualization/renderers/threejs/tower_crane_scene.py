@@ -15,8 +15,7 @@ from .....domain.dtos.tower_crane_placement_dto import (
 )
 from .....domain.entities.tower_crane_spec import TowerCraneSpec
 from ...assets.tower_crane_asset import native_instance_corners
-from ...assets.tower_crane_layout import tower_crane_layout
-from ...assets.tower_crane_models import tower_crane_kit
+from ...assets.tower_crane_models import tower_crane_kit, tower_crane_layout
 from ...core.mesh_generator import MeshData
 from ...services.color_service import parse_hex_color
 from .hover_text import hover_name

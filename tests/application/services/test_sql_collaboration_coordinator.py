@@ -68,6 +68,7 @@ from ost_visualizer.application.services.pending_mutation_registry import (
     PendingMutationRegistry,
 )
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    CONTROLLED_RECOVERY_AUTOMATIC_RETRIES,
     SqlCollaborationCoordinator,
     _DatabaseRuntime,
     _OwnPublicationGuard,
@@ -161,6 +162,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RECOVERING_THE_AUTHORITATIVE_SQL_STATE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_CLOSING,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
@@ -458,15 +460,17 @@ class SqlCollaborationCoordinatorCollaborationTests(
         )
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
-            level="ERROR",
+            level="WARNING",
         ) as captured:
             coordinator._apply_local_mutation_result(
                 (results.append, result, hydrated, runtime.session_generation, None)
             )
         self.assertEqual(len(captured.records), 1)
-        self.assertEqual(
-            captured.records[0].getMessage(),
-            "SQL local-completion reconciliation failed",
+        self.assertEqual(captured.records[0].levelname, "WARNING")
+        self.assertTrue(
+            captured.records[0]
+            .getMessage()
+            .startswith("SQL changes could not be shown (local completion)")
         )
         self.assertIsInstance(captured.records[0].exc_info[1], RuntimeError)
         self.assertEqual(
@@ -6324,7 +6328,7 @@ class SqlCollaborationCoordinatorOnRemoteBatchTests(
         )
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
-            level="ERROR",
+            level="WARNING",
         ):
             coordinator._on_remote_batch(
                 (
@@ -6397,7 +6401,7 @@ class SqlCollaborationCoordinatorOnRemoteBatchTests(
         )
         with self.assertLogs(
             "ost_visualizer.application.services.sql_collaboration_coordinator",
-            level="ERROR",
+            level="WARNING",
         ) as logs:
             coordinator._on_remote_batch(
                 (
@@ -6408,7 +6412,9 @@ class SqlCollaborationCoordinatorOnRemoteBatchTests(
                     None,
                 )
             )
-        self.assertIn("main-thread reconciliation failed", logs.output[0])
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("SQL changes could not be shown (remote batch)", logs.output[0])
+        self.assertIsInstance(logs.records[0].exc_info[1], RuntimeError)
         failure_payload = next(
             payload
             for event, payload in events.published
@@ -6826,7 +6832,7 @@ class SqlCollaborationCoordinatorFinishRemoteBatchTests(
         pending_at_handoff = []
         handoff_payloads = []
 
-        def on_reconciliation_required(payload):
+        def on_reconciliation_required(payload, **_details):
             handoff_payloads.append(payload)
             pending_at_handoff.append(runtime.pending_delivery)
 
@@ -11909,7 +11915,7 @@ class SqlCollaborationMutationCompletionTests(_SecondPassBase):
 
                 with self.assertLogs(
                     "ost_visualizer.application.services.sql_collaboration_coordinator",
-                    level="ERROR",
+                    level="WARNING",
                 ) as logged:
                     coordinator._complete_mutation_request(
                         (
@@ -11926,10 +11932,25 @@ class SqlCollaborationMutationCompletionTests(_SecondPassBase):
                             ),
                         )
                     )
-                self.assertEqual(
-                    [r.getMessage() for r in logged.records],
-                    ["SQL queued-mutation completion callback failed"],
-                )
+                # A committed result whose callback failed enters recovery and
+                # logs once, as the recovery request; any other callback
+                # failure keeps its own error line.
+                self.assertEqual(len(logged.records), 1)
+                if expects_recovery:
+                    self.assertEqual(logged.records[0].levelname, "WARNING")
+                    self.assertTrue(
+                        logged.records[0]
+                        .getMessage()
+                        .startswith(
+                            "SQL changes could not be shown (completion callback)"
+                        )
+                    )
+                else:
+                    self.assertEqual(
+                        logged.records[0].getMessage(),
+                        "SQL queued-mutation completion callback failed",
+                    )
+                self.assertIsInstance(logged.records[0].exc_info[1], RuntimeError)
                 pending = coordinator._pending_mutations.get(request.operation_id)
                 if expects_recovery:
                     self.assertEqual(pending.state, PendingMutationState.RECOVERING)
@@ -18065,11 +18086,12 @@ class SqlCollaborationConflictReloadTests(_SecondPassBase):
 
 class SqlCollaborationRecoveryRetryTests(_SecondPassBase):
     """Two machines on one bid: the other machine's writes make a controlled
-    recovery fail once (here its session-start reconciliation). The automatic
-    retry stays single-shot, but an explicit Reload must start a new attempt;
-    before the fix `recovery_attempted` was cleared only by a healthy session, so
-    the worker waited for a resume that every later Reload refused and the status
-    stayed on recovery forever."""
+    recovery fail (here every session-start reconciliation). The first attempt
+    resumes automatically, then CONTROLLED_RECOVERY_AUTOMATIC_RETRIES more follow
+    with backoff, and after that the status asks for a Reload; an explicit Reload
+    must start a new attempt. Before the 2026-11 fix `recovery_attempted` was
+    cleared only by a healthy session, so every later Reload was refused; before
+    the 2026-12-01 fix a failed attempt waited for a Reload with no retry."""
 
     def _recovering_coordinator(self):
         store = _ScriptedStore()
@@ -18093,19 +18115,29 @@ class SqlCollaborationRecoveryRetryTests(_SecondPassBase):
         coordinator._on_reconciliation_required(
             (database_id, runtime.generation, "A committed mutation could not project.")
         )
-        deadline = time.monotonic() + 3
+        retries = CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
+        deadline = time.monotonic() + 5
         while time.monotonic() < deadline and not (
-            resumed == [True, False]
+            runtime.recovery_retry_count == retries
+            and runtime.recovery_retry_at is None
             and runtime.recovery_requested
             and not runtime.recovery_ready
             and runtime.session is None
+            and coordinator.status(database_id).state
+            == SynchronizationState.RECONCILIATION_REQUIRED
         ):
             time.sleep(0.01)
-        self.assertEqual(resumed, [True, False])
-        self.assertEqual(store.calls["start_session"], 2)
+        # The first attempt and each retry resume once; the follow-up request
+        # of each failed attempt is refused by the presentation's resume.
+        self.assertEqual(resumed, [True, False] * (1 + retries))
+        self.assertEqual(store.calls["start_session"], 2 + retries)
         self.assertEqual(
-            coordinator.status(database_id).state,
-            SynchronizationState.RECONCILIATION_REQUIRED,
+            coordinator.status(database_id),
+            replace(
+                coordinator.status(database_id),
+                state=SynchronizationState.RECONCILIATION_REQUIRED,
+                message=SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
+            ),
         )
         return coordinator, database_id, runtime, store, reconciliation, events
 
@@ -18117,9 +18149,12 @@ class SqlCollaborationRecoveryRetryTests(_SecondPassBase):
         healthy_again = _state_signal(events, database_id, SynchronizationState.HEALTHY)
         events.publish(AppEvents.DATABASE_REFRESHED, file_path=database_id)
         self.assertTrue(healthy_again.wait(3))
-        self.assertEqual(store.calls["start_session"], 3)
+        self.assertEqual(
+            store.calls["start_session"], 3 + CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
+        )
         self.assertFalse(runtime.recovery_requested)
         self.assertFalse(runtime.recovery_attempted)
+        self.assertEqual(runtime.recovery_retry_count, 0)
 
     def test_a_reload_while_the_resume_is_still_pending_does_not_restart_it(self):
         coordinator, runtime = self.ready_coordinator()
@@ -18159,15 +18194,18 @@ class SqlCollaborationRecoveryRetryTests(_SecondPassBase):
         self.assertEqual(resumed, [False])
         self.assertFalse(runtime.recovery_ready)
 
-    def test_the_automatic_retry_of_a_failed_recovery_stays_single_shot(self):
+    def test_automatic_reloads_stop_after_the_retry_budget(self):
         coordinator, database_id, runtime, store, _reconciliation, _events = (
             self._recovering_coordinator()
         )
         self.assertIs(coordinator.resume_controlled_recovery(database_id), False)
-        time.sleep(0.2)
-        self.assertEqual(store.calls["start_session"], 2)
+        time.sleep(0.3)
+        self.assertEqual(
+            store.calls["start_session"], 2 + CONTROLLED_RECOVERY_AUTOMATIC_RETRIES
+        )
         self.assertTrue(runtime.recovery_requested)
         self.assertFalse(runtime.recovery_ready)
+        self.assertIsNone(runtime.recovery_retry_at)
 
 
 class SqlCollaborationReadOnlyShutdownTests(_SecondPassBase):
