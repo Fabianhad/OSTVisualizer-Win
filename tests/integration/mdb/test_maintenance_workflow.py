@@ -5,6 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.database_maintenance_service import (
     DatabaseMaintenanceService,
@@ -28,7 +31,10 @@ from shiboken6 import delete
 class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
     def test_compaction_and_validation_failure_leave_original_intact(self):
         expected_messages = {
-            "compact": "engine failure",
+            "compact": (
+                "An unexpected error stopped database maintenance. Please try "
+                "again; if the problem continues, contact support."
+            ),
             "validation": "Compacted database validation failed; "
             "the original was not replaced.",
             "replace": (
@@ -308,7 +314,7 @@ class MaintenanceCapturedOwnerWorkflowTests(unittest.TestCase):
                         self.assertFalse(manager._maintenance_paths)
                     else:
                         with self.assertRaisesRegex(
-                            RuntimeError, "selected database changed"
+                            DatabaseMaintenanceError, "selected database changed"
                         ):
                             service.prepare(target)
                         dispatch.assert_not_called()

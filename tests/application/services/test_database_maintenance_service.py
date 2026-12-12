@@ -1,6 +1,9 @@
 import threading
 import unittest
 from dataclasses import FrozenInstanceError
+from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
 from unittest.mock import Mock
@@ -240,7 +243,7 @@ class MaintenanceServiceOwnershipTests(_MaintenanceCase):
         target, staged = self._prepare()
 
         def reload_hook():
-            with self.assertRaisesRegex(RuntimeError, "already running"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "already running"):
                 self.service.prepare(target)
 
         self.files.reload_hook = reload_hook
@@ -341,7 +344,7 @@ class MaintenanceServiceOwnershipTests(_MaintenanceCase):
                     self.backend.identity = object()
                 self.assertFalse(self.service.is_target_current(target))
                 self.trace.clear()
-                with self.assertRaisesRegex(RuntimeError, "selected database changed"):
+                with self.assertRaisesRegex(DatabaseMaintenanceError, "selected database changed"):
                     self.service.prepare(target)
                 self.assertEqual(
                     self.trace[-1], ("release", "db.mdb", target.source_identity)
@@ -552,7 +555,7 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
             def run():
                 try:
                     outcomes[name] = action()
-                except RuntimeError as exc:
+                except DatabaseMaintenanceError as exc:
                     outcomes[name] = exc
 
             worker = threading.Thread(target=run, daemon=True)
@@ -579,7 +582,7 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
                 DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
             ),
         )
-        self.assertIsInstance(outcomes["prepare"], RuntimeError)
+        self.assertIsInstance(outcomes["prepare"], DatabaseMaintenanceError)
         self.assertEqual(
             str(outcomes["prepare"]),
             DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
@@ -616,6 +619,34 @@ class MaintenanceFailureTextTests(unittest.TestCase):
         prepared.commit.side_effect = error
         self.service._operation_lock.acquire()
         return self.service.finish(self.target, prepared, lambda _locator: True)
+
+    def test_a_maintenance_error_in_compaction_shows_its_text_and_frees_the_lock(self):
+        self.backend.compact.side_effect = DatabaseMaintenanceError(
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST
+        )
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            result = self.service.compact("C:/db.mdb")
+        self.assertEqual(
+            result,
+            DatabaseMaintenanceResult(
+                False, DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST
+            ),
+        )
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsNotNone(logs.records[0].exc_info)
+        self.assertTrue(self.service._operation_lock.acquire(blocking=False))
+        self.service._operation_lock.release()
+
+    def test_a_maintenance_error_while_closing_the_work_is_a_cleanup_failure(self):
+        prepared = Mock()
+        prepared.commit.return_value = DatabaseMaintenanceResult(True, "committed")
+        prepared.close.side_effect = DatabaseMaintenanceError("Close refused.")
+        self.service._operation_lock.acquire()
+        with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+            result = self.service.finish(self.target, prepared, lambda _locator: True)
+        self.assertFalse(result.success)
+        self.assertTrue(self.service._operation_lock.acquire(blocking=False))
+        self.service._operation_lock.release()
 
     def test_a_developer_error_in_compaction_shows_the_generic_text(self):
         self.backend.compact.side_effect = RuntimeError(DEVELOPER_DETAIL)

@@ -18632,7 +18632,9 @@
         "MaintenanceFailureTextTests.test_a_developer_error_in_compaction_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: the developer text was shown; now the generic sentence, one WARNING record with the detail and exc_info.",
         "MaintenanceFailureTextTests.test_a_developer_error_in_the_commit_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: same for a failed commit in finish.",
         "MaintenanceFailureTextTests.test_a_maintenance_error_in_the_commit_shows_its_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: DatabaseMaintenanceError from commit shows its text.",
-        "MaintenanceFailureTextTests.test_refusals_of_prepare_are_maintenance_errors": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: the busy and changed-target refusals are DatabaseMaintenanceError."
+        "MaintenanceFailureTextTests.test_refusals_of_prepare_are_maintenance_errors": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: the busy and changed-target refusals are DatabaseMaintenanceError.",
+        "MaintenanceFailureTextTests.test_a_maintenance_error_in_compaction_shows_its_text_and_frees_the_lock": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from compaction shows its text, logs once with the traceback and frees the lock.",
+        "MaintenanceFailureTextTests.test_a_maintenance_error_while_closing_the_work_is_a_cleanup_failure": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from closing the work reports the cleanup failure and frees the lock."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -18667,7 +18669,8 @@
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
       ],
       "changes_2026-12-12": [
-        "2026-12-12 maintenance failure text and stored fallback names: MaintenanceRefreshTests.test_unavailable_and_failed_compaction_release_lock_for_retry now expects the generic sentence for a plain RuntimeError with a message and the message for DatabaseMaintenanceError."
+        "2026-12-12 maintenance failure text and stored fallback names: MaintenanceRefreshTests.test_unavailable_and_failed_compaction_release_lock_for_retry now expects the generic sentence for a plain RuntimeError with a message and the message for DatabaseMaintenanceError.",
+        "2026-12-12 DatabaseMaintenanceError derives from Exception: four assertions (already running, selected database changed, the cross-thread helper and its isinstance check) expect DatabaseMaintenanceError; they failed after the base change."
       ]
     },
     "tests/application/services/test_config_service.py": {
@@ -20160,7 +20163,10 @@
           "MaintenanceBackendRoutingTests.test_sql_maintenance_never_captures_prepares_or_reports_current_targets": "Second pass: Own verdict: sound (every SQL maintenance op refuses with literal message; is_target_current False). Agrees.",
           "MaintenanceBackendRoutingTests.test_router_owns_every_public_maintenance_port_operation": "Second pass: Added (second pass): the six port operations are pinned and each must be defined on the router."
         }
-      }
+      },
+      "changes_2026-12-12": [
+        "2026-12-12 DatabaseMaintenanceError derives from Exception: the SQL refusal through the router expects DatabaseMaintenanceError."
+      ]
     },
     "tests/infrastructure/database/test_master_data_identity.py": {
       "status": "reviewed; final fresh pass pending",
@@ -21595,6 +21601,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 DatabaseMaintenanceError derives from Exception: seven maintenance-lease refusals (active operations, overlapping maintenance) expect DatabaseMaintenanceError; the connection() refusal during maintenance stays a RuntimeError."
       ]
     },
     "tests/infrastructure/mdb/test_database_creator.py": {
@@ -21683,7 +21692,8 @@
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
       ],
       "changes_2026-12-12": [
-        "2026-12-12 maintenance failure text and stored fallback names: the assertions for the backend and lease refusals expect DatabaseMaintenanceError instead of RuntimeError; they failed first."
+        "2026-12-12 maintenance failure text and stored fallback names: the assertions for the backend and lease refusals expect DatabaseMaintenanceError instead of RuntimeError; they failed first.",
+        "2026-12-12 DatabaseMaintenanceError derives from Exception: sixteen more backend refusals expect DatabaseMaintenanceError."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -27200,7 +27210,8 @@
         "DialogLifecycleTests.test_progress_dialog_worker_exception_has_no_boolean_result": "Previously a never-finishing dialog would have been rejected by the 5 s safety net with the same rc; watchdog now asserted not fired, the error log is asserted, result None and the exact exception object preserved.",
         "DialogLifecycleTests.test_progress_dialog_delivers_worker_progress_to_label": "Strengthened from assertIn to the exact label text Processing <b>page 1</b>... and watchdog not fired.",
         "ProgressFrameWordingTests.test_every_frame_shows_the_step_as_a_value_after_its_operation": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: every PROGRESS_DIALOG_LABEL_* frame reads 'Operation: <b>{name}</b>...', an export frame exists and the separate SQL setup frame is gone.",
-        "ProgressFrameWordingTests.test_names_and_steps_shown_in_a_frame_start_with_a_capital": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: the new-database and selected-bid names start with a capital and the duplicate/paste steps are verb phrases."
+        "ProgressFrameWordingTests.test_names_and_steps_shown_in_a_frame_start_with_a_capital": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: the new-database and selected-bid names start with a capital and the duplicate/paste steps are verb phrases.",
+        "DialogLifecycleTests.test_progress_dialog_worker_hands_a_maintenance_error_to_the_caller": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard (passes before and after): the worker hands a DatabaseMaintenanceError to the caller, logs it once with the traceback, rejects the dialog and shuts its thread down."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -31916,7 +31927,9 @@
         "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_a_new_database_guid_with_the_same_name_is_a_new_database": "Added (second pass): a recreated database (same server/name, new DatabaseGuid) is a different identity: added without warning, two distinct database_ids and two credential targets.",
         "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_drain_that_cannot_start_passes_its_exception_to_the_warning": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: a drain that raises before it starts reaches show_warning with the exception, so the traceback is logged; the pending operation is released.",
         "FileOperationHandlerCompactDatabaseTests.test_a_developer_error_shows_the_generic_text_and_passes_the_error_on": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: a developer RuntimeError from capture_target shows the generic sentence and the error is passed to show_warning for the log.",
-        "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_shows_its_own_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The active-operations refusal shows its text."
+        "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_shows_its_own_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The active-operations refusal shows its text.",
+        "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_from_the_release_is_a_cleanup_failure": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from release_target shows the cleanup warning once, clears the busy, pending and maintenance flags.",
+        "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_from_the_discard_still_releases_the_target": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from discard is logged and the target is still released."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -40046,6 +40059,9 @@
       },
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 DatabaseMaintenanceError derives from Exception: the changed-source refusal expects DatabaseMaintenanceError, and a plain RuntimeError from the compact engine now expects the generic sentence (a pin from before the previous round that the previous round did not run)."
       ]
     },
     "tests/integration/mdb/test_ownership_and_atomicity.py": {
@@ -44176,7 +44192,8 @@
         "MaintenanceFailureMessageTests.test_a_maintenance_error_shows_its_safe_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: DatabaseMaintenanceError shows its shared constant.",
         "MaintenanceFailureMessageTests.test_a_maintenance_error_without_text_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: A blank DatabaseMaintenanceError shows the generic sentence.",
         "MaintenanceFailureMessageTests.test_a_known_file_cause_still_names_the_cause": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: A permission error still names the cause in the reason template.",
-        "MaintenanceFailureMessageTests.test_the_maintenance_error_stays_a_runtime_error_for_existing_handlers": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The new type subclasses RuntimeError, so existing handlers keep catching it."
+        "MaintenanceFailureMessageTests.test_the_maintenance_error_is_its_own_exception_type": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Failed first: the type derives from Exception only, not RuntimeError, in either direction.",
+        "MaintenanceFailureMessageTests.test_a_runtime_error_with_a_safe_looking_text_still_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: A plain RuntimeError carrying a shared constant still shows the generic sentence."
       }
     },
     "tests/infrastructure/sql/test_database_maintenance.py": {
@@ -45051,6 +45068,15 @@
       "affected_suites": "tests.application.utils.test_failure_messages, test_user_text, tests.infrastructure.sql.test_database_maintenance, tests.infrastructure.mdb.test_database_maintenance, test_connection_manager, tests.application.services.test_database_maintenance_service, tests.presentation.handlers.test_file_operation_handler, tests.application.services.test_project_write_service, tests.presentation.services.test_ai_changeset_applier, tests.infrastructure.mdb.components.test_settings_operations, tests.tools.test_check_ui_texts, tests.tools.test_check_text_wording: 1141 tests OK; architecture suite 131 OK, 3 skipped (one empty-class docstring failure fixed and rerun)",
       "mutations": "14 in-memory mutants (import hook in a fresh process, no file written), all killed",
       "guards": "check_architecture: no violation; check_ui_texts: no user text (3 allowlisted), every error dialog logs, no copies; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": "not run, by rule",
+      "real_files": "OST Projects.mdb and the six settings files hashed before and after the affected run: unchanged",
+      "stray_folders": "check_stray_folders compare: no stray folders"
+    },
+    "round_2026-12-12_maintenance_error_base": {
+      "scope": "DatabaseMaintenanceError derives from Exception; every catch on the maintenance paths is except Exception or BaseException, so no production handler changed; tests that relied on the RuntimeError base now name the type.",
+      "affected_suites": "tests.application.utils.test_failure_messages, test_database_maintenance_service, test_maintenance_router, mdb test_connection_manager, mdb test_database_maintenance, sql test_database_maintenance, integration test_maintenance_ui, integration test_maintenance_workflow, test_progress_dialog, test_file_operation_handler: 467 tests OK; architecture suite 131 OK, 3 skipped",
+      "mutations": "3 in-memory mutants (base RuntimeError, base BaseException, helper shows any exception), all killed",
+      "guards": "check_architecture: no violation; check_ui_texts: no user text (3 allowlisted), every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
       "full_suite": "not run, by rule",
       "real_files": "OST Projects.mdb and the six settings files hashed before and after the affected run: unchanged",
       "stray_folders": "check_stray_folders compare: no stray folders"

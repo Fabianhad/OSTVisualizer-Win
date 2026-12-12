@@ -3220,6 +3220,35 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.assertEqual(self.dialog.busy, [True, False])
         self.assertFalse(self.handler._file_operation_pending)
 
+    def test_a_maintenance_error_from_the_release_is_a_cleanup_failure(self):
+        self.maintenance.release_target.side_effect = DatabaseMaintenanceError(
+            "Release refused."
+        )
+        self.compact()
+        self.assertEqual(
+            self.warnings,
+            [
+                (
+                    self.dialog,
+                    FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
+                    "Some temporary files from database maintenance could not be removed.",
+                )
+            ],
+        )
+        self.maintenance.release_target.assert_called_once_with(self.target)
+        self.assertEqual(self.dialog.busy, [True, False])
+        self.assertFalse(self.handler._file_operation_pending)
+        self.assertFalse(self.handler.maintenance_pending)
+
+    def test_a_maintenance_error_from_the_discard_still_releases_the_target(self):
+        self.maintenance.discard.side_effect = DatabaseMaintenanceError("Busy.")
+        _RecordingProgress.on_exec = lambda _progress: delete(self.dialog)
+        with self.assertLogs(_FOH, level="WARNING"):
+            self.compact()
+        self.maintenance.discard.assert_called_once_with(self.prepared)
+        self.maintenance.release_target.assert_called_once_with(self.target)
+        self.assertFalse(self.handler.maintenance_pending)
+
     def test_a_cleanup_failure_after_a_reported_error_is_only_logged(self):
         self.maintenance.finish.side_effect = DatabaseMaintenanceError("Commit failed.")
         self.maintenance.release_target.side_effect = OSError("handle busy")

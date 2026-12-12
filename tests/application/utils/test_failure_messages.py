@@ -53,8 +53,19 @@ class MaintenanceFailureMessageTests(unittest.TestCase):
             ),
         )
 
-    def test_the_maintenance_error_stays_a_runtime_error_for_existing_handlers(self):
-        self.assertTrue(issubclass(DatabaseMaintenanceError, RuntimeError))
+    def test_the_maintenance_error_is_its_own_exception_type(self):
+        self.assertEqual(DatabaseMaintenanceError.__bases__, (Exception,))
+        self.assertFalse(issubclass(DatabaseMaintenanceError, RuntimeError))
+        self.assertFalse(issubclass(RuntimeError, DatabaseMaintenanceError))
+
+    def test_a_runtime_error_with_a_safe_looking_text_still_shows_the_generic_text(self):
+        error = RuntimeError(
+            DATABASE_MAINTENANCE_MESSAGE_ACCESS_REPORTED_REPAIR_ERRORS_THE_ORIGINAL
+        )
+        self.assertEqual(
+            maintenance_failure_message(error),
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
+        )
 
 
 if __name__ == "__main__":

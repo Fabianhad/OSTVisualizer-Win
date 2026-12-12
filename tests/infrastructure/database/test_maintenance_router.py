@@ -4,6 +4,9 @@ from unittest.mock import create_autospec
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
+from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceResult,
     IDatabaseMaintenance,
 )
@@ -98,7 +101,7 @@ class MaintenanceBackendRoutingTests(unittest.TestCase):
             lambda: sql.prepare("any", object()),
             lambda: sql.release_target("any", object()),
         ):
-            with self.assertRaisesRegex(RuntimeError, "not available for SQL Server"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "not available for SQL Server"):
                 operation()
         self.assertIs(sql.is_target_current("any", object()), False)
         self.assertEqual(

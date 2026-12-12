@@ -6,6 +6,9 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
 from ost_visualizer.presentation.components.progress_dialog import (
     ProgressDialog,
     ProgressReporter,
@@ -362,6 +365,34 @@ class DialogLifecycleTests(unittest.TestCase):
         finally:
             dialog.cleanup()
             dialog.deleteLater()
+
+    def test_progress_dialog_worker_hands_a_maintenance_error_to_the_caller(self):
+        _dialog_lifecycle_support__app()
+        expected_error = DatabaseMaintenanceError("Compaction stopped.")
+
+        def task():
+            raise expected_error
+
+        dialog = ProgressDialog(
+            "db.mdb", task, label_text=PROGRESS_DIALOG_LABEL_DUPLICATING
+        )
+        timed_out = _fail_safe_timeout(dialog)
+        try:
+            with self.assertLogs(
+                "ost_visualizer.presentation.components.progress_dialog",
+                level="ERROR",
+            ) as logs:
+                rc = dialog.exec()
+            self.assertEqual(timed_out, [])
+            self.assertEqual(rc, QtWidgets.QDialog.DialogCode.Rejected)
+            self.assertIsNone(dialog.result)
+            self.assertIs(dialog.error, expected_error)
+            self.assertEqual(len(logs.records), 1)
+            self.assertIs(logs.records[0].exc_info[1], expected_error)
+        finally:
+            dialog.cleanup()
+            dialog.deleteLater()
+        self.assertIsNone(dialog._thread)
 
     def test_progress_dialog_delivers_worker_progress_to_label(self):
         _dialog_lifecycle_support__app()

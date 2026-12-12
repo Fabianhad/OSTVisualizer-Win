@@ -664,7 +664,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     ):
         target = self.backend.capture_target(str(self.source))
         self.source.write_bytes(b"changed after capture")
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             self.backend.prepare(str(self.source), target)
         self.assertEqual(
             str(raised.exception),
@@ -678,7 +678,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     def test_a_file_replaced_during_capture_reports_the_exact_restart_message(self):
         readings = iter([(1, 10, 8, 1000), (1, 11, 8, 1000)])
         with patch(f"{_MODULE}._signature", lambda _path: next(readings)):
-            with self.assertRaises(RuntimeError) as raised:
+            with self.assertRaises(DatabaseMaintenanceError) as raised:
                 self.backend.capture_target(str(self.source))
         self.assertEqual(
             str(raised.exception),
@@ -695,7 +695,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     ):
         first = self.backend.capture_target(str(self.source))
         self.addCleanup(first.close)
-        with self.assertRaisesRegex(RuntimeError, "active operations"):
+        with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
             self.backend.capture_target(str(self.source))
         self.assertTrue(first.active)
         self.assertEqual(len(self.manager._maintenance_paths), 1)
@@ -720,7 +720,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         prepared = self.stage()
         self.addCleanup(prepared.close)
         self.manager.set_write_blocked(True)
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             prepared.commit()
         self.assertEqual(
             str(raised.exception),
@@ -730,7 +730,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b"original")
         self.manager.set_write_blocked(False)
         self.assertTrue(prepared.commit().success)
-        with self.assertRaises(RuntimeError) as again:
+        with self.assertRaises(DatabaseMaintenanceError) as again:
             prepared.commit()
         self.assertEqual(
             str(again.exception),
@@ -742,7 +742,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         prepared = self.stage()
         self.addCleanup(prepared.close)
         prepared.close()
-        with self.assertRaisesRegex(RuntimeError, "no longer pending"):
+        with self.assertRaisesRegex(DatabaseMaintenanceError, "no longer pending"):
             prepared.commit()
         self.assertEqual(self.source.read_bytes(), b"original")
 
@@ -750,7 +750,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         prepared = self.stage()
         self.addCleanup(prepared.close)
         self.source.write_bytes(b"edited after staging, before commit")
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             prepared.commit()
         self.assertEqual(
             str(raised.exception),
@@ -795,7 +795,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
             _plain_replace(src, dst, backup)
 
         prepared = self.stage(replace)
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             prepared.commit()
         prepared.close()
         self.assertEqual(
@@ -825,7 +825,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             prepared.commit()
         prepared.close()
         self.assertEqual(
@@ -856,7 +856,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with self.assertRaisesRegex(RuntimeError, "Recovery files are preserved"):
+        with self.assertRaisesRegex(DatabaseMaintenanceError, "Recovery files are preserved"):
             prepared.commit()
         prepared.close()
         self.assertTrue((work / "rejected.compact").is_file())
@@ -902,7 +902,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
         with patch(f"{_MODULE}.os.rename", side_effect=OSError("rename blocked")):
-            with self.assertRaises(RuntimeError) as raised:
+            with self.assertRaises(DatabaseMaintenanceError) as raised:
                 prepared.commit()
         prepared.close()
         self.assertEqual(
@@ -942,7 +942,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
     def test_compact_releases_the_lease_and_work_folder_when_the_commit_fails(self):
         self.enterContext(patch(f"{_MODULE}._replace_file", _plain_replace))
         with patch.object(self.manager, "is_write_blocked", return_value=True):
-            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "interrupted"):
                 self.backend.compact(str(self.source))
         self.assertEqual(self.source.read_bytes(), b"original")
         self.assertEqual(list(self.folder.iterdir()), [self.source])
@@ -989,7 +989,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         database.OpenRecordset.return_value.Fields.return_value.Value = 1
         engine = Mock()
         engine.OpenDatabase.return_value = database
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             _table_counts(engine, Path("db.mdb"))
         self.assertEqual(
             str(raised.exception),
@@ -1041,7 +1041,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
                         self.backend.is_target_current(str(self.source), target),
                         False,
                     )
-                    with self.assertRaises(RuntimeError) as refused:
+                    with self.assertRaises(DatabaseMaintenanceError) as refused:
                         self.backend.prepare(str(self.source), target)
                     self.assertEqual(
                         str(refused.exception),
@@ -1058,7 +1058,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
                 try:
                     self._change_only(component)
                     untouched = self.source.read_bytes()
-                    with self.assertRaises(RuntimeError) as refused:
+                    with self.assertRaises(DatabaseMaintenanceError) as refused:
                         prepared.commit()
                     self.assertEqual(
                         str(refused.exception),
@@ -2070,7 +2070,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b"original")
         self.assertTrue(prepared.commit().success)
         self.assertEqual(self.source.read_bytes(), b"compacted")
-        with self.assertRaisesRegex(RuntimeError, "no longer pending"):
+        with self.assertRaisesRegex(DatabaseMaintenanceError, "no longer pending"):
             prepared.commit()
 
     def test_an_interrupt_right_after_a_successful_commit_still_closes_everything(

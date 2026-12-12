@@ -6,6 +6,9 @@ import unittest
 from typing import Optional
 from unittest.mock import patch
 import pyodbc
+from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
@@ -968,7 +971,7 @@ class ConnectionMaintenanceExclusionTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "maintenance"):
                     with manager.connection(path.upper(), autocommit=mode):
                         self.fail("lease granted during maintenance")
-            with self.assertRaisesRegex(RuntimeError, "active operations"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
                 with manager.maintenance(path):
                     self.fail("overlapping maintenance")
         self.assertFalse(manager._maintenance_paths)
@@ -983,7 +986,7 @@ class ConnectionMaintenanceExclusionTests(unittest.TestCase):
             return_value=Mock(),
         ):
             with manager.connection(path):
-                with self.assertRaisesRegex(RuntimeError, "active operations"):
+                with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
                     with manager.maintenance(path):
                         self.fail("active lease compacted")
         conn = manager._read_conns[path]
@@ -2521,7 +2524,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
         manager = MdbConnectionManager()
         busy = "The database has active operations; try again when they finish."
         with manager.connection("messages.mdb"):
-            with self.assertRaises(RuntimeError) as active:
+            with self.assertRaises(DatabaseMaintenanceError) as active:
                 with manager.maintenance("messages.mdb"):
                     self.fail("maintenance granted under an active lease")
             self.assertEqual(str(active.exception), busy)
@@ -2534,7 +2537,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             )
         self.assertEqual(manager._maintenance_paths, set())
         with manager.maintenance("messages.mdb"):
-            with self.assertRaises(RuntimeError) as overlap:
+            with self.assertRaises(DatabaseMaintenanceError) as overlap:
                 with manager.maintenance("messages.mdb"):
                     self.fail("overlapping maintenance granted")
             self.assertEqual(str(overlap.exception), busy)
@@ -3418,11 +3421,11 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 with manager.connection("audit.mdb"):
                     pass
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(DatabaseMaintenanceError):
                 with manager.maintenance("audit.mdb"):
                     pass
         with manager.connection("audit.mdb"):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(DatabaseMaintenanceError):
                 with manager.maintenance("audit.mdb"):
                     pass
         # Pool teardown, including a close that fails and is retried.
@@ -3690,7 +3693,7 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
                 with manager.connection("busy.mdb") as nested:
                     self.assertIs(nested._conn, busy._conn)
             # The same database is refused whatever the spelling of its path.
-            with self.assertRaisesRegex(RuntimeError, "active operations"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
                 with manager.maintenance(os.path.abspath("BUSY.MDB")):
                     self.fail("maintenance granted under a lease on that database")
             self.assertFalse(busy._conn.closed)

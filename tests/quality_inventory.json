@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 662,
-  "method_count": 20123,
+  "method_count": 20129,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -22903,11 +22903,11 @@
       "duplicate_method_names": []
     },
     "tests/application/services/test_database_maintenance_service.py": {
-      "sha256": "288ed41937809a6d0098cceb8873d233774433175f48540fd9cc4d45f7f906d6",
+      "sha256": "37bfc7c6854c9b49096abea6e9884fe9d92a78399f7288e70599ebc258e9efcc",
       "methods": [
         {
           "name": "MaintenanceRefreshTests.test_reentrant_compaction_rejects_duplicate_then_refreshes_exact_database",
-          "line": 151,
+          "line": 154,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22934,7 +22934,7 @@
         },
         {
           "name": "MaintenanceRefreshTests.test_unavailable_and_failed_compaction_release_lock_for_retry",
-          "line": 191,
+          "line": 194,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22965,7 +22965,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_maintenance_exclusion_covers_authoritative_reload",
-          "line": 239,
+          "line": 242,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -22991,7 +22991,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_refresh_uses_loaded_owner_path_for_case_equivalent_target",
-          "line": 270,
+          "line": 273,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23012,7 +23012,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_reload_failure_clears_old_authoritative_projection",
-          "line": 288,
+          "line": 291,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23033,7 +23033,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_reload_exception_and_failed_unload_report_recovery_without_success_event",
-          "line": 302,
+          "line": 305,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -23055,7 +23055,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_unloaded_database_does_not_reload_another_owner_or_publish",
-          "line": 319,
+          "line": 322,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23075,7 +23075,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_captured_source_and_loaded_owner_are_both_exact_lifetimes",
-          "line": 331,
+          "line": 334,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -23109,7 +23109,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_prepare_failure_releases_source_and_lock",
-          "line": 352,
+          "line": 355,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -23130,7 +23130,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_stale_finish_closes_without_commit_or_refresh",
-          "line": 361,
+          "line": 364,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23153,7 +23153,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_failed_commit_closes_without_refresh_and_allows_retry",
-          "line": 376,
+          "line": 379,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23177,7 +23177,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_close_failure_after_commit_still_refreshes_then_reports_cleanup_failure",
-          "line": 396,
+          "line": 399,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23201,7 +23201,7 @@
         },
         {
           "name": "MaintenanceServiceOwnershipTests.test_discard_closes_without_commit_and_releases_lock_even_if_close_fails",
-          "line": 426,
+          "line": 429,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23225,7 +23225,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_prepare_hands_the_captured_identity_to_the_backend_in_order",
-          "line": 444,
+          "line": 447,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -23252,7 +23252,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_failed_source_release_and_interrupts_still_free_the_exclusion_lock",
-          "line": 467,
+          "line": 470,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises",
@@ -23279,7 +23279,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_failed_commit_and_failed_cleanup_report_both_without_refreshing",
-          "line": 494,
+          "line": 497,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23302,7 +23302,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_target_probe_failure_cancels_without_commit_and_releases_exclusion",
-          "line": 514,
+          "line": 517,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23325,7 +23325,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_unload_failure_propagates_but_the_exclusion_lock_is_released",
-          "line": 533,
+          "line": 536,
           "assertions": [
             "self.assertEqual",
             "self.assertRaisesRegex"
@@ -23347,7 +23347,7 @@
         },
         {
           "name": "MaintenanceBoundaryTests.test_concurrent_maintenance_from_another_thread_is_rejected_without_blocking",
-          "line": 546,
+          "line": 549,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -23379,8 +23379,61 @@
           "second_pass_note": "Added (second pass): while a compact is running on the main thread, compact() from another thread returns DatabaseMaintenanceResult(False, 'Database maintenance is already running.') and prepare() raises RuntimeError, both without blocking on the exclusion lock (2 s join); the main compact still completes. Kills the lock-acquisition mutants (blocking acquire) that hung under the original tests."
         },
         {
+          "name": "MaintenanceFailureTextTests.test_a_maintenance_error_in_compaction_shows_its_text_and_frees_the_lock",
+          "line": 623,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIsNotNone",
+            "self.assertTrue",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "DatabaseMaintenanceError",
+            "DatabaseMaintenanceResult",
+            "len",
+            "self.assertEqual",
+            "self.assertIsNotNone",
+            "self.assertLogs",
+            "self.assertTrue",
+            "self.service._operation_lock.acquire",
+            "self.service._operation_lock.release",
+            "self.service.compact"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from compaction shows its text, logs once with the traceback and frees the lock.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "MaintenanceFailureTextTests.test_a_maintenance_error_while_closing_the_work_is_a_cleanup_failure",
+          "line": 640,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertTrue",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "DatabaseMaintenanceError",
+            "DatabaseMaintenanceResult",
+            "Mock",
+            "self.assertFalse",
+            "self.assertLogs",
+            "self.assertTrue",
+            "self.service._operation_lock.acquire",
+            "self.service._operation_lock.release",
+            "self.service.finish"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from closing the work reports the cleanup failure and frees the lock.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "MaintenanceFailureTextTests.test_a_developer_error_in_compaction_shows_the_generic_text",
-          "line": 620,
+          "line": 651,
           "assertions": [
             "self.assertEqual",
             "self.assert_logged_once_with_detail",
@@ -23402,7 +23455,7 @@
         },
         {
           "name": "MaintenanceFailureTextTests.test_a_developer_error_in_the_commit_shows_the_generic_text",
-          "line": 627,
+          "line": 658,
           "assertions": [
             "self.assertEqual",
             "self.assert_logged_once_with_detail",
@@ -23424,7 +23477,7 @@
         },
         {
           "name": "MaintenanceFailureTextTests.test_a_maintenance_error_in_the_commit_shows_its_text",
-          "line": 633,
+          "line": 664,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs"
@@ -23444,7 +23497,7 @@
         },
         {
           "name": "MaintenanceFailureTextTests.test_refusals_of_prepare_are_maintenance_errors",
-          "line": 647,
+          "line": 678,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -59901,7 +59954,7 @@
       "duplicate_method_names": []
     },
     "tests/application/utils/test_failure_messages.py": {
-      "sha256": "24d44915a5b6b29150ba80f5cdc47b41cd00c08e65b0450015e04d06f6c48852",
+      "sha256": "bfd075af387e459790a054f81a5fa6d64d3ff1f159e68655be12904d704d81fd",
       "methods": [
         {
           "name": "MaintenanceFailureMessageTests.test_a_plain_runtime_error_shows_the_generic_text",
@@ -59975,18 +60028,38 @@
           "second_pass_note": ""
         },
         {
-          "name": "MaintenanceFailureMessageTests.test_the_maintenance_error_stays_a_runtime_error_for_existing_handlers",
+          "name": "MaintenanceFailureMessageTests.test_the_maintenance_error_is_its_own_exception_type",
           "line": 56,
           "assertions": [
-            "self.assertTrue"
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertFalse"
           ],
           "calls": [
             "issubclass",
-            "self.assertTrue"
+            "self.assertEqual",
+            "self.assertFalse"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The new type subclasses RuntimeError, so existing handlers keep catching it.",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Failed first: the type derives from Exception only, not RuntimeError, in either direction.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "MaintenanceFailureMessageTests.test_a_runtime_error_with_a_safe_looking_text_still_shows_the_generic_text",
+          "line": 61,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "RuntimeError",
+            "maintenance_failure_message",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: A plain RuntimeError carrying a shared constant still shows the generic sentence.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -97867,11 +97940,11 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/database/test_maintenance_router.py": {
-      "sha256": "c49b9bc2573db0f888941543fc5b62b18e7ece8023670743e7f32edf0f9263ee",
+      "sha256": "0f2439d3a11d7f1e293cd3a1a9fff60f37c741c94ce9ef45cfc3f6326857d036",
       "methods": [
         {
           "name": "MaintenanceBackendRoutingTests.test_backend_router_and_explicit_sql_unsupported",
-          "line": 37,
+          "line": 40,
           "assertions": [
             "access.compact.assert_called_once_with",
             "self.assertFalse",
@@ -97899,7 +97972,7 @@
         },
         {
           "name": "MaintenanceBackendRoutingTests.test_every_maintenance_operation_is_routed_to_the_matching_backend",
-          "line": 50,
+          "line": 53,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -97946,7 +98019,7 @@
         },
         {
           "name": "MaintenanceBackendRoutingTests.test_unregistered_non_access_locator_is_not_routed",
-          "line": 83,
+          "line": 86,
           "assertions": [
             "self.assertEqual",
             "self.assertRaises"
@@ -97968,7 +98041,7 @@
         },
         {
           "name": "MaintenanceBackendRoutingTests.test_sql_maintenance_never_captures_prepares_or_reports_current_targets",
-          "line": 92,
+          "line": 95,
           "assertions": [
             "self.assertIn",
             "self.assertIs",
@@ -97999,7 +98072,7 @@
         },
         {
           "name": "MaintenanceBackendRoutingTests.test_router_owns_every_public_maintenance_port_operation",
-          "line": 109,
+          "line": 112,
           "assertions": [
             "self.assertEqual",
             "self.assertIn"
@@ -144883,11 +144956,11 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/mdb/test_connection_manager.py": {
-      "sha256": "b8aad178c0ec72a170aecc0c12b71bb68cdb87d83147b6e07e086d0cf98227cb",
+      "sha256": "32100fd1ae33e0c6fa8c6874e4f03dd9356226c066013865f989f9d54e8e14d4",
       "methods": [
         {
           "name": "MdbConnectionManagerLifecycleTests.test_successful_read_releases_cursor_and_shutdown_closes_cache",
-          "line": 239,
+          "line": 242,
           "assertions": [
             "self.assert_cursors_released",
             "self.assertEqual",
@@ -144914,7 +144987,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_successful_write_commits_and_releases_cursor",
-          "line": 250,
+          "line": 253,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -144940,7 +145013,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_read_after_successful_write_resets_snapshot_without_reopening",
-          "line": 261,
+          "line": 264,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -144972,7 +145045,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_write_rolls_back_and_releases_cursor_and_connection",
-          "line": 282,
+          "line": 285,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -144997,7 +145070,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_schema_error_rolls_back_and_reuses_healthy_writer",
-          "line": 292,
+          "line": 295,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145024,7 +145097,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_transient_statement_error_reuses_writer_after_successful_rollback",
-          "line": 306,
+          "line": 309,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145051,7 +145124,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_connection_class_error_evicts_even_when_cursor_probe_would_succeed",
-          "line": 320,
+          "line": 323,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145077,7 +145150,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_rollback_evicts_writer_before_next_mutation",
-          "line": 333,
+          "line": 336,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -145110,7 +145183,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_successful_rollback_clears_pending_state_before_writer_reuse",
-          "line": 353,
+          "line": 356,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145139,7 +145212,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_query_exception_closes_cursor_and_invalidates_connection",
-          "line": 368,
+          "line": 371,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertEqual",
@@ -145164,7 +145237,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_cursor_cleanup_evicts_connection_before_reuse",
-          "line": 380,
+          "line": 383,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -145192,7 +145265,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_unhealthy_close_is_retried_before_connection_reuse",
-          "line": 395,
+          "line": 398,
           "assertions": [
             "self.assertFalse",
             "self.assertIn",
@@ -145228,7 +145301,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_close_after_connection_error_is_attempted_once_per_release",
-          "line": 421,
+          "line": 424,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -145270,7 +145343,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_read_statement_error_reuses_healthy_connection",
-          "line": 457,
+          "line": 460,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145294,7 +145367,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_result_parsing_exception_releases_cursor_and_keeps_healthy_cache",
-          "line": 468,
+          "line": 471,
           "assertions": [
             "self.assert_cursors_released",
             "self.assertEqual",
@@ -145322,7 +145395,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_early_return_releases_cursor",
-          "line": 480,
+          "line": 483,
           "assertions": [
             "self.assertEqual",
             "self.assert_cursors_released",
@@ -145348,7 +145421,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_repeated_reads_reuse_one_cached_connection_without_cursor_growth",
-          "line": 493,
+          "line": 496,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145375,7 +145448,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_windows_path_case_variants_share_one_connection_identity",
-          "line": 504,
+          "line": 507,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145397,7 +145470,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_cursor_context_closes_before_outer_read_lease_exits",
-          "line": 514,
+          "line": 517,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145422,7 +145495,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_repeated_inner_queries_do_not_exhaust_access_table_handles",
-          "line": 525,
+          "line": 528,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released"
@@ -145446,7 +145519,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_cursor_connection_uses_managed_connection_wrapper",
-          "line": 536,
+          "line": 539,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertEqual",
@@ -145471,7 +145544,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_nested_read_leases_reuse_connection_without_closing_outer_cursor",
-          "line": 547,
+          "line": 550,
           "assertions": [
             "self.assert_cursors_released",
             "self.assert_all_resources_released",
@@ -145498,7 +145571,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_nested_mixed_mode_lease_is_rejected_without_closing_outer_lease",
-          "line": 559,
+          "line": 562,
           "assertions": [
             "self.assert_cursors_released",
             "self.assert_all_resources_released",
@@ -145522,7 +145595,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_worker_thread_releases_lease_cursors_without_thread_local_cache",
-          "line": 570,
+          "line": 573,
           "assertions": [
             "self.assertEqual",
             "self.assert_cursors_released",
@@ -145555,7 +145628,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_same_database_worker_leases_are_serialized",
-          "line": 588,
+          "line": 591,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -145603,7 +145676,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_database_close_releases_only_requested_database",
-          "line": 627,
+          "line": 630,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145626,7 +145699,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_database_close_releases_read_and_write_connections_for_path",
-          "line": 639,
+          "line": 642,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -145651,7 +145724,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_multiple_databases_isolate_failed_writer_recovery",
-          "line": 654,
+          "line": 657,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -145682,7 +145755,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_writer_does_not_poison_reader_for_same_database",
-          "line": 679,
+          "line": 682,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145712,7 +145785,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_failed_reader_does_not_poison_writer_for_same_database",
-          "line": 698,
+          "line": 701,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145742,7 +145815,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_maintenance_closes_reused_handles_and_reopens_fresh_incarnation",
-          "line": 717,
+          "line": 720,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -145774,7 +145847,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_database_close_failure_retains_connection_for_retry",
-          "line": 744,
+          "line": 747,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -145810,7 +145883,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_reader_refresh_reopens_write_handle_for_same_path_replacement",
-          "line": 770,
+          "line": 773,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -145839,7 +145912,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_routed_reader_refresh_reopens_write_handle_for_same_path_replacement",
-          "line": 791,
+          "line": 794,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -145870,7 +145943,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_shutdown_closes_all_cached_read_and_write_connections",
-          "line": 816,
+          "line": 819,
           "assertions": [
             "self.assert_all_resources_released"
           ],
@@ -145888,7 +145961,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_shutdown_closes_connection_and_cursors_from_active_lease",
-          "line": 825,
+          "line": 828,
           "assertions": [
             "self.assert_all_resources_released"
           ],
@@ -145910,7 +145983,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_client_task_exhaustion_is_classified_without_retry",
-          "line": 834,
+          "line": 837,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -145932,7 +146005,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_other_connect_errors_propagate_unclassified_and_cache_nothing",
-          "line": 848,
+          "line": 851,
           "assertions": [
             "self.assertIs",
             "self.assertNotIsInstance",
@@ -145961,7 +146034,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_write_block_rejects_writer_leases_and_closes_cached_writers_only",
-          "line": 872,
+          "line": 875,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -146000,7 +146073,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_close_attempts_every_connection_and_reports_all_failures",
-          "line": 899,
+          "line": 902,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -146030,7 +146103,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_committed_writer_read_preference_is_ignored_during_active_leases",
-          "line": 928,
+          "line": 931,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -146057,7 +146130,7 @@
         },
         {
           "name": "MdbConnectionManagerLifecycleTests.test_exhaustion_on_another_database_keeps_cached_database_usable",
-          "line": 941,
+          "line": 944,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -146080,7 +146153,7 @@
         },
         {
           "name": "ConnectionMaintenanceExclusionTests.test_connection_manager_excludes_leases_and_closes_both_pools",
-          "line": 958,
+          "line": 961,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -146112,7 +146185,7 @@
         },
         {
           "name": "ConnectionMaintenanceExclusionTests.test_active_lease_and_failed_close_prevent_maintenance",
-          "line": 978,
+          "line": 981,
           "assertions": [
             "conn.close.assert_called_once_with",
             "self.assertIs",
@@ -146145,7 +146218,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_failed_rollback_evicts_writer_even_when_the_health_probe_passes",
-          "line": 1020,
+          "line": 1023,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -146182,7 +146255,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_failed_rollback_of_a_borrowed_writer_read_lease_evicts_only_that_handle",
-          "line": 1047,
+          "line": 1050,
           "assertions": [
             "self.assertIs",
             "self.assertTrue",
@@ -146219,7 +146292,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupted_write_is_not_committed_by_the_next_transaction",
-          "line": 1075,
+          "line": 1078,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertIs",
@@ -146250,7 +146323,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_failed_rollback_during_an_interrupt_is_logged_and_evicts_the_handle",
-          "line": 1100,
+          "line": 1103,
           "assertions": [
             "self.assertIs",
             "self.assertIn",
@@ -146291,7 +146364,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupt_in_a_borrowed_writer_read_lease_is_not_masked_by_a_failed_rollback",
-          "line": 1128,
+          "line": 1131,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -146335,7 +146408,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_second_interrupt_from_the_borrowed_lease_rollback_is_not_swallowed",
-          "line": 1165,
+          "line": 1168,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -146366,7 +146439,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupt_raised_by_the_rollback_itself_evicts_the_handle",
-          "line": 1195,
+          "line": 1198,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertIs",
@@ -146402,7 +146475,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupt_raised_by_the_rollback_of_an_ordinary_failure_evicts_the_handle",
-          "line": 1219,
+          "line": 1222,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertIs",
@@ -146436,7 +146509,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_failed_rollback_after_any_baseexception_evicts_the_handle",
-          "line": 1240,
+          "line": 1243,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertIs",
@@ -146474,7 +146547,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_borrowed_read_lease_rollback_error_never_replaces_a_baseexception",
-          "line": 1271,
+          "line": 1274,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertIs",
@@ -146519,7 +146592,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_ordinary_error_from_the_borrowed_read_lease_rollback_still_propagates",
-          "line": 1311,
+          "line": 1314,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -146548,7 +146621,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupt_alone_does_not_evict_a_handle_that_is_not_known_broken",
-          "line": 1331,
+          "line": 1334,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertFalse",
@@ -146579,7 +146652,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_ordinary_error_is_still_replaced_by_a_failed_borrowed_lease_rollback",
-          "line": 1351,
+          "line": 1354,
           "assertions": [
             "self.assertIs",
             "self.assertIsInstance",
@@ -146613,7 +146686,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_ordinary_error_after_a_caught_failed_rollback_keeps_the_handle",
-          "line": 1375,
+          "line": 1378,
           "assertions": [
             "self.assert_all_resources_released",
             "self.assertFalse",
@@ -146643,7 +146716,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_connect_failure_that_is_not_an_operational_error_is_not_translated",
-          "line": 1399,
+          "line": 1402,
           "assertions": [
             "self.assertIs",
             "self.assertRaises"
@@ -146665,7 +146738,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_a_non_driver_ordinary_error_does_not_run_the_replacement_handler",
-          "line": 1411,
+          "line": 1414,
           "assertions": [
             "self.assertFalse",
             "self.assert_all_resources_released",
@@ -146690,7 +146763,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_an_interrupt_in_a_borrowed_writer_read_lease_keeps_a_cleanly_rolled_back_handle",
-          "line": 1425,
+          "line": 1428,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -146722,7 +146795,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_successful_rollback_of_a_borrowed_writer_read_lease_keeps_the_handle",
-          "line": 1446,
+          "line": 1449,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -146751,7 +146824,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_absolute_and_case_normalized_path_spellings_share_one_identity",
-          "line": 1465,
+          "line": 1468,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -146785,7 +146858,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_path_lock_serializes_leases_spelled_with_different_case",
-          "line": 1489,
+          "line": 1492,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -146827,7 +146900,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_nested_write_leases_share_one_handle_at_any_depth",
-          "line": 1523,
+          "line": 1526,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -146858,7 +146931,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_nested_read_leases_share_one_handle_at_any_depth",
-          "line": 1540,
+          "line": 1543,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -146884,7 +146957,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_writer_lease_never_borrows_the_committed_writer_read_preference",
-          "line": 1553,
+          "line": 1556,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -146923,7 +146996,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_read_after_writer_loss_replaces_the_stale_read_snapshot",
-          "line": 1582,
+          "line": 1585,
           "assertions": [
             "self.assertIn",
             "self.assertIsNot",
@@ -146959,7 +147032,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleHealthTests.test_maintenance_closes_only_the_reserved_database",
-          "line": 1605,
+          "line": 1608,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -146994,7 +147067,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_idle_handle_that_died_is_replaced_by_the_lease_probe",
-          "line": 1666,
+          "line": 1669,
           "assertions": [
             "self.assertTrue",
             "self.assertNotIn",
@@ -147024,7 +147097,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_probe_failure_keeps_the_handle_flagged_until_its_close_succeeds",
-          "line": 1682,
+          "line": 1685,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -147063,7 +147136,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_connection_class_error_with_failed_close_stays_owned_and_is_retried",
-          "line": 1706,
+          "line": 1709,
           "assertions": [
             "self.assertIn",
             "self.assertIs",
@@ -147104,7 +147177,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_statement_error_on_a_dead_handle_replaces_it_via_the_probe",
-          "line": 1736,
+          "line": 1739,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147132,7 +147205,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_statement_error_on_a_healthy_handle_closes_its_probe_cursor_at_once",
-          "line": 1749,
+          "line": 1752,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -147157,7 +147230,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_flagged_writer_is_replaced_without_touching_the_reader",
-          "line": 1759,
+          "line": 1762,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -147188,7 +147261,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_a_flagged_or_dead_writer_borrowed_for_reads_also_drops_the_read_snapshot",
-          "line": 1779,
+          "line": 1782,
           "assertions": [
             "self.assertIn",
             "self.assertTrue",
@@ -147230,7 +147303,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_read_lease_without_a_read_handle_borrows_and_rolls_back_the_writer",
-          "line": 1822,
+          "line": 1825,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -147264,7 +147337,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_write_handle_close_failures_stay_owned_and_are_all_reported",
-          "line": 1845,
+          "line": 1848,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -147305,7 +147378,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_shutdown_forgets_path_locks_and_reader_preferences",
-          "line": 1877,
+          "line": 1880,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -147332,7 +147405,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_client_task_exhaustion_is_recognised_by_either_driver_marker",
-          "line": 1890,
+          "line": 1893,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -147357,7 +147430,7 @@
         },
         {
           "name": "MdbConnectionManagerHandleReplacementTests.test_evicted_handle_is_never_left_flagged_after_a_second_failure",
-          "line": 1913,
+          "line": 1916,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147391,7 +147464,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_nested_cursor_cleanup_failure_defers_the_close_to_the_outermost_lease",
-          "line": 1984,
+          "line": 1987,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147440,7 +147513,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_condemned_shared_handle_is_never_granted_to_another_nested_lease",
-          "line": 2017,
+          "line": 2020,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -147478,7 +147551,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_cleanup_failure_at_depth_three_waits_for_depth_zero",
-          "line": 2041,
+          "line": 2044,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147511,7 +147584,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_failed_deferred_close_stays_owned_and_is_retried_by_the_next_lease",
-          "line": 2061,
+          "line": 2064,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -147554,7 +147627,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_nested_write_lease_cleanup_failure_defers_the_writer_close",
-          "line": 2087,
+          "line": 2090,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -147590,7 +147663,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_nested_borrowed_writer_read_cleanup_failure_defers_the_writer_close",
-          "line": 2106,
+          "line": 2109,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147624,7 +147697,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_outermost_cleanup_failure_still_evicts_immediately",
-          "line": 2127,
+          "line": 2130,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147654,7 +147727,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseEvictionTests.test_outer_error_and_nested_cleanup_failure_close_the_handle_once",
-          "line": 2141,
+          "line": 2144,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147686,7 +147759,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_nested_failure_condemns_the_shared_handle_until_the_outermost_lease_ends",
-          "line": 2242,
+          "line": 2245,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147737,7 +147810,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_nested_failure_at_depth_three_waits_for_depth_zero",
-          "line": 2281,
+          "line": 2284,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147765,7 +147838,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_failed_deferred_close_stays_owned_and_is_retried_by_the_next_lease",
-          "line": 2298,
+          "line": 2301,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -147810,7 +147883,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_outer_connection_error_after_a_nested_one_closes_the_handle_once",
-          "line": 2327,
+          "line": 2330,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -147851,7 +147924,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_nested_statement_error_and_plain_exception_leave_the_handle_healthy",
-          "line": 2355,
+          "line": 2358,
           "assertions": [
             "self.assertFalse",
             "self.assertIs",
@@ -147890,7 +147963,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_nested_error_on_a_handle_already_closed_by_someone_else_flags_nothing",
-          "line": 2385,
+          "line": 2388,
           "assertions": [
             "self.assertEqual",
             "self.assert_all_resources_released",
@@ -147923,7 +147996,7 @@
         },
         {
           "name": "MdbConnectionManagerNestedLeaseFailureTests.test_nested_borrowed_writer_read_rollback_at_lease_end_condemns_the_writer",
-          "line": 2408,
+          "line": 2411,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -147965,7 +148038,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_client_task_exhaustion_message_is_the_exact_user_guidance",
-          "line": 2487,
+          "line": 2490,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance",
@@ -147988,7 +148061,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_maintenance_is_refused_while_writes_are_blocked_and_changes_nothing",
-          "line": 2496,
+          "line": 2499,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148025,7 +148098,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_maintenance_refusals_and_lease_refusals_carry_exact_messages",
-          "line": 2520,
+          "line": 2523,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148062,7 +148135,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_nested_refusals_on_a_condemned_handle_carry_exact_messages",
-          "line": 2559,
+          "line": 2562,
           "assertions": [
             "self.assertTrue",
             "self.assert_all_resources_released",
@@ -148097,7 +148170,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_aggregated_close_failures_use_the_documented_group_message",
-          "line": 2585,
+          "line": 2588,
           "assertions": [
             "self.assertEqual",
             "self.assertCountEqual",
@@ -148126,7 +148199,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_failed_close_after_failed_cursor_cleanup_annotates_the_cursor_error",
-          "line": 2606,
+          "line": 2609,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148162,7 +148235,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_shutdown_discards_health_flags_of_handles_no_longer_owned",
-          "line": 2647,
+          "line": 2650,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148185,7 +148258,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_connection_error_after_the_handle_was_closed_by_someone_else_flags_nothing",
-          "line": 2657,
+          "line": 2660,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148223,7 +148296,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_client_task_exhaustion_text_is_matched_across_args_and_str",
-          "line": 2688,
+          "line": 2691,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -148244,7 +148317,7 @@
         },
         {
           "name": "MdbConnectionManagerMessageAndNoteContractTests.test_replacement_check_returns_a_strict_boolean_for_each_signal",
-          "line": 2707,
+          "line": 2710,
           "assertions": [
             "self.assertIs",
             "healthy.cursor.return_value.close.assert_called_once_with",
@@ -148267,7 +148340,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_the_driver_gets_the_absolute_normalized_path_and_the_lease_mode",
-          "line": 2749,
+          "line": 2752,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -148295,7 +148368,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_a_read_lease_nested_in_a_write_lease_is_refused_and_keeps_pending_work",
-          "line": 2766,
+          "line": 2769,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -148328,7 +148401,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_leases_on_different_databases_do_not_block_each_other",
-          "line": 2789,
+          "line": 2792,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue"
@@ -148359,7 +148432,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_close_database_still_closes_the_write_pool_after_the_read_pool_fails",
-          "line": 2818,
+          "line": 2821,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148388,7 +148461,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_close_database_with_only_the_read_pool_failing_closes_the_writer",
-          "line": 2840,
+          "line": 2843,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -148417,7 +148490,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_shutdown_attempts_every_database_when_each_one_fails_in_both_pools",
-          "line": 2858,
+          "line": 2861,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148449,7 +148522,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_lifting_the_write_block_keeps_cached_writer_handles",
-          "line": 2887,
+          "line": 2890,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -148477,7 +148550,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_only_sqlstate_class_08_marks_the_connection_for_replacement",
-          "line": 2901,
+          "line": 2904,
           "assertions": [
             "self.assertIs",
             "self.assertIs"
@@ -148497,7 +148570,7 @@
         },
         {
           "name": "MdbConnectionManagerConnectContractTests.test_exhaustion_needs_the_08004_state_not_just_a_connection_class_marker",
-          "line": 2913,
+          "line": 2916,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -148517,7 +148590,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_cursor_lease_forwards_statements_results_and_metadata",
-          "line": 2988,
+          "line": 2991,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -148553,7 +148626,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_connection_forwards_commit_rollback_and_driver_info",
-          "line": 3013,
+          "line": 3016,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -148576,7 +148649,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_closing_a_cursor_unregisters_it_once_even_when_the_driver_fails",
-          "line": 3022,
+          "line": 3025,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148604,7 +148677,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_close_cursors_closes_every_open_cursor_and_returns_the_failures",
-          "line": 3043,
+          "line": 3046,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148628,7 +148701,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_cursor_options_are_forwarded_unless_the_driver_rejects_them",
-          "line": 3062,
+          "line": 3065,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148656,7 +148729,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_only_a_failed_driver_rollback_marks_the_wrapper",
-          "line": 3083,
+          "line": 3086,
           "assertions": [
             "self.assertIs",
             "self.assertTrue",
@@ -148684,7 +148757,7 @@
         },
         {
           "name": "ConnectionWrapperContractTests.test_a_rollback_interrupted_by_any_baseexception_marks_the_wrapper",
-          "line": 3097,
+          "line": 3100,
           "assertions": [
             "self.assertIs",
             "self.assertTrue",
@@ -148708,7 +148781,7 @@
         },
         {
           "name": "MdbConnectionManagerLockDisciplineTests.test_the_audit_flags_unlocked_use_from_the_manager_module_only",
-          "line": 3353,
+          "line": 3356,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -148732,7 +148805,7 @@
         },
         {
           "name": "MdbConnectionManagerLockDisciplineTests.test_all_guarded_state_and_driver_calls_stay_under_the_documented_locks",
-          "line": 3365,
+          "line": 3368,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -148788,7 +148861,7 @@
         },
         {
           "name": "MdbConnectionManagerCrossThreadWaitTests.test_close_database_waits_for_the_lease_held_by_another_thread",
-          "line": 3521,
+          "line": 3524,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -148810,7 +148883,7 @@
         },
         {
           "name": "MdbConnectionManagerCrossThreadWaitTests.test_close_write_connections_waits_for_a_write_lease_held_elsewhere",
-          "line": 3530,
+          "line": 3533,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -148832,7 +148905,7 @@
         },
         {
           "name": "MdbConnectionManagerCrossThreadWaitTests.test_the_writer_read_preference_waits_for_the_lease_and_is_then_applied",
-          "line": 3540,
+          "line": 3543,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -148857,7 +148930,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_close_leaves_a_replacement_the_pool_acquired_during_the_close",
-          "line": 3565,
+          "line": 3568,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -148889,7 +148962,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_deferred_close_never_touches_a_handle_pooled_after_the_condemned_one",
-          "line": 3589,
+          "line": 3592,
           "assertions": [
             "self.assertFalse",
             "self.assertIs",
@@ -148926,7 +148999,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_an_unexpected_cursor_cleanup_failure_leaves_the_lease_bookkeeping_clean",
-          "line": 3613,
+          "line": 3616,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -148954,7 +149027,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_a_dead_cached_writer_is_replaced_in_the_write_pool_not_the_read_pool",
-          "line": 3633,
+          "line": 3636,
           "assertions": [
             "self.assertIsNot",
             "self.assertTrue",
@@ -148987,7 +149060,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_a_reader_opened_after_the_writer_was_lost_is_not_rolled_back_as_borrowed",
-          "line": 3660,
+          "line": 3663,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -149018,7 +149091,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_maintenance_is_only_blocked_by_leases_on_the_same_database",
-          "line": 3683,
+          "line": 3686,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -149051,7 +149124,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_the_database_lock_is_reentrant_for_nested_use_on_one_thread",
-          "line": 3701,
+          "line": 3704,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -149080,7 +149153,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_nested_error_on_a_handle_replaced_in_the_pool_flags_nothing",
-          "line": 3723,
+          "line": 3726,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -149115,7 +149188,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_overlapping_maintenance_keeps_each_database_guarded_until_its_own_end",
-          "line": 3746,
+          "line": 3749,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -149144,7 +149217,7 @@
         },
         {
           "name": "MdbConnectionManagerPoolOwnershipTests.test_a_non_driver_failure_in_the_health_probe_propagates_and_flags_nothing",
-          "line": 3765,
+          "line": 3768,
           "assertions": [
             "self.assertIs",
             "self.assertFalse",
@@ -151522,7 +151595,7 @@
       "duplicate_method_names": []
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
-      "sha256": "10eb3c5eea34956cc28dde21da97b6baeef5c07f3502494c140ffff79354c9ba",
+      "sha256": "95adb93647590655c007f346f313d31d38c71335d3584c5110f9c91324164955",
       "methods": [
         {
           "name": "AccessMaintenanceOwnershipTests.test_capture_reserves_closed_handles_until_cancelled",
@@ -199195,11 +199268,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/mdb/test_maintenance_workflow.py": {
-      "sha256": "1c52a928b2a840a3dde961fb1f8f944e038ecd714db8683fec7af80c313c5b9d",
+      "sha256": "09a04a70eb006707f696463d8267fecacb1f200357c1c367ed465b6ac7b0af34",
       "methods": [
         {
           "name": "DatabaseMaintenanceFailureWorkflowTests.test_compaction_and_validation_failure_leave_original_intact",
-          "line": 29,
+          "line": 32,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -199236,7 +199309,7 @@
         },
         {
           "name": "DatabaseMaintenanceFailureWorkflowTests.test_replacement_failing_after_the_original_moved_restores_or_preserves_it",
-          "line": 75,
+          "line": 81,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -199281,7 +199354,7 @@
         },
         {
           "name": "DatabaseMaintenanceFailureWorkflowTests.test_source_change_during_compaction_is_not_overwritten",
-          "line": 136,
+          "line": 142,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -199315,7 +199388,7 @@
         },
         {
           "name": "MaintenanceCapturedOwnerWorkflowTests.test_first_request_captures_source_after_cached_writer_finalizes",
-          "line": 187,
+          "line": 193,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -199370,7 +199443,7 @@
         },
         {
           "name": "MaintenanceCapturedOwnerWorkflowTests.test_changed_owner_or_source_before_prepare_never_starts_compaction",
-          "line": 260,
+          "line": 266,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -308936,11 +309009,11 @@
       "duplicate_method_names": []
     },
     "tests/presentation/components/test_progress_dialog.py": {
-      "sha256": "cb055fce0003aba17116db0039a687e224d2794d5c9b242230c136149c290529",
+      "sha256": "e3195bea53f751e0a9d78c1c3357501ceebe2f1d2397bab54b69d9427f8b1339",
       "methods": [
         {
           "name": "MaintenanceProgressDialogTests.test_escape_cannot_finish_progress_before_worker",
-          "line": 41,
+          "line": 44,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -308978,7 +309051,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_a_dialog_keeps_no_unused_worker_attribute",
-          "line": 78,
+          "line": 81,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertFalse",
@@ -309002,7 +309075,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_cleanup_releases_worker_callback_references",
-          "line": 92,
+          "line": 95,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -309027,7 +309100,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_cleanup_retries_after_worker_wait_timeout",
-          "line": 112,
+          "line": 115,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309064,7 +309137,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_cleanup_tolerates_destroyed_qt_children",
-          "line": 161,
+          "line": 164,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -309088,7 +309161,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_ignores_worker_finish_after_cleanup",
-          "line": 171,
+          "line": 174,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -309112,7 +309185,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_worker_finish_accepts_truthy_and_rejects_falsy_result",
-          "line": 186,
+          "line": 189,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309135,7 +309208,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_worker_finish_waits_for_running_thread_to_stop",
-          "line": 209,
+          "line": 212,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -309158,7 +309231,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_reject_and_close_are_ignored_until_worker_finishes",
-          "line": 234,
+          "line": 237,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -309186,7 +309259,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_does_not_start_worker_before_show",
-          "line": 252,
+          "line": 255,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -309210,7 +309283,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_is_fixed_size_with_centered_progress_bar",
-          "line": 264,
+          "line": 267,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309249,7 +309322,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_paints_track_across_full_progress_width",
-          "line": 284,
+          "line": 287,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -309270,7 +309343,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_title_bar_has_no_window_buttons",
-          "line": 297,
+          "line": 300,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -309297,7 +309370,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_runs_task_on_worker_thread_after_show",
-          "line": 316,
+          "line": 319,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309331,7 +309404,7 @@
         },
         {
           "name": "DialogLifecycleTests.test_progress_dialog_worker_exception_has_no_boolean_result",
-          "line": 341,
+          "line": 344,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309359,8 +309432,41 @@
           "second_pass_note": ""
         },
         {
+          "name": "DialogLifecycleTests.test_progress_dialog_worker_hands_a_maintenance_error_to_the_caller",
+          "line": 369,
+          "assertions": [
+            "self.assertIsNone",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.assertIs",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "DatabaseMaintenanceError",
+            "ProgressDialog",
+            "_dialog_lifecycle_support__app",
+            "_fail_safe_timeout",
+            "dialog.cleanup",
+            "dialog.deleteLater",
+            "dialog.exec",
+            "len",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.assertIsNone",
+            "self.assertLogs"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard (passes before and after): the worker hands a DatabaseMaintenanceError to the caller, logs it once with the traceback, rejects the dialog and shuts its thread down.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "DialogLifecycleTests.test_progress_dialog_delivers_worker_progress_to_label",
-          "line": 366,
+          "line": 397,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309387,7 +309493,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_dialog_is_application_modal_titled_and_laid_out_from_the_config",
-          "line": 485,
+          "line": 516,
           "assertions": [
             "self.assertTrue",
             "self.assertIs",
@@ -309427,7 +309533,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_result_and_error_are_none_until_the_worker_reports",
-          "line": 506,
+          "line": 537,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -309448,7 +309554,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_dialog_opens_centered_over_its_parent",
-          "line": 514,
+          "line": 545,
           "assertions": [
             "self.assertLessEqual",
             "self.assertLessEqual"
@@ -309480,7 +309586,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_progress_text_resizes_the_fixed_dialog_and_late_text_is_ignored",
-          "line": 528,
+          "line": 559,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -309520,7 +309626,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_progress_text_keeps_the_dialogs_own_label_text",
-          "line": 562,
+          "line": 593,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -309540,7 +309646,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_the_dialog_is_380_pixels_wide_before_and_after_progress_text",
-          "line": 574,
+          "line": 605,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309562,7 +309668,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_the_fixed_height_is_exactly_the_layouts_size_hint_and_follows_the_text",
-          "line": 581,
+          "line": 612,
           "assertions": [
             "self.assertEqual",
             "self.assertGreater",
@@ -309590,7 +309696,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_cleanup_survives_a_reporter_whose_qt_object_is_already_deleted",
-          "line": 593,
+          "line": 624,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -309616,7 +309722,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_cleanup_completes_for_a_destroyed_dialog_that_was_connected_to_signals",
-          "line": 604,
+          "line": 635,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -309649,7 +309755,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_cleanup_only_tolerates_the_known_disconnect_errors",
-          "line": 629,
+          "line": 660,
           "assertions": [
             "self.assertFalse",
             "self.assertRaises"
@@ -309677,7 +309783,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_each_tolerated_disconnect_error_is_ignored_for_both_signals",
-          "line": 659,
+          "line": 690,
           "assertions": [
             "self.assertTrue",
             "self.assertIsNone",
@@ -309705,7 +309811,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_the_default_label_text_is_processing",
-          "line": 684,
+          "line": 715,
           "assertions": [
             "self.assertEqual"
           ],
@@ -309723,7 +309829,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_finishing_is_ignored_after_cleanup_and_before_the_worker_reports",
-          "line": 690,
+          "line": 721,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -309743,7 +309849,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_dialog_accepts_only_once_the_worker_thread_has_really_finished",
-          "line": 702,
+          "line": 733,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309771,7 +309877,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_cleanup_disconnects_the_reporter_and_the_thread_from_the_dialog",
-          "line": 720,
+          "line": 751,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309801,7 +309907,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_cleanup_stops_a_running_worker_and_the_busy_animation",
-          "line": 739,
+          "line": 770,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -309834,7 +309940,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_showing_twice_starts_one_worker_and_cleanup_before_start_starts_none",
-          "line": 757,
+          "line": 788,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309858,7 +309964,7 @@
         },
         {
           "name": "ProgressDialogContractTests.test_progress_from_the_worker_is_applied_in_order_on_the_ui_thread",
-          "line": 777,
+          "line": 808,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -309887,7 +309993,7 @@
         },
         {
           "name": "WorkerThreadContractTests.test_run_reports_the_result_and_releases_the_callable",
-          "line": 807,
+          "line": 838,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -309912,7 +310018,7 @@
         },
         {
           "name": "WorkerThreadContractTests.test_run_logs_and_reports_an_exception_instead_of_a_result",
-          "line": 826,
+          "line": 857,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -309943,7 +310049,7 @@
         },
         {
           "name": "WorkerThreadContractTests.test_run_releases_the_callable_even_when_a_non_exception_escapes",
-          "line": 844,
+          "line": 875,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -309967,7 +310073,7 @@
         },
         {
           "name": "BusyProgressBarContractTests.test_bar_is_a_fixed_size_busy_indicator_without_text",
-          "line": 870,
+          "line": 901,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -309999,7 +310105,7 @@
         },
         {
           "name": "BusyProgressBarContractTests.test_animation_runs_only_while_the_bar_is_shown_and_never_restarts",
-          "line": 879,
+          "line": 910,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue",
@@ -310030,7 +310136,7 @@
         },
         {
           "name": "BusyProgressBarContractTests.test_timer_tick_advances_and_wraps_the_chunk_and_foreign_timers_are_ignored",
-          "line": 896,
+          "line": 927,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -310056,7 +310162,7 @@
         },
         {
           "name": "BusyProgressBarContractTests.test_track_is_a_three_pixel_line_through_the_middle_and_chunk_follows_offset",
-          "line": 913,
+          "line": 944,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -310076,7 +310182,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_bar_paints_the_track_and_the_clipped_moving_chunk_in_palette_colours",
-          "line": 950,
+          "line": 981,
           "assertions": [
             "self.assertNotEqual",
             "self.assertEqual",
@@ -310114,7 +310220,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_completion_is_handled_on_the_ui_thread",
-          "line": 971,
+          "line": 1002,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -310137,7 +310243,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_reject_is_refused_after_completion_until_the_thread_has_finished",
-          "line": 988,
+          "line": 1019,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -310159,7 +310265,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_a_reporting_worker_is_never_blocked_by_the_ui_thread",
-          "line": 1002,
+          "line": 1033,
           "assertions": [
             "self.assertTrue"
           ],
@@ -310184,7 +310290,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_progress_reported_on_the_ui_thread_waits_for_the_event_loop",
-          "line": 1025,
+          "line": 1056,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -310207,7 +310313,7 @@
         },
         {
           "name": "ProgressDialogThreadingContractTests.test_cleanup_disconnects_only_its_own_slots_and_waits_a_bounded_time",
-          "line": 1037,
+          "line": 1068,
           "assertions": [
             "self.assertEqual",
             "self.assertIsInstance",
@@ -310240,7 +310346,7 @@
         },
         {
           "name": "ProgressFrameWordingTests.test_every_frame_shows_the_step_as_a_value_after_its_operation",
-          "line": 1058,
+          "line": 1089,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -310267,7 +310373,7 @@
         },
         {
           "name": "ProgressFrameWordingTests.test_names_and_steps_shown_in_a_frame_start_with_a_capital",
-          "line": 1079,
+          "line": 1110,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -385362,7 +385468,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/handlers/test_file_operation_handler.py": {
-      "sha256": "4c76cd6db45a87c9db7065037c64f8a74151ce34aaa1131e6848618315aa9704",
+      "sha256": "169bc0461b2f7480a6cf9ae5ffd7942c2b7a2cf8da353aca1a78a9b12bd3ec7a",
       "methods": [
         {
           "name": "FileOperationDeferredUnloadTests.test_project_unload_flushes_pending_writes_before_unload",
@@ -387142,8 +387248,55 @@
           "second_pass_note": "Fresh verdict: release_target raising after success shows one cleanup warning, the info message and busy reset still happen. Retained."
         },
         {
-          "name": "FileOperationHandlerCompactDatabaseTests.test_a_cleanup_failure_after_a_reported_error_is_only_logged",
+          "name": "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_from_the_release_is_a_cleanup_failure",
           "line": 3223,
+          "assertions": [
+            "self.assertEqual",
+            "self.maintenance.release_target.assert_called_once_with",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertFalse"
+          ],
+          "calls": [
+            "DatabaseMaintenanceError",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.compact",
+            "self.maintenance.release_target.assert_called_once_with"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from release_target shows the cleanup warning once, clears the busy, pending and maintenance flags.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_from_the_discard_still_releases_the_target",
+          "line": 3243,
+          "assertions": [
+            "self.maintenance.discard.assert_called_once_with",
+            "self.maintenance.release_target.assert_called_once_with",
+            "self.assertFalse",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "DatabaseMaintenanceError",
+            "delete",
+            "self.assertFalse",
+            "self.assertLogs",
+            "self.compact",
+            "self.maintenance.discard.assert_called_once_with",
+            "self.maintenance.release_target.assert_called_once_with"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 DatabaseMaintenanceError derives from Exception: Guard: a maintenance error from discard is logged and the target is still released.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "FileOperationHandlerCompactDatabaseTests.test_a_cleanup_failure_after_a_reported_error_is_only_logged",
+          "line": 3252,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -387165,7 +387318,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_a_cleanup_failure_for_a_changed_target_is_only_logged",
-          "line": 3242,
+          "line": 3271,
           "assertions": [
             "self.assertEqual",
             "self.assertLogs"
@@ -387186,7 +387339,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_discard_failure_does_not_prevent_releasing_the_target",
-          "line": 3254,
+          "line": 3283,
           "assertions": [
             "self.maintenance.discard.assert_called_once_with",
             "self.maintenance.release_target.assert_called_once_with",
@@ -387208,7 +387361,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_a_dialog_destroyed_before_the_final_report_is_not_driven_again",
-          "line": 3262,
+          "line": 3291,
           "assertions": [
             "self.assertEqual",
             "self.maintenance.release_target.assert_called_once_with",
@@ -387231,7 +387384,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_begin_and_finish_use_a_serial_so_only_the_latest_operation_completes",
-          "line": 3272,
+          "line": 3301,
           "assertions": [
             "self.assertNotEqual",
             "self.assertIs",
@@ -387257,7 +387410,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_a_fresh_handler_reports_no_pending_operation",
-          "line": 3284,
+          "line": 3313,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -387276,7 +387429,7 @@
         },
         {
           "name": "FileOperationHandlerCompactDatabaseTests.test_maintenance_is_allowed_only_with_a_service_no_pending_operation_and_access",
-          "line": 3290,
+          "line": 3319,
           "assertions": [
             "self.assertIs",
             "self.access.can_maintain_database.assert_called_with",
@@ -387297,7 +387450,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_open_files_refreshes_state_registers_entries_and_releases_the_dialog",
-          "line": 3469,
+          "line": 3498,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387325,7 +387478,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_the_dialog_is_given_the_handlers_collaborators_and_permission_checks",
-          "line": 3500,
+          "line": 3529,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -387357,7 +387510,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_access_changes_refresh_the_dialog_only_while_maintenance_is_available",
-          "line": 3531,
+          "line": 3560,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -387381,7 +387534,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_maintenance_request_is_forwarded_with_the_dialog_first",
-          "line": 3559,
+          "line": 3588,
           "assertions": [
             "self.assertEqual"
           ],
@@ -387405,7 +387558,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_destroyed_window_or_dialog_ends_the_operation_without_reading_it",
-          "line": 3582,
+          "line": 3611,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387433,7 +387586,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_unchecking_a_loaded_access_entry_flushes_unloads_and_disconnects",
-          "line": 3612,
+          "line": 3641,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387461,7 +387614,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_failed_flush_or_unload_keeps_an_access_entry_checked_and_saved",
-          "line": 3630,
+          "line": 3659,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -387492,7 +387645,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_unchecking_an_access_entry_that_is_not_loaded_still_attempts_the_unload",
-          "line": 3664,
+          "line": 3693,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387516,7 +387669,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_only_unchecked_loaded_sql_entries_are_drained",
-          "line": 3676,
+          "line": 3705,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387543,7 +387696,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_the_interim_checked_state_cannot_be_saved_so_nothing_is_unloaded",
-          "line": 3714,
+          "line": 3743,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387569,7 +387722,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_all_sql_drains_must_finish_and_the_changes_apply_exactly_once",
-          "line": 3734,
+          "line": 3763,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -387606,7 +387759,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_drain_completion_for_a_superseded_operation_applies_nothing",
-          "line": 3761,
+          "line": 3790,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387633,7 +387786,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_one_failed_drain_restores_only_that_entry_and_reports_it",
-          "line": 3775,
+          "line": 3804,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387663,7 +387816,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_removed_loaded_sql_entry_whose_drain_fails_is_added_back_checked",
-          "line": 3803,
+          "line": 3832,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387687,7 +387840,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_the_final_checked_state_save_failure_is_reported_and_stops_loading",
-          "line": 3818,
+          "line": 3847,
           "assertions": [
             "self.assertEqual",
             "self.files.load_file.assert_not_called"
@@ -387713,7 +387866,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_loaded_files_publish_file_opened_and_failed_loads_are_unchecked",
-          "line": 3839,
+          "line": 3868,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387737,7 +387890,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_a_checked_sql_entry_is_started_through_the_coordinator_not_loaded",
-          "line": 3868,
+          "line": 3897,
           "assertions": [
             "self.files.load_file.assert_not_called",
             "self.assertEqual",
@@ -387760,7 +387913,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_only_sql_entries_are_restarted_when_their_settings_change",
-          "line": 3880,
+          "line": 3909,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -387782,7 +387935,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_removed_entries_are_cleaned_up_per_backend",
-          "line": 3898,
+          "line": 3927,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -387808,7 +387961,7 @@
         },
         {
           "name": "FileOperationHandlerOpenFilesFlowTests.test_without_a_registry_removed_access_entries_are_simply_dropped",
-          "line": 3914,
+          "line": 3943,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -387829,7 +387982,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_restart_stops_the_session_directly_when_the_database_is_not_loaded",
-          "line": 3924,
+          "line": 3953,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387854,7 +388007,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_restart_of_a_loaded_database_flushes_drains_then_stops",
-          "line": 3939,
+          "line": 3968,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387879,7 +388032,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_failed_flush_before_a_restart_warns_and_never_drains",
-          "line": 3955,
+          "line": 3984,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -387900,7 +388053,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_failed_drain_before_a_restart_warns_and_keeps_the_session",
-          "line": 3973,
+          "line": 4002,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -387922,7 +388075,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_finished_restart_only_starts_entries_that_are_still_checked_sql",
-          "line": 3997,
+          "line": 4026,
           "assertions": [
             "self.collab.start_database.assert_called_once_with",
             "self.assertEqual"
@@ -387944,7 +388097,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_removed_session_that_was_re_added_unchecked_is_left_alone",
-          "line": 4008,
+          "line": 4037,
           "assertions": [
             "self.collab.start_database.assert_not_called",
             "self.assertEqual",
@@ -387972,7 +388125,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_removed_session_that_was_re_added_checked_is_restarted",
-          "line": 4021,
+          "line": 4050,
           "assertions": [
             "self.collab.start_database.assert_called_once_with"
           ],
@@ -387991,7 +388144,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_removed_session_is_unregistered_disconnected_and_its_credential_deleted",
-          "line": 4027,
+          "line": 4056,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -388019,7 +388172,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_replaced_descriptor_survives_the_removal_of_an_older_entry",
-          "line": 4042,
+          "line": 4071,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388047,7 +388200,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_removal_without_registry_or_credential_store_still_disconnects",
-          "line": 4060,
+          "line": 4089,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -388067,7 +388220,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_an_unregistered_removed_entry_still_deletes_its_credential",
-          "line": 4069,
+          "line": 4098,
           "assertions": [
             "credentials.delete_password.assert_called_once"
           ],
@@ -388087,7 +388240,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_credential_that_cannot_be_deleted_is_reported",
-          "line": 4076,
+          "line": 4105,
           "assertions": [
             "self.assertEqual"
           ],
@@ -388108,7 +388261,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_unload_of_a_path_that_is_not_an_open_entry_unloads_without_disconnecting",
-          "line": 4093,
+          "line": 4122,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388130,7 +388283,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_unload_of_an_open_access_entry_unchecks_unloads_and_disconnects",
-          "line": 4110,
+          "line": 4139,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388152,7 +388305,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_unload_without_a_selected_file_reports_nothing_loaded",
-          "line": 4120,
+          "line": 4149,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388173,7 +388326,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_drain_that_cannot_even_start_reports_its_error_and_keeps_the_entry",
-          "line": 4137,
+          "line": 4166,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388199,7 +388352,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_drain_that_cannot_start_passes_its_exception_to_the_warning",
-          "line": 4167,
+          "line": 4196,
           "assertions": [
             "warning.assert_called_once_with",
             "self.assertFalse"
@@ -388223,7 +388376,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_sql_unload_completion_for_a_superseded_operation_is_ignored",
-          "line": 4186,
+          "line": 4215,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388248,7 +388401,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_sql_unload_drain_failure_reports_its_message_or_the_default",
-          "line": 4199,
+          "line": 4228,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388274,7 +388427,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_failed_critical_flush_blocks_a_direct_unload",
-          "line": 4218,
+          "line": 4247,
           "assertions": [
             "self.assertEqual"
           ],
@@ -388293,7 +388446,7 @@
         },
         {
           "name": "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_an_unloaded_sql_entry_is_detached_locally",
-          "line": 4226,
+          "line": 4255,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388316,7 +388469,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_creation_without_permission_does_nothing_and_returns_false",
-          "line": 4284,
+          "line": 4313,
           "assertions": [
             "self.assertEqual",
             "opened.assert_not_called",
@@ -388347,7 +388500,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_each_missing_sql_collaborator_reports_unavailable_support",
-          "line": 4302,
+          "line": 4331,
           "assertions": [
             "self.assertEqual",
             "opened.assert_not_called",
@@ -388375,7 +388528,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_the_creation_dialog_is_given_the_catalog_creator_and_permission_check",
-          "line": 4327,
+          "line": 4356,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -388403,7 +388556,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_a_destroyed_window_or_dialog_after_the_dialog_means_no_creation",
-          "line": 4346,
+          "line": 4375,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -388429,7 +388582,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_an_already_listed_database_is_refused_without_changes",
-          "line": 4371,
+          "line": 4400,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388457,7 +388610,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_a_password_is_stored_only_for_sql_authentication_with_a_password",
-          "line": 4393,
+          "line": 4422,
           "assertions": [
             "self.assertEqual",
             "opened.assert_called_once",
@@ -388491,7 +388644,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_a_state_save_failure_reloads_state_and_removes_the_written_credential",
-          "line": 4426,
+          "line": 4455,
           "assertions": [
             "self.assertEqual",
             "opened.assert_not_called",
@@ -388521,7 +388674,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_creation_registers_the_new_descriptor_before_opening_it",
-          "line": 4445,
+          "line": 4474,
           "assertions": [
             "self.assertEqual"
           ],
@@ -388545,7 +388698,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_opening_that_cannot_start_reports_the_saved_connection",
-          "line": 4477,
+          "line": 4506,
           "assertions": [
             "completed.wait.assert_not_called",
             "self.assertEqual",
@@ -388570,7 +388723,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_the_wait_for_the_first_open_is_never_shorter_than_thirty_seconds",
-          "line": 4500,
+          "line": 4529,
           "assertions": [
             "completed.wait.assert_called_once_with"
           ],
@@ -388591,7 +388744,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_opening_reports_each_way_the_progress_can_end",
-          "line": 4515,
+          "line": 4544,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -388617,7 +388770,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_a_window_destroyed_during_the_open_wait_returns_false_quietly",
-          "line": 4545,
+          "line": 4574,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -388638,7 +388791,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationContractTests.test_a_ready_database_returns_true_even_if_the_wait_result_is_missing",
-          "line": 4558,
+          "line": 4587,
           "assertions": [
             "self.assertIs",
             "self.assertEqual"
@@ -388660,7 +388813,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_open_files_state_save_failure_warns_on_the_window",
-          "line": 4593,
+          "line": 4622,
           "assertions": [
             "self.assert_single_warning"
           ],
@@ -388681,7 +388834,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_credential_commit_failures_warn_on_the_window",
-          "line": 4603,
+          "line": 4632,
           "assertions": [
             "self.assert_single_warning",
             "self.assertEqual"
@@ -388707,7 +388860,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_a_failed_load_whose_unchecked_state_cannot_be_saved_warns_on_the_window",
-          "line": 4631,
+          "line": 4660,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -388729,7 +388882,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_a_failed_restart_close_warns_on_the_window",
-          "line": 4650,
+          "line": 4679,
           "assertions": [
             "self.assert_single_warning"
           ],
@@ -388748,7 +388901,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_unload_state_save_failures_warn_on_the_window",
-          "line": 4659,
+          "line": 4688,
           "assertions": [
             "self.assert_single_warning"
           ],
@@ -388769,7 +388922,7 @@
         },
         {
           "name": "FileOperationHandlerWarningOwnerTests.test_a_second_file_operation_is_refused_with_a_warning_on_the_window",
-          "line": 4686,
+          "line": 4715,
           "assertions": [
             "self.assert_single_warning"
           ],
@@ -388788,7 +388941,7 @@
         },
         {
           "name": "FileOperationHandlerDialogReleaseTests.test_open_files_releases_the_dialog_when_exec_cleanup_or_unsubscribe_fails",
-          "line": 4715,
+          "line": 4744,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388816,7 +388969,7 @@
         },
         {
           "name": "FileOperationHandlerDialogReleaseTests.test_creation_releases_the_dialog_when_exec_or_cleanup_fails",
-          "line": 4751,
+          "line": 4780,
           "assertions": [
             "self.assertEqual",
             "self.assertFalse",
@@ -388843,7 +388996,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_the_saved_state_file_holds_the_descriptor_but_never_the_password",
-          "line": 4838,
+          "line": 4867,
           "assertions": [
             "self.assertIs",
             "self.assertNotIn",
@@ -388873,7 +389026,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_failure_warnings_never_contain_the_password",
-          "line": 4858,
+          "line": 4887,
           "assertions": [
             "self.assertIs",
             "self.assertEqual",
@@ -388906,7 +389059,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_the_same_database_guid_is_one_database_whatever_its_server_or_name",
-          "line": 4891,
+          "line": 4920,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -388928,7 +389081,7 @@
         },
         {
           "name": "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_a_new_database_guid_with_the_same_name_is_a_new_database",
-          "line": 4908,
+          "line": 4937,
           "assertions": [
             "self.assertIs",
             "self.assertIs",
@@ -388955,7 +389108,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_every_entry_with_a_failed_sql_drain_is_restored_and_reported",
-          "line": 4925,
+          "line": 4954,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -388985,7 +389138,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_every_access_entry_whose_flush_fails_stays_checked_and_loaded",
-          "line": 4951,
+          "line": 4980,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -389015,7 +389168,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_every_unchecked_offline_sql_entry_is_detached_locally",
-          "line": 4981,
+          "line": 5010,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -389043,7 +389196,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_every_newly_checked_entry_is_loaded_or_started",
-          "line": 5004,
+          "line": 5033,
           "assertions": [
             "self.assertEqual",
             "self.files.load_file.assert_called_once_with",
@@ -389070,7 +389223,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_every_removed_entry_is_cleaned_up_after_a_retained_one",
-          "line": 5035,
+          "line": 5064,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone",
@@ -389096,7 +389249,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_a_failed_critical_flush_is_the_only_recorded_drain_failure",
-          "line": 5052,
+          "line": 5081,
           "assertions": [
             "apply.assert_called_once",
             "self.assertEqual",
@@ -389124,7 +389277,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_drain_failures_handed_to_the_apply_step_are_exactly_the_failed_ones",
-          "line": 5076,
+          "line": 5105,
           "assertions": [
             "apply.assert_called_once",
             "self.assertEqual",
@@ -389156,7 +389309,7 @@
         },
         {
           "name": "FileOperationHandlerEveryEntryIsProcessedTests.test_no_drain_failures_are_recorded_when_every_drain_succeeds",
-          "line": 5108,
+          "line": 5137,
           "assertions": [
             "apply.assert_called_once",
             "self.assertEqual",
@@ -389183,7 +389336,7 @@
         },
         {
           "name": "FileOperationHandlerOpenWaitWorkerTests.test_the_progress_worker_returns_the_reported_open_outcome",
-          "line": 5137,
+          "line": 5166,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual",
@@ -389217,7 +389370,7 @@
         },
         {
           "name": "FileOperationHandlerOpenWaitWorkerTests.test_a_completion_flag_without_a_report_fails_closed",
-          "line": 5174,
+          "line": 5203,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -509433,7 +509586,7 @@
     }
   },
   "discovery": {
-    "count": 20154,
+    "count": 20160,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",
