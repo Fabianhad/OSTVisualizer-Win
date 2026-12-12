@@ -989,6 +989,31 @@ infrastructure ----------|
   annotation conversion share `common/page_transform.hpp`;
   `PageExportData` requires explicit canonical dimensions, and non-blank pages
   also require a source path and explicit pre-rotation source dimensions.
+- PDF export of a page with a visible Overlay is vector, not a picture. When
+  the Overlay shows with the drawing (Both), or alone outside its full-page
+  rect, `PDFExporter._configure_layered_background` passes the overlay PDF
+  page, its displayed size and `overlay_placement_matrix`
+  (`exporters/overlay_composite.py`, the on-screen translate, rotate+deskew,
+  scale order) to `ost_pdf_writer`, which draws each drawing as an isolated
+  transparency-group form in an optional-content layer named after the
+  Original/Overlay display modes. In Both mode each layer is tinted with the
+  Overlay Pages recipe: white backdrop, `/Saturation` white fill (gray), then
+  `/Screen` with the layer color, so black ink takes the layer color, gray ink a
+  lighter shade and white stays white. `COMPARE_BASE_LAYER_RGB` is red
+  (255, 0, 0), `COMPARE_OVERLAY_LAYER_RGB` blue (0, 0, 255), and the overlay
+  layer is drawn over the base with `COMPARE_OVERLAY_BLEND_MODE` (`Darken`), so
+  ink in both drawings prints black. Overlay alone stays untinted. Text stays
+  searchable, embedded images keep their encoding and are tinted by the same
+  blend, and source-page markups are flattened into their layer. TIFF drawings
+  enter as one image PDF at native size (capped at `_RASTER_LAYER_MAX_POINTS`).
+  A missing, damaged or password-protected overlay stops the export with the
+  plain overlay message. If the native merge refuses the layered pages, the
+  exporter logs one WARNING, rebuilds only those pages with the old picture
+  chain (`_configure_raster_page_background`, composite at the interactive PDF
+  scale) and adds one notice per page to the success message through
+  `ExportResultDto.warnings`; never fall back silently. No new dependency: the
+  recipe uses the QPDF already in `ost_pdf_writer`, so changing it needs that
+  module rebuilt.
 
 ### Persistence
 

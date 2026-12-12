@@ -227,7 +227,29 @@ NB_MODULE(ost_pdf_writer, m)
             .def_rw("flip_y", &PDFWriter::PageExportData::flip_y,
                     "Flip source content vertically before user rotation")
             .def_rw("is_blank", &PDFWriter::PageExportData::is_blank,
-                    "True if this is a blank page (no source PDF)");
+                    "True if this is a blank page (no source PDF)")
+            .def_rw("overlay_pdf", &PDFWriter::PageExportData::overlay_pdf,
+                    "Path to the overlay PDF drawn as a second layer (empty for none)")
+            .def_rw("overlay_page_index", &PDFWriter::PageExportData::overlay_page_index,
+                    "Zero-based page index of the overlay PDF")
+            .def_rw("overlay_width", &PDFWriter::PageExportData::overlay_width,
+                    "Width of the overlay page's placement rect in points")
+            .def_rw("overlay_height", &PDFWriter::PageExportData::overlay_height,
+                    "Height of the overlay page's placement rect in points")
+            .def_rw("overlay_matrix", &PDFWriter::PageExportData::overlay_matrix,
+                    "PDF matrix [a b c d e f] from the overlay rect to source page space")
+            .def_rw("tint_layers", &PDFWriter::PageExportData::tint_layers,
+                    "Tint each layer from its color (black ink) to white (paper)")
+            .def_rw("base_tint_rgb", &PDFWriter::PageExportData::base_tint_rgb,
+                    "RGB 0-255 tint of the source page layer")
+            .def_rw("overlay_tint_rgb", &PDFWriter::PageExportData::overlay_tint_rgb,
+                    "RGB 0-255 tint of the overlay layer")
+            .def_rw("overlay_blend_mode", &PDFWriter::PageExportData::overlay_blend_mode,
+                    "PDF blend mode of the overlay layer over the source page layer")
+            .def_rw("base_layer_name", &PDFWriter::PageExportData::base_layer_name,
+                    "Optional content layer name of the source page (empty for none)")
+            .def_rw("overlay_layer_name", &PDFWriter::PageExportData::overlay_layer_name,
+                    "Optional content layer name of the overlay (empty for none)");
         nb::class_<PDFWriter>(m, "PDFWriter",
                               "PDF writer and annotation manager")
             .def(nb::init<>(),

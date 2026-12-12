@@ -81,11 +81,21 @@ from ..pdf.renderers.annotation_renderer import (
 )
 from ..pdf.services.composite_renderer import CompositeRenderer
 from . import ost_pdf_writer
+from .overlay_composite import (
+    COMPARE_BASE_LAYER_RGB,
+    COMPARE_OVERLAY_BLEND_MODE,
+    COMPARE_OVERLAY_LAYER_RGB,
+    overlay_placement_matrix,
+)
 from ...texts import (
     EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
+    IMAGE_SHOW_MODE_ITEM_ORIGINAL,
+    IMAGE_SHOW_MODE_ITEM_OVERLAY,
     PDF_EXPORTER_LABEL_TAKEOFF,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE,
 )
 from ....shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
@@ -108,6 +118,7 @@ _INCHES_TO_FEET = 1.0 / 12.0
 _PDF_POINTS_PER_INCH = 72
 _OVERLAY_DIRECT_FULL_PAGE_TOLERANCE_POINTS = 3.0
 _OVERLAY_DIRECT_ROTATION_TOLERANCE_RADIANS = 1e-6
+_RASTER_LAYER_MAX_POINTS = 14400.0
 _ELEVATION_CALLOUT_BOX_WIDTH = 180.0
 _ELEVATION_CALLOUT_BOX_HEIGHT = 52.0
 _ELEVATION_CALLOUT_FONT_SIZE = 10.0
@@ -166,6 +177,7 @@ class PDFExporter:
             with tempfile.TemporaryDirectory(prefix="ost_pdf_export_") as temp_dir:
                 total = len(pages_data)
                 page_exports = []
+                layered_pages = []
                 for idx, page_data in enumerate(pages_data):
                     page: Page = page_data.page
                     if on_progress:
@@ -222,9 +234,10 @@ class PDFExporter:
                     )
                     export_data = ost_pdf_writer.PageExportData()
                     self._configure_export_geometry(export_data, page_info)
-                    self._configure_page_background(
+                    if self._configure_page_background(
                         export_data, page, page_info, temp_dir
-                    )
+                    ):
+                        layered_pages.append((export_data, page, page_info))
                     export_data.takeoffs = takeoff_data
                     export_data.arrows = arrow_data
                     export_data.rects = rect_data
@@ -244,9 +257,24 @@ class PDFExporter:
                         error_message=EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
                         error_code=ExportErrorCode.NO_DATA,
                     )
-                if not self._writer.merge_pages_with_annotations(
+                merged = self._writer.merge_pages_with_annotations(
                     page_exports, output_path
-                ):
+                )
+                warnings: tuple[str, ...] = ()
+                if not merged and layered_pages:
+                    logger.warning(
+                        "Vector overlay merge failed for %d page(s), retrying "
+                        "them as pictures: %s",
+                        len(layered_pages),
+                        self._writer.get_last_error(),
+                    )
+                    warnings = self._use_raster_overlay_backgrounds(
+                        layered_pages, temp_dir
+                    )
+                    merged = self._writer.merge_pages_with_annotations(
+                        page_exports, output_path
+                    )
+                if not merged:
                     err = self._writer.get_last_error()
                     logger.error("Failed to merge pages: %s", err)
                     return ExportResultDto(
@@ -259,6 +287,7 @@ class PDFExporter:
                     success=True,
                     format_name="PDF",
                     page_count=len(page_exports),
+                    warnings=warnings,
                 )
         except _SourcePageUnavailable as exc:
             logger.error("PDF export stopped: %s", exc)
@@ -314,18 +343,186 @@ class PDFExporter:
         export_data.flip_x = bool(page_info["flip_x"])
         export_data.flip_y = bool(page_info["flip_y"])
 
+    @staticmethod
+    def _visible_layers(page: Page) -> tuple[bool, bool]:
+        show_original, show_overlay = mode_to_flags(page.image_show_mode)
+        main_visible = bool(page.image_path and page.layer_visible and show_original)
+        overlay_visible = bool(page.overlay_image_path and show_overlay)
+        return main_visible, overlay_visible
+
     def _configure_page_background(
         self,
         export_data: Any,
         page: Page,
         page_info: PageRenderInfo,
         temp_dir: str,
-    ) -> None:
-        show_original, show_overlay = mode_to_flags(page.image_show_mode)
-        main_path = page.image_path or ""
+    ) -> bool:
+        main_visible, overlay_visible = self._visible_layers(page)
+        if overlay_visible and (
+            main_visible or not self._overlay_rect_matches_page(page)
+        ):
+            if self._configure_layered_background(
+                export_data, page, page_info, temp_dir, with_base=main_visible
+            ):
+                return True
+        self._configure_raster_page_background(export_data, page, page_info, temp_dir)
+        return False
+
+    def _configure_layered_background(
+        self,
+        export_data: Any,
+        page: Page,
+        page_info: PageRenderInfo,
+        temp_dir: str,
+        *,
+        with_base: bool,
+    ) -> bool:
+        export_page = self._page_with_export_geometry(page, page_info)
+        rect = export_page.overlay_rect_page_points()
+        has_rect = (
+            page.overlay_units_per_sheet_inch is not None
+            and rect[2] > 0.0
+            and rect[3] > 0.0
+        )
+        if not with_base and not has_rect:
+            return False
+        matrix = None
+        overlay_source = None
+        if has_rect:
+            overlay_source = self._overlay_layer_source(page, temp_dir)
+            overlay_path, overlay_index, overlay_w, overlay_h = overlay_source
+            matrix = overlay_placement_matrix(
+                rect,
+                page.overlay_rotation + page.deskew_rotation_overlay,
+                (overlay_w, overlay_h),
+                float(page_info["height"]),
+            )
+        if not with_base and matrix is None:
+            return False
+        if with_base:
+            base_path, base_index = self._base_layer_source(page, page_info, temp_dir)
+            export_data.source_pdf = base_path
+            export_data.page_index = base_index
+            export_data.tint_layers = True
+            export_data.base_tint_rgb = list(COMPARE_BASE_LAYER_RGB)
+            export_data.overlay_tint_rgb = list(COMPARE_OVERLAY_LAYER_RGB)
+            export_data.overlay_blend_mode = COMPARE_OVERLAY_BLEND_MODE
+            export_data.base_layer_name = IMAGE_SHOW_MODE_ITEM_ORIGINAL
+        else:
+            export_data.source_pdf = ""
+            export_data.page_index = 0
+        if matrix is not None:
+            export_data.overlay_pdf = overlay_path
+            export_data.overlay_page_index = overlay_index
+            export_data.overlay_width = float(overlay_w)
+            export_data.overlay_height = float(overlay_h)
+            export_data.overlay_matrix = list(matrix)
+            if with_base:
+                export_data.overlay_layer_name = IMAGE_SHOW_MODE_ITEM_OVERLAY
+        export_data.is_blank = False
+        return True
+
+    def _base_layer_source(
+        self, page: Page, page_info: PageRenderInfo, temp_dir: str
+    ) -> tuple[str, int]:
+        if is_pdf_suffix(page.image_path):
+            return page.image_path, page.page_index or 0
+        source_pdf = self._create_image_source_background_pdf(
+            page.image_path, page.page_index or 0, page_info, temp_dir, "image"
+        )
+        if not source_pdf:
+            raise _SourcePageUnavailable(
+                f"Base drawing could not be read: {page.image_path}",
+                PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING.format(
+                    page_name=self._page_display_name(page)
+                ),
+            )
+        return source_pdf, 0
+
+    def _overlay_layer_source(
+        self, page: Page, temp_dir: str
+    ) -> tuple[str, int, float, float]:
         overlay_path = page.overlay_image_path or ""
-        main_visible = bool(main_path and page.layer_visible and show_original)
-        overlay_visible = bool(overlay_path and show_overlay)
+        size = None
+        source_pdf = overlay_path
+        if is_pdf_suffix(overlay_path):
+            geometries = self._writer.get_page_geometries(overlay_path)
+            if geometries:
+                size = self._native_display_size(geometries[0])
+        else:
+            image = self._export_page_cache.get_page(
+                overlay_path, 0, RASTER_NATIVE_RENDER_SCALE, 0
+            )
+            if image is not None and not image.isNull():
+                size = self._raster_layer_size(image.width(), image.height())
+                source_pdf = self._write_image_pdf(
+                    image, size[0], size[1], temp_dir, "overlay"
+                )
+        if size is None or not source_pdf or size[0] <= 0.0 or size[1] <= 0.0:
+            raise _SourcePageUnavailable(
+                f"Overlay drawing could not be read: {overlay_path} "
+                f"({self._writer.get_last_error()})",
+                PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
+                    page_name=self._page_display_name(page)
+                ),
+            )
+        return source_pdf, 0, size[0], size[1]
+
+    @staticmethod
+    def _raster_layer_size(width: int, height: int) -> tuple[float, float]:
+        largest = max(width, height, 1)
+        shrink = min(1.0, _RASTER_LAYER_MAX_POINTS / largest)
+        return float(width) * shrink, float(height) * shrink
+
+    @staticmethod
+    def _native_display_size(geometry: Any) -> Optional[tuple[float, float]]:
+        min_x, min_y, max_x, max_y = geometry.visible_box
+        user_unit = float(geometry.user_unit)
+        width = (max_x - min_x) * user_unit
+        height = (max_y - min_y) * user_unit
+        if int(geometry.rotation) in (90, 270):
+            width, height = height, width
+        if width <= 0.0 or height <= 0.0:
+            return None
+        return width, height
+
+    @staticmethod
+    def _page_display_name(page: Page) -> str:
+        return page.name or PAGE_LABEL_PAGE.format(uid=(page.page_index or 0) + 1)
+
+    @staticmethod
+    def _clear_layers(export_data: Any) -> None:
+        export_data.overlay_pdf = ""
+        export_data.overlay_page_index = 0
+        export_data.tint_layers = False
+        export_data.overlay_blend_mode = "Normal"
+        export_data.base_layer_name = ""
+        export_data.overlay_layer_name = ""
+
+    def _use_raster_overlay_backgrounds(
+        self, layered_pages: List[tuple[Any, Page, PageRenderInfo]], temp_dir: str
+    ) -> tuple[str, ...]:
+        warnings = []
+        for export_data, page, page_info in layered_pages:
+            self._clear_layers(export_data)
+            self._configure_raster_page_background(
+                export_data, page, page_info, temp_dir
+            )
+            warnings.append(
+                PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE.format(
+                    page_name=self._page_display_name(page)
+                )
+            )
+        return tuple(warnings)
+
+    def _configure_raster_page_background(
+        self,
+        export_data: Any,
+        page: Page,
+        page_info: PageRenderInfo,
+        temp_dir: str,
+    ) -> None:
+        main_visible, overlay_visible = self._visible_layers(page)
         if main_visible and overlay_visible:
             composite_pdf = self._create_composite_background_pdf(
                 page, page_info, temp_dir
@@ -531,10 +728,24 @@ class PDFExporter:
         temp_dir: str,
         prefix: str,
     ) -> Optional[str]:
+        return self._write_image_pdf(
+            image,
+            float(page_info["width"]),
+            float(page_info["height"]),
+            temp_dir,
+            prefix,
+        )
+
+    @staticmethod
+    def _write_image_pdf(
+        image: Optional[QImage],
+        page_width: float,
+        page_height: float,
+        temp_dir: str,
+        prefix: str,
+    ) -> Optional[str]:
         if image is None or image.isNull():
             return None
-        page_width = float(page_info["width"])
-        page_height = float(page_info["height"])
         fd, output_path = tempfile.mkstemp(
             prefix=f"{prefix}_", suffix=".pdf", dir=temp_dir
         )

@@ -6,6 +6,14 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Changed
 
+- **Overlay pages export sharp.** Exporting a page to PDF with its overlay
+  showing no longer turns the page into a picture. The drawing prints in
+  red and the overlay in blue, lines both drawings share print black, and the
+  page stays sharp at any zoom with its text searchable. Each drawing is a
+  layer (Original, Overlay) you can hide in a PDF reader, and the export is
+  much faster and smaller. An overlay shown alone keeps its own colors.
+  If a page cannot be kept as lines and text, it is exported as a picture
+  as before and the export message names it.
 - **Options layout.** In Options > Preferences, Grayscale, Edges and Tower
   crane now sit side by side on one row.
 - **About wording.** Help > About OST Visualizer now quotes model titles with

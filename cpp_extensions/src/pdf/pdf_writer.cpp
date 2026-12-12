@@ -6,6 +6,9 @@
 #include <qpdf/QPDFPageDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFMatrix.hh>
+#include <qpdf/QPDFAnnotationObjectHelper.hh>
+#include <qpdf/Constants.h>
+#include <locale>
 #include <sstream>
 #include <iomanip>
 #include <chrono>
@@ -929,6 +932,290 @@ namespace ost_pdf_writer
         page.replaceKey("/MediaBox", media_box);
         return qpdf.makeIndirectObject(page);
     }
+    static QPDFObjectHandle ensure_dictionary_key(QPDFObjectHandle owner, const char *key)
+    {
+        QPDFObjectHandle value = owner.getKey(key);
+        if (!value.isDictionary())
+        {
+            value = QPDFObjectHandle::newDictionary();
+            owner.replaceKey(key, value);
+        }
+        return value;
+    }
+    static std::string place_source_form(
+        QPDF &output,
+        QPDFPageObjectHelper &destination,
+        QPDFPageObjectHelper selected_page,
+        double width,
+        double height,
+        QPDFObjectHandle resources,
+        QPDFMatrix &source_to_rect)
+    {
+        PDFWriter::PDFPageGeometryData geometry = resolve_page_geometry(selected_page);
+        const std::array<double, 4> &visible = geometry.visible_box;
+        selected_page.getObjectHandle().replaceKey(
+            "/TrimBox",
+            QPDFObjectHandle::newFromRectangle(
+                QPDFObjectHandle::Rectangle(
+                    visible[0], visible[1], visible[2], visible[3])));
+        selected_page.getObjectHandle().replaceKey(
+            "/UserUnit", QPDFObjectHandle::newReal(geometry.user_unit));
+        QPDFObjectHandle foreign_form = selected_page.getFormXObjectForPage(true);
+        QPDFObjectHandle source_form = output.copyForeignObject(foreign_form);
+        QPDFObjectHandle xobjects = ensure_dictionary_key(resources, "/XObject");
+        int min_suffix = 1;
+        std::string name = resources.getUniqueResourceName("/OstSource", min_suffix);
+        xobjects.replaceKey(name, source_form);
+        return destination.placeFormXObject(
+            source_form,
+            name,
+            QPDFObjectHandle::Rectangle(0.0, 0.0, width, height),
+            source_to_rect,
+            true,
+            true,
+            true);
+    }
+    static const char *const kPdfBlendModes[] = {
+        "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten",
+        "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference",
+        "Exclusion", "Hue", "Saturation", "Color", "Luminosity"};
+    static const char *const kLayerTintGrayState = "/OstTintGray";
+    static const char *const kLayerTintColorState = "/OstTintColor";
+    static const char *const kLayerTintGrayBlend = "/Saturation";
+    static const char *const kLayerTintColorBlend = "/Screen";
+    static bool is_pdf_blend_mode(const std::string &name)
+    {
+        for (const char *mode : kPdfBlendModes)
+        {
+            if (name == mode)
+                return true;
+        }
+        return false;
+    }
+    static std::string pdf_number(double value)
+    {
+        std::ostringstream oss;
+        oss.imbue(std::locale::classic());
+        oss << std::fixed << std::setprecision(6) << value;
+        std::string text = oss.str();
+        text.erase(text.find_last_not_of('0') + 1);
+        if (!text.empty() && text.back() == '.')
+            text.pop_back();
+        return text == "-0" ? "0" : text;
+    }
+    static std::string pdf_rgb(const std::array<int, 3> &rgb)
+    {
+        return pdf_number(rgb[0] / 255.0) + " " + pdf_number(rgb[1] / 255.0) + " " +
+               pdf_number(rgb[2] / 255.0);
+    }
+    static QPDFObjectHandle blend_state(const char *blend_mode)
+    {
+        QPDFObjectHandle state = QPDFObjectHandle::newDictionary();
+        state.replaceKey("/Type", QPDFObjectHandle::newName("/ExtGState"));
+        state.replaceKey("/BM", QPDFObjectHandle::newName(blend_mode));
+        return state;
+    }
+    static std::string tinted_layer_content(
+        double width, double height, const std::array<int, 3> &rgb, const std::string &draw)
+    {
+        std::string area = "0 0 " + pdf_number(width) + " " + pdf_number(height) + " re f\n";
+        return "1 1 1 rg " + area + draw + "\n" +
+               kLayerTintGrayState + " gs 1 1 1 rg " + area +
+               kLayerTintColorState + " gs " + pdf_rgb(rgb) + " rg " + area;
+    }
+    struct OptionalContentLayers
+    {
+        std::vector<std::pair<std::string, QPDFObjectHandle>> groups;
+    };
+    static QPDFObjectHandle optional_content_group(
+        QPDF &output, OptionalContentLayers &layers, const std::string &name)
+    {
+        if (name.empty())
+            return QPDFObjectHandle::newNull();
+        for (const auto &entry : layers.groups)
+        {
+            if (entry.first == name)
+                return entry.second;
+        }
+        QPDFObjectHandle group = QPDFObjectHandle::newDictionary();
+        group.replaceKey("/Type", QPDFObjectHandle::newName("/OCG"));
+        group.replaceKey("/Name", QPDFObjectHandle::newUnicodeString(name));
+        group = output.makeIndirectObject(group);
+        layers.groups.emplace_back(name, group);
+        return group;
+    }
+    static void write_optional_content(QPDF &output, const OptionalContentLayers &layers)
+    {
+        if (layers.groups.empty())
+            return;
+        QPDFObjectHandle all = QPDFObjectHandle::newArray();
+        QPDFObjectHandle order = QPDFObjectHandle::newArray();
+        QPDFObjectHandle on = QPDFObjectHandle::newArray();
+        for (const auto &entry : layers.groups)
+        {
+            all.appendItem(entry.second);
+            order.appendItem(entry.second);
+            on.appendItem(entry.second);
+        }
+        QPDFObjectHandle defaults = QPDFObjectHandle::newDictionary();
+        defaults.replaceKey("/Order", order);
+        defaults.replaceKey("/ON", on);
+        defaults.replaceKey("/BaseState", QPDFObjectHandle::newName("/ON"));
+        QPDFObjectHandle properties = QPDFObjectHandle::newDictionary();
+        properties.replaceKey("/OCGs", all);
+        properties.replaceKey("/D", defaults);
+        output.getRoot().replaceKey("/OCProperties", properties);
+    }
+    static QPDFObjectHandle make_layer_form(
+        QPDF &output,
+        double width,
+        double height,
+        QPDFObjectHandle resources,
+        const std::string &content,
+        bool tinted,
+        QPDFObjectHandle optional_content)
+    {
+        QPDFObjectHandle form = output.newStream(content);
+        QPDFObjectHandle dict = form.getDict();
+        dict.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
+        dict.replaceKey("/Subtype", QPDFObjectHandle::newName("/Form"));
+        dict.replaceKey(
+            "/BBox",
+            QPDFObjectHandle::newFromRectangle(
+                QPDFObjectHandle::Rectangle(0.0, 0.0, width, height)));
+        if (tinted)
+        {
+            QPDFObjectHandle states = ensure_dictionary_key(resources, "/ExtGState");
+            states.replaceKey(kLayerTintGrayState, blend_state(kLayerTintGrayBlend));
+            states.replaceKey(kLayerTintColorState, blend_state(kLayerTintColorBlend));
+            QPDFObjectHandle group = QPDFObjectHandle::newDictionary();
+            group.replaceKey("/S", QPDFObjectHandle::newName("/Transparency"));
+            group.replaceKey("/I", QPDFObjectHandle::newBool(true));
+            group.replaceKey("/CS", QPDFObjectHandle::newName("/DeviceRGB"));
+            dict.replaceKey("/Group", group);
+        }
+        dict.replaceKey("/Resources", resources);
+        if (!optional_content.isNull())
+            dict.replaceKey("/OC", optional_content);
+        return form;
+    }
+    static void flatten_page_annotations(QPDF &source, QPDFPageObjectHelper &page)
+    {
+        std::vector<QPDFAnnotationObjectHelper> annotations = page.getAnnotations();
+        if (annotations.empty())
+            return;
+        QPDFObjectHandle page_object = page.getObjectHandle();
+        QPDFObjectHandle resources = page.getAttribute("/Resources", true);
+        if (!resources.isDictionary())
+        {
+            resources = QPDFObjectHandle::newDictionary();
+            page_object.replaceKey("/Resources", resources);
+        }
+        int rotate = page_rotation(page);
+        int min_suffix = 1;
+        std::string drawn;
+        for (auto &annotation : annotations)
+        {
+            QPDFObjectHandle appearance = annotation.getAppearanceStream("/N");
+            if (!appearance.isStream())
+                continue;
+            std::string name = resources.getUniqueResourceName("/OstMarkup", min_suffix);
+            std::string piece = annotation.getPageContentForAppearance(
+                name, rotate, 0, an_invisible | an_hidden | an_no_view);
+            if (piece.empty())
+                continue;
+            ensure_dictionary_key(resources, "/XObject").replaceKey(name, appearance);
+            drawn += piece;
+        }
+        page_object.removeKey("/Annots");
+        if (drawn.empty())
+            return;
+        page.addPageContents(source.newStream("q\n"), true);
+        page.addPageContents(source.newStream("\nQ\n" + drawn), false);
+    }
+    static bool add_layered_source_page(
+        QPDF &output,
+        QPDFPageDocumentHelper &output_pages,
+        QPDFPageObjectHelper *base_page,
+        QPDFPageObjectHelper *overlay_page,
+        PDFWriter::PageExportData const &page_data,
+        OptionalContentLayers &layers)
+    {
+        double width = page_data.source_width;
+        double height = page_data.source_height;
+        QPDFObjectHandle blank_page = create_blank_page_object(
+            output, page_data.page_width, page_data.page_height);
+        output_pages.addPage(blank_page, false);
+        QPDFPageObjectHelper destination = output_pages.getAllPages().back();
+        QPDFObjectHandle page_resources = ensure_dictionary_key(
+            destination.getObjectHandle(), "/Resources");
+        QPDFObjectHandle page_xobjects = ensure_dictionary_key(page_resources, "/XObject");
+        QPDFMatrix base_to_output = page_placement_transform(
+            width, height, page_data.rotation, page_data.flip_x, page_data.flip_y);
+        std::string content = "q\n" + base_to_output.unparse() + " cm\n";
+        bool tinted = page_data.tint_layers;
+        bool has_base = false;
+        int min_suffix = 1;
+        if (base_page != nullptr)
+        {
+            QPDFObjectHandle resources = QPDFObjectHandle::newDictionary();
+            QPDFMatrix source_to_rect;
+            std::string draw = place_source_form(
+                output, destination, *base_page, width, height, resources, source_to_rect);
+            if (draw.empty())
+                return false;
+            std::string body = tinted
+                                   ? tinted_layer_content(
+                                         width, height, page_data.base_tint_rgb, draw)
+                                   : draw;
+            QPDFObjectHandle form = make_layer_form(
+                output, width, height, resources, body, tinted,
+                optional_content_group(output, layers, page_data.base_layer_name));
+            std::string name = page_resources.getUniqueResourceName("/OstLayer", min_suffix);
+            page_xobjects.replaceKey(name, form);
+            content += name + " Do\n";
+            has_base = true;
+        }
+        if (overlay_page != nullptr)
+        {
+            QPDFObjectHandle resources = QPDFObjectHandle::newDictionary();
+            QPDFMatrix source_to_rect;
+            std::string placed = place_source_form(
+                output,
+                destination,
+                *overlay_page,
+                page_data.overlay_width,
+                page_data.overlay_height,
+                resources,
+                source_to_rect);
+            if (placed.empty())
+                return false;
+            const auto &m = page_data.overlay_matrix;
+            QPDFMatrix overlay_to_base(m[0], m[1], m[2], m[3], m[4], m[5]);
+            std::string draw = "q\n" + overlay_to_base.unparse() + " cm\n" + placed + "\nQ";
+            std::string body = tinted
+                                   ? tinted_layer_content(
+                                         width, height, page_data.overlay_tint_rgb, draw)
+                                   : draw;
+            QPDFObjectHandle form = make_layer_form(
+                output, width, height, resources, body, tinted,
+                optional_content_group(output, layers, page_data.overlay_layer_name));
+            std::string name = page_resources.getUniqueResourceName("/OstLayer", min_suffix);
+            page_xobjects.replaceKey(name, form);
+            if (has_base && page_data.overlay_blend_mode != "Normal")
+            {
+                QPDFObjectHandle states = ensure_dictionary_key(page_resources, "/ExtGState");
+                std::string state = page_resources.getUniqueResourceName("/OstBlend", min_suffix);
+                states.replaceKey(
+                    state, blend_state(("/" + page_data.overlay_blend_mode).c_str()));
+                content += state + " gs\n";
+            }
+            content += name + " Do\n";
+        }
+        content += "Q\n";
+        destination.addPageContents(output.newStream(content), false);
+        return true;
+    }
     static bool add_canonical_source_page(
         QPDF &output,
         QPDFPageDocumentHelper &output_pages,
@@ -943,41 +1230,21 @@ namespace ost_pdf_writer
             output, output_width, output_height);
         output_pages.addPage(blank_page, false);
         QPDFPageObjectHelper destination = output_pages.getAllPages().back();
-        PDFWriter::PDFPageGeometryData geometry = resolve_page_geometry(selected_page);
-        const std::array<double, 4> &visible = geometry.visible_box;
-        selected_page.getObjectHandle().replaceKey(
-            "/TrimBox",
-            QPDFObjectHandle::newFromRectangle(
-                QPDFObjectHandle::Rectangle(
-                    visible[0], visible[1], visible[2], visible[3])));
-        selected_page.getObjectHandle().replaceKey(
-            "/UserUnit", QPDFObjectHandle::newReal(geometry.user_unit));
-        QPDFObjectHandle foreign_form = selected_page.getFormXObjectForPage(true);
-        QPDFObjectHandle source_form = output.copyForeignObject(foreign_form);
         QPDFObjectHandle resources = destination.getObjectHandle().getKey("/Resources");
         if (resources.isNull())
         {
             resources = QPDFObjectHandle::newDictionary();
             destination.getObjectHandle().replaceKey("/Resources", resources);
         }
-        QPDFObjectHandle xobjects = resources.getKey("/XObject");
-        if (xobjects.isNull())
-        {
-            xobjects = QPDFObjectHandle::newDictionary();
-            resources.replaceKey("/XObject", xobjects);
-        }
-        int min_suffix = 1;
-        std::string name = resources.getUniqueResourceName("/OstSource", min_suffix);
-        xobjects.replaceKey(name, source_form);
         QPDFMatrix source_to_base;
-        std::string placement = destination.placeFormXObject(
-            source_form,
-            name,
-            QPDFObjectHandle::Rectangle(0.0, 0.0, source_width, source_height),
-            source_to_base,
-            true,
-            true,
-            true);
+        std::string placement = place_source_form(
+            output,
+            destination,
+            selected_page,
+            source_width,
+            source_height,
+            resources,
+            source_to_base);
         if (placement.empty())
             return false;
         QPDFMatrix base_to_output = page_placement_transform(
@@ -1032,17 +1299,57 @@ namespace ost_pdf_writer
                 }
                 if (page_data.is_blank)
                 {
-                    if (!page_data.source_pdf.empty())
+                    if (!page_data.source_pdf.empty() || !page_data.overlay_pdf.empty())
                     {
                         set_error(prefix + "blank pages must not specify a source PDF");
                         return false;
                     }
                     continue;
                 }
-                if (page_data.source_pdf.empty())
+                if (page_data.source_pdf.empty() && page_data.overlay_pdf.empty())
                 {
                     set_error(prefix + "non-blank pages require a source PDF");
                     return false;
+                }
+                if (!page_data.overlay_pdf.empty())
+                {
+                    bool finite_matrix = true;
+                    for (double value : page_data.overlay_matrix)
+                        finite_matrix = finite_matrix && std::isfinite(value);
+                    const auto &m = page_data.overlay_matrix;
+                    if (!finite_matrix || std::abs(m[0] * m[3] - m[1] * m[2]) <= 1e-12)
+                    {
+                        set_error(prefix + "overlay matrix must be finite and invertible");
+                        return false;
+                    }
+                    if (!std::isfinite(page_data.overlay_width) ||
+                        !std::isfinite(page_data.overlay_height) ||
+                        page_data.overlay_width <= 0.0 || page_data.overlay_height <= 0.0)
+                    {
+                        set_error(prefix + "overlay dimensions must be finite and positive");
+                        return false;
+                    }
+                    if (page_data.overlay_page_index < 0)
+                    {
+                        set_error(prefix + "overlay page index must not be negative");
+                        return false;
+                    }
+                }
+                if (!is_pdf_blend_mode(page_data.overlay_blend_mode))
+                {
+                    set_error(prefix + "unknown overlay blend mode: " + page_data.overlay_blend_mode);
+                    return false;
+                }
+                for (const auto *rgb : {&page_data.base_tint_rgb, &page_data.overlay_tint_rgb})
+                {
+                    for (int channel : *rgb)
+                    {
+                        if (channel < 0 || channel > 255)
+                        {
+                            set_error(prefix + "layer tint channels must be between 0 and 255");
+                            return false;
+                        }
+                    }
                 }
                 if (!std::isfinite(page_data.source_width) ||
                     !std::isfinite(page_data.source_height) ||
@@ -1071,7 +1378,26 @@ namespace ost_pdf_writer
             initialize_pdf_metadata(output);
             QPDFPageDocumentHelper output_pages(output);
             std::vector<std::unique_ptr<QPDF>> source_documents;
-            source_documents.reserve(pages.size());
+            source_documents.reserve(pages.size() * 2);
+            OptionalContentLayers layers;
+            auto open_layer_page = [&](const std::string &path, int index)
+                -> std::unique_ptr<QPDFPageObjectHelper>
+            {
+                auto document = std::make_unique<QPDF>();
+                document->processFile(path.c_str());
+                std::vector<QPDFPageObjectHelper> document_pages =
+                    QPDFPageDocumentHelper(*document).getAllPages();
+                if (index < 0 || index >= static_cast<int>(document_pages.size()))
+                {
+                    set_error("Page index out of range: " + std::to_string(index) +
+                              " in file: " + path);
+                    return nullptr;
+                }
+                auto selected = std::make_unique<QPDFPageObjectHelper>(document_pages[index]);
+                flatten_page_annotations(*document, *selected);
+                source_documents.push_back(std::move(document));
+                return selected;
+            };
             for (const auto &page_data : pages)
             {
                 if (page_data.is_blank)
@@ -1079,6 +1405,31 @@ namespace ost_pdf_writer
                     QPDFObjectHandle blank_page = create_blank_page_object(
                         output, page_data.page_width, page_data.page_height);
                     output_pages.addPage(blank_page, false);
+                }
+                else if (!page_data.overlay_pdf.empty() || page_data.tint_layers)
+                {
+                    std::unique_ptr<QPDFPageObjectHelper> base_page;
+                    std::unique_ptr<QPDFPageObjectHelper> overlay_page;
+                    if (!page_data.source_pdf.empty())
+                    {
+                        base_page = open_layer_page(page_data.source_pdf, page_data.page_index);
+                        if (!base_page)
+                            return false;
+                    }
+                    if (!page_data.overlay_pdf.empty())
+                    {
+                        overlay_page = open_layer_page(
+                            page_data.overlay_pdf, page_data.overlay_page_index);
+                        if (!overlay_page)
+                            return false;
+                    }
+                    if (!add_layered_source_page(
+                            output, output_pages, base_page.get(), overlay_page.get(),
+                            page_data, layers))
+                    {
+                        set_error("Failed to place layered source pages in canonical export geometry");
+                        return false;
+                    }
                 }
                 else
                 {
@@ -1114,6 +1465,7 @@ namespace ost_pdf_writer
                 add_texts_to_page(output, last_page, page_data.texts);
                 add_highlights_to_page(output, last_page, page_data.highlights);
             }
+            write_optional_content(output, layers);
             QPDFWriter writer(output, output_pdf.c_str());
             writer.setStaticID(true);
             writer.write();

@@ -2508,6 +2508,15 @@ PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE = (
     "The drawing for page {page_name} has no visible page area. Check the page's "
     "drawing file, then try again."
 )
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED = (
+    "The overlay drawing for page {page_name} is missing or cannot be opened. Check "
+    "the page's overlay file, then try again."
+)
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE = (
+    "Page {page_name} was exported as a picture because its overlay could not be "
+    "kept as lines and text, so it looks less sharp when zoomed and its text "
+    "cannot be searched."
+)
 # Visualization: visualization.renderers.threejs.threejs_renderer
 THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION = "OST Takeoff 3D Visualization"
 # Visualization: visualization.renderers.threejs.hover_text

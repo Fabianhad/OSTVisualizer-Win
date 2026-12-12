@@ -29,6 +29,7 @@ class ExportResultDto:
     error_message: Optional[str] = None
     error_code: Optional[ExportErrorCode] = None
     elevation_name_collisions: Tuple[Tuple[str, int], ...] = ()
+    warnings: Tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return self.success

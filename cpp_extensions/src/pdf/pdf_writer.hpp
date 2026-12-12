@@ -146,10 +146,27 @@ namespace ost_pdf_writer
             bool flip_x;
             bool flip_y;
             bool is_blank;
+            std::string overlay_pdf;
+            int overlay_page_index;
+            double overlay_width;
+            double overlay_height;
+            std::array<double, 6> overlay_matrix;
+            bool tint_layers;
+            std::array<int, 3> base_tint_rgb;
+            std::array<int, 3> overlay_tint_rgb;
+            std::string overlay_blend_mode;
+            std::string base_layer_name;
+            std::string overlay_layer_name;
             PageExportData()
                 : source_pdf(""), page_index(0), page_width(0.0), page_height(0.0),
                   source_width(0.0), source_height(0.0), rotation(0),
-                  flip_x(false), flip_y(false), is_blank(false) {}
+                  flip_x(false), flip_y(false), is_blank(false),
+                  overlay_pdf(""), overlay_page_index(0),
+                  overlay_width(0.0), overlay_height(0.0),
+                  overlay_matrix{1.0, 0.0, 0.0, 1.0, 0.0, 0.0},
+                  tint_layers(false), base_tint_rgb{0, 0, 0},
+                  overlay_tint_rgb{0, 0, 0}, overlay_blend_mode("Normal"),
+                  base_layer_name(""), overlay_layer_name("") {}
         };
         bool merge_pages_with_annotations(const std::vector<PageExportData> &pages,
                                           const std::string &output_pdf);

@@ -236,13 +236,11 @@ class PDFOverlayExportTests(unittest.TestCase):
         self.assertEqual(exported_page.source_pdf, "overlay.pdf")
         self.assertEqual(exported_page.page_index, 0)
 
-    def test_overlay_only_pdf_export_rasterizes_moved_overlay_rect(self):
+    def test_overlay_only_pdf_export_places_moved_overlay_rect_as_vector(self):
         writer = _overlay_export_support__FakeWriter()
         exporter = _overlay_export_support__make_exporter(writer)
-        calls = []
         exporter._create_overlay_rect_background_pdf = (
-            lambda page, _page_info, temp_dir: calls.append(page.overlay_rect)
-            or os.path.join(temp_dir, "moved-overlay.pdf")
+            lambda *_args: self.fail("a PDF overlay must not be rasterized")
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -254,10 +252,18 @@ class PDFOverlayExportTests(unittest.TestCase):
         )
         self.assertTrue(result.success)
         exported_page = writer.pages[0]
-        self.assertEqual(calls, [(64.0, 0.0, 544.0, 704.0)])
-        self.assertTrue(exported_page.source_pdf.endswith("moved-overlay.pdf"))
-        self.assertEqual(exported_page.page_index, 0)
-        # A rasterized background is a real source page, never the blank fallback.
+        self.assertEqual(exported_page.source_pdf, "")
+        self.assertEqual(exported_page.overlay_pdf, "overlay.pdf")
+        self.assertEqual(
+            (exported_page.overlay_width, exported_page.overlay_height),
+            (612.0, 792.0),
+        )
+        for got, expected in zip(
+            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 72.0, 0.0)
+        ):
+            self.assertAlmostEqual(got, expected)
+        self.assertFalse(exported_page.tint_layers)
+        self.assertEqual(exported_page.overlay_blend_mode, "Normal")
         self.assertFalse(exported_page.is_blank)
 
     def test_overlay_only_pdf_export_rasterizes_rotated_overlay_rect(self):
@@ -562,45 +568,78 @@ class PDFOverlayExportTests(unittest.TestCase):
         )
         self.assertTrue(result.success)
 
-    def test_main_and_overlay_export_uses_flattened_composite_background(self):
+    def test_main_and_overlay_export_layers_both_sources_as_vector(self):
         writer = _overlay_export_support__FakeWriter()
         exporter = _overlay_export_support__make_exporter(writer)
-        calls = []
         exporter._create_composite_background_pdf = (
-            lambda page, page_info, temp_dir: calls.append(
-                (page.image_path, page.overlay_image_path)
-            )
-            or os.path.join(temp_dir, "composite.pdf")
+            lambda *_args: self.fail("vector sources must not be rasterized")
         )
         result = _overlay_export_support__export_single_page(
             exporter,
             _overlay_export_support__page(
-                overlay_image_path="overlay.pdf", image_show_mode=SHOW_BOTH
+                overlay_image_path="overlay.pdf",
+                image_show_mode=SHOW_BOTH,
+                overlay_rect=(0.0, 0.0, 544.0, 704.0),
             ),
         )
         self.assertTrue(result.success)
+        self.assertEqual(result.warnings, ())
         exported_page = writer.pages[0]
-        self.assertEqual(calls, [("main.pdf", "overlay.pdf")])
-        self.assertTrue(exported_page.source_pdf.endswith("composite.pdf"))
-        self.assertEqual(exported_page.page_index, 0)
+        self.assertEqual(
+            (exported_page.source_pdf, exported_page.page_index), ("main.pdf", 2)
+        )
+        self.assertEqual(
+            (exported_page.overlay_pdf, exported_page.overlay_page_index),
+            ("overlay.pdf", 0),
+        )
+        self.assertTrue(exported_page.tint_layers)
+        self.assertEqual(list(exported_page.base_tint_rgb), [255, 0, 0])
+        self.assertEqual(list(exported_page.overlay_tint_rgb), [0, 0, 255])
+        self.assertEqual(exported_page.overlay_blend_mode, "Darken")
+        self.assertEqual(
+            (exported_page.base_layer_name, exported_page.overlay_layer_name),
+            ("Original", "Overlay"),
+        )
+        for got, expected in zip(
+            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        ):
+            self.assertAlmostEqual(got, expected)
         self.assertFalse(exported_page.is_blank)
 
     def test_main_and_overlay_falls_back_to_main_when_composite_render_fails(self):
         writer = _overlay_export_support__FakeWriter()
+        merge = writer.merge_pages_with_annotations
+
+        def fail_layered_merge(pages, output_path):
+            if any(page.overlay_pdf for page in pages):
+                writer.last_error = "layered merge failed"
+                return False
+            return merge(pages, output_path)
+
+        writer.merge_pages_with_annotations = fail_layered_merge
         exporter = _overlay_export_support__make_exporter(writer)
         exporter._create_composite_background_pdf = (
             lambda _page, _page_info, _temp_dir: None
         )
-        result = _overlay_export_support__export_single_page(
-            exporter,
-            _overlay_export_support__page(
-                overlay_image_path="overlay.pdf", image_show_mode=SHOW_BOTH
-            ),
-        )
+        with self.assertLogs(
+            "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
+            level="WARNING",
+        ):
+            result = _overlay_export_support__export_single_page(
+                exporter,
+                _overlay_export_support__page(
+                    overlay_image_path="overlay.pdf",
+                    image_show_mode=SHOW_BOTH,
+                    overlay_rect=(0.0, 0.0, 544.0, 704.0),
+                ),
+            )
         self.assertTrue(result.success)
+        self.assertEqual(len(result.warnings), 1)
         exported_page = writer.pages[0]
         self.assertEqual(exported_page.source_pdf, "main.pdf")
         self.assertEqual(exported_page.page_index, 2)
+        self.assertEqual(exported_page.overlay_pdf, "")
+        self.assertFalse(exported_page.tint_layers)
 
     def test_missing_main_with_overlay_enabled_exports_overlay(self):
         writer = _overlay_export_support__FakeWriter()
@@ -662,21 +701,20 @@ class PDFOverlayExportTests(unittest.TestCase):
         exporter = _overlay_export_support__make_exporter(writer)
         dimension = ost_pdf_writer.DimensionAnnotationData()
         dimension.content = "10' - 0\""
-        exporter._create_composite_background_pdf = (
-            lambda _page, _page_info, temp_dir: os.path.join(temp_dir, "composite.pdf")
-        )
         exporter._collect_dimensions = lambda _uid, _annotations, _page_info: [
             dimension
         ]
         result = _overlay_export_support__export_single_page(
             exporter,
             _overlay_export_support__page(
-                overlay_image_path="overlay.pdf", image_show_mode=SHOW_BOTH
+                overlay_image_path="overlay.pdf",
+                image_show_mode=SHOW_BOTH,
+                overlay_rect=(0.0, 0.0, 544.0, 704.0),
             ),
         )
         self.assertTrue(result.success)
         exported_page = writer.pages[0]
-        self.assertTrue(exported_page.source_pdf.endswith("composite.pdf"))
+        self.assertEqual(exported_page.overlay_pdf, "overlay.pdf")
         self.assertEqual(exported_page.dimensions[0].content, "10' - 0\"")
 
     def test_raster_background_pdf_draws_scaled_image_to_full_page_points(self):
@@ -2782,7 +2820,9 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
         )
         self.calls = []
 
-    def configure(self, page, *, composite="c.pdf", main=True, overlay=True):
+    def configure(
+        self, page, *, composite="c.pdf", main=True, overlay=True, raster=False
+    ):
         calls = self.calls
         exporter = self.exporter
         exporter._create_composite_background_pdf = lambda *_args: (
@@ -2793,7 +2833,10 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
             calls.append("overlay") or overlay
         )
         export_data = SimpleNamespace(source_pdf=None, page_index=None, is_blank=None)
-        exporter._configure_page_background(export_data, page, {}, "tmp")
+        if raster:
+            exporter._configure_raster_page_background(export_data, page, {}, "tmp")
+        else:
+            exporter._configure_page_background(export_data, page, {}, "tmp")
         return export_data
 
     @staticmethod
@@ -2805,9 +2848,26 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
             layer_visible=layer_visible,
         )
 
-    def test_both_images_visible_prefer_the_composite_then_each_source_in_turn(self):
+    def test_both_images_visible_build_vector_layers_before_any_picture(self):
+        layered = []
+        self.exporter._configure_layered_background = (
+            lambda *_args, with_base: layered.append(with_base) or True
+        )
+        data = self.configure(self.page(SHOW_BOTH))
+        self.assertEqual(layered, [True])
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(data.is_blank)
+        layered.clear()
+        self.exporter._configure_layered_background = (
+            lambda *_args, with_base: layered.append(with_base) and False
+        )
+        self.configure(self.page(SHOW_BOTH))
+        self.assertEqual(layered, [True])
+        self.assertEqual(self.calls, ["composite"])
+
+    def test_the_raster_fallback_prefers_the_composite_then_each_source_in_turn(self):
         page = self.page(SHOW_BOTH)
-        data = self.configure(page)
+        data = self.configure(page, raster=True)
         self.assertEqual(self.calls, ["composite"])
         self.assertEqual(
             (data.source_pdf, data.page_index, data.is_blank), ("c.pdf", 0, False)
@@ -2819,7 +2879,9 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
         ):
             with self.subTest(main=main, overlay=overlay):
                 self.calls.clear()
-                data = self.configure(page, composite=None, main=main, overlay=overlay)
+                data = self.configure(
+                    page, composite=None, main=main, overlay=overlay, raster=True
+                )
                 self.assertEqual(self.calls, expected)
                 self.assertEqual(data.is_blank, True if not (main or overlay) else None)
 

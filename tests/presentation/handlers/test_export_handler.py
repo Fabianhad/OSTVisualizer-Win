@@ -713,6 +713,50 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             ],
         )
 
+    def test_pdf_export_success_names_each_page_exported_as_a_picture(self):
+        project_data = _FakeProjectData(["A1", "A2"])
+        infos = []
+        notices = ("Page A1 was a picture.", "Page A2 was a picture.")
+
+        def export(*_args, **_kwargs):
+            return ExportResultDto(
+                success=True, format_name="PDF", page_count=2, warnings=notices
+            )
+
+        handler = _make_export_handler(
+            config_model=SimpleNamespace(snapshot=Config),
+            project_data_service=project_data,
+            pdf_exporter=SimpleNamespace(export=export),
+        )
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=(r"C:\tmp\out.pdf", ""),
+            ),
+            patch.object(
+                export_handler_module, "ProgressDialog", _ImmediateProgressDialog
+            ),
+            patch.object(
+                export_handler_module,
+                "show_info",
+                side_effect=lambda _window, title, message: infos.append(
+                    (title, message)
+                ),
+            ),
+        ):
+            handler.export_as_pdf(["page-1", "page-2"])
+        self.assertEqual(
+            infos,
+            [
+                (
+                    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+                    "Successfully exported 2 pages to C:\\tmp\\out.pdf\n\n"
+                    "Page A1 was a picture.\n\nPage A2 was a picture.",
+                )
+            ],
+        )
+
     def test_pdf_export_reports_exporter_failure_and_unexpected_errors(self):
         for label, export, expected in (
             (

@@ -336,6 +336,8 @@ class ExportHandler:
                     msg = EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGES_TO.format(
                         page_count=len(pages_data), filename=filename
                     )
+                if result.warnings:
+                    msg = "\n\n".join((msg, *result.warnings))
                 show_info(self.window, EXPORT_HANDLER_TITLE_EXPORT_COMPLETE, msg)
             else:
                 self._report_export_failure("PDF", result, worker_error)

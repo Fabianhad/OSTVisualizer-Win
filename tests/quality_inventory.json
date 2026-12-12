@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 662,
-  "method_count": 20129,
+  "module_count": 664,
+  "method_count": 20170,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -215401,6 +215401,796 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/integration/rendering/test_pdf_overlay_vector_export.py": {
+      "sha256": "08610aeb7e7bd1849ac6215f8b112337c274d60779f0789ef6c5ac0b45f68852",
+      "methods": [
+        {
+          "name": "VectorCompositeExportTests.test_both_drawings_export_without_a_page_picture",
+          "line": 314,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_image_count",
+            "_page",
+            "self.assertEqual",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_text_of_both_drawings_stays_searchable",
+          "line": 318,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "_page",
+            "_text",
+            "self.assertIn",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_base_ink_is_red_overlay_ink_is_blue_and_shared_ink_is_black",
+          "line": 324,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_the_two_drawings_are_layers_named_original_and_overlay",
+          "line": 332,
+          "assertions": [
+            "self.assertIn",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_page",
+            "_pdf_text",
+            "re.findall",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.export",
+            "set",
+            "sorted"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Added after the mutation sweep: the layer-name mutant survived until this test read the /OCProperties OCG names (Original, Overlay) from the written file.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_mid_gray_base_ink_is_a_lighter_red",
+          "line": 340,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_the_page_keeps_the_base_drawing_size",
+          "line": 348,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_media_box_size",
+            "_page",
+            "self.assertEqual",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written with the first batch and passed against the raster export too; pins behavior the vector export must keep.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_the_overlay_lands_where_the_on_screen_composite_draws_it",
+          "line": 352,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "QTransform",
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "math.radians",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export",
+            "transform.map",
+            "transform.rotate",
+            "transform.scale",
+            "transform.translate"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_deskew_adds_to_the_overlay_rotation",
+          "line": 369,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "QTransform",
+            "_near",
+            "_page",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "math.radians",
+            "self.assertTrue",
+            "self.export",
+            "transform.map",
+            "transform.rotate",
+            "transform.scale",
+            "transform.translate"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_rotated_base_page_keeps_its_displayed_size_and_ink_positions",
+          "line": 388,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_media_box_size",
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "exported.rgb",
+            "len",
+            "max",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.export",
+            "sorted",
+            "source.dark_pixels"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_cropped_base_page_exports_its_visible_area",
+          "line": 400,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_media_box_size",
+            "_near",
+            "_page",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_user_rotation_turns_the_composite_page",
+          "line": 414,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn"
+          ],
+          "calls": [
+            "_media_box_size",
+            "_page",
+            "_text",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_base_page_with_a_user_unit_keeps_its_true_size",
+          "line": 419,
+          "assertions": [
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "_page",
+            "_text",
+            "_write_pdf",
+            "self.assertIn",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_an_overlay_of_another_size_is_stretched_into_its_rect",
+          "line": 425,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_rotated_overlay_page_is_placed_as_it_is_displayed",
+          "line": 432,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "exported.rgb",
+            "len",
+            "max",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.export",
+            "sorted",
+            "source.dark_pixels"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Added during implementation: an overlay page with /Rotate 90 is placed by its displayed size.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_an_overlay_without_a_rect_leaves_only_the_red_base",
+          "line": 447,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_text",
+            "rendered.rgb",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_an_empty_overlay_page_leaves_only_the_red_base",
+          "line": 454,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_an_empty_base_page_leaves_only_the_blue_overlay",
+          "line": 461,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_hairline_still_prints_in_the_layer_color",
+          "line": 468,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_page",
+            "_render",
+            "_write_pdf",
+            "any",
+            "range",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_clipped_overlay_keeps_its_clip",
+          "line": 479,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "rendered.rgb",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Edge-case probe, passed at once: a clip path inside the overlay still limits its ink.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_half_transparent_overlay_fill_is_a_lighter_blue",
+          "line": 487,
+          "assertions": [
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_near",
+            "_page",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "self.assertTrue",
+            "self.export",
+            "self.overlay.read_bytes",
+            "self.overlay.read_bytes().replace",
+            "self.overlay.write_bytes"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Edge-case probe, passed at once: an overlay ExtGState with ca 0.5 and Multiply stays transparent inside its isolated group.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_huge_page_stays_vector_at_full_size",
+          "line": 502,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_image_count",
+            "_media_box_size",
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "rendered.rgb",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Edge-case probe, passed at once: a 14400 pt (200 in) page keeps its MediaBox, has no image and keeps both colors.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_an_embedded_image_stays_an_image_and_is_tinted",
+          "line": 512,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_gray_image",
+            "_image_count",
+            "_near",
+            "_page",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_scanned_page_is_tinted_without_a_warning",
+          "line": 524,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertNoLogs"
+          ],
+          "calls": [
+            "_gray_image",
+            "_near",
+            "_page",
+            "_render",
+            "_write_pdf",
+            "bytearray",
+            "bytes",
+            "range",
+            "rendered.rgb",
+            "self.assertEqual",
+            "self.assertNoLogs",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_a_tiff_overlay_scan_is_tinted_blue",
+          "line": 543,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertTrue",
+            "self.assertIn",
+            "self.assertNoLogs"
+          ],
+          "calls": [
+            "QColor",
+            "QImage",
+            "QPainter",
+            "_near",
+            "_page",
+            "_render",
+            "_text",
+            "_write_pdf",
+            "image.fill",
+            "image.save",
+            "painter.end",
+            "painter.fillRect",
+            "rendered.rgb",
+            "self.assertIn",
+            "self.assertNoLogs",
+            "self.assertTrue",
+            "self.export",
+            "str"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first as test_a_raster_overlay_file_is_tinted_blue (renamed to TIFF, the only raster overlay PageCache reads): a TIFF overlay enters as one image PDF and prints blue.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_source_page_markups_are_drawn_into_their_tinted_layer",
+          "line": 559,
+          "assertions": [
+            "self.assertGreater",
+            "self.assertLess",
+            "self.assertEqual",
+            "self.assertNotRegex"
+          ],
+          "calls": [
+            "_page",
+            "_pdf_text",
+            "_render",
+            "_render(self.output).rgb",
+            "_write_pdf",
+            "self.assertEqual",
+            "self.assertGreater",
+            "self.assertLess",
+            "self.assertNotRegex",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_visualizer_annotations_are_still_written_over_the_composite",
+          "line": 569,
+          "assertions": [
+            "self.assertRegex"
+          ],
+          "calls": [
+            "_exporter",
+            "_page",
+            "_pdf_text",
+            "ost_pdf_writer.LineAnnotationData",
+            "self.assertRegex",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written with the first batch and passed against the raster export too; pins behavior the vector export must keep.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorCompositeExportTests.test_every_page_of_a_multi_page_export_is_a_vector_composite",
+          "line": 579,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_image_count",
+            "_near",
+            "_page",
+            "_page_count",
+            "_render_page",
+            "_render_page(self.output, index).rgb",
+            "_text",
+            "range",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "VectorOverlayOnlyExportTests.test_a_moved_overlay_exports_as_untinted_vector",
+          "line": 591,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "self.assertTrue"
+          ],
+          "calls": [
+            "_image_count",
+            "_near",
+            "_page",
+            "_render",
+            "_text",
+            "rendered.rgb",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.assertTrue",
+            "self.export"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayExportFailureTests.test_a_damaged_overlay_stops_the_export_with_a_plain_message",
+          "line": 603,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "_export",
+            "_exporter",
+            "_page",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertLogs",
+            "self.overlay.write_bytes",
+            "texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayExportFailureTests.test_a_missing_overlay_stops_the_export_with_a_plain_message",
+          "line": 615,
+          "assertions": [
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "_export",
+            "_exporter",
+            "_page",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertLogs",
+            "texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayExportFailureTests.test_a_password_protected_overlay_stops_the_export_with_a_plain_message",
+          "line": 627,
+          "assertions": [
+            "self.assertIn",
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "_encrypt_with_unknown_password",
+            "_export",
+            "_exporter",
+            "_page",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertIn",
+            "self.assertLogs",
+            "texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Edge-case probe, passed at once: a hand-built /Encrypt (Standard R2, unknown user password) logs QPDF's invalid password and shows the plain overlay message.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayExportFailureTests.test_a_native_failure_falls_back_to_a_picture_with_one_warning",
+          "line": 640,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertLogs"
+          ],
+          "calls": [
+            "_FailLayeredMerge",
+            "_exporter",
+            "_image_count",
+            "_page",
+            "len",
+            "self.assertEqual",
+            "self.assertIn",
+            "self.assertLogs",
+            "self.export",
+            "texts.PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE.format",
+            "warnings[0].getMessage"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first against the raster export (page was one picture, text lost, pink/light-blue tint, faint hairline, no plain overlay error or WARNING).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/integration/rendering/test_pdf_physical_geometry.py": {
       "sha256": "b30acb4991c3309441180cd41f30bb596d68e0202215581e4575106ce82f54e1",
       "methods": [
@@ -384003,7 +384793,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/handlers/test_export_handler.py": {
-      "sha256": "e13a5192cb4a4906dfe8c761c1a29839968a3c3e97028de5f6ea3ffe589468ff",
+      "sha256": "e1b714ca979fb71ba299fb8ee45113bd5101727a2f0cb7b7eb78fe840ca612c6",
       "methods": [
         {
           "name": "ExportHandlerPdfFilenameTests.test_bid_export_stops_after_progress_parent_is_destroyed",
@@ -384438,8 +385228,30 @@
           "second_pass_note": ""
         },
         {
-          "name": "ExportHandlerPdfFilenameTests.test_pdf_export_reports_exporter_failure_and_unexpected_errors",
+          "name": "ExportHandlerPdfFilenameTests.test_pdf_export_success_names_each_page_exported_as_a_picture",
           "line": 716,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "ExportResultDto",
+            "SimpleNamespace",
+            "_FakeProjectData",
+            "_make_export_handler",
+            "handler.export_as_pdf",
+            "infos.append",
+            "patch.object",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Failed first (ExportResultDto had no warnings field): the success info names each page exported as a picture. The handler-notice mutant is killed by it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExportHandlerPdfFilenameTests.test_pdf_export_reports_exporter_failure_and_unexpected_errors",
+          "line": 760,
           "assertions": [
             "info.assert_not_called",
             "critical.assert_called_once_with"
@@ -384467,7 +385279,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_uses_2d_display_mode",
-          "line": 775,
+          "line": 819,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384505,7 +385317,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_snapshots_latest_modes_for_retained_page_owners",
-          "line": 886,
+          "line": 930,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384537,7 +385349,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_cancels_when_bid_changes_inside_native_save_dialog",
-          "line": 986,
+          "line": 1030,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -384563,7 +385375,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_cancels_when_same_uid_bid_is_replaced_inside_save_dialog",
-          "line": 1042,
+          "line": 1086,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384589,7 +385401,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_cancels_when_same_uid_page_is_replaced_inside_save_dialog",
-          "line": 1100,
+          "line": 1144,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -384615,7 +385427,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_stops_if_window_closes_inside_native_save_dialog",
-          "line": 1160,
+          "line": 1204,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertFalse",
@@ -384649,7 +385461,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_rejects_case_variant_of_source_path",
-          "line": 1197,
+          "line": 1241,
           "assertions": [
             "self.assertEqual"
           ],
@@ -384676,7 +385488,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_path_identity_normalizes_extended_local_and_unc_aliases",
-          "line": 1256,
+          "line": 1300,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384702,7 +385514,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_pdf_export_rejects_overlay_source_path",
-          "line": 1293,
+          "line": 1337,
           "assertions": [
             "self.assertEqual"
           ],
@@ -384729,7 +385541,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_uses_saved_config_snapshot",
-          "line": 1351,
+          "line": 1395,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384761,7 +385573,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_reports_service_failure",
-          "line": 1383,
+          "line": 1427,
           "assertions": [
             "info.assert_not_called",
             "critical.assert_called_once_with"
@@ -384784,7 +385596,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_cancels_when_bid_changes_in_native_save_dialog",
-          "line": 1406,
+          "line": 1450,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -384809,7 +385621,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_runs_service_for_unchanged_context",
-          "line": 1450,
+          "line": 1494,
           "assertions": [
             "self.assertEqual",
             "save_dialog.assert_called_once_with",
@@ -384842,7 +385654,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_stops_for_empty_selection_cancelled_dialog_or_bad_prep",
-          "line": 1515,
+          "line": 1559,
           "assertions": [
             "self.assertEqual",
             "warning.assert_not_called",
@@ -384878,7 +385690,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_warns_when_a_valid_page_vanishes_before_save_dialog",
-          "line": 1600,
+          "line": 1644,
           "assertions": [
             "warning.assert_called_once_with"
           ],
@@ -384900,7 +385712,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_cancels_when_same_uid_page_is_replaced_in_save_dialog",
-          "line": 1628,
+          "line": 1672,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -384926,7 +385738,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_general_export_snapshots_page_uid_request_before_save_dialog",
-          "line": 1677,
+          "line": 1721,
           "assertions": [
             "self.assertEqual"
           ],
@@ -384951,7 +385763,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_summary_csv_export_uses_current_grouping_and_appends_extension",
-          "line": 1714,
+          "line": 1758,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -384978,7 +385790,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_summary_csv_export_reports_empty_data_as_warning",
-          "line": 1769,
+          "line": 1813,
           "assertions": [
             "self.assertEqual"
           ],
@@ -385000,7 +385812,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_summary_csv_export_cancels_when_bid_changes_in_native_save_dialog",
-          "line": 1821,
+          "line": 1865,
           "assertions": [
             "self.assertEqual",
             "warning.assert_called_once_with",
@@ -385027,7 +385839,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_summary_csv_export_normalizes_default_and_chosen_extension",
-          "line": 1860,
+          "line": 1904,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -385052,7 +385864,7 @@
         },
         {
           "name": "ExportHandlerPdfFilenameTests.test_summary_csv_export_reports_failure_and_ignores_cancelled_dialog",
-          "line": 1908,
+          "line": 1952,
           "assertions": [
             "self.assertEqual",
             "info.assert_not_called",
@@ -385086,7 +385898,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_option_off_passes_the_exact_raw_data_through_for_ost_and_osp",
-          "line": 2043,
+          "line": 2087,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -385110,7 +385922,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_option_on_exports_stripped_names_for_ost_and_osp",
-          "line": 2056,
+          "line": 2100,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -385132,7 +385944,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_the_raw_data_read_from_the_database_is_never_modified",
-          "line": 2069,
+          "line": 2113,
           "assertions": [
             "self.assertIsNot",
             "self.assertEqual"
@@ -385153,7 +385965,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_the_csv_option_does_not_change_ost_or_osp_exports",
-          "line": 2078,
+          "line": 2122,
           "assertions": [
             "self.assertIs"
           ],
@@ -385172,7 +385984,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_access_and_sql_locators_produce_identical_exports",
-          "line": 2086,
+          "line": 2130,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -385192,7 +386004,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_colliding_names_stay_separate_and_are_reported_in_the_success_note",
-          "line": 2103,
+          "line": 2147,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -385218,7 +386030,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_no_note_is_added_without_collisions_or_with_the_option_off",
-          "line": 2114,
+          "line": 2158,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -385238,7 +386050,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_the_collision_note_is_capped_at_three_names_plus_a_count",
-          "line": 2135,
+          "line": 2179,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -385262,7 +386074,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_names_with_newlines_tabs_and_quotes_keep_the_note_on_one_line",
-          "line": 2152,
+          "line": 2196,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -385290,7 +386102,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_three_way_collision_counts_every_condition_once",
-          "line": 2175,
+          "line": 2219,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -385311,7 +386123,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_a_collision_note_never_turns_a_successful_export_into_a_failure",
-          "line": 2192,
+          "line": 2236,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -385335,7 +386147,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_condition_rows_without_a_name_do_not_break_the_export",
-          "line": 2202,
+          "line": 2246,
           "assertions": [
             "self.assertEqual",
             "self.assertIn"
@@ -385357,7 +386169,7 @@
         },
         {
           "name": "ConditionElevationOstOspExportTests.test_a_failed_export_reports_the_failure_without_a_collision_note",
-          "line": 2211,
+          "line": 2255,
           "assertions": [
             "info.assert_not_called",
             "self.assertTrue",
@@ -385385,7 +386197,7 @@
         },
         {
           "name": "ConditionElevationSummaryCsvHandlerTests.test_the_option_state_is_passed_to_the_service",
-          "line": 2283,
+          "line": 2327,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -385407,7 +386219,7 @@
         },
         {
           "name": "ConditionElevationSummaryCsvHandlerTests.test_the_ost_option_does_not_reach_the_csv_service",
-          "line": 2294,
+          "line": 2338,
           "assertions": [
             "self.assertIs"
           ],
@@ -385425,7 +386237,7 @@
         },
         {
           "name": "ConditionElevationSummaryCsvHandlerTests.test_collisions_from_the_service_are_added_to_the_success_message",
-          "line": 2301,
+          "line": 2345,
           "assertions": [
             "self.assertTrue",
             "self.assertIn",
@@ -385448,7 +386260,7 @@
         },
         {
           "name": "ConditionElevationSummaryCsvHandlerTests.test_the_message_is_unchanged_without_collisions",
-          "line": 2319,
+          "line": 2363,
           "assertions": [
             "self.assertEqual"
           ],
@@ -457277,8 +458089,139 @@
       ],
       "duplicate_method_names": []
     },
+    "tests/presentation/visualization/exporters/test_overlay_composite.py": {
+      "sha256": "f8bb6ec0d4722746197561a54497a32dc14b24d52941125b8fa114b9c953cba6",
+      "methods": [
+        {
+          "name": "CompareLayerStyleTests.test_the_base_drawing_is_red_and_the_overlay_drawing_is_blue",
+          "line": 30,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "CompareLayerStyleTests.test_the_overlay_drawing_darkens_the_base_drawing",
+          "line": 34,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayPlacementMatrixTests.test_every_corner_lands_where_the_on_screen_composite_draws_it",
+          "line": 39,
+          "assertions": [
+            "self.assertIsNotNone",
+            "self.assertAlmostEqual",
+            "self.assertAlmostEqual"
+          ],
+          "calls": [
+            "_apply",
+            "_on_screen_point",
+            "math.radians",
+            "overlay_placement_matrix",
+            "product",
+            "self.assertAlmostEqual",
+            "self.assertIsNotNone",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayPlacementMatrixTests.test_an_unrotated_full_page_overlay_is_a_pure_scale",
+          "line": 58,
+          "assertions": [
+            "self.assertAlmostEqual"
+          ],
+          "calls": [
+            "overlay_placement_matrix",
+            "self.assertAlmostEqual",
+            "zip"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayPlacementMatrixTests.test_the_top_left_of_the_overlay_is_the_rect_origin",
+          "line": 65,
+          "assertions": [
+            "self.assertAlmostEqual",
+            "self.assertAlmostEqual"
+          ],
+          "calls": [
+            "_apply",
+            "overlay_placement_matrix",
+            "self.assertAlmostEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayPlacementMatrixTests.test_an_empty_rect_or_overlay_has_no_placement",
+          "line": 73,
+          "assertions": [
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "overlay_placement_matrix",
+            "self.assertIsNone",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "OverlayPlacementMatrixTests.test_a_non_finite_input_has_no_placement",
+          "line": 84,
+          "assertions": [
+            "self.assertIsNone"
+          ],
+          "calls": [
+            "float",
+            "overlay_placement_matrix",
+            "self.assertIsNone",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Written before overlay_composite.py existed (import error in the red run): the layer colors, the Darken blend, and the placement matrix against QTransform corners for six rect/rotation cases, pure scale, top-left origin, empty and non-finite input.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
     "tests/presentation/visualization/exporters/test_pdf_exporter.py": {
-      "sha256": "ba3fe1be26dc1288e03a640379fa26fa1c5a2201237f2b855661fb4768ab0eb8",
+      "sha256": "ca0d279958a0494ef78c7c6e5fad40f36f60af3b9701c2e3f4fae5f5a0a8465c",
       "methods": [
         {
           "name": "PDFOverlayExportTests.test_pdf_export_rejects_missing_native_geometry_instead_of_using_stored_size",
@@ -457405,36 +458348,39 @@
           "second_pass_note": ""
         },
         {
-          "name": "PDFOverlayExportTests.test_overlay_only_pdf_export_rasterizes_moved_overlay_rect",
+          "name": "PDFOverlayExportTests.test_overlay_only_pdf_export_places_moved_overlay_rect_as_vector",
           "line": 239,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
-            "self.assertTrue",
             "self.assertEqual",
-            "self.assertFalse"
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertAlmostEqual"
           ],
           "calls": [
             "_overlay_export_support__FakeWriter",
             "_overlay_export_support__export_single_page",
             "_overlay_export_support__make_exporter",
             "_overlay_export_support__page",
-            "calls.append",
-            "exported_page.source_pdf.endswith",
-            "os.path.join",
+            "self.assertAlmostEqual",
             "self.assertEqual",
             "self.assertFalse",
-            "self.assertTrue"
+            "self.assertTrue",
+            "self.fail",
+            "zip"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Retained: rect offset by 72 pt exceeds the tolerance, so the positioned background is rasterized with that rect. Killed by tolerance 3.0 -> 100.",
+          "review_note": "CHANGED 2026-12-12 (2026-12-12 vector overlay compare PDF export): renamed from test_overlay_only_pdf_export_rasterizes_moved_overlay_rect; now asserts the vector layer fields (overlay PDF, matrix, tint, layer names) instead of a raster background. Prior note: Retained: rect offset by 72 pt exceeds the tolerance, so the positioned background is rasterized with that rect. Killed by tolerance 3.0 -> 100.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "PDFOverlayExportTests.test_overlay_only_pdf_export_rasterizes_rotated_overlay_rect",
-          "line": 263,
+          "line": 269,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -457462,7 +458408,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_positioned_overlay_export_clips_to_page_size",
-          "line": 286,
+          "line": 292,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual",
@@ -457497,7 +458443,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_positioned_overlay_without_calibration_or_image_is_not_rendered",
-          "line": 322,
+          "line": 328,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone",
@@ -457527,7 +458473,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_positioned_raster_overlay_loads_native_pixels",
-          "line": 364,
+          "line": 370,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertEqual",
@@ -457554,7 +458500,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_raster_source_background_loads_native_pixels",
-          "line": 391,
+          "line": 397,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -457585,7 +458531,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_raster_background_pixel_density_does_not_change_pdf_page_geometry",
-          "line": 425,
+          "line": 431,
           "assertions": [
             "self.assertIn"
           ],
@@ -457609,7 +458555,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_composite_export_selects_scale_from_base_source_type",
-          "line": 444,
+          "line": 450,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -457636,7 +458582,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_composite_export_renders_an_unrotated_unflipped_page",
-          "line": 471,
+          "line": 477,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -457661,7 +458607,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_composite_export_uses_native_page_geometry_not_stored_dimensions",
-          "line": 493,
+          "line": 499,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -457689,7 +458635,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_overlay_only_raster_export_uses_single_image_source_path",
-          "line": 523,
+          "line": 529,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -457717,7 +458663,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_overlay_only_raster_export_does_not_use_comparison_rendering",
-          "line": 546,
+          "line": 552,
           "assertions": [
             "self.assertTrue"
           ],
@@ -457737,58 +458683,74 @@
           "second_pass_note": ""
         },
         {
-          "name": "PDFOverlayExportTests.test_main_and_overlay_export_uses_flattened_composite_background",
-          "line": 565,
+          "name": "PDFOverlayExportTests.test_main_and_overlay_export_layers_both_sources_as_vector",
+          "line": 571,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
             "self.assertTrue",
             "self.assertEqual",
-            "self.assertFalse"
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertAlmostEqual"
           ],
           "calls": [
             "_overlay_export_support__FakeWriter",
             "_overlay_export_support__export_single_page",
             "_overlay_export_support__make_exporter",
             "_overlay_export_support__page",
-            "calls.append",
-            "exported_page.source_pdf.endswith",
-            "os.path.join",
+            "list",
+            "self.assertAlmostEqual",
             "self.assertEqual",
             "self.assertFalse",
-            "self.assertTrue"
+            "self.assertTrue",
+            "self.fail",
+            "zip"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Retained: SHOW_BOTH with both sources builds a flattened composite and stores it as page 0 of the composite PDF.",
+          "review_note": "CHANGED 2026-12-12 (2026-12-12 vector overlay compare PDF export): renamed from test_main_and_overlay_export_uses_flattened_composite_background; now asserts the vector layer fields (overlay PDF, matrix, tint, layer names) instead of a raster background. Prior note: Retained: SHOW_BOTH with both sources builds a flattened composite and stores it as page 0 of the composite PDF.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "PDFOverlayExportTests.test_main_and_overlay_falls_back_to_main_when_composite_render_fails",
-          "line": 588,
+          "line": 609,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
-            "self.assertEqual"
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertFalse",
+            "self.assertLogs"
           ],
           "calls": [
             "_overlay_export_support__FakeWriter",
             "_overlay_export_support__export_single_page",
             "_overlay_export_support__make_exporter",
             "_overlay_export_support__page",
+            "any",
+            "len",
+            "merge",
             "self.assertEqual",
+            "self.assertFalse",
+            "self.assertLogs",
             "self.assertTrue"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Retained: composite None falls back to the main PDF page 2. Killed by removing the main fallback.",
+          "review_note": "CHANGED 2026-12-12 (2026-12-12 vector overlay compare PDF export): the failure now comes from a refused layered merge and the test asserts one WARNING before the raster fallback. Prior note: Retained: composite None falls back to the main PDF page 2. Killed by removing the main fallback.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "PDFOverlayExportTests.test_missing_main_with_overlay_enabled_exports_overlay",
-          "line": 605,
+          "line": 644,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -457810,7 +458772,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_hidden_main_with_overlay_enabled_exports_overlay_directly",
-          "line": 624,
+          "line": 663,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual"
@@ -457832,7 +458794,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_blank_page_export_remains_blank",
-          "line": 643,
+          "line": 682,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -457857,10 +458819,10 @@
         },
         {
           "name": "PDFOverlayExportTests.test_annotations_are_exported_over_composite_background",
-          "line": 660,
+          "line": 699,
           "assertions": [
             "self.assertTrue",
-            "self.assertTrue",
+            "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
@@ -457868,21 +458830,19 @@
             "_overlay_export_support__export_single_page",
             "_overlay_export_support__make_exporter",
             "_overlay_export_support__page",
-            "exported_page.source_pdf.endswith",
-            "os.path.join",
             "ost_pdf_writer.DimensionAnnotationData",
             "self.assertEqual",
             "self.assertTrue"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Retained: stubbed dimension collector output lands on the page exported over the composite source. Killed by routing dimensions to [] .",
+          "review_note": "CHANGED 2026-12-12 (2026-12-12 vector overlay compare PDF export): asserts the annotations are written over the layered page (overlay_pdf set). Prior note: Retained: stubbed dimension collector output lands on the page exported over the composite source. Killed by routing dimensions to [] .",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "PDFOverlayExportTests.test_raster_background_pdf_draws_scaled_image_to_full_page_points",
-          "line": 682,
+          "line": 720,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -457912,7 +458872,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_raster_background_pdf_ends_painter_when_drawing_fails",
-          "line": 702,
+          "line": 740,
           "assertions": [
             "self.assertIsNotNone",
             "self.assertTrue",
@@ -457939,7 +458899,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_annotations_are_exported_over_overlay_only_source",
-          "line": 724,
+          "line": 762,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -457962,7 +458922,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_single_page_export_merges_once",
-          "line": 743,
+          "line": 781,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -457991,7 +458951,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_multi_page_export_keeps_page_order_and_reports_progress",
-          "line": 768,
+          "line": 806,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -458019,7 +458979,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_export_without_pages_reports_no_data_and_does_not_write",
-          "line": 808,
+          "line": 846,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -458047,7 +459007,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_native_merge_failure_shows_the_user_text_and_logs_the_writer_error",
-          "line": 833,
+          "line": 871,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -458079,7 +459039,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_unexpected_exception_is_reported_and_resources_are_still_cleared",
-          "line": 860,
+          "line": 898,
           "assertions": [],
           "calls": [
             "OSError",
@@ -458096,7 +459056,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_export_geometry_follows_native_unit_rotation_and_user_rotation",
-          "line": 901,
+          "line": 939,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -458124,7 +459084,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_blank_page_export_rotates_stored_dimensions_once",
-          "line": 937,
+          "line": 975,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -458149,7 +459109,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_invalid_native_page_geometry_fails_the_export_without_writing",
-          "line": 959,
+          "line": 997,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -458180,7 +459140,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_export_clears_background_render_resources_after_run",
-          "line": 991,
+          "line": 1029,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -458203,7 +459163,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_cleanup_failure_preserves_result_and_clears_remaining_resources",
-          "line": 1005,
+          "line": 1043,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -458231,7 +459191,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_page_cache_cleanup_failure_is_logged_by_name_and_does_not_stop_the_rest",
-          "line": 1027,
+          "line": 1065,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -458258,7 +459218,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_every_export_outcome_reports_the_pdf_format_name",
-          "line": 1053,
+          "line": 1091,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458284,7 +459244,7 @@
         },
         {
           "name": "PDFOverlayExportTests.test_the_temporary_export_directory_exists_only_during_the_export",
-          "line": 1094,
+          "line": 1132,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458326,7 +459286,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_circle_wide_tall_small_and_large_ovals_preserve_independent_radii",
-          "line": 1183,
+          "line": 1221,
           "assertions": [
             "self.assertOvalGeometry"
           ],
@@ -458343,7 +459303,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_rotated_oval_matches_canonical_plan_view_dimensions",
-          "line": 1205,
+          "line": 1243,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -458368,7 +459328,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_stroke_width_changes_only_stroke_not_ellipse_geometry",
-          "line": 1221,
+          "line": 1259,
           "assertions": [
             "self.assertSameGeometry",
             "self.assertAlmostEqual",
@@ -458388,7 +459348,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_export_geometry_is_independent_of_gui_zoom",
-          "line": 1229,
+          "line": 1267,
           "assertions": [
             "self.assertSameGeometry"
           ],
@@ -458406,7 +459366,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_degenerate_nonfinite_and_invalid_stroke_ovals_are_not_collected",
-          "line": 1235,
+          "line": 1273,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertEqual"
@@ -458428,7 +459388,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_plan_scale_is_applied_exactly_once",
-          "line": 1256,
+          "line": 1294,
           "assertions": [
             "self.assertOvalGeometry"
           ],
@@ -458445,7 +459405,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_page_rotations_preserve_transformed_center_and_radius_vectors",
-          "line": 1268,
+          "line": 1306,
           "assertions": [
             "self.assertOvalGeometry"
           ],
@@ -458467,7 +459427,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_page_flips_preserve_affine_radius_vectors",
-          "line": 1291,
+          "line": 1329,
           "assertions": [
             "self.assertOvalGeometry"
           ],
@@ -458489,7 +459449,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_axis_aligned_oval_vectors_mirror_with_flips_and_half_turn",
-          "line": 1314,
+          "line": 1352,
           "assertions": [
             "self.assertOvalGeometry"
           ],
@@ -458507,7 +459467,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_oval_collection_ignores_other_pages_hidden_and_other_annotation_types",
-          "line": 1330,
+          "line": 1368,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -458527,7 +459487,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_rectangle_and_line_collection_remain_unchanged",
-          "line": 1346,
+          "line": 1384,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458552,7 +459512,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_rotated_rectangle_uses_the_extent_of_all_eight_coordinates",
-          "line": 1366,
+          "line": 1404,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -458572,7 +459532,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_the_stored_rotation_after_the_corners_is_not_a_coordinate",
-          "line": 1381,
+          "line": 1419,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458594,7 +459554,7 @@
         },
         {
           "name": "PdfOvalCollectionTests.test_arrow_and_polygon_collection_convert_to_native_page_coordinates",
-          "line": 1404,
+          "line": 1442,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458620,7 +459580,7 @@
         },
         {
           "name": "PdfExportPhysicalGeometryTests.test_ink_calibration_matches_plan_geometry_without_mutating_position",
-          "line": 1443,
+          "line": 1481,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458648,7 +459608,7 @@
         },
         {
           "name": "PdfExportPhysicalGeometryTests.test_rotated_ellipse_takeoff_exports_rotated_physical_footprint",
-          "line": 1480,
+          "line": 1518,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458675,7 +459635,7 @@
         },
         {
           "name": "PdfExportPhysicalGeometryTests.test_parented_non_area_takeoffs_are_not_lost_from_pdf_export",
-          "line": 1524,
+          "line": 1562,
           "assertions": [
             "self.assertEqual"
           ],
@@ -458698,7 +459658,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_an_area_takeoff_is_exported_with_its_net_area_depth_and_scale",
-          "line": 1628,
+          "line": 1666,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458725,7 +459685,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_missing_scale_factors_in_the_page_information_default_to_one",
-          "line": 1649,
+          "line": 1687,
           "assertions": [
             "self.assertEqual"
           ],
@@ -458746,7 +459706,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_area_depth_comes_from_a_positive_thickness_only",
-          "line": 1659,
+          "line": 1697,
           "assertions": [
             "self.assertAlmostEqual"
           ],
@@ -458766,7 +459726,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_takeoffs_that_cannot_be_drawn_are_left_out",
-          "line": 1668,
+          "line": 1706,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -458787,7 +459747,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_holes_with_too_few_points_are_ignored_and_the_rest_are_kept",
-          "line": 1682,
+          "line": 1720,
           "assertions": [
             "self.assertEqual"
           ],
@@ -458807,7 +459767,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_captions_carry_the_reference_number_name_and_hole_positions",
-          "line": 1703,
+          "line": 1741,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -458833,7 +459793,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_linear_takeoff_is_measured_along_its_length_and_thickness",
-          "line": 1737,
+          "line": 1775,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -458854,7 +459814,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_linear_takeoff_without_a_usable_thickness_counts_as_one_inch",
-          "line": 1749,
+          "line": 1787,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertEqual"
@@ -458875,7 +459835,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_linear_takeoff_needs_both_end_points",
-          "line": 1760,
+          "line": 1798,
           "assertions": [
             "self.assertEqual"
           ],
@@ -458893,7 +459853,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_count_takeoff_is_sized_from_its_footprint_and_height",
-          "line": 1768,
+          "line": 1806,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -458914,7 +459874,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_elevation_callouts_are_collected_for_every_family_when_enabled",
-          "line": 1791,
+          "line": 1829,
           "assertions": [
             "self.assertEqual",
             "build.assert_not_called",
@@ -458940,7 +459900,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_triangles_are_the_smallest_exported_area_and_hole",
-          "line": 1819,
+          "line": 1857,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -458964,7 +459924,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_fractional_depths_and_thicknesses_are_not_rounded_away",
-          "line": 1845,
+          "line": 1883,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -458986,7 +459946,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_linear_measurements_use_the_end_points_in_order",
-          "line": 1857,
+          "line": 1895,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -459011,7 +459971,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_curved_linear_takeoff_exports_its_thick_arc_outline",
-          "line": 1876,
+          "line": 1914,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459041,7 +460001,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_curved_arc_starts_and_ends_at_the_end_points_and_passes_the_control",
-          "line": 1918,
+          "line": 1956,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -459075,7 +460035,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_triangular_count_markers_keep_all_three_vertices",
-          "line": 1964,
+          "line": 2002,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459094,7 +460054,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_degenerate_linear_and_unsupported_takeoffs_are_left_out",
-          "line": 1979,
+          "line": 2017,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459112,7 +460072,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_count_takeoff_is_drawn_around_its_own_position",
-          "line": 2008,
+          "line": 2046,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -459137,7 +460097,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_condition_without_a_type_is_a_linear_condition",
-          "line": 2035,
+          "line": 2073,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459159,7 +460119,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_non_area_captions_carry_the_resolved_label",
-          "line": 2045,
+          "line": 2083,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459186,7 +460146,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_takeoff_colours_come_from_the_colour_map_or_the_condition_fill",
-          "line": 2098,
+          "line": 2136,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459212,7 +460172,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_takeoffs_outside_the_selected_page_area_use_the_inactive_colour",
-          "line": 2130,
+          "line": 2168,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459232,7 +460192,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_takeoffs_whose_outline_cannot_be_converted_are_left_out",
-          "line": 2159,
+          "line": 2197,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -459255,7 +460215,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_a_hole_whose_outline_comes_back_short_is_dropped_but_the_area_is_kept",
-          "line": 2198,
+          "line": 2236,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459280,7 +460240,7 @@
         },
         {
           "name": "PdfExportQuantityDataTests.test_the_elevation_callout_is_a_fixed_size_box_centred_on_the_takeoff",
-          "line": 2227,
+          "line": 2265,
           "assertions": [
             "resolve.assert_called_once",
             "self.assertEqual",
@@ -459309,7 +460269,7 @@
         },
         {
           "name": "PdfExportOverlayPlacementTests.test_an_overlay_covering_the_page_within_three_points_is_used_directly",
-          "line": 2277,
+          "line": 2315,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -459338,7 +460298,7 @@
         },
         {
           "name": "PdfExportOverlayPlacementTests.test_an_overlay_without_a_size_yet_counts_as_matching",
-          "line": 2292,
+          "line": 2330,
           "assertions": [
             "self.assertTrue"
           ],
@@ -459355,7 +460315,7 @@
         },
         {
           "name": "PdfExportOverlayPlacementTests.test_a_rotated_or_unscaled_overlay_needs_the_rendered_path",
-          "line": 2301,
+          "line": 2339,
           "assertions": [
             "self.assertTrue",
             "self.assertFalse",
@@ -459378,7 +460338,7 @@
         },
         {
           "name": "PdfElevationCalloutTests.test_disabled_pdf_callouts_add_no_text_and_skip_resolution",
-          "line": 2338,
+          "line": 2376,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459400,7 +460360,7 @@
         },
         {
           "name": "PdfElevationCalloutTests.test_enabled_pdf_callout_uses_existing_textbox_data_with_shared_lines",
-          "line": 2354,
+          "line": 2392,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459430,7 +460390,7 @@
         },
         {
           "name": "PdfElevationCalloutTests.test_export_adds_resolved_callout_to_existing_page_text_pipeline",
-          "line": 2385,
+          "line": 2423,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -459456,7 +460416,7 @@
         },
         {
           "name": "PdfElevationCalloutTests.test_configured_pdf_callout_lines_only_create_selected_text",
-          "line": 2417,
+          "line": 2455,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -459476,7 +460436,7 @@
         },
         {
           "name": "PdfElevationCalloutTests.test_empty_pdf_callout_selection_creates_no_textbox",
-          "line": 2435,
+          "line": 2473,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459494,7 +460454,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_collects_dimensions_as_native_dimension_data",
-          "line": 2458,
+          "line": 2496,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459526,7 +460486,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_skips_zero_length_dimensions",
-          "line": 2497,
+          "line": 2535,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459547,7 +460507,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_text_alignment_values_map_to_native_alignment",
-          "line": 2520,
+          "line": 2558,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459564,7 +460524,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_collects_text_alignment_from_ost_numeric_values",
-          "line": 2541,
+          "line": 2579,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459586,7 +460546,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_skips_invisible_text_annotations",
-          "line": 2569,
+          "line": 2607,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459609,7 +460569,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_skips_takeoffs_on_hidden_conditions",
-          "line": 2599,
+          "line": 2637,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459638,7 +460598,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_passes_structured_resolved_caption_to_native_boundary",
-          "line": 2642,
+          "line": 2680,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459672,7 +460632,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_disabled_caption_settings_leave_the_native_caption_empty",
-          "line": 2693,
+          "line": 2731,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459703,7 +460663,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_collects_highlights_as_native_highlight_data",
-          "line": 2730,
+          "line": 2768,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459730,7 +460690,7 @@
         },
         {
           "name": "BidDimensionAnnotationTests.test_pdf_export_collects_rotated_highlight_corners_in_pdf_quad_order",
-          "line": 2753,
+          "line": 2791,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -459752,8 +460712,32 @@
           "second_pass_note": ""
         },
         {
-          "name": "PdfExportBackgroundChoiceTests.test_both_images_visible_prefer_the_composite_then_each_source_in_turn",
-          "line": 2808,
+          "name": "PdfExportBackgroundChoiceTests.test_both_images_visible_build_vector_layers_before_any_picture",
+          "line": 2851,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "layered.append",
+            "layered.clear",
+            "self.assertEqual",
+            "self.assertIsNone",
+            "self.configure",
+            "self.page"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 vector overlay compare PDF export: Added with the change and not run against the old code: with both images visible the exporter fills the vector layer fields and builds no picture.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PdfExportBackgroundChoiceTests.test_the_raster_fallback_prefers_the_composite_then_each_source_in_turn",
+          "line": 2868,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459769,13 +460753,13 @@
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "Added in the 2026-10-16 round-2 targeted second pass: both images visible prefer the composite then each source in turn. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
-          "second_pass_status": "second pass reviewed",
-          "second_pass_note": "Second pass (targeted, mutation-driven), added: both images visible prefer the composite then each source in turn. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive."
+          "review_note": "CHANGED 2026-12-12 (2026-12-12 vector overlay compare PDF export): renamed from test_both_images_visible_prefer_the_composite_then_each_source_in_turn; same assertions, now behind raster=True (the picture fallback chain). Prior note: Added in the 2026-10-16 round-2 targeted second pass: both images visible prefer the composite then each source in turn. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
         },
         {
           "name": "PdfExportBackgroundChoiceTests.test_a_single_visible_image_is_tried_alone_and_a_failure_leaves_a_blank_page",
-          "line": 2826,
+          "line": 2888,
           "assertions": [
             "self.assertEqual",
             "self.assertIs",
@@ -459798,7 +460782,7 @@
         },
         {
           "name": "PdfExportBackgroundChoiceTests.test_source_pdfs_and_blank_backgrounds_update_the_export_data",
-          "line": 2855,
+          "line": 2917,
           "assertions": [
             "self.assertEqual",
             "self.assertIs"
@@ -459818,7 +460802,7 @@
         },
         {
           "name": "PdfExportBackgroundChoiceTests.test_only_visible_annotations_of_the_page_and_type_are_exported",
-          "line": 2864,
+          "line": 2926,
           "assertions": [
             "self.assertTrue",
             "self.assertTrue",
@@ -459843,7 +460827,7 @@
         },
         {
           "name": "PdfExportPageInfoTests.test_pdf_pages_take_their_size_from_the_visible_box_and_user_unit",
-          "line": 2929,
+          "line": 2991,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459864,7 +460848,7 @@
         },
         {
           "name": "PdfExportPageInfoTests.test_native_and_user_rotations_swap_the_page_and_export_sizes_independently",
-          "line": 2951,
+          "line": 3013,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459886,7 +460870,7 @@
         },
         {
           "name": "PdfExportPageInfoTests.test_missing_or_empty_native_geometry_is_refused",
-          "line": 2975,
+          "line": 3037,
           "assertions": [
             "self.assertRaisesRegex",
             "self.assertRaisesRegex"
@@ -459908,7 +460892,7 @@
         },
         {
           "name": "PdfExportPageInfoTests.test_image_pages_keep_their_own_size_and_never_touch_the_pdf_writer",
-          "line": 2989,
+          "line": 3051,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459928,7 +460912,7 @@
         },
         {
           "name": "PdfExportTextGeometryTests.test_a_text_box_is_exported_around_its_centre_with_style_defaults",
-          "line": 3026,
+          "line": 3088,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -459951,7 +460935,7 @@
         },
         {
           "name": "PdfExportTextGeometryTests.test_text_style_properties_override_the_defaults",
-          "line": 3039,
+          "line": 3101,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -459972,7 +460956,7 @@
         },
         {
           "name": "PdfExportTextGeometryTests.test_text_boxes_without_a_full_box_are_skipped",
-          "line": 3054,
+          "line": 3116,
           "assertions": [
             "self.assertEqual"
           ],
@@ -459990,7 +460974,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_a_coordinate_conversion_that_comes_up_short_drops_the_annotation",
-          "line": 3111,
+          "line": 3173,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460013,7 +460997,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_annotations_with_too_few_coordinates_are_dropped",
-          "line": 3123,
+          "line": 3185,
           "assertions": [
             "self.assertEqual"
           ],
@@ -460033,7 +461017,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_a_dimension_too_short_to_label_is_dropped",
-          "line": 3146,
+          "line": 3208,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460053,7 +461037,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_dimension_font_size_defaults_to_ten_and_follows_the_property",
-          "line": 3168,
+          "line": 3230,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -460074,7 +461058,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_an_ink_with_an_odd_coordinate_count_ignores_its_leading_value",
-          "line": 3200,
+          "line": 3262,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460093,7 +461077,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_a_rectangle_uses_the_extent_of_its_corners_and_orders_them",
-          "line": 3212,
+          "line": 3274,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460112,7 +461096,7 @@
         },
         {
           "name": "PdfExportAnnotationDegenerateInputTests.test_an_oval_with_an_invalid_stroke_is_dropped_but_zero_is_kept",
-          "line": 3223,
+          "line": 3285,
           "assertions": [
             "self.assertEqual"
           ],
@@ -460132,7 +461116,7 @@
         },
         {
           "name": "PdfExportAnnotationRoutingTests.test_export_routes_each_annotation_family_to_its_native_field",
-          "line": 3236,
+          "line": 3298,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -460165,7 +461149,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_non_square_overlay_is_stretched_into_its_rect_with_corners_in_place",
-          "line": 3388,
+          "line": 3450,
           "assertions": [
             "self.assertColours"
           ],
@@ -460182,7 +461166,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_one_pixel_wide_or_tall_overlay_is_still_drawn",
-          "line": 3416,
+          "line": 3478,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -460206,7 +461190,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_an_overlay_rotates_about_its_rect_origin",
-          "line": 3431,
+          "line": 3493,
           "assertions": [
             "self.assertColours"
           ],
@@ -460223,7 +461207,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_half_turn_overlay_extends_up_and_left_of_the_rect_origin",
-          "line": 3453,
+          "line": 3515,
           "assertions": [
             "self.assertColours"
           ],
@@ -460240,7 +461224,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_deskew_rotation_adds_to_the_overlay_rotation",
-          "line": 3472,
+          "line": 3534,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -460261,7 +461245,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_rect_without_size_leaves_blank_paper_of_the_page_canvas",
-          "line": 3501,
+          "line": 3563,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460284,7 +461268,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_the_canvas_follows_the_native_page_size_not_the_stored_dimensions",
-          "line": 3514,
+          "line": 3576,
           "assertions": [
             "self.assertEqual"
           ],
@@ -460304,7 +461288,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_overlays_are_requested_at_the_scale_of_their_source_type",
-          "line": 3532,
+          "line": 3594,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460322,7 +461306,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_null_or_missing_overlay_image_yields_no_canvas",
-          "line": 3548,
+          "line": 3610,
           "assertions": [
             "self.assertIsNone",
             "self.assertIsNone"
@@ -460340,7 +461324,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_upscaled_overlay_pixels_are_smoothly_interpolated",
-          "line": 3552,
+          "line": 3614,
           "assertions": [
             "self.assertGreater",
             "self.assertEqual",
@@ -460368,7 +461352,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_a_rotation_of_exactly_one_radian_is_applied",
-          "line": 3564,
+          "line": 3626,
           "assertions": [
             "self.assertEqual"
           ],
@@ -460387,7 +461371,7 @@
         },
         {
           "name": "PdfPositionedOverlayPixelTests.test_the_overlay_is_clipped_to_the_page_canvas_when_the_rect_overhangs",
-          "line": 3578,
+          "line": 3640,
           "assertions": [
             "self.assertEqual",
             "self.assertColours"
@@ -460408,7 +461392,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_the_image_is_stretched_over_the_whole_page_without_flipping",
-          "line": 3607,
+          "line": 3669,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -460431,7 +461415,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_the_page_size_comes_from_the_page_info_not_the_pixel_count",
-          "line": 3633,
+          "line": 3695,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -460454,7 +461438,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_the_file_is_created_in_the_given_directory_with_the_prefix",
-          "line": 3645,
+          "line": 3707,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -460479,7 +461463,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_a_missing_or_null_image_writes_no_file",
-          "line": 3658,
+          "line": 3720,
           "assertions": [
             "self.assertEqual",
             "self.assertIsNone"
@@ -460500,7 +461484,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_an_inactive_pdf_painter_yields_no_background",
-          "line": 3671,
+          "line": 3733,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -460519,7 +461503,7 @@
         },
         {
           "name": "PdfRasterBackgroundFileTests.test_pixel_density_does_not_change_the_rendered_picture",
-          "line": 3699,
+          "line": 3761,
           "assertions": [
             "self.assertIn",
             "self.assertTrue"
@@ -460544,7 +461528,7 @@
         },
         {
           "name": "PdfRealExportRasterBackgroundTests.test_a_raster_main_image_is_exported_as_a_full_page_picture",
-          "line": 3776,
+          "line": 3838,
           "assertions": [
             "self.assertPixels"
           ],
@@ -460560,7 +461544,7 @@
         },
         {
           "name": "PdfRealExportRasterBackgroundTests.test_a_moved_raster_overlay_lands_where_its_rect_places_it",
-          "line": 3792,
+          "line": 3854,
           "assertions": [
             "self.assertPixels"
           ],
@@ -460576,7 +461560,7 @@
         },
         {
           "name": "PdfRealExportRasterBackgroundTests.test_a_rotated_raster_overlay_is_exported_rotated_about_its_rect_origin",
-          "line": 3816,
+          "line": 3878,
           "assertions": [
             "self.assertPixels"
           ],
@@ -460592,7 +461576,7 @@
         },
         {
           "name": "PdfRealExportRasterBackgroundTests.test_main_and_overlay_are_flattened_into_one_tinted_picture",
-          "line": 3838,
+          "line": 3900,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -460620,7 +461604,7 @@
         },
         {
           "name": "PdfRealExportRasterBackgroundTests.test_the_export_leaves_no_temporary_files_behind",
-          "line": 3860,
+          "line": 3922,
           "assertions": [
             "self.assertEqual"
           ],
@@ -460640,7 +461624,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_an_absent_main_or_overlay_path_is_never_requested_from_the_cache",
-          "line": 3883,
+          "line": 3945,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -460668,7 +461652,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_a_raster_source_that_cannot_be_drawn_is_not_used",
-          "line": 3922,
+          "line": 3984,
           "assertions": [
             "self.assertFalse",
             "self.assertFalse",
@@ -460693,7 +461677,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_raster_sources_are_written_with_their_role_as_file_prefix",
-          "line": 3934,
+          "line": 3996,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -460721,7 +461705,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_a_pdf_source_is_used_directly_with_its_page_index",
-          "line": 3966,
+          "line": 4028,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -460744,7 +461728,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_a_rasterized_overlay_is_written_with_the_overlay_prefix",
-          "line": 3980,
+          "line": 4042,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -460767,7 +461751,7 @@
         },
         {
           "name": "PdfRasterBackgroundSourceTests.test_a_composite_background_is_written_with_the_composite_prefix",
-          "line": 4005,
+          "line": 4067,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -509586,7 +510570,7 @@
     }
   },
   "discovery": {
-    "count": 20160,
+    "count": 20201,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",
