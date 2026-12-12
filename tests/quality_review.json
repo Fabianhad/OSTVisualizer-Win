@@ -2652,6 +2652,62 @@
       "proof": "test failed first",
       "fix": "the handler logs the failed begin once a minute with the innermost application frame and the held-back count, and drops the Painter not active lines that follow it",
       "round": "2026-12-02: Projects list filter bar; one log warning for a QPainter burst"
+    },
+    {
+      "file": "ost_visualizer/presentation/dialogs/about_dialog.py",
+      "defect": "the About page (description, highlights, credits, copyright, library table, model credit sentence) and the creator default were written in the module",
+      "proof": "extended check_ui_texts reported them first",
+      "fix": "every shown text comes from presentation/texts.py; wording fixed only where the style guide requires it (straight quotes, Author/Notice, no serial comma)",
+      "round": "2026-12-12 text-module audit"
+    },
+    {
+      "file": "conditions_sidebar.py, project_tree_view.py, application/dtos/condition_summary_dtos.py",
+      "defect": "\"(unassigned)\" defined three times outside the texts modules",
+      "proof": "extended check_ui_texts reported them first",
+      "fix": "one shared constant CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED",
+      "round": "2026-12-12 text-module audit"
+    },
+    {
+      "file": "menu_controller.py, main_window.py, hover_text.py, i_html_renderer.py, visualization_provider.py, schema_validator.py, database_creator.py",
+      "defect": "default page name \"Page 1\", AI session folder format, \"{low} to {high}\", the \"3D Visualization\" default title and the schema-mismatch messages were built in code",
+      "proof": "extended check_ui_texts reported them first",
+      "fix": "texts constants with the same wording",
+      "round": "2026-12-12 text-module audit"
+    },
+    {
+      "file": "ost_visualizer/presentation/texts.py",
+      "defect": "10 constants copied shared/texts.py text",
+      "proof": "the new cross-module check reported 10 copies first",
+      "fix": "presentation imports the shared constants",
+      "round": "2026-12-12 text-module audit"
+    },
+    {
+      "file": "tools/check_text_wording.py",
+      "defect": "load_texts crashed on a tuple of text rows",
+      "proof": "test failed first",
+      "fix": "nested tuples are flattened",
+      "round": "2026-12-12 text-module audit"
+    },
+    {
+      "file": "ost_visualizer/application/utils/failure_messages.py and the maintenance raise sites",
+      "defect": "maintenance_failure_message showed the text of any RuntimeError, so developer messages could reach the Compact/Repair dialog",
+      "proof": "tests failed first",
+      "fix": "new DatabaseMaintenanceError (application/interfaces/i_database_maintenance.py); 17 raise sites with constants use it; anything else shows the unexpected-maintenance sentence and the caller logs the traceback",
+      "round": "2026-12-12 maintenance failure text and stored fallback names"
+    },
+    {
+      "file": "ost_visualizer/application/services/project_write_service.py",
+      "defect": "an AI changeset apply turned any RuntimeError or ValueError text into the shown failure message",
+      "proof": "test failed first",
+      "fix": "only a shared sentence (shared_user_text) is kept, the error is logged with its traceback",
+      "round": "2026-12-12 maintenance failure text and stored fallback names"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/components/settings_operations.py",
+      "defect": "the New Pay Class and New Condition Type fallback names were written in code",
+      "proof": "the new check_ui_texts row-name rule reported them first",
+      "fix": "SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS and SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE in shared/texts.py; New Status allowlisted as a contract",
+      "round": "2026-12-12 maintenance failure text and stored fallback names"
     }
   ],
   "removed_tests": [
@@ -18572,7 +18628,11 @@
         "MaintenanceBoundaryTests.test_failed_source_release_and_interrupts_still_free_the_exclusion_lock": "Added (second pass): prepare failure with a failing release_target (and a BaseException interrupt) still releases the exclusion lock and releases the source.",
         "MaintenanceBoundaryTests.test_failed_commit_and_failed_cleanup_report_both_without_refreshing": "Added (second pass): failed commit plus failed close report both texts, no refresh, retry possible.",
         "MaintenanceBoundaryTests.test_target_probe_failure_cancels_without_commit_and_releases_exclusion": "Added (second pass): an is_target_current exception at finish is reported as failure, closes without commit and frees the lock.",
-        "MaintenanceBoundaryTests.test_unload_failure_propagates_but_the_exclusion_lock_is_released": "Added (second pass): an unload callback exception propagates from finish but the exclusion lock is released."
+        "MaintenanceBoundaryTests.test_unload_failure_propagates_but_the_exclusion_lock_is_released": "Added (second pass): an unload callback exception propagates from finish but the exclusion lock is released.",
+        "MaintenanceFailureTextTests.test_a_developer_error_in_compaction_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: the developer text was shown; now the generic sentence, one WARNING record with the detail and exc_info.",
+        "MaintenanceFailureTextTests.test_a_developer_error_in_the_commit_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: same for a failed commit in finish.",
+        "MaintenanceFailureTextTests.test_a_maintenance_error_in_the_commit_shows_its_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: DatabaseMaintenanceError from commit shows its text.",
+        "MaintenanceFailureTextTests.test_refusals_of_prepare_are_maintenance_errors": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: the busy and changed-target refusals are DatabaseMaintenanceError."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -18605,6 +18665,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 maintenance failure text and stored fallback names: MaintenanceRefreshTests.test_unavailable_and_failed_compaction_release_lock_for_retry now expects the generic sentence for a plain RuntimeError with a message and the message for DatabaseMaintenanceError."
       ]
     },
     "tests/application/services/test_config_service.py": {
@@ -19288,7 +19351,8 @@
         "BidLockPermissionTests.test_batch_layer_delete_is_all_or_nothing_and_does_not_reload": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
         "BidLockPermissionTests.test_successful_batch_layer_delete_reloads_once": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
         "BidLockPermissionTests.test_batch_default_layer_delete_is_all_or_nothing": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: batch layer delete is one transaction: a refused member rolls the batch back, every UID is reported failed and nothing is reloaded; a clean batch reloads once (replaces the partial-success pin).",
-        "LayerWriteBidContextTests.test_layer_show_and_swap_pass_the_active_bid_to_the_writer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the service passes the active bid (Access) and the queued request's bid (SQL) to update_layer_show and swap_layer_sequence."
+        "LayerWriteBidContextTests.test_layer_show_and_swap_pass_the_active_bid_to_the_writer": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: Failed first against the unfixed code: the service passes the active bid (Access) and the queued request's bid (SQL) to update_layer_show and swap_layer_sequence.",
+        "ProjectWriteAiChangesetContractTests.test_an_unexpected_error_in_an_apply_shows_no_developer_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: a RuntimeError from a use case became the commit message; now the message is empty (the applier shows its own sentence) and the error is logged once with its traceback."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -21071,7 +21135,8 @@
         "SettingsOperationsSparseSchemaTests.test_deleting_pages_skips_dependents_that_lack_the_referencing_columns": "Added in the 2026-10-16 round-2 targeted second pass: deleting pages skips dependents that lack the referencing columns. Kills in-memory mutants of settings_operations.py the first-pass tests let survive.",
         "SettingsOperationsSparseSchemaTests.test_deleting_pages_removes_the_percentages_of_the_pages_takeoffs_only": "Added in the 2026-10-16 round-2 targeted second pass: deleting pages removes the percentages of the pages takeoffs only. Kills in-memory mutants of settings_operations.py the first-pass tests let survive.",
         "SettingsOperationsSparseSchemaTests.test_deleting_areas_skips_dependents_that_lack_the_area_column": "Added in the 2026-10-16 round-2 targeted second pass: deleting areas skips dependents that lack the area column. Kills in-memory mutants of settings_operations.py the first-pass tests let survive.",
-        "SettingsOperationsSparseSchemaTests.test_deleting_master_data_skips_dependents_that_lack_the_reference_column": "Added in the 2026-10-16 round-2 targeted second pass: deleting master data skips dependents that lack the reference column. Kills in-memory mutants of settings_operations.py the first-pass tests let survive."
+        "SettingsOperationsSparseSchemaTests.test_deleting_master_data_skips_dependents_that_lack_the_reference_column": "Added in the 2026-10-16 round-2 targeted second pass: deleting master data skips dependents that lack the reference column. Kills in-memory mutants of settings_operations.py the first-pass tests let survive.",
+        "StoredFallbackNameTests.test_the_fallback_names_written_to_the_database_keep_their_stored_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first (import): the pay class, condition type and folder fallback constants keep the stored text; the stored-value tests pin New Status, New Pay Class and New Condition Type with literals."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -21616,6 +21681,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 maintenance failure text and stored fallback names: the assertions for the backend and lease refusals expect DatabaseMaintenanceError instead of RuntimeError; they failed first."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -30260,6 +30328,9 @@
       ],
       "changes_2026-12-02": [
         "2026-12-02: Area combo click on the text; option to name imported PDF pages after the file: OptionsPdfPageNamingTests added."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 Options: Grayscale, Edges and Tower crane on one row: OptionsTabPreferenceColumnLayoutTests.assert_layout now pins one row (same top, Grayscale on the column's left edge, COMPACT_SPACING between the three) instead of a stack; it failed first on the stacked layout; the right-column, clipping and fixed-width checks are unchanged."
       ]
     },
     "tests/presentation/dialogs/options/test_font_dialog.py": {
@@ -30302,8 +30373,12 @@
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Replaced bare Mock() icon provider with Mock(spec=IWindowIconProvider).",
       "reviewed_tests": {
-        "AboutDialogTests.test_content_close_button_and_repeated_cleanup": "Strengthened: spec'd icon provider asserted called once with the dialog, result starts Rejected so the Accepted result after Close is meaningful, and cleanup also nulls close_button/creator_name."
-      }
+        "AboutDialogTests.test_content_close_button_and_repeated_cleanup": "Strengthened: spec'd icon provider asserted called once with the dialog, result starts Rejected so the Accepted result after Close is meaningful, and cleanup also nulls close_button/creator_name.",
+        "AboutDialogTextTests.test_every_shown_text_comes_from_the_texts_module": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Every About text (title, version, description, highlights, credits, copyright with the license link, library headers and rows, 3D Models) is rendered from presentation/texts.py."
+      },
+      "changes_2026-12-12": [
+        "2026-12-12 text-module audit: AboutDialogCreditTests expects straight quotes around model titles (style guide)."
+      ]
     },
     "tests/presentation/dialogs/test_adjust_images_dialog.py": {
       "status": "reviewed; final fresh pass pending",
@@ -31839,7 +31914,9 @@
         "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_failure_warnings_never_contain_the_password": "Added (second pass): credential write fails, state save fails, and state save + credential cleanup fail, each with an OSError whose text carries the sentinel: the single warning has the fixed title and no sentinel, nothing is saved. Killed: appending the password to the warning.",
         "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_the_same_database_guid_is_one_database_whatever_its_server_or_name": "Added (second pass): the same DatabaseGuid on another server/name is the same identity: refused with the exact warning and the saved file is byte-identical. Killed: identity by name or by server+name.",
         "FileOperationHandlerSqlCreationSecretAndIdentityTests.test_a_new_database_guid_with_the_same_name_is_a_new_database": "Added (second pass): a recreated database (same server/name, new DatabaseGuid) is a different identity: added without warning, two distinct database_ids and two credential targets.",
-        "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_drain_that_cannot_start_passes_its_exception_to_the_warning": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: a drain that raises before it starts reaches show_warning with the exception, so the traceback is logged; the pending operation is released."
+        "FileOperationHandlerSqlRestartRemovalAndUnloadTests.test_a_drain_that_cannot_start_passes_its_exception_to_the_warning": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: a drain that raises before it starts reaches show_warning with the exception, so the traceback is logged; the pending operation is released.",
+        "FileOperationHandlerCompactDatabaseTests.test_a_developer_error_shows_the_generic_text_and_passes_the_error_on": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: a developer RuntimeError from capture_target shows the generic sentence and the error is passed to show_warning for the log.",
+        "FileOperationHandlerCompactDatabaseTests.test_a_maintenance_error_shows_its_own_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The active-operations refusal shows its text."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -31985,6 +32062,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 maintenance failure text and stored fallback names: the preparation, finish and cleanup tests raise DatabaseMaintenanceError where a message must be shown, and the preparation test adds a plain RuntimeError case that shows the generic sentence."
       ]
     },
     "tests/presentation/handlers/test_import_handler.py": {
@@ -33223,6 +33303,9 @@
       ],
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 text-module audit: imports PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT from shared/texts.py; the presentation copy was removed."
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -43529,7 +43612,20 @@
         "LowerLayerBuiltTextTests.test_a_fallback_word_in_a_lower_layer_diagnostic_is_not_flagged": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: A word fallback inside a lower-layer diagnostic f-string ('not retryable') is not reported.",
         "PresentationAppendedTextTests.test_a_fallback_word_inside_a_built_text_is_caught": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: f'AI: {summary or 'takeoffs'}' is reported in presentation; a constant fallback and a logger argument are not.",
         "PresentationAppendedTextTests.test_a_default_file_name_assigned_to_a_variable_is_caught": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: default_filename = f'{bid} - {page}' is reported; extension joins and other variable names are not.",
-        "PresentationAppendedTextTests.test_a_word_appended_after_a_value_is_caught": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: a capitalized word or unit appended after a value is reported in presentation; logger, raise, context= and lowercase words are not."
+        "PresentationAppendedTextTests.test_a_word_appended_after_a_value_is_caught": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: a capitalized word or unit appended after a value is reported in presentation; logger, raise, context= and lowercase words are not.",
+        "TextNamedConstantTests.test_a_text_in_a_constant_named_as_text_is_caught_in_every_layer": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: display text in *_LABEL(S)/*_TITLE/... constants is reported in presentation and every lower layer; identifiers, *_LOG_* names, constants from texts modules and regular expressions are not.",
+        "TextNamedConstantTests.test_unit_symbols_in_a_lower_layer_label_table_are_not_flagged": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Guard: unit symbols with superscripts (IN\u00b2, m\u00b3) are not text.",
+        "TextDefaultTests.test_a_text_default_or_name_keyword_is_caught_in_every_layer": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: a two-word phrase as the default or keyword value of a name or text parameter (title=, creator_name=, dataclass title, name=\"Page 1\") is reported; one-word defaults, names and font parameters are not.",
+        "PresentationHtmlTextTests.test_visible_text_in_html_built_in_code_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: visible words in an HTML template or an f-string with entities are reported.",
+        "PresentationHtmlTextTests.test_markup_placeholders_styles_and_links_alone_are_not_flagged": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Guard: markup, {{slots}}, style blocks, link addresses, a repr with <redacted> and a regex group are not text.",
+        "BuiltPhraseTests.test_a_connector_word_between_values_or_a_word_in_a_date_format_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: f\"{low} to {high}\" and a strftime format with a word are reported.",
+        "BuiltPhraseTests.test_separators_paths_logs_and_plain_date_formats_are_not_flagged": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Guard: separators, paths, logger text, a log location, a single value with a connector and a plain date format are not text.",
+        "WidgetSubclassTests.test_text_given_to_a_local_widget_or_item_subclass_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: a .get fallback given to a local QTreeWidgetItem subclass is reported.",
+        "LowerLayerLabelPrefixTests.test_a_label_prefix_joined_to_a_value_in_a_message_position_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: \"Schema mismatch: \" + values in a user_message property and a label prefix in a *Details(...) argument are reported.",
+        "LowerLayerLabelPrefixTests.test_constants_logs_and_developer_errors_with_a_prefix_are_not_flagged": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Guard: a formatted constant, a logger call, a raised developer error and a Details text without a label colon are not reported.",
+        "CrossModuleDuplicateTests.test_a_presentation_constant_that_copies_a_shared_text_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first (function missing): a presentation constant equal to a shared constant of two or more words is reported; one-word values are not.",
+        "CrossModuleDuplicateTests.test_the_repository_copies_no_shared_text_into_presentation": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first with 10 copies; passes after presentation imports the shared constants.",
+        "FallbackRowNameTests.test_a_phrase_written_as_a_row_name_is_caught": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first: a phrase in a Name/name row field, also as a .get default, is reported; blanks, constants and one-word values are not."
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed.",
@@ -43543,6 +43639,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-12": [
+        "2026-12-12 text-module audit: RepositoryUserTextGuardTests.test_presentation_has_no_user_facing_text_outside_texts_py now scans presentation and the lower layers, like main(); with the first lower-layer allowlist entries (two MCP replies) the presentation-only scan called them stale."
       ]
     },
     "tests/presentation/components/test_edges_toggle.py": {
@@ -43624,7 +43723,8 @@
         "ReloadTermTests.test_a_text_that_sends_people_to_the_log_is_caught": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no rule): 'See the log for details' and 'Check logs' in a text are reported; login, logo and a support sentence are not.",
         "ProgressStepTests.test_the_name_a_progress_dialog_starts_with_is_a_progress_step": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: a constant passed as a ProgressDialog's first argument is a progress step; a variable is not.",
         "ProgressStepTests.test_a_progress_frame_must_show_the_step_after_its_operation": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no function): a PROGRESS_DIALOG_LABEL_* frame without 'Operation: <b>{name}</b>...' is reported; other constants are not.",
-        "ProgressStepTests.test_the_repository_progress_frames_follow_the_frame_rule": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no function): every repository progress frame follows the frame rule."
+        "ProgressStepTests.test_the_repository_progress_frames_follow_the_frame_rule": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first (no function): every repository progress frame follows the frame rule.",
+        "RepositoryWordingTests.test_a_table_of_text_rows_is_read_as_its_texts": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 text-module audit: Failed first: load_texts flattens a tuple of text rows (the About library table) instead of crashing."
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed.",
@@ -44059,6 +44159,31 @@
         "ProjectFilterBarTests.test_focusing_project_name_selects_its_text": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
         "ProjectFilterBarTests.test_refreshing_the_choices_reports_nothing": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text.",
         "ProjectFilterBarTests.test_clear_resets_every_control_and_reports_once": "ADDED 2026-12-02 (author note; not independently reviewed): 2026-12-02: Projects list filter bar; one log warning for a QPainter burst: New behaviour; written first and failed until the feature existed: the bar: four labelled controls in tab order with accessible names and tooltips, debounced typing, the X button clears, refocuses and cancels a pending report, Escape clears a filled box and passes through on an empty one, combos fall back to the All entry and refresh without reporting, clear resets all controls and reports once, focus_name selects the text."
+      }
+    },
+    "tests/presentation/dialogs/options/test_options_tab.py": {
+      "status": "added 2026-12-12 (2026-12-12 Options: Grayscale, Edges and Tower crane on one row); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "ViewTogglesRowTests.test_the_three_checkboxes_share_one_row_in_order": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 Options: Grayscale, Edges and Tower crane on one row: Failed first (three rows at y 139, 163 and 187): the real Options dialog shows Grayscale, Edges and Tower crane with their texts and tooltips on one row, left to right, without overlap.",
+        "ViewTogglesRowTests.test_the_row_keeps_the_tab_order_and_every_checkbox_works": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 Options: Grayscale, Edges and Tower crane on one row: Already passing, kept as a guard: the focus chain runs Grayscale, Edges, Tower crane, and each checkbox is visible, enabled and toggles on a real mouse click (spaced past the double-click interval).",
+        "ViewTogglesRowTests.test_at_the_minimum_size_no_checkbox_is_clipped": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 Options: Grayscale, Edges and Tower crane on one row: Already passing, kept as a guard: at the dialog's minimum size each checkbox is visible and at least its size hint."
+      }
+    },
+    "tests/application/utils/test_failure_messages.py": {
+      "status": "added 2026-12-12 (2026-12-12 maintenance failure text and stored fallback names); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "MaintenanceFailureMessageTests.test_a_plain_runtime_error_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first (import): a RuntimeError with a long developer message shows the unexpected-maintenance sentence.",
+        "MaintenanceFailureMessageTests.test_a_maintenance_error_shows_its_safe_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: DatabaseMaintenanceError shows its shared constant.",
+        "MaintenanceFailureMessageTests.test_a_maintenance_error_without_text_shows_the_generic_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: A blank DatabaseMaintenanceError shows the generic sentence.",
+        "MaintenanceFailureMessageTests.test_a_known_file_cause_still_names_the_cause": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: A permission error still names the cause in the reason template.",
+        "MaintenanceFailureMessageTests.test_the_maintenance_error_stays_a_runtime_error_for_existing_handlers": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: The new type subclasses RuntimeError, so existing handlers keep catching it."
+      }
+    },
+    "tests/infrastructure/sql/test_database_maintenance.py": {
+      "status": "added 2026-12-12 (2026-12-12 maintenance failure text and stored fallback names); author notes, not independently reviewed",
+      "reviewed_tests": {
+        "SqlDatabaseMaintenanceTests.test_every_refusal_is_a_maintenance_error_with_the_shown_text": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: Failed first (import): capture_target, prepare and release_target raise DatabaseMaintenanceError with the not-available sentence.",
+        "SqlDatabaseMaintenanceTests.test_compaction_reports_the_unavailable_reason": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 maintenance failure text and stored fallback names: compact returns the not-available result; is_target_current is false."
       }
     }
   },
@@ -44896,6 +45021,39 @@
       "guards": "check_architecture, check_ui_texts (with the error-dialog guard), check_text_wording, check_dependencies: pass; compileall and git diff --check clean",
       "mutation": "409 in-memory mutants on project_filter.py, project_filter_bar.py and the ProjectView filter code: 297 killed, 112 survived (layout, styling, docstrings, Qt defaults, and equivalent guards such as Qt already deselecting hidden rows)",
       "real_files": "SHA-256 of the real settings files and Access databases unchanged across the full suite"
+    },
+    "round_2026-12-12_options_view_toggles_row": {
+      "scope": "Options > Preferences: Grayscale, Edges and Tower crane moved from three stacked rows into one row in the left column; texts, tooltips, object attributes, tab order and signals unchanged.",
+      "layout": "Native Windows 11 style at 100, 125 and 150 percent, Dark and Light: one row at x 11, 98 and 166 (logical px), each at its size hint, no clipping; the Options tab minimum width rose from 578 to 581 or 582 px, inside the fixed 760 px dialog.",
+      "mutations": "6 in-memory mutants, 5 killed; 'Tower crane created first' is equivalent because the focus chain follows the order the widgets join the layout",
+      "guards": "check_architecture: no violation; check_ui_texts: 0 user text, every error dialog logs; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": {
+        "tests_run": 20072,
+        "skips": 47,
+        "seconds": 1044.6,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder)"
+      },
+      "real_files": "OST Projects.mdb, config.json and file_state.json unchanged; license_cache.json, workspace_state.json and app.log changed at 10:40:32-10:40:43 together with an app startup and exit logged in the real app.log while the suite ran; no command of the session started the app and the suite log holds no startup line; the user confirmed opening the app at 10:40, as at 10:20 and 10:25 before the suite",
+      "stray_folders": "check_stray_folders compare: no stray folders"
+    },
+    "round_2026-12-12_text_module_audit": {
+      "scope": "Independent AST scan of every production module, tools and entry points (18,629 text expressions); 12 user-facing leftovers and 10 cross-module copies moved; check_ui_texts extended with 8 rules and a cross-module copy check; two MCP replies allowlisted with a reason.",
+      "affected_suites": "24 modules: tests.tools.test_check_ui_texts, tests.tools.test_check_text_wording, the mirrors of every touched production module (about dialog, conditions sidebar, project tree, menu controller, main window, hover text, component builder, edit condition dialog, export handler, plan view action handler, cover sheet dialog, UI event coordinator, AI changeset applier, options tab, visualization provider, SQL schema validator and database creator) plus condition summary, summary CSV export, tower crane models, inspect_sql_schema and the keyboard shortcuts integration test: 3403 tests, one failure (the repository allowlist test), fixed and rerun OK; architecture suite 131 OK, 3 skipped",
+      "mutations": "17 in-memory mutants of the new guard rules and 1 of the wording loader, all killed after three negative cases were added; one redundant clause removed",
+      "guards": "check_architecture: no violation; check_ui_texts: no user text (2 allowlisted), no copies; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": "not run, by rule",
+      "real_files": "OST Projects.mdb and the six settings files hash the same as after the 10:46 full-suite round; no hash was taken right before the affected run, and every real file's modification time predates it",
+      "stray_folders": "check_stray_folders compare: no stray folders apart from $WinREAgent, which Windows Update created at 14:18-14:21 before the first test run"
+    },
+    "round_2026-12-12_maintenance_text_and_fallback_names": {
+      "scope": "DatabaseMaintenanceError for shown Compact/Repair failures; AI changeset apply failure text; New Pay Class and New Condition Type as shared constants, New Status kept as a contract; check_ui_texts reads Name row fields.",
+      "affected_suites": "tests.application.utils.test_failure_messages, test_user_text, tests.infrastructure.sql.test_database_maintenance, tests.infrastructure.mdb.test_database_maintenance, test_connection_manager, tests.application.services.test_database_maintenance_service, tests.presentation.handlers.test_file_operation_handler, tests.application.services.test_project_write_service, tests.presentation.services.test_ai_changeset_applier, tests.infrastructure.mdb.components.test_settings_operations, tests.tools.test_check_ui_texts, tests.tools.test_check_text_wording: 1141 tests OK; architecture suite 131 OK, 3 skipped (one empty-class docstring failure fixed and rerun)",
+      "mutations": "14 in-memory mutants (import hook in a fresh process, no file written), all killed",
+      "guards": "check_architecture: no violation; check_ui_texts: no user text (3 allowlisted), every error dialog logs, no copies; check_text_wording: no finding; check_dependencies: no finding",
+      "full_suite": "not run, by rule",
+      "real_files": "OST Projects.mdb and the six settings files hashed before and after the affected run: unchanged",
+      "stray_folders": "check_stray_folders compare: no stray folders"
     }
   },
   "skip_observations": [

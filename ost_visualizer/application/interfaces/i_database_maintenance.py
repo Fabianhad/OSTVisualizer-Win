@@ -2,6 +2,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+class DatabaseMaintenanceError(RuntimeError):
+    """A maintenance failure whose message is a user-safe shared/texts.py constant."""
+
+
 @dataclass(frozen=True)
 class DatabaseMaintenanceResult:
     success: bool

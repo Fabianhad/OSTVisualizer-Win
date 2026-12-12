@@ -78,11 +78,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     PlanItemsPastePayload,
     AuthoritativeMutationResult,
 )
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
 from ost_visualizer.presentation.texts import (
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED,
-    PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
     PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
@@ -11336,10 +11338,10 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
             PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
                 takeoff_count=2,
-                reason=PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+                reason=PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
             ),
             context="SQL takeoff placement failed: "
-            + PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+            + PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
             modal=False,
         )
         self.assertEqual(placer.data.takeoffs, {})
@@ -12651,7 +12653,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
             (
                 "",
                 _placement_failure_log(
-                    PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
+                    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
                 ),
             ),
         ):

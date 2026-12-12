@@ -152,13 +152,17 @@ class OptionsTab(QtWidgets.QWidget):
             ),
         )
         self.grayscale_check = QtWidgets.QCheckBox(OPTIONS_LABEL_GRAYSCALE)
-        left_column.addWidget(self.grayscale_check)
         self.edges_check = QtWidgets.QCheckBox(OPTIONS_LABEL_EDGES)
         self.edges_check.setToolTip(OPTIONS_TOOLTIP_EDGES)
-        left_column.addWidget(self.edges_check)
         self.tower_crane_check = QtWidgets.QCheckBox(OPTIONS_LABEL_TOWER_CRANE)
         self.tower_crane_check.setToolTip(OPTIONS_TOOLTIP_TOWER_CRANE)
-        left_column.addWidget(self.tower_crane_check)
+        view_toggles_row = QtWidgets.QHBoxLayout()
+        view_toggles_row.setContentsMargins(*NO_MARGINS)
+        view_toggles_row.setSpacing(COMPACT_SPACING)
+        for check in (self.grayscale_check, self.edges_check, self.tower_crane_check):
+            view_toggles_row.addWidget(check)
+        view_toggles_row.addStretch()
+        left_column.addLayout(view_toggles_row)
         self.roping_touching_radio = QtWidgets.QRadioButton(
             OPTIONS_LABEL_ROPING_TOUCHING
         )

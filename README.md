@@ -8,18 +8,18 @@ Built for estimators and construction teams who work with OST project files dail
 
 [![Version](https://img.shields.io/badge/version-1.4-blue)](https://fabianhad.com/ost3d/download)
 [![License: Elastic-2.0](https://img.shields.io/badge/license-Elastic--2.0-blue)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey)]()
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey)
 [![Build](https://github.com/Fabianhad/OSTVisualizer-Win/actions/workflows/architecture.yml/badge.svg)](https://github.com/Fabianhad/OSTVisualizer-Win/actions/workflows/architecture.yml)
 
 ## Features
 
-- **2D Plan View** -- Interactive view with annotations overlaid on project pages, including BidDimension placement and detached Annotation/View windows
+- **2D Plan View** -- Interactive view with annotations overlaid on project pages, including dimension placement and detached Annotation/View windows
 - **PDF Plan Sheets** -- View PDF drawings at any scale, with snapping to PDF line ends, midpoints, crossings and edges while placing takeoffs and annotations
 - **Multi-database** -- Open and browse Microsoft Access and Microsoft SQL Server databases together
 - **Projects, Takeoff, and Summary Tabs** -- Navigate databases and bids, inspect 2D takeoffs, and review grouped condition quantities
 - **Summary Review** -- Group condition quantities by Area, Type, and Page, with unused conditions hidden from placed-takeoff summaries
 - **3D Visualization** -- See takeoff geometry rendered in full 3D with transparent overlays *(Commercial)*
-- **Import/Export** -- Move data between OST, OSP, HTML, PDF, CSV, DXF, OBJ, and FBX formats *(Commercial)*
+- **Import/Export** -- Import OST and OSP files and export to OST, OSP, HTML, PDF, CSV, DXF, OBJ, and FBX *(Commercial)*
 - **PDF Annotation Captions** -- Choose which Bluebeam-compatible measurement captions appear on exported takeoff annotations from the Options dialog *(Commercial)*
 - **HTML/PDF Elevation Callouts** -- Independently include visibility-aware four-row takeoff callouts with elevations and cubic-yard quantities in HTML and PDF exports from the Options dialog *(Commercial)*
 - **Condition Names Without Elevations** -- Optionally drop the elevation suffix from condition names in OST/OSP and Summary CSV exports from the Options dialog *(Commercial)*
@@ -27,16 +27,18 @@ Built for estimators and construction teams who work with OST project files dail
 - **Pan Sidebar** -- Toggle a docked mini-map from **View > Pan Sidebar** to see the visible area of the current Page and drag or click it to pan Main's 2D Plan view
 - **Takeoff Toolbar Preferences** -- Use **Tools > Options > Takeoff Toolbar** to hide or show individual navigation, cursor, annotation, zoom, and Page Settings controls in Main's horizontal Takeoff strip. Apply or OK saves your choices across restarts; Cancel discards unapplied edits. **Restore Default Toolbar** restores all controls after Apply/OK. Existing menu commands and shortcuts remain available, including Tools > Options when the strip is completely hidden. Other toolbars and detached windows keep their existing layout.
 - **Condition Management** -- Create, edit, duplicate, and organize conditions across bids *(Commercial)*
-- **Duplicate and Reassign Takeoff** -- Right-click a Condition in Main's 2D Plan and choose the action below **Duplicate** to copy the Condition and move only its displayed-Page Takeoffs to the copy in one transaction *(Commercial)*
+- **Duplicate and Reassign Takeoff** -- Right-click a Condition in Main's 2D Plan and choose **Duplicate and Reassign Takeoff** below **Duplicate** to copy the Condition and move only its displayed-Page Takeoffs to the copy in one transaction *(Commercial)*
 - **Select Condition Objects** -- In Main's 2D Plan view, right-click a Condition and choose **Select Objects** below **Rename** to replace the selection with that Condition's selectable Takeoffs on the displayed Page *(Commercial)*
 - **Realtime Sync** -- Detects when On-Screen Takeoff is active and picks up changes automatically ([free companion tool](https://fabianhad.com/ost3d/download))
 
 ## Windows appearance
 
-OST Visualizer follows the Windows application color scheme. Windows 10 uses
+OST Visualizer follows the Windows application color scheme by default; choose
+**View > Theme > Dark** or **Light** to keep one theme, or **System** to follow
+Windows again. Windows 10 uses
 Qt's Fusion widget style so backgrounds, menus, and application dialogs can
 follow dark and light mode; Windows 11 retains its default Qt Windows 11 style.
-Existing Main and detached windows update when the system theme changes.
+Existing Main and detached windows update when the theme changes.
 Qt manages native title-bar appearance where the Windows build supports it.
 Native Open/Save dialogs and unsupported native frame effects remain controlled
 by Windows; a dark application palette cannot force those surfaces to be dark.
@@ -60,25 +62,25 @@ This software is source-available under the [Elastic License 2.0](LICENSE).
 | Summary tab review | Included | Included |
 | 3D visualization | -- | Included |
 | Edit takeoffs, conditions, bids | -- | Included |
-| Import/Export (OST, OSP, HTML, PDF, CSV, DXF, OBJ, FBX) | -- | Included |
+| Import (OST, OSP) and export (OST, OSP, HTML, PDF, CSV, DXF, OBJ, FBX) | -- | Included |
 | Production use | -- | Included |
 | Support | Community | Email ([fabian@fabianhad.com](mailto:fabian@fabianhad.com)) |
 | Price | Free | [Get a license](https://fabianhad.com/ost3d/download) |
 
-### What You Can Do
+### What you can do
 
 - **View source code** -- Read, study, and learn from the codebase
 - **Contribute** -- Submit pull requests and improvements
 - **Non-production use** -- Run the software for development, testing, and personal evaluation
 - **Production use with a license** -- Use all features in commercial environments with a valid license key
 
-### What You Cannot Do
+### What you cannot do
 
 - **Circumvent the license key** -- You may not disable, remove, or bypass license key functionality
 - **Offer as a hosted service** -- You may not provide the software to third parties as a managed service
 - **Remove notices** -- You may not alter or remove licensing or copyright notices
 
-### Commercial License
+### Commercial license
 
 A commercial license unlocks 3D visualization, editing, and import/export for production use. One license key per machine.
 
@@ -106,13 +108,13 @@ be treated as independently authenticated Windows claims by the license server.
 
 For licensing questions, contact [fabian@fabianhad.com](mailto:fabian@fabianhad.com).
 
-## Who Is This For
+## Who is this for
 
 - **Estimators** reviewing On-Screen Takeoff projects visually before bidding
 - **Project managers** inspecting bid scope across multiple databases
 - **Construction teams** working with takeoff data in 2D and 3D
 
-## Tech Stack
+## Tech stack
 
 | Component | Technology |
 |---|---|
@@ -143,12 +145,11 @@ clear **Trust server certificate** in the connection or properties form. The
 server certificate must then chain to a CA trusted by Windows and its DNS name
 must match the SQL Server name entered in OST Visualizer.
 
-**New Database** first offers Microsoft Access and Microsoft SQL Server. The
+**File > New > Database** first offers Microsoft Access and Microsoft SQL Server. The
 Access option keeps the existing local database-name workflow. The SQL Server
 option opens **Database Properties (SQL Server)** directly. Enter the server,
 choose Windows or SQL authentication for normal access, and enter the new
 database name. Finding an existing database keeps its separate Connect step.
-The forms fit their height to the contents.
 On **OK**, creation requests a separate temporary account in **Connect to SQL
 Server - Database Creator** to initialize the database. It then provisions and
 verifies the originally selected Windows or SQL account for normal access before
@@ -236,7 +237,8 @@ local `OSTVDEV` SQL Server 2022 Developer instance and its persistent
 .\scripts\run-sql-integration.ps1 -ConfirmDestructive
 ```
 
-The integration launcher requires both destructive opt-ins, an explicit local
+The integration tests require both destructive opt-ins (`OSTV_SQL_INTEGRATION`
+and `OSTV_SQL_DESTRUCTIVE_TESTS`, set by the launcher), an explicit local
 server, the expected disposable-server marker, an `OSTV_IT_...` database name,
 and the matching database ownership marker. A missing gate produces a precise
 skip; it never falls back to another instance. The release gate is not considered
@@ -269,7 +271,7 @@ ODBC, SQLWriter, and unrelated SQL resources remain installed:
 .\scripts\setup-sql-development.ps1 -RemoveOwnedEnvironment -ConfirmDestructive
 ```
 
-## Local MCP Server
+## Local MCP server
 
 OST Visualizer includes an optional read-only local MCP server for MCP-compatible
 clients such as Claude Desktop, Cursor, and Codex. It runs as a separate stdio
@@ -364,7 +366,7 @@ database is checked in OST Visualizer. The checked database list is stored in
 `~/.ost_visualizer/file_state.json`; unchecked or missing databases are not
 visible to MCP clients.
 
-### AI Takeoff Tools (preview)
+### AI takeoff tools (preview)
 
 A second, opt-in MCP helper, `ostv-takeoff-mcp.exe`, lets an AI client read the
 bid that is open in the running desktop app so it can help with a concrete
@@ -433,7 +435,7 @@ box you give, and the result says when even the box had too many lines.
 Dashed lines often mark mat, footing or below-grade edges that reach past the
 walls. With `boundary_kinds` `["dashed"]`, a seed inside such an outline returns
 the outline itself, rounded corners included: dashes drawn as separate pieces
-are recognised even inside a hatch, and the gaps of the dash pattern are
+are recognized even inside a hatch, and the gaps of the dash pattern are
 bridged without being counted as closed openings. A gap longer than the
 pattern's own gap is not bridged and is listed with its end points. A normal
 seeded call that ignores a closed dashed outline around the seed says so
@@ -483,10 +485,10 @@ session key.
 
 To use it:
 
-1. Open `Tools > Options... > MCP Setup`, turn on **Allow AI takeoff tools while
+1. Open **Tools > Options > MCP Setup**, turn on **Allow AI takeoff tools while
    OST Visualizer is open**, and click OK. The option is off by default and needs
    a license and an open bid.
-2. Copy the **AI takeoff** JSON from the same tab into your MCP client
+2. Click **Copy AI Takeoff JSON** on the same tab, paste it into your MCP client
    configuration and restart the client:
 
 ```json
@@ -513,7 +515,7 @@ Developers can run the source checkout proxy directly:
 .\venv\Scripts\python.exe -m ost_visualizer.mcp_takeoff.main
 ```
 
-## Repository Layout
+## Repository layout
 
 This repository is the desktop client checkout:
 
@@ -522,13 +524,17 @@ This repository is the desktop client checkout:
 - Entry point: `Visualizer.py`
 - MCP entry point: `McpServer.py`
 - AI takeoff MCP entry point: `McpTakeoffServer.py`
+- Setup and build scripts: `scripts/`, `build-msi.ps1` and `installer/`
+- Developer tools: `tools/`; tests: `tests/` (see [tests/README.md](tests/README.md))
+- C++ extensions: `cpp_extensions/`
+- SQL Server deployment tooling: `sql_server/` (see [sql_server/README.md](sql_server/README.md))
 - License server implementation: outside this client checkout
 
 Run client setup, development, architecture, and build commands from the repository root.
 
-## Building from Source
+## Building from source
 
-Requires Python 3.10+, Visual Studio 2022 (MSVC x64), CMake 3.20+, and Qt 6.10.2.
+Requires Python 3.10+, Visual Studio 2022 (MSVC x64), CMake 3.20+, and Qt 6.10.2 (default path `C:\Qt\6.10.2\msvc2022_64`, or set `QT6_DIR`).
 
 ```powershell
 .\scripts\setup.ps1          # Create venv, install Python dependencies
@@ -547,10 +553,10 @@ For release builds:
 New-Item -ItemType Directory -Force .secrets
 # Copy your license_public_key.pem into .secrets\license_public_key.pem first.
 .\scripts\build.ps1           # Nuitka standalone builds -> dist_visualizer/, dist_mcp/ and dist_takeoff_mcp/
-.\scripts\build-visualizer.ps1 # Desktop app only -> dist_visualizer/
-.\scripts\build-mcp.ps1        # MCP helper only -> dist_mcp/
-.\scripts\build-takeoff-mcp.ps1 # AI takeoff MCP helper only -> dist_takeoff_mcp/
-.\build-msi.ps1               # Package into MSI installer
+.\scripts\build-visualizer.ps1 # or: desktop app only -> dist_visualizer/
+.\scripts\build-mcp.ps1        # or: MCP helper only -> dist_mcp/
+.\scripts\build-takeoff-mcp.ps1 # or: AI takeoff MCP helper only -> dist_takeoff_mcp/
+.\build-msi.ps1               # Package dist_visualizer (from build.ps1) into an MSI; needs ..\msicreator-master with createmsi.py and License.rtf
 ```
 
 The combined build copies both MCP helpers into the desktop distribution for MSI
@@ -568,21 +574,7 @@ python tools\register_file_associations.py --unregister
 
 Contributions are welcome under the [Elastic License 2.0](LICENSE). By submitting a pull request, you agree that your contribution will be licensed under the same terms.
 
-Architecture rules, conventions, and development setup are documented in [AGENTS.md](AGENTS.md). Read it before making changes. Architecture checks run automatically via pre-commit hook and CI:
-
-```bash
-python tools/check_architecture.py
-```
-
-Common validation commands:
-
-```powershell
-.\venv\Scripts\python.exe -m unittest discover -s tests -t . -v
-python tools\check_architecture.py --changed-only
-git diff --check
-```
-
-Tests may require the client virtual environment with PySide6 and native-extension prerequisites installed.
+Architecture rules, conventions, and development setup are documented in [AGENTS.md](AGENTS.md). Read it before making changes. CI runs the architecture check when Python sources change. Validation commands, and when to run each test suite, are in [AGENTS.md](AGENTS.md#common-commands) and [tests/README.md](tests/README.md). Tests need the client virtual environment with PySide6 and the native extensions built.
 
 ## License
 

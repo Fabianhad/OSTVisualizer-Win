@@ -12,7 +12,6 @@ PLAN_TOOLS_TOOLBAR_LABEL = "Plan Tools"
 OVERLAY_TOOLS_TOOLBAR_LABEL = "Overlay Tools"
 # 3D view
 VIEWER_2D_LABEL = "2D View"
-VIEWER_3D_LABEL = "3D View"
 VIEWER_2D_TOOLTIP = "2D plan view"
 VIEWER_3D_TOOLTIP = "3D mesh view"
 SECTION_CUT_NORTH_SOUTH_LABEL = "Cut north-south"
@@ -195,6 +194,44 @@ OPTIONS_DEFERRED_CONFIRMATION_CHECKS = ("Turn on all confirmation dialogs",)
 ABOUT_DIALOG_TITLE_ABOUT_OST_VISUALIZER = "About OST Visualizer"
 ABOUT_DIALOG_LABEL_LEARN_MORE_ABOUT_OST_VISUALIZER = "Learn more about OST Visualizer"
 ABOUT_DIALOG_BUTTON_CLOSE = "Close"
+ABOUT_DIALOG_LABEL_CREATOR = "Fabian J"
+ABOUT_DIALOG_LABEL_VERSION = "Version {version}"
+ABOUT_DIALOG_LABEL_DESCRIPTION = (
+    "View and analyze On-Screen Takeoff projects in 2D and 3D."
+)
+ABOUT_DIALOG_TITLE_HIGHLIGHTS = "Highlights"
+ABOUT_DIALOG_ITEMS_HIGHLIGHTS = (
+    "Interactive 2D plan view with annotations overlaid on PDF sheets",
+    "Open and browse multiple project files at the same time",
+    "3D visualization, editing and export (with commercial license)",
+)
+ABOUT_DIALOG_TITLE_CREDITS = "Credits"
+ABOUT_DIALOG_LABEL_CREATED_BY = "Created by {creator}"
+ABOUT_DIALOG_LABEL_COPYRIGHT = "© {year} {creator}. Licensed under {license}."
+ABOUT_DIALOG_LABEL_ELASTIC_LICENSE = "Elastic License 2.0"
+ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES = "Third-Party Libraries"
+ABOUT_DIALOG_HEADER_LIBRARY = "Library"
+ABOUT_DIALOG_HEADER_LICENSE = "License"
+ABOUT_DIALOG_HEADER_AUTHOR_NOTICE = "Author/Notice"
+ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES = (
+    ("PySide6 (Qt for Python)", "LGPL v3", "© The Qt Company Ltd."),
+    ("pyodbc", "MIT", "© Michael Kleehammer"),
+    ("nanobind", "BSD 3-Clause", "© Wenzel Jakob"),
+    ("Manifold", "Apache 2.0", "© The Manifold Authors"),
+    ("GLM", "MIT", "© G-Truc Creation"),
+    ("PDFium", "Apache 2.0", "© The Chromium Authors"),
+    ("QPDF", "Apache 2.0", "© Jay Berkenbilt"),
+    ("GLAD", "MIT", "© David Herberth"),
+    ("earcut.hpp", "ISC", "© Mapbox"),
+    ("Clipper2", "Boost 1.0", "© Angus Johnson"),
+    ("Nuitka", "Apache 2.0", "© Kay Hayen"),
+    ("cgltf", "MIT", "© Johannes Kuhlmann"),
+)
+ABOUT_DIALOG_TITLE_3D_MODELS = "3D Models"
+ABOUT_DIALOG_LABEL_MODEL_CREDIT = (
+    '"{title}" by {author} on {site}, licensed under {license}. '
+    "Modified: {modified}."
+)
 # Dialogs: dialogs.keyboard_shortcuts_dialog
 KEYBOARD_SHORTCUTS_DIALOG_TITLE_KEYBOARD_SHORTCUTS = "Keyboard Shortcuts"
 KEYBOARD_SHORTCUTS_DIALOG_HEADER_ACTION = "Action"
@@ -475,9 +512,6 @@ EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_DIMENSION_FOR = (
     '"{entered_value}" is not a valid dimension for {label}.'
 )
 EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR = "Validation Error"
-EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY = (
-    "Condition name cannot be empty."
-)
 EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE = (
     "Condition number must be a positive whole number."
 )
@@ -501,9 +535,6 @@ EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_ELEVATION = (
 EDIT_CONDITION_DIALOG_LABEL_X = "x"
 EDIT_CONDITION_DIALOG_MESSAGE_IS_NOT_A_VALID_NUMBER_FOR = (
     '"{ds_text}" is not a valid number for Display Size.'
-)
-EDIT_CONDITION_DIALOG_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10 = (
-    "Display Size must be between 10% and 500%."
 )
 EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_FINITE_NUMBER = (
     "Rise must be a finite number."
@@ -1064,9 +1095,6 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED = (
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED = (
     "{takeoff_count} takeoffs were not placed. {reason}"
 )
-PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT = (
-    "The database rejected the placement."
-)
 PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE = "Database Write"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED = (
     "The annotations could not be saved. Reload the bid and verify its page and layer "
@@ -1472,6 +1500,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE = (
 )
 # Controllers: controllers.menu_controller
 MENU_CONTROLLER_LABEL_NEW_PROJECT_NUMBERED = "New Project {bid_number}"
+MENU_CONTROLLER_LABEL_PAGE_1 = "Page 1"
 MENU_CONTROLLER_TITLE_SELECT_OBJECTS_IN_CURRENT_AREA = "Select Objects in Current Area"
 MENU_CONTROLLER_MESSAGE_THE_ACTIVE_PLAN_VIEW_IS_NO = (
     "The active plan view is no longer available. Activate an open plan view and "
@@ -1555,12 +1584,6 @@ COVER_SHEET_HANDLER_MESSAGE_THE_UPDATE_FAILED = "The update failed."
 EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_SUMMARY_TO = (
     "Successfully exported Summary to {filename}{elevation_collision_note}"
 )
-EXPORT_HANDLER_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO = (
-    "No summary rows are available to export."
-)
-EXPORT_HANDLER_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF = (
-    "No takeoffs found for any of the selected pages."
-)
 EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO = (
     "Successfully exported bid to {filename}{elevation_collision_note}"
 )
@@ -1641,7 +1664,6 @@ SQL_CONNECTION_DIALOG_TITLE_CONNECT_TO_SQL_SERVER_DATABASE_CREATOR = (
 )
 SQL_CONNECTION_DIALOG_TITLE_CONNECT_TO_SQL_SERVER = "Connect to SQL Server"
 # Dialogs: dialogs.cover_sheet.dialog
-COVER_SHEET_DIALOG_ITEM_NEW_FOLDER = "New Folder"
 # Dialogs: dialogs.sql_database_dialog
 SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING = (
     "An unexpected error stopped opening the database. Please try again; if the "
@@ -2389,6 +2411,7 @@ FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE = (
 # Handlers: handlers.project_write_handler
 PROJECT_WRITE_HANDLER_LABEL_SELECTED_BID = "Selected bid"
 # Main window: main_window
+MAIN_WINDOW_LABEL_AI_SESSION_FOLDER = "AI %Y-%m-%d %H:%M"
 MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_PROJECT_FILES_INTO_THE = (
     "Successfully imported {count} project files into the database."
 )
@@ -2413,7 +2436,6 @@ MAIN_WINDOW_MESSAGE_YOU_CANNOT_MAKE_THIS_CHANGE_IN = (
 MAIN_WINDOW_MESSAGE_SQL_COLLABORATION_RESOURCES_COULD_NOT_BE = (
     "SQL collaboration resources could not be closed safely."
 )
-MAIN_WINDOW_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED = "The file could not be imported."
 MAIN_WINDOW_MESSAGE_IMPORT_IS_NOT_AVAILABLE_FOR_THE = (
     "Import is not available for the selected database."
 )
@@ -2454,7 +2476,6 @@ AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE = (
 AI_CHANGESET_APPLIER_MESSAGE_SOMETHING_THIS_CHANGESET_CREATED_WAS_EDITED = (
     "Something this changeset created was edited since. Undo it by hand."
 )
-AI_CHANGESET_APPLIER_MESSAGE_THE_BID_IS_LOCKED = "The bid is locked."
 AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED = "The scale was not saved."
 # Utils: utils.annotation_style_controls
 ANNOTATION_STYLE_CONTROLS_ACTION_LEFT = "Left"
@@ -2489,6 +2510,8 @@ PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE = (
 )
 # Visualization: visualization.renderers.threejs.threejs_renderer
 THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION = "OST Takeoff 3D Visualization"
+# Visualization: visualization.renderers.threejs.hover_text
+HOVER_TEXT_LABEL_ELEVATION_RANGE = "{low} to {high}"
 # Components: components.page_combo
 PAGE_COMBO_LABEL_PAGES = "{page_count} pages"
 # Handlers: handlers.project_write_handler
@@ -2536,5 +2559,4 @@ TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR = (
     "Tower crane kit {model_id} is missing or unreadable; the export omits its cranes"
 )
 UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE = "Discarding stale mesh replay for {scene_identity}; active scene is {active_bid_ref}/{active_pages}"
-UI_EVENT_COORDINATOR_LOG_JOB_STATUS_OF_A_BID_IN = "Job status {bid_status_uid!r} of a bid in {file_path} could not be resolved; treating the bid as locked"
 UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE = "Resetting stale placement state after page change because plan view cursor is {cursor_mode!r}"

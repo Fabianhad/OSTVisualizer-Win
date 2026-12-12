@@ -1,1 +1,17 @@
-[]
+[
+  {
+    "file": "ost_visualizer/application/services/ai_takeoff_proposal_service.py",
+    "text": "The scale assumption cannot be added or revised; call propose_scale again",
+    "reason": "MCP reply to the AI client (API text that names tools); AGENTS.md keeps MCP replies with the tool code"
+  },
+  {
+    "file": "ost_visualizer/application/services/ai_takeoff_proposal_service.py",
+    "text": "Waiting for the user to approve this changeset in OST Visualizer. Call apply_changeset again later to see whether it was applied or rejected.",
+    "reason": "MCP reply to the AI client (API text that names tools); AGENTS.md keeps MCP replies with the tool code"
+  },
+  {
+    "file": "ost_visualizer/infrastructure/mdb/components/settings_operations.py",
+    "text": "New Status",
+    "reason": "contract: the fallback job status name written to the database stays in code (AGENTS.md); the stored-value test pins it"
+  }
+]

@@ -36,6 +36,7 @@ from ..presentation.visualization.utils.mesh import meshes_to_geometries
 from .utils.filename import sanitize_filename
 from ..shared.texts import (
     EXPORT_SERVICE_TITLE_3D_VIEW,
+    I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
     VISUALIZATION_PROVIDER_LABEL_EXPORT_PAGES,
     VISUALIZATION_PROVIDER_LABEL_MORE_PAGES_FILE_NAME,
     VISUALIZATION_PROVIDER_LABEL_ONE_PAGE_FILE_NAME,
@@ -192,7 +193,7 @@ class _HtmlRendererAdapter(IHtmlRenderer):
         bid_conditions: Dict[str, Condition],
         bid_takeoffs: List[Takeoff],
         output_path: str,
-        title: str = "3D Visualization",
+        title: str = I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
         display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
         display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
         display_modes_synced: bool = True,

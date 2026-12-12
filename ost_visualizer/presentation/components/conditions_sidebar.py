@@ -22,7 +22,10 @@ from ..utils.condition_tree_style import (
 from ..utils.dialog import exec_transient_menu
 from ..utils.messagebox import show_warning
 from ..utils.theme import get_app_disabled_text_color
-from ...shared.texts import CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT
+from ...shared.texts import (
+    CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED,
+    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
+)
 from ..texts import (
     CONDITIONS_SIDEBAR_HEADER_NAME,
     CONDITIONS_SIDEBAR_HEADER_NO,
@@ -709,14 +712,16 @@ class ConditionsSidebar(QtWidgets.QWidget):
             if cdn_uid:
                 cdn_name_map[cdn_uid] = conds[0].cdn_type_name
             else:
-                cdn_name_map[cdn_uid] = "(unassigned)"
+                cdn_name_map[cdn_uid] = CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
         sorted_keys = sorted(
             by_cdn.keys(),
             key=lambda k: cdn_name_map.get(k, "\xff"),
         )
         for cdn_uid in sorted_keys:
             group_conds = by_cdn[cdn_uid]
-            group_name = cdn_name_map.get(cdn_uid, "(unassigned)")
+            group_name = cdn_name_map.get(
+                cdn_uid, CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
+            )
             group_item = _SortableItem([group_name])
             set_condition_tree_item_row_height(group_item, self.tree.columnCount())
             group_item.setData(_COL_NO, _ITEM_ROLE, (_TYPE_CDN_TYPE, cdn_uid or ""))

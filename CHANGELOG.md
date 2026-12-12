@@ -1,5 +1,23 @@
 # Changelog
 
+Release-facing changes to OST Visualizer, newest first.
+
+## Unreleased
+
+### Changed
+
+- **Options layout.** In Options > Preferences, Grayscale, Edges and Tower
+  crane now sit side by side on one row.
+- **About wording.** Help > About OST Visualizer now quotes model titles with
+  straight quotes, labels the last library column Author/Notice and drops the
+  serial comma in the highlights.
+
+### Fixed
+
+- **No internal error text in Compact/Repair or AI apply.** When Compact/Repair
+  or applying an AI takeoff changeset fails for an unexpected reason, the
+  message is a general one and the technical details go to the log.
+
 ## 1.4 2026-12-02
 
 ### Added

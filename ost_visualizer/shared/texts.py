@@ -121,6 +121,7 @@ COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES = (
 # Application: application.dtos.condition_summary_dtos
 CONDITION_SUMMARY_DTOS_LABEL_ITEMS_WITHOUT_PAGE = "Items Without Page"
 CONDITION_SUMMARY_DTOS_LABEL_MULTI_AREA_TOTAL = "Multi-Area Total"
+CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED = "(unassigned)"
 # Application: application.dtos.condition_takeoff_reassignment
 CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_A_PAGE_AND = (
     "Condition reassignment requires a page and takeoffs."
@@ -143,6 +144,8 @@ FILE_IMPORT_ARGS_MESSAGE_UNSUPPORTED_FILE_TYPE_ONLY_OST_AND = (
 FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST = "File does not exist."
 # Application: application.dtos.license_view_model_dto
 LICENSE_VIEW_MODEL_DTO_LABEL_NO_ACTIVE_LICENSE = "No active license"
+# Application: application.interfaces.i_html_renderer
+I_HTML_RENDERER_TITLE_3D_VISUALIZATION = "3D Visualization"
 # Application: application.orchestrators.license_orchestrator
 LICENSE_ORCHESTRATOR_MESSAGE_THIS_COMPUTER_S_HARDWARE_IDENTITY_IS = (
     "This computer's hardware identity is unavailable. Restart Windows and try "
@@ -1067,7 +1070,9 @@ PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE = (
     "cannot be stored at that scale."
 )
 # Infrastructure: infrastructure.mdb.components.settings_operations
+SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE = "New Condition Type"
 SETTINGS_OPERATIONS_LABEL_NEW_FOLDER = "New Folder"
+SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS = "New Pay Class"
 SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT = (
     "This OST database does not support page-folder persistence."
 )
@@ -1410,6 +1415,9 @@ DATABASE_CREATOR_MESSAGE_INITIALIZATION_DID_NOT_FINISH = (
     "finish. No automatic drop was attempted; an administrator should inspect it "
     "before removing it."
 )
+DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED = (
+    "SQL database initialization validation failed: {detail}"
+)
 # Infrastructure: infrastructure.sql.database_maintenance
 DATABASE_MAINTENANCE_MESSAGE_COMPACT_REPAIR_IS_NOT_AVAILABLE_FOR = (
     "Compact/Repair is not available for SQL Server. SQL Server manages space "
@@ -1491,6 +1499,8 @@ SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME = (
     "Another session is resolving the same SQL operation. Reconnect to the "
     "database to finish resolving it."
 )
+# Infrastructure: infrastructure.sql.schema_validator
+SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH = "Schema mismatch: {problems}"
 # Infrastructure: infrastructure.sql.writer
 WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER = (
     "This SQL item changed in another session. Reload it before saving."

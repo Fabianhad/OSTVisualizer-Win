@@ -4,6 +4,7 @@ from PySide6 import QtWidgets
 from shiboken6 import isValid
 from ...application.events.app_events import AppEvents
 from ...application.utils.failure_messages import maintenance_failure_message
+from ...application.interfaces.i_database_maintenance import DatabaseMaintenanceError
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.database_descriptor import (
     DatabaseBackend,
@@ -306,7 +307,7 @@ class FileOperationHandler:
             if error is not None:
                 raise error
             if prepared is None:
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE
                 )
             current_prepared, prepared = prepared, None

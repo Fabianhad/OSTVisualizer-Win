@@ -15,10 +15,28 @@ from ..utils.windows import remove_minimize_maximize
 from ..visualization.assets.tower_crane_models import tower_crane_kits
 from ..texts import (
     ABOUT_DIALOG_BUTTON_CLOSE,
+    ABOUT_DIALOG_HEADER_AUTHOR_NOTICE,
+    ABOUT_DIALOG_HEADER_LIBRARY,
+    ABOUT_DIALOG_HEADER_LICENSE,
+    ABOUT_DIALOG_ITEMS_HIGHLIGHTS,
+    ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES,
+    ABOUT_DIALOG_LABEL_COPYRIGHT,
+    ABOUT_DIALOG_LABEL_CREATED_BY,
+    ABOUT_DIALOG_LABEL_CREATOR,
+    ABOUT_DIALOG_LABEL_DESCRIPTION,
+    ABOUT_DIALOG_LABEL_ELASTIC_LICENSE,
     ABOUT_DIALOG_LABEL_LEARN_MORE_ABOUT_OST_VISUALIZER,
+    ABOUT_DIALOG_LABEL_MODEL_CREDIT,
+    ABOUT_DIALOG_LABEL_VERSION,
+    ABOUT_DIALOG_TITLE_3D_MODELS,
     ABOUT_DIALOG_TITLE_ABOUT_OST_VISUALIZER,
+    ABOUT_DIALOG_TITLE_CREDITS,
+    ABOUT_DIALOG_TITLE_HIGHLIGHTS,
+    ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES,
+    MAIN_WINDOW_TITLE,
 )
 
+_ELASTIC_LICENSE_URL = "https://www.elastic.co/licensing/elastic-license"
 _ABOUT_HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -75,109 +93,99 @@ _ABOUT_HTML_TEMPLATE = """<!DOCTYPE html>
   </head>
   <body>
     <main>
-      <h1>OST Visualizer</h1>
-      <p class="meta">Version {{version}}</p>
-      <p>View and analyze On-Screen Takeoff projects in 2D and 3D.</p>
+      <h1>{{app_name}}</h1>
+      <p class="meta">{{version}}</p>
+      <p>{{description}}</p>
       <p class="meta"><a href="https://fabianhad.com/ost3d/">fabianhad.com/ost3d</a></p>
-      <h2>Highlights</h2>
+      <h2>{{highlights_title}}</h2>
       <ul>
-        <li>Interactive 2D plan view with annotations overlaid on PDF sheets</li>
-        <li>Open and browse multiple project files at the same time</li>
-        <li>3D visualization, editing, and export (with commercial license)</li>
+{{highlights}}
       </ul>
-      <h2>Credits</h2>
-      <p>Created by {{creator}}</p>
-      <p>&copy; {{year}} {{creator}}. Licensed under
-        <a href="https://www.elastic.co/licensing/elastic-license">Elastic License 2.0</a>.</p>
-      <h2>Third-Party Libraries</h2>
+      <h2>{{credits_title}}</h2>
+      <p>{{created_by}}</p>
+      <p>{{copyright}}</p>
+      <h2>{{libraries_title}}</h2>
       <table cellpadding="2" cellspacing="0">
         <tr>
-          <th>Library</th><th>License</th><th>Author / Notice</th>
+          <th>{{library_header}}</th><th>{{license_header}}</th><th>{{notice_header}}</th>
         </tr>
-        <tr>
-          <td>PySide6 (Qt for Python)</td>
-          <td>LGPL v3</td>
-          <td>&copy; The Qt Company Ltd.</td>
-        </tr>
-        <tr class="alt">
-          <td>pyodbc</td>
-          <td>MIT</td>
-          <td>&copy; Michael Kleehammer</td>
-        </tr>
-        <tr>
-          <td>nanobind</td>
-          <td>BSD 3-Clause</td>
-          <td>&copy; Wenzel Jakob</td>
-        </tr>
-        <tr class="alt">
-          <td>Manifold</td>
-          <td>Apache 2.0</td>
-          <td>&copy; The Manifold Authors</td>
-        </tr>
-        <tr>
-          <td>GLM</td>
-          <td>MIT</td>
-          <td>&copy; G-Truc Creation</td>
-        </tr>
-        <tr class="alt">
-          <td>PDFium</td>
-          <td>Apache 2.0</td>
-          <td>&copy; The Chromium Authors</td>
-        </tr>
-        <tr>
-          <td>QPDF</td>
-          <td>Apache 2.0</td>
-          <td>&copy; Jay Berkenbilt</td>
-        </tr>
-        <tr class="alt">
-          <td>GLAD</td>
-          <td>MIT</td>
-          <td>&copy; David Herberth</td>
-        </tr>
-        <tr>
-          <td>earcut.hpp</td>
-          <td>ISC</td>
-          <td>&copy; Mapbox</td>
-        </tr>
-        <tr class="alt">
-          <td>Clipper2</td>
-          <td>Boost 1.0</td>
-          <td>&copy; Angus Johnson</td>
-        </tr>
-        <tr>
-          <td>Nuitka</td>
-          <td>Apache 2.0</td>
-          <td>&copy; Kay Hayen</td>
-        </tr>
-        <tr class="alt">
-          <td>cgltf</td>
-          <td>MIT</td>
-          <td>&copy; Johannes Kuhlmann</td>
-        </tr>
+{{libraries}}
       </table>
-      <h2>3D Models</h2>
+      <h2>{{models_title}}</h2>
 {{models}}
     </main>
   </body>
 </html>"""
 
 
-def model_credits_html() -> str:
-    def link(text: str, url: str) -> str:
-        return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
+def _link(text: str, url: str) -> str:
+    return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
 
+
+def model_credits_html() -> str:
     paragraphs = []
     for kit in tower_crane_kits():
         credit = kit.credit
-        paragraphs.append(
-            "      <p>&ldquo;"
-            f"{link(credit['title'], credit['source_url'])}&rdquo; "
-            f"by {link(credit['author'], credit['author_url'])} on "
-            f"{escape(credit['site'])}, licensed under "
-            f"{link(credit['license'], credit['license_url'])}. "
-            f"Modified: {escape(credit['modified'])}.</p>"
+        text = escape(ABOUT_DIALOG_LABEL_MODEL_CREDIT).format(
+            title=_link(credit["title"], credit["source_url"]),
+            author=_link(credit["author"], credit["author_url"]),
+            site=escape(credit["site"]),
+            license=_link(credit["license"], credit["license_url"]),
+            modified=escape(credit["modified"]),
         )
+        paragraphs.append(f"      <p>{text}</p>")
     return "\n".join(paragraphs)
+
+
+def _library_rows() -> str:
+    rows = []
+    for index, (library, license_name, notice) in enumerate(
+        ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES
+    ):
+        row_class = ' class="alt"' if index % 2 else ""
+        rows.append(
+            f"        <tr{row_class}>\n"
+            f"          <td>{escape(library)}</td>\n"
+            f"          <td>{escape(license_name)}</td>\n"
+            f"          <td>{escape(notice)}</td>\n"
+            "        </tr>"
+        )
+    return "\n".join(rows)
+
+
+def about_html(creator_name: str) -> str:
+    creator = escape(creator_name)
+    replacements = {
+        "app_name": escape(MAIN_WINDOW_TITLE),
+        "version": escape(
+            ABOUT_DIALOG_LABEL_VERSION.format(
+                version=UpdateCheckService.CURRENT_VERSION
+            )
+        ),
+        "description": escape(ABOUT_DIALOG_LABEL_DESCRIPTION),
+        "highlights_title": escape(ABOUT_DIALOG_TITLE_HIGHLIGHTS),
+        "highlights": "\n".join(
+            f"        <li>{escape(item)}</li>" for item in ABOUT_DIALOG_ITEMS_HIGHLIGHTS
+        ),
+        "credits_title": escape(ABOUT_DIALOG_TITLE_CREDITS),
+        "created_by": escape(ABOUT_DIALOG_LABEL_CREATED_BY).format(creator=creator),
+        "copyright": escape(ABOUT_DIALOG_LABEL_COPYRIGHT).format(
+            year=datetime.now().year,
+            creator=creator,
+            license=_link(ABOUT_DIALOG_LABEL_ELASTIC_LICENSE, _ELASTIC_LICENSE_URL),
+        ),
+        "libraries_title": escape(ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES),
+        "library_header": escape(ABOUT_DIALOG_HEADER_LIBRARY),
+        "license_header": escape(ABOUT_DIALOG_HEADER_LICENSE),
+        "notice_header": escape(ABOUT_DIALOG_HEADER_AUTHOR_NOTICE),
+        "libraries": _library_rows(),
+        "models_title": escape(ABOUT_DIALOG_TITLE_3D_MODELS),
+        "models": model_credits_html(),
+    }
+    html = _ABOUT_HTML_TEMPLATE
+    for key, value in replacements.items():
+        html = html.replace("{{" + key + "}}", value)
+    return html
 
 
 class AboutDialog(QtWidgets.QDialog):
@@ -185,7 +193,7 @@ class AboutDialog(QtWidgets.QDialog):
         self,
         icon_provider: IWindowIconProvider,
         parent=None,
-        creator_name: str = "Fabian J",
+        creator_name: str = ABOUT_DIALOG_LABEL_CREATOR,
     ):
         super().__init__(parent)
         self.icon_provider = icon_provider
@@ -220,14 +228,7 @@ class AboutDialog(QtWidgets.QDialog):
         self.setFixedSize(ABOUT_WINDOW_WIDTH, ABOUT_WINDOW_HEIGHT)
 
     def _load_html_content(self) -> str:
-        return (
-            _ABOUT_HTML_TEMPLATE.replace(
-                "{{version}}", UpdateCheckService.CURRENT_VERSION
-            )
-            .replace("{{creator}}", self.creator_name)
-            .replace("{{year}}", str(datetime.now().year))
-            .replace("{{models}}", model_credits_html())
-        )
+        return about_html(self.creator_name)
 
     def cleanup(self) -> None:
         if self.close_button:

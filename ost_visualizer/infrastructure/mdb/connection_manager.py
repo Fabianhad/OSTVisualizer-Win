@@ -4,6 +4,7 @@ import threading
 from contextlib import contextmanager
 from typing import Dict, Generator
 import pyodbc
+from ...application.interfaces.i_database_maintenance import DatabaseMaintenanceError
 from ...application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
@@ -50,7 +51,7 @@ class MdbConnectionManager:
             if key in self._maintenance_paths or any(
                 os.path.normcase(path) == key for path in self._active_leases
             ):
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY
                 )
             self._maintenance_paths.add(key)

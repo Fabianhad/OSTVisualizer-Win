@@ -10,6 +10,7 @@ from ...domain.entities.layer import BidLayer
 from ...domain.entities.takeoff import Takeoff
 from ..dtos.page_visualization_page_dto import PageVisualizationPageDto
 from ..dtos.scene_data_dto import ScenePageImageLayer
+from ...shared.texts import I_HTML_RENDERER_TITLE_3D_VISUALIZATION
 
 
 class IHtmlRenderer(Protocol):
@@ -18,7 +19,7 @@ class IHtmlRenderer(Protocol):
         bid_conditions: Dict[str, Condition],
         bid_takeoffs: List[Takeoff],
         output_path: str,
-        title: str = "3D Visualization",
+        title: str = I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
         display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
         display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
         display_modes_synced: bool = True,

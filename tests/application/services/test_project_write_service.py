@@ -18664,6 +18664,22 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
                 self.assertEqual(harness.reloads, [])
                 self.assertEqual(harness.events.published, [])
 
+    def test_an_unexpected_error_in_an_apply_shows_no_developer_text(self):
+        detail = "SQL connection lease is closed after cursor cleanup failed"
+
+        def broken(_database, _bid, _specs):
+            raise RuntimeError(detail)
+
+        harness = _Harness(self.results(insert_takeoffs=broken), sql=False)
+        with self.assertLogs(level="WARNING") as logs:
+            commit = harness.service.execute_ai_changeset_local(
+                self.DB, "7", self.write_plan()
+            )
+        self.assertEqual(commit, AiChangesetCommit(False, None, "", False, False))
+        logged = [record for record in logs.records if record.exc_info]
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(str(logged[0].exc_info[1]), detail)
+
     def test_an_apply_without_takeoffs_never_calls_the_takeoff_use_case(self):
         harness = _Harness(self.results(), sql=False)
         commit = harness.service.execute_ai_changeset_local(

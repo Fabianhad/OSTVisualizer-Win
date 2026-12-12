@@ -30,6 +30,7 @@ from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.dialog import exec_transient_menu
 from .project_filter import BidFilterFields
 from .project_filter_bar import ProjectFilterBar
+from ...shared.texts import CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
 from ..texts import (
     PROJECT_TREE_VIEW_ACTION_COLLAPSE_ALL,
     PROJECT_TREE_VIEW_ACTION_COPY,
@@ -79,7 +80,6 @@ SortValue = Union[int, float, datetime, str, None]
 _DELETED_PROJECT_UID = "1"
 _BID_COLUMN_COUNT = 11
 _RIGHT_ALIGNED_BID_COLS = frozenset({0, 6, 7})
-_UNASSIGNED_STATUS_LABEL = "(unassigned)"
 _NO_STATUS_UID_KEY_KIND = "legacy-label"
 _BID_STATUS_UID_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
 _BID_FILTER_ROLE = QtCore.Qt.ItemDataRole.UserRole + 3
@@ -766,7 +766,11 @@ class ProjectView(QtWidgets.QWidget):
 
     @staticmethod
     def _display_status(status: str) -> str:
-        return status.strip() if status and status.strip() else _UNASSIGNED_STATUS_LABEL
+        return (
+            status.strip()
+            if status and status.strip()
+            else CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
+        )
 
     def _apply_bid_sort_values(self, item: SortableTreeWidgetItem, bid: Bid) -> None:
         def lc(value: Optional[str]) -> str:

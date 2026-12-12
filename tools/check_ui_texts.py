@@ -392,9 +392,9 @@ def _progress_report_arguments(call):
     return []
 
 
-def _sink_arguments(call):
+def _sink_arguments(call, constructors=WIDGET_CONSTRUCTORS):
     return (
-        _direct_sink_arguments(call)
+        _direct_sink_arguments(call, constructors)
         + _progress_report_arguments(call)
         + [
             keyword.value
@@ -405,7 +405,7 @@ def _sink_arguments(call):
     )
 
 
-def _direct_sink_arguments(call):
+def _direct_sink_arguments(call, constructors=WIDGET_CONSTRUCTORS):
     name, owner = _call_name(call)
     if name in TEXT_ARGUMENT_POSITIONS:
         return [
@@ -437,7 +437,7 @@ def _direct_sink_arguments(call):
         return [arg for index, arg in enumerate(call.args) if index in (1, 3)]
     if name in INPUT_DIALOGS:
         return [arg for index, arg in enumerate(call.args) if index in (1, 2)]
-    if name in WIDGET_CONSTRUCTORS or name in UI_SETTERS:
+    if name in constructors or name in UI_SETTERS:
         arguments = list(call.args)
         if name in DATA_ARGUMENT_SETTERS:
             arguments = (
@@ -604,9 +604,11 @@ def _dict_text_values(tree):
                     yield from _text_nodes(value)
 
 
-def _user_text_nodes(tree, text_params, attributes):
+def _user_text_nodes(tree, text_params, attributes, constructors=WIDGET_CONSTRUCTORS):
     for call, resolve in _sink_calls(tree):
-        for argument in _sink_arguments(call) + _helper_arguments(call, text_params):
+        for argument in _sink_arguments(call, constructors) + _helper_arguments(
+            call, text_params
+        ):
             yield from _text_nodes(argument, resolve)
     yield from _menu_texts(tree)
     yield from _display_pair_texts(tree)
@@ -752,18 +754,271 @@ def presentation_built_texts(tree):
     yield from _words_appended_after_values(tree)
 
 
+TEXT_CONSTANT_NAME = re.compile(
+    r"(?:^|_)(?:LABEL|TEXT|TITLE|MESSAGE|TOOLTIP|CAPTION|HEADING)S?$"
+)
+_IDENTIFIER_TEXT = re.compile(r"^[a-z0-9_.\-²³]*$|^[A-Z0-9_.\-²³]*$")
+_REGEX_TEXT = re.compile(r"\(\?|\\[sdwbSDW]|\[\^")
+_CONSTANT_CONTAINERS = frozenset({"frozenset", "tuple", "dict", "MappingProxyType"})
+
+
+def _is_display_text(text):
+    plain = _PLACEHOLDER.sub("", text).strip()
+    return (
+        bool(re.search(r"[A-Za-z]", plain))
+        and not _IDENTIFIER_TEXT.match(plain)
+        and not _REGEX_TEXT.search(plain)
+    )
+
+
+def _constant_leaves(node):
+    if _is_text_leaf(node):
+        yield node
+    elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        for element in node.elts:
+            yield from _constant_leaves(element)
+    elif isinstance(node, ast.Dict):
+        for value in node.values:
+            yield from _constant_leaves(value)
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _CONSTANT_CONTAINERS
+    ):
+        for argument in node.args:
+            yield from _constant_leaves(argument)
+
+
+def _is_text_constant_name(name):
+    return (
+        name.isupper()
+        and "LOG" not in name.split("_")
+        and bool(TEXT_CONSTANT_NAME.search(name))
+    )
+
+
+def _text_named_constants(tree):
+    scopes = [tree] + [
+        node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
+    ]
+    for scope in scopes:
+        for statement in scope.body:
+            if isinstance(statement, ast.Assign):
+                targets = statement.targets
+            elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+                targets = [statement.target]
+            else:
+                continue
+            if any(
+                isinstance(target, ast.Name) and _is_text_constant_name(target.id)
+                for target in targets
+            ):
+                for leaf in _constant_leaves(statement.value):
+                    if _is_display_text(_literal_text(leaf)):
+                        yield leaf
+
+
+TEXT_PARAMETER = re.compile(
+    r"^(?:name|title|text|label|message|tooltip|caption|heading)$"
+    r"|_(?:name|title|text|label|message|tooltip|caption|heading)$"
+)
+_DISPLAY_PHRASE = re.compile(r"^[A-Z0-9][^\s_=/\\]*(?: [^\s_=/\\]+)+$")
+
+
+def _is_text_parameter(name):
+    return bool(name and TEXT_PARAMETER.search(name)) and "font" not in name
+
+
+def _is_display_phrase(node):
+    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        return False
+    return bool(_DISPLAY_PHRASE.match(node.value)) and bool(
+        re.search(r"[A-Za-z]", node.value)
+    )
+
+
+def _text_defaults(tree):
+    skipped = _logger_call_node_ids(tree) | _raised_node_ids(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            positional = node.args.posonlyargs + node.args.args
+            pairs = list(
+                zip(
+                    positional[len(positional) - len(node.args.defaults) :],
+                    node.args.defaults,
+                )
+            ) + [
+                (argument, default)
+                for argument, default in zip(
+                    node.args.kwonlyargs, node.args.kw_defaults
+                )
+                if default is not None
+            ]
+            for argument, default in pairs:
+                if _is_text_parameter(argument.arg) and _is_display_phrase(default):
+                    yield default
+        elif isinstance(node, ast.ClassDef):
+            for statement in node.body:
+                if (
+                    isinstance(statement, ast.AnnAssign)
+                    and isinstance(statement.target, ast.Name)
+                    and _is_text_parameter(statement.target.id)
+                    and _is_display_phrase(statement.value)
+                ):
+                    yield statement.value
+        elif isinstance(node, ast.Call) and id(node) not in skipped:
+            for keyword in node.keywords:
+                if _is_text_parameter(keyword.arg) and _is_display_phrase(
+                    keyword.value
+                ):
+                    yield keyword.value
+        elif isinstance(node, ast.Dict) and id(node) not in skipped:
+            for key, value in zip(node.keys, node.values):
+                if not (
+                    isinstance(key, ast.Constant)
+                    and isinstance(key.value, str)
+                    and _is_text_parameter(key.value.lower())
+                ):
+                    continue
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "get"
+                    and len(value.args) > 1
+                ):
+                    value = value.args[1]
+                if _is_display_phrase(value):
+                    yield value
+
+
+HTML_TAGS = (
+    "html|head|body|main|meta|style|script|p|a|b|i|u|em|strong|small|code|pre|"
+    "br|hr|h[1-6]|ul|ol|li|table|thead|tbody|tr|td|th|span|div|img|font|section"
+)
+_HTML_MARKUP = re.compile(
+    r"<!DOCTYPE[^<>]*>|</?(?:" + HTML_TAGS + r")\b[^<>]*>|&[A-Za-z]+;|&#\d+;",
+    re.IGNORECASE,
+)
+_HTML_BLOCK = re.compile(r"<(style|script)\b.*?</\1>", re.DOTALL | re.IGNORECASE)
+_HTML_SLOT = re.compile(r"\{\{\s*\w+\s*\}\}|\{[^{}]*\}")
+_LINK_TEXT = re.compile(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?")
+
+
+def _html_texts(tree):
+    skipped = _logger_call_node_ids(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            skipped.update(id(value) for value in node.values)
+    for node in ast.walk(tree):
+        if not _is_text_leaf(node) or id(node) in skipped:
+            continue
+        text = _literal_text(node)
+        if not _HTML_MARKUP.search(text):
+            continue
+        visible = _HTML_MARKUP.sub(" ", _HTML_BLOCK.sub(" ", text))
+        visible = _LINK_TEXT.sub(" ", _HTML_SLOT.sub(" ", visible))
+        if _WORD.search(visible):
+            yield node
+
+
+CONNECTOR_WORDS = frozenset(
+    {"to", "of", "and", "or", "by", "from", "in", "at", "per", "with", "for"}
+)
+_DATE_CODE = re.compile(r"%[-#]?[A-Za-z%]")
+
+
+def _connector_phrases(tree):
+    skipped = (
+        _logger_call_node_ids(tree)
+        | _raised_node_ids(tree)
+        | _context_keyword_node_ids(tree)
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.JoinedStr) or id(node) in skipped:
+            continue
+        if sum(isinstance(part, ast.FormattedValue) for part in node.values) < 2:
+            continue
+        parts = [
+            part.value.strip()
+            for part in node.values
+            if isinstance(part, ast.Constant) and part.value.strip()
+        ]
+        words = [word for part in parts for word in part.split()]
+        if words and all(word in CONNECTOR_WORDS for word in words):
+            yield node
+
+
+def _date_format_words(tree):
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "strftime"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and _WORD.search(_DATE_CODE.sub("", node.args[0].value))
+        ):
+            yield node.args[0]
+
+
+def audited_texts(tree):
+    yield from _text_named_constants(tree)
+    yield from _text_defaults(tree)
+
+
+def built_phrases(tree):
+    yield from _connector_phrases(tree)
+    yield from _date_format_words(tree)
+
+
+def _base_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def widget_subclasses(trees):
+    classes = [
+        node
+        for tree in trees
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+    ]
+    found = set()
+    changed = True
+    while changed:
+        changed = False
+        for node in classes:
+            if node.name in found:
+                continue
+            if any(
+                _base_name(base) in WIDGET_CONSTRUCTORS or _base_name(base) in found
+                for base in node.bases
+            ):
+                found.add(node.name)
+                changed = True
+    return frozenset(found)
+
+
 def _is_application_module(relative_path):
     return "/application/" in "/" + relative_path.replace("\\", "/")
 
 
-def find_user_text(source, relative_path, text_params=None, attributes=None):
+def find_user_text(
+    source, relative_path, text_params=None, attributes=None, constructors=None
+):
     tree = ast.parse(source)
     if text_params is None:
         text_params = text_parameters([tree])
     if attributes is None:
         attributes = shown_attributes([tree], text_params)
+    if constructors is None:
+        constructors = WIDGET_CONSTRUCTORS | widget_subclasses([tree])
     nodes = {}
-    for node in _user_text_nodes(tree, text_params, attributes):
+    for node in _user_text_nodes(tree, text_params, attributes, constructors):
         text = _literal_text(node)
         if re.search(r"[A-Za-z]", _PLACEHOLDER.sub("", text)):
             nodes[id(node)] = (node.lineno, node.col_offset, text)
@@ -772,6 +1027,8 @@ def find_user_text(source, relative_path, text_params=None, attributes=None):
     for node in built_name_texts(tree):
         nodes[id(node)] = (node.lineno, node.col_offset, _literal_text(node))
     for node in presentation_built_texts(tree):
+        nodes[id(node)] = (node.lineno, node.col_offset, _literal_text(node))
+    for node in (*audited_texts(tree), *_html_texts(tree), *built_phrases(tree)):
         nodes[id(node)] = (node.lineno, node.col_offset, _literal_text(node))
     return [
         (relative_path, line, text)
@@ -956,6 +1213,21 @@ def _lower_returned_text(tree):
                 yield node.value
 
 
+_LABEL_PREFIX = re.compile(r"^[A-Z][A-Za-z ]*[a-z]: ?(?:\{\})?$")
+
+
+def _label_prefix_messages(tree):
+    positions = list(_lower_returned_text(tree))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _call_name(node)[0].endswith("Details"):
+            positions.extend(node.args)
+            positions.extend(keyword.value for keyword in node.keywords)
+    for position in positions:
+        for leaf in _text_nodes(position):
+            if _LABEL_PREFIX.match(_literal_text(leaf)):
+                yield leaf
+
+
 LOG_METHODS = frozenset(
     {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 )
@@ -1071,8 +1343,10 @@ def find_lower_user_text(source, relative_path, factories=None):
     for leaf in built_name_texts(tree):
         nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
     if _is_application_module(relative_path):
-        for leaf in _words_appended_after_values(tree):
+        for leaf in (*_words_appended_after_values(tree), *built_phrases(tree)):
             nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
+    for leaf in (*audited_texts(tree), *_label_prefix_messages(tree)):
+        nodes[id(leaf)] = (leaf.lineno, leaf.col_offset, _literal_text(leaf))
     return [
         (relative_path, line, text)
         for line, _column, text in sorted(nodes.values(), key=lambda item: item[:2])
@@ -1181,6 +1455,47 @@ def scan_duplicate_texts(repo_root=REPO_ROOT):
             )
         )
     return findings
+
+
+def _string_constants(source):
+    found = []
+    for node in ast.parse(source).body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            try:
+                value = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                continue
+            if isinstance(value, str):
+                found.append((node.lineno, node.targets[0].id, value))
+    return found
+
+
+def find_cross_module_duplicates(shared_source, presentation_source):
+    shared = {}
+    for _line, name, value in _string_constants(shared_source):
+        key = _duplicate_key(value)
+        if len(key.split()) >= 2 and re.search(r"[A-Za-z]", key.replace("{}", "")):
+            shared.setdefault(value, name)
+    return [
+        (line, value, name, shared[value])
+        for line, name, value in _string_constants(presentation_source)
+        if value in shared
+    ]
+
+
+def scan_cross_module_duplicates(repo_root=REPO_ROOT):
+    shared_path, presentation_path = (
+        repo_root / "ost_visualizer" / "shared" / "texts.py",
+        repo_root / "ost_visualizer" / "presentation" / "texts.py",
+    )
+    return find_cross_module_duplicates(
+        shared_path.read_text(encoding="utf-8-sig"),
+        presentation_path.read_text(encoding="utf-8-sig"),
+    )
 
 
 LOG_TEXT_BASELINE = REPO_ROOT / "tools" / "log_text_baseline.json"
@@ -1318,9 +1633,12 @@ def scan(root=PRESENTATION, repo_root=REPO_ROOT):
     trees = [ast.parse(source) for source in sources.values()]
     text_params = text_parameters(trees)
     attributes = shown_attributes(trees, text_params)
+    constructors = WIDGET_CONSTRUCTORS | widget_subclasses(trees)
     findings = []
     for relative, source in sources.items():
-        findings.extend(find_user_text(source, relative, text_params, attributes))
+        findings.extend(
+            find_user_text(source, relative, text_params, attributes, constructors)
+        )
     return findings
 
 
@@ -1350,6 +1668,7 @@ def main(argv=None):
     stale += stale_allowlist_entries(log_findings, log_baseline)
     dialog_allowlist = load_error_dialog_allowlist()
     dialogs = error_dialog_violations(scan_error_dialogs(), dialog_allowlist)
+    copies = scan_cross_module_duplicates()
     for path, line, text in found:
         print(f"{path}:{line}: user-facing text outside texts.py: {text!r}")
     for path, line, text, name in duplicates:
@@ -1360,18 +1679,25 @@ def main(argv=None):
         print(f"{path}: allowlisted text no longer present: {text!r}")
     for path, line, kind in dialogs:
         print(f"{path}:{line}: error dialog outside the logging helper: {kind}")
-    if found or duplicates or logs or stale or dialogs:
+    for line, text, name, shared_name in copies:
+        print(
+            f"ost_visualizer/presentation/texts.py:{line}: {name} copies "
+            f"{shared_name} from shared/texts.py: {text!r}"
+        )
+    if found or duplicates or logs or stale or dialogs or copies:
         print(
             f"\n{len(found)} violation(s), {len(duplicates)} duplicate(s), "
             f"{len(logs)} log text(s), {len(stale)} stale allowlist entr(ies), "
-            f"{len(dialogs)} unlogged error dialog(s)."
+            f"{len(dialogs)} unlogged error dialog(s), "
+            f"{len(copies)} copied shared text(s)."
         )
         return 1
     print(
         f"No user-facing text outside texts.py ({len(allowlist)} allowlisted); "
         f"no repeated texts ({len(duplicate_allowlist)} allowlisted); "
         f"no new log explanations ({len(log_baseline)} in the baseline); "
-        f"every error dialog logs ({len(dialog_allowlist)} allowlisted)."
+        f"every error dialog logs ({len(dialog_allowlist)} allowlisted); "
+        "no shared text is copied into presentation/texts.py."
     )
     return 0
 

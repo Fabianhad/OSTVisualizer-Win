@@ -87,7 +87,6 @@ from ...texts import (
     COVER_SHEET_DIALOG_HEADER_SHEET_NO,
     COVER_SHEET_DIALOG_HEADER_SHOW,
     COVER_SHEET_DIALOG_ITEM_CUSTOM,
-    COVER_SHEET_DIALOG_ITEM_NEW_FOLDER,
     COVER_SHEET_DIALOG_ITEM_PAGE_SIZE,
     COVER_SHEET_DIALOG_ITEM_UNAVAILABLE,
     COVER_SHEET_DIALOG_ITEM_X,
@@ -1814,7 +1813,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         local_uid = f"new_folder_{self._new_folder_counter}"
         self._new_folder_counter += 1
         folder_item = QtWidgets.QTreeWidgetItem(
-            [COVER_SHEET_DIALOG_ITEM_NEW_FOLDER] + [""] * 7
+            [SETTINGS_OPERATIONS_LABEL_NEW_FOLDER] + [""] * 7
         )
         self._apply_folder_icon(folder_item)
         folder_item.setData(

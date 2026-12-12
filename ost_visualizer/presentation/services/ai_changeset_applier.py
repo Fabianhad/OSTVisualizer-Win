@@ -45,6 +45,9 @@ from ...domain.services.uom_service import (
 )
 from .ai_changeset_approval import ApplyOutcome
 from .undo_redo_service import UndoRedoService
+from ...shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+)
 from ..texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
     AI_CHANGESET_APPLIER_LABEL_AI_SUMMARY,
@@ -60,7 +63,6 @@ from ..texts import (
     AI_CHANGESET_APPLIER_MESSAGE_A_STALE_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_SOMETHING_THIS_CHANGESET_CREATED_WAS_EDITED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_APPLIED_CHANGESET_HAS_NO_RECORD,
-    AI_CHANGESET_APPLIER_MESSAGE_THE_BID_IS_LOCKED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGE_WAS_NOT_SAVED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED,
@@ -312,7 +314,7 @@ class AiChangesetApplier:
                             False,
                             message=message
                             or (
-                                AI_CHANGESET_APPLIER_MESSAGE_THE_BID_IS_LOCKED
+                                PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
                                 if locked
                                 else AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED
                             ),

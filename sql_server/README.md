@@ -3,7 +3,8 @@
 This directory contains reusable Ubuntu server tooling. Machine-specific state,
 credentials, certificates, WireGuard keys, active Compose configuration, data,
 backups, and logs belong exclusively under `/home/SQLServer` and must never be
-committed.
+committed. The first section describes how the Windows application creates and
+opens SQL Server databases.
 
 OST Visualizer itself remains a Windows application. These tools import the
 canonical schema, checksum, inspector, validator, database creator, client
@@ -79,7 +80,7 @@ Application shutdown waits until the creation/opening workflow returns. Saving
 the connection stays on the main thread after successful runtime verification.
 
 Additional users, Windows groups, administrative ownership policy, backups, and
-future upgrades remain IT responsibilities. This change does not add schema
+future upgrades remain IT responsibilities. Database creation does not add schema
 migrations or change desktop TLS defaults. Deployment tooling retains its existing
 TLS and provisioning policy.
 
@@ -98,7 +99,7 @@ validator, checksum, and SQL Server-specific collaboration objects. Alembic's
 revision graph/runner could be useful if multiple dialects, branches, or an
 SQLAlchemy metadata model become requirements; it would not replace the custom
 schema, Change Tracking, seed, permission, or collaboration validation. No
-migration dependency or executor is added by this pass.
+migration dependency or executor exists yet.
 
 The proposed implementation contract is:
 
@@ -235,11 +236,6 @@ automatic address discovery are rejected.
 
 ## New database setup
 
-```bash
-sudo sql_server/audit_environment.sh
-sudo sql_server/setup.sh
-```
-
 Before setup, create the configured public DNS A record and obtain its
 publicly trusted RSA certificate with the host's existing Certbot installation:
 
@@ -247,6 +243,13 @@ publicly trusted RSA certificate with the host's existing Certbot installation:
 sudo certbot certonly --webroot -w /var/www/html \
   --cert-name <PUBLIC_SQL_DNS_NAME> -d <PUBLIC_SQL_DNS_NAME> \
   --key-type rsa --rsa-key-size 3072 --non-interactive --agree-tos
+```
+
+Then audit the host and run setup:
+
+```bash
+sudo sql_server/audit_environment.sh
+sudo sql_server/setup.sh
 ```
 
 Setup installs WireGuard tools if needed, validates and securely copies the
@@ -319,8 +322,9 @@ sudo OSTV_CONFIRM_REVOKE=<PEER_NAME> \
   sql_server/revoke_wireguard_peer.sh <PEER_NAME>
 ```
 
-Revocation removes the authorized public key and synchronizes the live
-interface. Lost devices should also have their temporary delivery file removed.
+Revocation removes the authorized public key and any undelivered client
+configuration under `/home/SQLServer/temporary`, then synchronizes the live
+interface.
 
 ## Source-IP allowlisted public access
 
@@ -471,8 +475,8 @@ and rerun `setup.sh`. Setup atomically synchronizes both protected connection
 credentials to the configured hostname and host port and restores their prior
 endpoint metadata if either file update fails.
 
-Guarded uninstall removes only the ownership-verified database/client login,
-creates a final recovery backup, and removes the owned container without
+Guarded uninstall creates a final recovery backup, removes only the
+ownership-verified database/client login, and removes the owned container without
 deleting bind-mounted private state or touching native SQL:
 
 ```bash

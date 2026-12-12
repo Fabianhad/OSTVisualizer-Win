@@ -21,6 +21,22 @@ class RepositoryWordingTests(unittest.TestCase):
             output.getvalue(),
         )
 
+    def test_a_table_of_text_rows_is_read_as_its_texts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "texts.py"
+            path.write_text(
+                'TABLE_ITEMS = (("Library", "MIT"), ("Other", "ISC"))\n'
+                'SINGLE_LABEL = "Name"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                wording.load_texts(path),
+                {
+                    "TABLE_ITEMS": ("Library", "MIT", "Other", "ISC"),
+                    "SINGLE_LABEL": ("Name",),
+                },
+            )
+
     def test_every_capitalization_exemption_names_an_existing_text_and_a_reason(self):
         texts = wording.load_texts()
         for name, reason in wording.CASE_EXEMPTIONS.items():

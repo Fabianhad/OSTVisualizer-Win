@@ -12,6 +12,7 @@ from .schema_definition import (
     SqlTableDefinition,
 )
 from .schema_inspector import SqlColumnInventory, SqlSchemaInventory
+from ...shared.texts import SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,9 @@ class SqlSchemaValidationReport:
     @property
     def user_message(self) -> str:
         if self.problems:
-            return "Schema mismatch: " + ", ".join(self.problems)
+            return SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH.format(
+                problems=", ".join(self.problems)
+            )
         return ""
 
 

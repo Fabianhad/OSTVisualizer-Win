@@ -26,6 +26,10 @@ from ...domain.entities.file_extensions import (
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
 from ..utils.dialog import delete_later_if_valid
 from ..utils.messagebox import show_error, show_info, show_warning
+from ...shared.texts import (
+    EXPORT_SERVICE_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
+    SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
+)
 from ..texts import (
     EXPORT_HANDLER_FILE_FILTER_ALL_FILES,
     EXPORT_HANDLER_FILE_FILTER_CSV_FILES_CSV_ALL_FILES,
@@ -39,8 +43,6 @@ from ..texts import (
     EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
     EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISION,
     EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISIONS,
-    EXPORT_HANDLER_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
-    EXPORT_HANDLER_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
     EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
     EXPORT_HANDLER_MESSAGE_PLEASE_LOAD_A_DATABASE_AND_SELECT,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO,
@@ -413,7 +415,7 @@ class ExportHandler:
                 self.window,
                 EXPORT_HANDLER_TITLE_NO_DATA,
                 result.error_message
-                or EXPORT_HANDLER_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
+                or SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
             )
             return
         show_error(
@@ -592,7 +594,7 @@ class ExportHandler:
                 self.window,
                 EXPORT_HANDLER_TITLE_NO_DATA,
                 dialog_info.error
-                or EXPORT_HANDLER_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
+                or EXPORT_SERVICE_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
             )
         else:
             show_error(

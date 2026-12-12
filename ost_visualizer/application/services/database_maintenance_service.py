@@ -5,6 +5,7 @@ from ...domain.entities.file_state import normalize_path
 from ..events.app_events import AppEvents
 from ..utils.failure_messages import maintenance_failure_message
 from ..interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
     DatabaseMaintenanceResult,
     IDatabaseMaintenance,
 )
@@ -64,12 +65,12 @@ class DatabaseMaintenanceService:
 
     def prepare(self, target: DatabaseMaintenanceTarget):
         if not self._operation_lock.acquire(blocking=False):
-            raise RuntimeError(
+            raise DatabaseMaintenanceError(
                 DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING
             )
         try:
             if not self.is_target_current(target):
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
                 )
             return self._backend.prepare(target.locator, target.source_identity)

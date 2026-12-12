@@ -248,12 +248,17 @@ ITEM_LIST_HELPERS = {"confirm_multi_delete": (2, 3), "confirm_delete_conditions"
 TITLE_KEYWORDS = frozenset({"title", "window_title", "dialog_title"})
 
 
+def _flat_texts(value):
+    if isinstance(value, tuple):
+        return tuple(text for element in value for text in _flat_texts(element))
+    return (value,)
+
+
 def load_texts(path=TEXTS):
     texts = {}
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            value = ast.literal_eval(node.value)
-            texts[node.targets[0].id] = value if isinstance(value, tuple) else (value,)
+            texts[node.targets[0].id] = _flat_texts(ast.literal_eval(node.value))
     return texts
 
 

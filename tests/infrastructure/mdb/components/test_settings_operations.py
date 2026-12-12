@@ -7553,8 +7553,19 @@ from tests.helpers.mdb.real_write_contract import (  # noqa: E402
     ListParamCursor as _ListParamCursor,
 )
 from ost_visualizer.shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
 )
+
+
+class StoredFallbackNameTests(unittest.TestCase):
+    def test_the_fallback_names_written_to_the_database_keep_their_stored_text(self):
+        self.assertEqual(SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS, "New Pay Class")
+        self.assertEqual(
+            SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE, "New Condition Type"
+        )
+        self.assertEqual(SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, "New Folder")
 
 
 class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixture):

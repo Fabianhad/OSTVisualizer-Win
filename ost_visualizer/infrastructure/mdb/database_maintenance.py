@@ -10,7 +10,10 @@ from pathlib import Path
 import win32com.client
 import win32con
 import win32file
-from ...application.interfaces.i_database_maintenance import DatabaseMaintenanceResult
+from ...application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+    DatabaseMaintenanceResult,
+)
 from ...shared.texts import (
     DATABASE_MAINTENANCE_LOG_COULD_NOT_RESTORE_THE_ORIGINAL_DATABASE,
     DATABASE_MAINTENANCE_LOG_MAINTENANCE_CLEANUP_FAILED_AFTER_THE_INTERRUPT,
@@ -116,7 +119,7 @@ def _table_counts(engine, path: Path) -> dict[str, int | None]:
                 rows.Close()
             if name == "MSysCompactError":
                 if count:
-                    raise RuntimeError(
+                    raise DatabaseMaintenanceError(
                         DATABASE_MAINTENANCE_MESSAGE_ACCESS_REPORTED_REPAIR_ERRORS_THE_ORIGINAL
                     )
                 continue
@@ -145,7 +148,7 @@ class MdbDatabaseMaintenance:
         try:
             identity = _signature(source)
             if identity[:2] != file_identity:
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
                 )
             return _MdbMaintenanceTarget(source, identity, lease)
@@ -187,7 +190,7 @@ class MdbDatabaseMaintenance:
         )
         try:
             if not self.is_target_current(locator, identity):
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE
                 )
             with _com_initialized():
@@ -237,7 +240,7 @@ class _PreparedMdbMaintenance:
         destination = self._work / self.source.name
         engine.CompactDatabase(str(self.source), str(destination))
         if _table_counts(engine, destination) != expected:
-            raise RuntimeError(
+            raise DatabaseMaintenanceError(
                 DATABASE_MAINTENANCE_MESSAGE_COMPACTED_DATABASE_VALIDATION_FAILED_THE_ORIGINA
             )
         with destination.open("rb+") as compacted:
@@ -245,11 +248,11 @@ class _PreparedMdbMaintenance:
 
     def commit(self) -> DatabaseMaintenanceResult:
         if self._lease is None or not self._lease.active or self._committed:
-            raise RuntimeError(
+            raise DatabaseMaintenanceError(
                 DATABASE_MAINTENANCE_MESSAGE_THIS_MAINTENANCE_RESULT_IS_NO_LONGER
             )
         if self._connections.is_write_blocked():
-            raise RuntimeError(
+            raise DatabaseMaintenanceError(
                 DATABASE_MAINTENANCE_MESSAGE_MAINTENANCE_WAS_INTERRUPTED_BY_ON_SCREEN
             )
         handle = win32file.CreateFile(
@@ -263,7 +266,7 @@ class _PreparedMdbMaintenance:
         )
         try:
             if _signature(self.source) != self.identity:
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_DATABASE_CHANGED_DURING_MAINTENANCE
                 )
         finally:
@@ -278,13 +281,13 @@ class _PreparedMdbMaintenance:
                 try:
                     _replace_file(self.source, backup, self._work / "rejected.compact")
                 except Exception as exc:
-                    raise RuntimeError(
+                    raise DatabaseMaintenanceError(
                         DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_RECOVERY.format(
                             work=self._work
                         )
                     ) from exc
                 self._preserve_recovery = False
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_ITS
                 )
         except BaseException as failure:
@@ -310,7 +313,7 @@ class _PreparedMdbMaintenance:
             if isinstance(failure, Exception):
                 if not isinstance(exc, OSError):
                     raise
-                raise RuntimeError(
+                raise DatabaseMaintenanceError(
                     DATABASE_MAINTENANCE_MESSAGE_REPLACEMENT_RECOVERY_FAILED_THE_ORIGINAL_DATABAS.format(
                         backup=backup
                     )

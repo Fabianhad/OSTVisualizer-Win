@@ -3,11 +3,14 @@ import unittest
 from dataclasses import FrozenInstanceError
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
+from unittest.mock import Mock
 from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
     DatabaseMaintenanceResult,
 )
 from ost_visualizer.application.services.database_maintenance_service import (
     DatabaseMaintenanceService,
+    DatabaseMaintenanceTarget,
 )
 from ost_visualizer.domain.entities.file_state import normalize_path
 from ost_visualizer.domain.entities.hierarchy_data import (
@@ -21,6 +24,7 @@ from ost_visualizer.shared.texts import (
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_MAINTENANCE_WAS,
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE,
 )
 
 UNEXPECTED_MAINTENANCE = (
@@ -198,8 +202,9 @@ class MaintenanceRefreshTests(_MaintenanceCase):
             (OSError("locked file"), UNEXPECTED_MAINTENANCE),
             (RuntimeError(), UNEXPECTED_MAINTENANCE),
             (KeyError("MSysObjects"), UNEXPECTED_MAINTENANCE),
+            (RuntimeError("Close On-Screen Takeoff first."), UNEXPECTED_MAINTENANCE),
             (
-                RuntimeError("Close On-Screen Takeoff first."),
+                DatabaseMaintenanceError("Close On-Screen Takeoff first."),
                 "Close On-Screen Takeoff first.",
             ),
             (
@@ -580,3 +585,78 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
             DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
         )
         self._assert_retry_can_acquire()
+
+
+DEVELOPER_DETAIL = (
+    "The shared MDB connection is unusable after a cursor cleanup failed, a "
+    "connection error or a failed health probe; it is closed when the outermost "
+    "lease ends"
+)
+SERVICE_LOGGER = "ost_visualizer.application.services.database_maintenance_service"
+
+
+class MaintenanceFailureTextTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = Mock()
+        self.backend.unavailable_reason.return_value = ""
+        self.backend.is_target_current.return_value = True
+        files = Mock()
+        files.data_service.get_hierarchy.return_value.loaded_files = []
+        self.service = DatabaseMaintenanceService(self.backend, files, Mock())
+        self.target = DatabaseMaintenanceTarget("C:/db.mdb", object(), None)
+
+    def assert_logged_once_with_detail(self, logs):
+        self.assertEqual(len(logs.records), 1)
+        record = logs.records[0]
+        self.assertIsNotNone(record.exc_info)
+        self.assertIn(DEVELOPER_DETAIL, record.getMessage())
+
+    def finish_with_commit_error(self, error):
+        prepared = Mock()
+        prepared.commit.side_effect = error
+        self.service._operation_lock.acquire()
+        return self.service.finish(self.target, prepared, lambda _locator: True)
+
+    def test_a_developer_error_in_compaction_shows_the_generic_text(self):
+        self.backend.compact.side_effect = RuntimeError(DEVELOPER_DETAIL)
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            result = self.service.compact("C:/db.mdb")
+        self.assertEqual(result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE))
+        self.assert_logged_once_with_detail(logs)
+
+    def test_a_developer_error_in_the_commit_shows_the_generic_text(self):
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            result = self.finish_with_commit_error(RuntimeError(DEVELOPER_DETAIL))
+        self.assertEqual(result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE))
+        self.assert_logged_once_with_detail(logs)
+
+    def test_a_maintenance_error_in_the_commit_shows_its_text(self):
+        with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+            result = self.finish_with_commit_error(
+                DatabaseMaintenanceError(
+                    DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST
+                )
+            )
+        self.assertEqual(
+            result,
+            DatabaseMaintenanceResult(
+                False, DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST
+            ),
+        )
+
+    def test_refusals_of_prepare_are_maintenance_errors(self):
+        self.service._operation_lock.acquire()
+        with self.assertRaises(DatabaseMaintenanceError) as busy:
+            self.service.prepare(self.target)
+        self.assertEqual(
+            str(busy.exception),
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
+        )
+        self.service._operation_lock.release()
+        self.backend.is_target_current.return_value = False
+        with self.assertRaises(DatabaseMaintenanceError) as changed:
+            self.service.prepare(self.target)
+        self.assertEqual(
+            str(changed.exception),
+            DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE,
+        )

@@ -1557,7 +1557,7 @@ def iter_parents(widget):
 
 
 class OptionsTabPreferenceColumnLayoutTests(unittest.TestCase):
-    """Tower crane under Edges; toolbar text heads the right-hand column."""
+    """Grayscale, Edges and Tower crane share one row; toolbar text heads the right-hand column."""
 
     @classmethod
     def setUpClass(cls):
@@ -1602,17 +1602,19 @@ class OptionsTabPreferenceColumnLayoutTests(unittest.TestCase):
             rect(tab.edges_check),
             rect(tab.tower_crane_check),
         )
-        # Tower crane sits directly below Edges, on the same left edge.
-        self.assertEqual(crane.left(), edges.left())
-        self.assertEqual(edges.left(), grayscale.left())
-        self.assertEqual(crane.top() - edges.bottom() - 1, COMPACT_SPACING)
-        self.assertEqual(edges.top() - grayscale.bottom() - 1, COMPACT_SPACING)
-        # Toolbar text opens the right-hand column, level with the left column.
+        # Grayscale, Edges and Tower crane share one row, left to right, on the
+        # left column's edge, COMPACT_SPACING apart.
         toolbar, sync, page_index = (
             rect(tab.toolbar_text_check),
             rect(tab.display_modes_sync_check),
             rect(tab.page_index_check),
         )
+        self.assertEqual(grayscale.top(), edges.top())
+        self.assertEqual(edges.top(), crane.top())
+        self.assertEqual(grayscale.left(), sync.left())
+        self.assertEqual(edges.left() - grayscale.right() - 1, COMPACT_SPACING)
+        self.assertEqual(crane.left() - edges.right() - 1, COMPACT_SPACING)
+        # Toolbar text opens the right-hand column, level with the left column.
         self.assertGreater(
             toolbar.left(), max(edges.right(), crane.right(), sync.right())
         )

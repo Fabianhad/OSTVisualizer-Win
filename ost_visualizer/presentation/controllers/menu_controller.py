@@ -64,6 +64,7 @@ from ..texts import (
     MENU_CONTROLLER_ACTION_DELETE_PAGE,
     MENU_CONTROLLER_LABEL_DATABASE_NAME,
     MENU_CONTROLLER_LABEL_NEW_PROJECT_NUMBERED,
+    MENU_CONTROLLER_LABEL_PAGE_1,
     MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_PROJECT,
@@ -884,7 +885,7 @@ class MenuController:
                 CoverSheetPage(
                     uid="new_page_1",
                     sheet_no="00001",
-                    name="Page 1",
+                    name=MENU_CONTROLLER_LABEL_PAGE_1,
                     width=pw,
                     height=ph,
                     scale_factor1=sf1,

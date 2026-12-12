@@ -1,5 +1,7 @@
 # Test layout
 
+How the tests are organized and how to find the tests for a source file.
+
 Primary tests mirror `ost_visualizer/`: for example,
 `presentation/handlers/condition_action_handler.py` maps to
 `tests/presentation/handlers/test_condition_action_handler.py`.
@@ -15,8 +17,12 @@ Run discovery with the repository as the top-level directory:
 .\venv\Scripts\python.exe -m unittest tests.presentation.handlers.test_condition_action_handler
 ```
 
-`-t .` is important: it keeps `tests.tools` distinct from the repository's
-production `tools` namespace and gives fixtures one canonical import identity.
+Which tests to run and when (focused and affected tests after a change, the
+full suite only when a commit, release or full verification is ordered) is set
+out under "Test runs and checks" in `AGENTS.md`.
+
+`-t .` is important: it keeps `tests.tools` and `tests.sql_server` distinct
+from the repository's production `tools` and `sql_server` namespaces and gives fixtures one canonical import identity.
 
 ## Broader subjects
 
@@ -60,7 +66,8 @@ write it to any path, for example:
 
 By default the map is static analysis only. The tool also reads an optional
 `tests/execution_inventory.json`, a snapshot of Python function calls recorded
-during a full-suite run that records the test count and outcome. That snapshot
+during a full-suite run that records the test count and outcome (its calls are
+used only when `successful` is true). That snapshot
 was never committed and nothing in the repository generates it, so supply your
 own recording if you want observed calls in the map. Discovery/import-time
 execution is excluded from such a snapshot, and child processes and native Qt
@@ -77,8 +84,8 @@ remaining direct-coverage exceptions are intentional, not empty test shells:
 
 - Main-window Hotlink and icon-provider adapters delegate to separately tested
   behavior without their own stateful test subject.
-- SQL environment auditing/provisioning are operator tools; this migration does
-  not change server configuration or credentials to exercise them.
+- The test-inventory tools (`check_test_migration.py`, `inventory_test_layout.py`,
+  `inventory_test_quality.py`) are developer reporting tools without primary tests.
 - The architecture checker is run directly in full and changed-only modes.
 - Cover Sheet profiling is an environment-dependent manual timing harness.
 
@@ -93,6 +100,6 @@ New direct unit coverage belongs at the listed primary path; cross-system
 coverage belongs in the appropriate integration category.
 
 Architecture tests enforce mirrored primary paths, importable discovery, and
-the absence of legacy flat-test imports. The migration inventory checker can
-compare original method/assertion counts with a chosen Git baseline; additions
+the absence of legacy flat-test imports. The migration inventory checker
+(`tools/check_test_migration.py --baseline <ref>`) can compare original method/assertion counts with a chosen Git baseline; additions
 are reported separately and never substitute for removed assertions.

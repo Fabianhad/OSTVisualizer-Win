@@ -164,6 +164,7 @@ from ..use_cases.project.update_bid_job_status_use_case import UpdateBidJobStatu
 from ..use_cases.project.update_condition_use_case import UpdateConditionUseCase
 from ..use_cases.project.update_layer_name_use_case import UpdateLayerNameUseCase
 from ..use_cases.project.update_layer_show_use_case import UpdateLayerShowUseCase
+from ..utils.user_text import shared_user_text
 from .active_bid_write_guard import ActiveBidWriteGuard
 from .base_write_service import DatabaseMutationWriteService
 from .database_capability_service import DatabaseCapabilityService
@@ -3972,7 +3973,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 publish_conflict_event=False,
             )
         except (RuntimeError, ValueError) as exc:
-            return AiChangesetCommit(False, message=str(exc))
+            self.logger.warning("AI changeset mutation failed", exc_info=True)
+            return AiChangesetCommit(False, message=shared_user_text(exc) or "")
         if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
             locked = mutation.rejection_reason == MutationRejectionReason.BID_LOCKED
             message = (

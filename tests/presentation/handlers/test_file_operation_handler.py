@@ -138,7 +138,12 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.file_loading_service import FileLoadingService
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
     DatabaseMaintenanceResult,
+)
+from ost_visualizer.shared.texts import (
+    CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
 )
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
@@ -2897,6 +2902,50 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.assertEqual(self.dialog.refreshed, [])
         self.maintenance.release_target.assert_called_once_with(self.target)
 
+    def test_a_developer_error_shows_the_generic_text_and_passes_the_error_on(self):
+        detail = (
+            "The shared MDB connection is unusable after a cursor cleanup failed, "
+            "a connection error or a failed health probe"
+        )
+        error = RuntimeError(detail)
+        self.maintenance.capture_target.side_effect = error
+        details = []
+        with patch(
+            f"{_FOH}.show_warning",
+            lambda parent, title, message, *extra, **_options: details.append(
+                (parent, title, message, extra)
+            ),
+        ):
+            self.compact()
+        self.assertEqual(
+            details,
+            [
+                (
+                    self.dialog,
+                    FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
+                    DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
+                    (error,),
+                )
+            ],
+        )
+        self.assertNotIn(detail, details[0][2])
+
+    def test_a_maintenance_error_shows_its_own_text(self):
+        self.maintenance.capture_target.side_effect = DatabaseMaintenanceError(
+            CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY
+        )
+        self.compact()
+        self.assertEqual(
+            self.warnings,
+            [
+                (
+                    self.dialog,
+                    FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
+                    CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
+                )
+            ],
+        )
+
     def test_entry_conditions_that_are_not_met_leave_everything_untouched(self):
         other = FileEntry("C:/projects/other.mdb")
         equal = FileEntry("C:/projects/compact.mdb", is_checked=True)
@@ -3074,7 +3123,15 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
 
     def test_preparation_errors_are_reported_without_finishing(self):
         for label, error, expected in (
-            ("with a message", RuntimeError("Disk full."), "Disk full."),
+            ("with a safe message", DatabaseMaintenanceError("Disk full."), "Disk full."),
+            (
+                "a developer message",
+                RuntimeError("Disk full."),
+                (
+                    "An unexpected error stopped database maintenance. Please try again; if "
+                    "the problem continues, contact support."
+                ),
+            ),
             (
                 "without a message",
                 RuntimeError(),
@@ -3130,7 +3187,7 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.maintenance.discard.assert_not_called()
 
     def test_finish_failures_are_reported_and_the_consumed_work_is_not_discarded(self):
-        self.maintenance.finish.side_effect = RuntimeError("Commit failed.")
+        self.maintenance.finish.side_effect = DatabaseMaintenanceError("Commit failed.")
         self.compact()
         self.assertEqual(
             self.warnings,
@@ -3164,7 +3221,7 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.assertFalse(self.handler._file_operation_pending)
 
     def test_a_cleanup_failure_after_a_reported_error_is_only_logged(self):
-        self.maintenance.finish.side_effect = RuntimeError("Commit failed.")
+        self.maintenance.finish.side_effect = DatabaseMaintenanceError("Commit failed.")
         self.maintenance.release_target.side_effect = OSError("handle busy")
         with self.assertLogs(_FOH, level="WARNING") as logs:
             self.compact()

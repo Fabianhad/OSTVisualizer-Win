@@ -11,7 +11,7 @@ from tools import check_ui_texts as guard
 
 class RepositoryUserTextGuardTests(unittest.TestCase):
     def test_presentation_has_no_user_facing_text_outside_texts_py(self):
-        findings = guard.scan()
+        findings = guard.scan() + guard.scan_lower()
         allowlist = guard.load_allowlist()
         self.assertEqual(guard.violations(findings, allowlist), [])
         self.assertEqual(guard.stale_allowlist_entries(findings, allowlist), [])
@@ -1234,6 +1234,262 @@ class LogTextTests(unittest.TestCase):
         baseline = guard.load_log_text_baseline()
         self.assertEqual(guard.log_text_violations(findings, baseline), [])
         self.assertEqual(guard.stale_allowlist_entries(findings, baseline), [])
+
+
+class TextNamedConstantTests(unittest.TestCase):
+    source = """
+    SUMMARY_UNASSIGNED_LABEL = "(unassigned)"
+    _STATUS_LABELS = {"open": "Open Bid", "done": "Closed"}
+    COMMAND_LIST_TEXT = "list_text"
+    UOM_LABELS = ("EA", "IN", "LF")
+    _VISUAL_KIND_LOG_LABELS = {"page": "Page"}
+    TITLE_FROM_TEXTS = SOME_TEXTS_CONSTANT
+    EMPTY_MESSAGE = ""
+    _LABEL = r"(?:SHEET|DRAWING)(?:[ ]*#)?:?"
+
+    class Panel:
+        HEADER_TITLE = "Takeoff Summary"
+    """
+
+    def test_unit_symbols_in_a_lower_layer_label_table_are_not_flagged(self):
+        found = guard.find_lower_user_text(
+            'UOM_LABELS = {1: "IN²", 2: "m³", 3: "mm"}\n',
+            "ost_visualizer/domain/services/uom_service.py",
+        )
+        self.assertEqual(found, [])
+
+    def test_a_text_in_a_constant_named_as_text_is_caught_in_every_layer(self):
+        expected = ["(unassigned)", "Open Bid", "Closed", "Takeoff Summary"]
+        presentation = [
+            text
+            for _path, _line, text in guard.find_user_text(
+                textwrap.dedent(self.source), "module.py"
+            )
+        ]
+        self.assertEqual(presentation, expected)
+        for layer in ("domain", "application", "infrastructure"):
+            with self.subTest(layer=layer):
+                found = [
+                    text
+                    for _path, _line, text in guard.find_lower_user_text(
+                        textwrap.dedent(self.source),
+                        f"ost_visualizer/{layer}/module.py",
+                    )
+                ]
+                self.assertEqual(found, expected)
+
+
+class TextDefaultTests(unittest.TestCase):
+    source = """
+    def render(self, output_path, title: str = "3D Visualization", mode="solid"):
+        pass
+
+    class AboutDialog:
+        def __init__(self, parent=None, creator_name: str = "Fabian J", font_name="Segoe UI"):
+            pass
+
+    @dataclass
+    class Report:
+        title: str = "Takeoff Report"
+        kind: str = "summary"
+
+    page = CoverSheetPage(uid="new_page_1", name="Page 1", sheet_no="00001")
+    other = Page(name=page_name, label=MENU_LABEL)
+    """
+
+    def test_a_text_default_or_name_keyword_is_caught_in_every_layer(self):
+        expected = ["3D Visualization", "Fabian J", "Takeoff Report", "Page 1"]
+        presentation = [
+            text
+            for _path, _line, text in guard.find_user_text(
+                textwrap.dedent(self.source), "module.py"
+            )
+        ]
+        self.assertEqual(presentation, expected)
+        lower = [
+            text
+            for _path, _line, text in guard.find_lower_user_text(
+                textwrap.dedent(self.source),
+                "ost_visualizer/infrastructure/module.py",
+            )
+        ]
+        self.assertEqual(lower, expected)
+
+
+class FallbackRowNameTests(unittest.TestCase):
+    def test_a_phrase_written_as_a_row_name_is_caught(self):
+        source = """
+        row = {"UID": uid, "Name": pc.get("name", "New Pay Class")}
+        other = {"name": "Main Area", "uid": 3}
+        kept = {"Name": pc.get("name", ""), "Title": NEW_FOLDER, "name": "default"}
+        """
+        found = [
+            text
+            for _path, _line, text in guard.find_lower_user_text(
+                textwrap.dedent(source), "ost_visualizer/infrastructure/module.py"
+            )
+        ]
+        self.assertEqual(found, ["New Pay Class", "Main Area"])
+
+
+class PresentationHtmlTextTests(unittest.TestCase):
+    def found(self, source):
+        return [
+            text
+            for _path, _line, text in guard.find_user_text(
+                textwrap.dedent(source), "module.py"
+            )
+        ]
+
+    def test_visible_text_in_html_built_in_code_is_caught(self):
+        source = '''
+        TEMPLATE = """<html><head><style>
+        body { font-family: "Segoe UI"; }
+        </style></head><body>
+        <h2>Highlights</h2>
+        <p class="meta"><a href="https://example.com/app/">example.com/app</a></p>
+        <p>{{creator}}</p>
+        </body></html>"""
+
+        def credit_html(credit):
+            return f"<p>&ldquo;{credit.title}&rdquo; by {credit.author}.</p>"
+        '''
+        found = self.found(source)
+        self.assertEqual(len(found), 2)
+        self.assertIn("<h2>Highlights</h2>", found[0])
+        self.assertEqual(found[1], "<p>&ldquo;{}&rdquo; by {}.</p>")
+
+    def test_markup_placeholders_styles_and_links_alone_are_not_flagged(self):
+        source = '''
+        bold = f"<b>{name}</b>"
+        TEMPLATE = """<html><head><style>body p { margin: 0; }</style></head>
+        <body><h1>{{title}}</h1><p><a href="https://example.com">example.com</a></p>
+        <br/>&copy; {{year}}</body></html>"""
+        label.setStyleSheet("QLabel { color: red; }")
+        shown = f"Result(location={self.location!r}, password=<redacted>)"
+        pattern = re.compile(r'"Unable to open (?P<display>[^"]+):"')
+        '''
+        self.assertEqual(self.found(source), [])
+
+
+class BuiltPhraseTests(unittest.TestCase):
+    def found(self, source):
+        return [
+            text
+            for _path, _line, text in guard.find_user_text(
+                textwrap.dedent(source), "module.py"
+            )
+        ]
+
+    def test_a_connector_word_between_values_or_a_word_in_a_date_format_is_caught(
+        self,
+    ):
+        source = """
+        top = low if low == high else f"{low} to {high}"
+        folder = datetime.now().strftime("AI %Y-%m-%d %H:%M")
+        """
+        self.assertEqual(self.found(source), ["{} to {}", "AI %Y-%m-%d %H:%M"])
+
+    def test_separators_paths_logs_and_plain_date_formats_are_not_flagged(self):
+        source = """
+        span = f"{low}-{high}"
+        path = f"{folder}/{name}.{extension}"
+        logger.info(f"{low} to {high}")
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        where = f"{relative}:{frame.lineno} in {frame.name}"
+        route = f"from {source}"
+        """
+        self.assertEqual(self.found(source), [])
+
+
+class WidgetSubclassTests(unittest.TestCase):
+    def test_text_given_to_a_local_widget_or_item_subclass_is_caught(self):
+        source = """
+        class _SortableItem(QtWidgets.QTreeWidgetItem):
+            def __lt__(self, other):
+                return False
+
+        def populate(names, key):
+            group_name = names.get(key, "(unassigned)")
+            item = _SortableItem([group_name])
+            other = _SortableItem([NAME_FROM_TEXTS])
+        """
+        found = [
+            text
+            for _path, _line, text in guard.find_user_text(
+                textwrap.dedent(source), "module.py"
+            )
+        ]
+        self.assertEqual(found, ["(unassigned)"])
+
+
+class LowerLayerLabelPrefixTests(unittest.TestCase):
+    def found(self, source):
+        return [
+            text
+            for _path, _line, text in guard.find_lower_user_text(
+                textwrap.dedent(source), "ost_visualizer/infrastructure/module.py"
+            )
+        ]
+
+    def test_a_label_prefix_joined_to_a_value_in_a_message_position_is_caught(self):
+        source = """
+        class Report:
+            @property
+            def user_message(self):
+                if self.problems:
+                    return "Schema mismatch: " + ", ".join(self.problems)
+                return ""
+
+        def validate(report):
+            raise SqlInfrastructureError(
+                SqlErrorDetails(
+                    SqlErrorCode.SCHEMA_MISMATCH,
+                    "SQL database initialization validation failed: "
+                    + report.user_message,
+                )
+            )
+        """
+        self.assertEqual(
+            self.found(source),
+            ["Schema mismatch: ", "SQL database initialization validation failed: "],
+        )
+
+    def test_constants_logs_and_developer_errors_with_a_prefix_are_not_flagged(self):
+        source = """
+        def user_message(self):
+            return SCHEMA_MISMATCH.format(problems=", ".join(self.problems))
+
+        def check(issues):
+            details = SqlErrorDetails(code, "Retry later " + issues)
+            logger.error("Schema mismatch: %s", issues)
+            raise ValueError("Cannot export invalid takeoff graph: " + issues)
+        """
+        self.assertEqual(self.found(source), [])
+
+
+class CrossModuleDuplicateTests(unittest.TestCase):
+    def test_a_presentation_constant_that_copies_a_shared_text_is_caught(self):
+        shared = 'SERVICE_MESSAGE_THE_BID_IS_LOCKED = "The bid is locked."\nUOM_LABEL_AREA = "Area"\n'
+        presentation = (
+            'APPLIER_MESSAGE_THE_BID_IS_LOCKED = "The bid is locked."\n'
+            'HEADER_AREA = "Area"\n'
+            'OTHER_MESSAGE = "Something else happened."\n'
+        )
+        self.assertEqual(
+            guard.find_cross_module_duplicates(shared, presentation),
+            [
+                (
+                    2 - 1,
+                    "The bid is locked.",
+                    "APPLIER_MESSAGE_THE_BID_IS_LOCKED",
+                    "SERVICE_MESSAGE_THE_BID_IS_LOCKED",
+                )
+            ],
+        )
+
+    def test_the_repository_copies_no_shared_text_into_presentation(self):
+        self.assertEqual(guard.scan_cross_module_duplicates(), [])
 
 
 if __name__ == "__main__":

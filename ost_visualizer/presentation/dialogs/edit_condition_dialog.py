@@ -114,10 +114,8 @@ from ..texts import (
     EDIT_CONDITION_DIALOG_LABEL_UOM,
     EDIT_CONDITION_DIALOG_LABEL_WIDTH,
     EDIT_CONDITION_DIALOG_LABEL_X,
-    EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
     EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_A_POSITIVE,
     EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NUMBER_MUST_BE_BETWEEN_1,
-    EDIT_CONDITION_DIALOG_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
     EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
     EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE,
     EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION,
@@ -171,6 +169,8 @@ from .condition_types_dialog import ConditionTypesDialog
 from .layers_dialog import LayersDialog
 from ...shared.texts import (
     PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
 )
 
 _ra = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
@@ -1638,7 +1638,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
-                EDIT_CONDITION_DIALOG_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
+                UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
                 validation=True,
             )
             self._name_edit.setFocus()
@@ -1788,7 +1788,7 @@ class EditConditionDialog(QtWidgets.QDialog):
                     show_warning(
                         self,
                         EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
-                        EDIT_CONDITION_DIALOG_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
+                        UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
                         validation=True,
                     )
                     self._display_size_edit.setFocus()

@@ -76,10 +76,14 @@ from .config import (
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
 )
+from ..shared.texts import (
+    IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
+)
 from .texts import (
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
+    MAIN_WINDOW_LABEL_AI_SESSION_FOLDER,
     MAIN_WINDOW_MESSAGE_AI_TAKEOFF_IS_TURNED_OFF_OR,
     MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
@@ -90,7 +94,6 @@ from .texts import (
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT,
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_INTO_THE_DATABASE,
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_PROJECT_FILES_INTO_THE,
-    MAIN_WINDOW_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
     MAIN_WINDOW_MESSAGE_YOU_CANNOT_MAKE_THIS_CHANGE_IN,
     MAIN_WINDOW_NAME_PROJECT_FILES,
     MAIN_WINDOW_TITLE_ERROR,
@@ -644,7 +647,9 @@ class MainWindow(QtWidgets.QMainWindow):
             access_check=self._ai_takeoff_write_denial,
             layer_uid=self._ai_takeoff_layer_uid,
             area_uid=self._ai_takeoff_area_uid,
-            session_folder_name=datetime.now().strftime("AI %Y-%m-%d %H:%M"),
+            session_folder_name=datetime.now().strftime(
+                MAIN_WINDOW_LABEL_AI_SESSION_FOLDER
+            ),
             audit=self._record_ai_event,
             record_assumptions=self._ai_sidecars.record_assumptions,
             apply_blocked=app_controller.get_service("ai_takeoff_apply_gate"),
@@ -1107,7 +1112,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 ProjectFileImportResult(
                     source_path=item.path,
                     success=False,
-                    message=MAIN_WINDOW_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
+                    message=IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
                 )
                 for item in args.files
             ],

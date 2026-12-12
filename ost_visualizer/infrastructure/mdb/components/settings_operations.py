@@ -33,7 +33,9 @@ from .overlay_rect import (
 )
 from .serialization import encode_text_blob
 from ....shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
     SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
     SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTI,
     SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_PARENT_IS_NOT_AUTHORITATIVE,
@@ -1280,7 +1282,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                             "PayClasses",
                             {
                                 "UID": assigned_uid,
-                                "Name": pc.get("name", "New Pay Class"),
+                                "Name": pc.get(
+                                    "name", SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS
+                                ),
                             },
                             ("UID", "Name"),
                             "save_pay_class_new",
@@ -1385,7 +1389,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                             "CdnTypes",
                             {
                                 "UID": assigned_uid,
-                                "Name": item.get("name", "New Condition Type"),
+                                "Name": item.get(
+                                    "name", SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE
+                                ),
                             },
                             ("UID", "Name"),
                             "save_condition_type_new",

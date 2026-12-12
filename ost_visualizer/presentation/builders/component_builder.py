@@ -63,6 +63,9 @@ from ..config import (
     VIEWER_ZOOM_LEVELS,
     VIEWER_ZOOM_POPUP_HIDDEN_DELAY_MS,
 )
+from ...shared.texts import (
+    EXPORT_SERVICE_TITLE_3D_VIEW,
+)
 from ..texts import (
     ACTION_MOVE_OVERLAY_IMAGE_LABEL,
     ACTION_MOVE_OVERLAY_IMAGE_TOOLTIP,
@@ -123,7 +126,6 @@ from ..texts import (
     PLAN_TOOLS_TOOLBAR_LABEL,
     VIEWER_2D_LABEL,
     VIEWER_2D_TOOLTIP,
-    VIEWER_3D_LABEL,
     VIEWER_3D_TOOLTIP,
     VIEW_LABEL,
     VIEW_TOOLBAR_LABEL,
@@ -380,7 +382,7 @@ class ComponentBuilder:
         view_toolbar.setFloatable(False)
         view_toolbar.setIconSize(QtCore.QSize(*DEFAULT_ICON_SIZE))
         btn_3d = QtWidgets.QToolButton()
-        btn_3d.setText(VIEWER_3D_LABEL)
+        btn_3d.setText(EXPORT_SERVICE_TITLE_3D_VIEW)
         btn_3d.setCheckable(True)
         btn_3d.setChecked(True)
         btn_3d.setToolTip(VIEWER_3D_TOOLTIP)
@@ -1067,7 +1069,9 @@ class ComponentBuilder:
                 navigation_source=DetachedViewNavigationSource.WINDOW_TOGGLE,
             )
         )
-        mesh_window_action = QtGui.QAction(VIEWER_3D_LABEL, viewer_container)
+        mesh_window_action = QtGui.QAction(
+            EXPORT_SERVICE_TITLE_3D_VIEW, viewer_container
+        )
         IconManager.apply(mesh_window_action, IconId.VIEW_3D)
         mesh_window_action.setCheckable(True)
         mesh_window_action.setToolTip(DETACH_3D_VIEW_TOOLTIP)

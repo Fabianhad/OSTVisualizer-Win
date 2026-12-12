@@ -41,6 +41,7 @@ from ...shared.texts import (
     DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS,
     DATABASE_CREATOR_MESSAGE_CREATOR_AND_NORMAL_USE_ACCESS_MUST,
     DATABASE_CREATOR_MESSAGE_INITIALIZATION_DID_NOT_FINISH,
+    DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED,
     DATABASE_CREATOR_MESSAGE_RUNTIME_PERMISSION_VERIFICATION_FAILED_DATABASE_RETAINED,
     DATABASE_CREATOR_MESSAGE_RUNTIME_USER_PROVISIONING_FAILED_DATABASE_RETAINED,
     DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE,
@@ -309,8 +310,9 @@ class SqlDatabaseCreator:
                         raise SqlInfrastructureError(
                             SqlErrorDetails(
                                 SqlErrorCode.SCHEMA_MISMATCH,
-                                "SQL database initialization validation failed: "
-                                + report.user_message,
+                                DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED.format(
+                                    detail=report.user_message
+                                ),
                             )
                         )
                     lease.commit()

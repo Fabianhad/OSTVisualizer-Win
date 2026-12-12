@@ -4,6 +4,7 @@ from .....domain.services.elevation import (
     format_structural_elevation,
     strip_elevation_suffix,
 )
+from ....texts import HOVER_TEXT_LABEL_ELEVATION_RANGE
 
 _UPWARD = 0.01
 
@@ -48,5 +49,9 @@ def hover_elevations(
         top_heights = [max(heights)]
     low = format_structural_elevation(min(top_heights))
     high = format_structural_elevation(max(top_heights))
-    top = low if low == high else f"{low} to {high}"
+    top = (
+        low
+        if low == high
+        else HOVER_TEXT_LABEL_ELEVATION_RANGE.format(low=low, high=high)
+    )
     return format_structural_elevation(min(heights)), top

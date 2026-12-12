@@ -9,6 +9,9 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
+from ost_visualizer.application.interfaces.i_database_maintenance import (
+    DatabaseMaintenanceError,
+)
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_maintenance import (
     MdbDatabaseMaintenance,
@@ -49,7 +52,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                         with manager.connection(str(source), autocommit=mode):
                             self.fail("confirmation reopened an MDB connection")
                 self.assertTrue(backend.is_target_current(str(source), identity))
-                with self.assertRaisesRegex(RuntimeError, "active operations"):
+                with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
                     backend.capture_target(str(source))
             finally:
                 backend.release_target(str(source), identity)
@@ -70,7 +73,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             writer = Mock()
             writer.close.side_effect = lambda: os.replace(replacement, source)
             manager._write_conns[os.path.normcase(str(source))] = writer
-            with self.assertRaisesRegex(RuntimeError, "selected database changed"):
+            with self.assertRaisesRegex(DatabaseMaintenanceError, "selected database changed"):
                 MdbDatabaseMaintenance(manager).capture_target(str(source))
             self.assertFalse(manager._maintenance_paths)
             self.assertFalse(manager._write_conns)
@@ -139,7 +142,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                                     "replace": (OSError, "replacement failure"),
                                     "partial_replace": (OSError, "replacement failure"),
                                     "restore": (
-                                        RuntimeError,
+                                        DatabaseMaintenanceError,
                                         "Replacement recovery failed",
                                     ),
                                 }[failure]
@@ -187,7 +190,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
                 replace,
             ):
-                with self.assertRaisesRegex(RuntimeError, "changed"):
+                with self.assertRaisesRegex(DatabaseMaintenanceError, "changed"):
                     MdbDatabaseMaintenance(manager).compact(str(source))
             self.assertEqual(source.read_bytes(), b"newer external data")
             self.assertEqual(list(Path(folder).iterdir()), [source])
@@ -232,7 +235,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
                 side_effect=[{"Data": 2}, {"Data": 1}],
             ):
-                with self.assertRaisesRegex(RuntimeError, "validation failed"):
+                with self.assertRaisesRegex(DatabaseMaintenanceError, "validation failed"):
                     MdbDatabaseMaintenance(manager).compact(str(source))
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(list(Path(folder).iterdir()), [source])
@@ -268,7 +271,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 )
                 try:
                     manager.set_write_blocked(True)
-                    with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    with self.assertRaisesRegex(DatabaseMaintenanceError, "interrupted"):
                         blocked.commit()
                     self.assertEqual(source.read_bytes(), b"original")
                 finally:
@@ -279,7 +282,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 )
                 try:
                     self.assertTrue(prepared.commit().success)
-                    with self.assertRaisesRegex(RuntimeError, "no longer pending"):
+                    with self.assertRaisesRegex(DatabaseMaintenanceError, "no longer pending"):
                         prepared.commit()
                 finally:
                     prepared.close()
@@ -453,7 +456,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             with patch(f"{module}._signature", lambda _path: next(readings)):
                 try:
                     MdbDatabaseMaintenance(manager).capture_target(str(source))
-                except RuntimeError as exc:
+                except DatabaseMaintenanceError as exc:
                     error = exc
             self.assertIn("selected database changed", str(error))
             self.assertFalse(manager._maintenance_paths)
@@ -512,7 +515,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             [table("MSysCompactError")],
             {"SELECT COUNT(*) FROM [MSysCompactError]": 2},
         )
-        with self.assertRaisesRegex(RuntimeError, "repair errors"):
+        with self.assertRaisesRegex(DatabaseMaintenanceError, "repair errors"):
             _table_counts(engine, Path("db.mdb"))
         database.Close.assert_called_once_with()
 
@@ -636,7 +639,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
     def test_validation_failure_message_names_the_unreplaced_original(self):
         self.counts.side_effect = [{"Data": 2}, {"Data": 1}]
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(DatabaseMaintenanceError) as raised:
             self.stage()
         self.assertEqual(
             str(raised.exception),

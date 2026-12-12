@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import datetime
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,6 +11,24 @@ from ost_visualizer.application.interfaces.i_window_icon_provider import (
 )
 from ost_visualizer.application.services.update_check_service import UpdateCheckService
 from ost_visualizer.presentation.dialogs.about_dialog import AboutDialog
+from ost_visualizer.presentation.texts import (
+    ABOUT_DIALOG_HEADER_AUTHOR_NOTICE,
+    ABOUT_DIALOG_HEADER_LIBRARY,
+    ABOUT_DIALOG_HEADER_LICENSE,
+    ABOUT_DIALOG_ITEMS_HIGHLIGHTS,
+    ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES,
+    ABOUT_DIALOG_LABEL_COPYRIGHT,
+    ABOUT_DIALOG_LABEL_CREATED_BY,
+    ABOUT_DIALOG_LABEL_CREATOR,
+    ABOUT_DIALOG_LABEL_DESCRIPTION,
+    ABOUT_DIALOG_LABEL_ELASTIC_LICENSE,
+    ABOUT_DIALOG_LABEL_VERSION,
+    ABOUT_DIALOG_TITLE_3D_MODELS,
+    ABOUT_DIALOG_TITLE_CREDITS,
+    ABOUT_DIALOG_TITLE_HIGHLIGHTS,
+    ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES,
+    MAIN_WINDOW_TITLE,
+)
 
 
 class AboutDialogTests(unittest.TestCase):
@@ -37,6 +56,47 @@ class AboutDialogTests(unittest.TestCase):
         self.assertIsNone(dialog.icon_provider)
 
 
+class AboutDialogTextTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_shown_text_comes_from_the_texts_module(self):
+        dialog = AboutDialog(Mock(spec=IWindowIconProvider))
+        self.addCleanup(delete, dialog)
+        text = " ".join(dialog.content_view.toPlainText().split())
+        shown = [
+            MAIN_WINDOW_TITLE,
+            ABOUT_DIALOG_LABEL_VERSION.format(version=UpdateCheckService.CURRENT_VERSION),
+            ABOUT_DIALOG_LABEL_DESCRIPTION,
+            ABOUT_DIALOG_TITLE_HIGHLIGHTS,
+            *ABOUT_DIALOG_ITEMS_HIGHLIGHTS,
+            ABOUT_DIALOG_TITLE_CREDITS,
+            ABOUT_DIALOG_LABEL_CREATED_BY.format(creator=ABOUT_DIALOG_LABEL_CREATOR),
+            ABOUT_DIALOG_LABEL_COPYRIGHT.format(
+                year=datetime.now().year,
+                creator=ABOUT_DIALOG_LABEL_CREATOR,
+                license=ABOUT_DIALOG_LABEL_ELASTIC_LICENSE,
+            ),
+            ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES,
+            ABOUT_DIALOG_TITLE_3D_MODELS,
+        ]
+        for expected in shown:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
+        header = (
+            f"{ABOUT_DIALOG_HEADER_LIBRARY} {ABOUT_DIALOG_HEADER_LICENSE} "
+            f"{ABOUT_DIALOG_HEADER_AUTHOR_NOTICE}"
+        )
+        self.assertIn(header, text)
+        for row in ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES:
+            with self.subTest(row=row):
+                self.assertIn(" ".join(row), text)
+        html = dialog.content_view.toHtml()
+        self.assertIn("https://www.elastic.co/licensing/elastic-license", html)
+        dialog.cleanup()
+
+
 class AboutDialogCreditTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -46,13 +106,13 @@ class AboutDialogCreditTests(unittest.TestCase):
         dialog = AboutDialog(Mock(spec=IWindowIconProvider), creator_name="Creator")
         self.addCleanup(delete, dialog)
         text = " ".join(dialog.content_view.toPlainText().split())
-        self.assertIn("\u201cTower Crane\u201d by Chamod on Sketchfab", text)
+        self.assertIn('"Tower Crane" by Chamod on Sketchfab', text)
         self.assertIn("CC BY 4.0", text)
         self.assertIn("Modified: cut into reusable parts,", text)
         self.assertIn("ropes removed (ropes are generated)", text)
         self.assertIn("cgltf", text)
         # Every shipped model is credited, from its own kit.
-        self.assertIn("“Liebherr tower crane” by Cem Alagozlu on Sketchfab", text)
+        self.assertIn('"Liebherr tower crane" by Cem Alagozlu on Sketchfab', text)
         self.assertIn("jib side diagonals made one per bay", text)
         self.assertEqual(text.count("licensed under CC BY 4.0"), 2)
         html = dialog.content_view.toHtml()
