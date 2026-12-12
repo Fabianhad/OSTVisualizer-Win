@@ -1802,6 +1802,15 @@ infrastructure ----------|
 
 - All 13 native modules are required and imported directly.
 - Do not add Python fallback paths that hide missing native extensions.
+- Third-party code (C/C++ libraries, generated loaders, prebuilt DLLs, local
+  JavaScript or CSS libraries) goes under a `vendor/` folder, such as
+  `cpp_extensions/vendor/`, and is listed in the Linguist section of
+  `.gitattributes` (`linguist-vendored`, or `linguist-generated` for generated
+  files) so GitHub's language statistics count only our own code. Single files
+  that predate the rule (`cpp_extensions/src/cgltf/`,
+  `cpp_extensions/src/earcut/earcut.hpp`) are listed by path. Never mark
+  first-party code, such as the 3D viewer's `viewer.html`, which loads three.js
+  and pdf.js from a CDN.
 - Add new native module destinations to `tools/check_architecture.py` and the C++ table in this file. `check_architecture.py` also reads `cpp_extensions/CMakeLists.txt` and reports any `nanobind_add_module` target without a `PYD_ALLOWED_DIRS` entry, any entry CMake no longer builds, and any `install(... DESTINATION)` or post-build copy that differs from the entry (`tests/architecture/test_native_destinations.py`).
 - Native CAB reads canonicalize source files to extended absolute Unicode paths
   for `CreateFileW`. The legacy FDI API receives only a short logical cabinet

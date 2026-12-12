@@ -1,2 +1,12 @@
 # Binary assets: never normalize line endings.
 *.glb binary
+
+# GitHub Linguist: keep third-party and generated files out of the language statistics.
+# Third-party code lives under a vendor folder or is listed here by path (see AGENTS.md).
+cpp_extensions/vendor/** linguist-vendored
+cpp_extensions/src/cgltf/** linguist-vendored
+cpp_extensions/src/earcut/earcut.hpp linguist-vendored
+ost_visualizer/presentation/visualization/pdf/pdfium.dll linguist-vendored
+ost_visualizer/presentation/visualization/exporters/qpdf30.dll linguist-vendored
+*.min.js linguist-vendored
+tests/quality_inventory.json linguist-generated
