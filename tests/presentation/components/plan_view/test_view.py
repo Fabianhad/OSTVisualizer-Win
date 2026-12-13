@@ -4720,7 +4720,6 @@ class TakeoffPlanViewShowOverlayMoveHandleTests(_TakeoffPlanViewOverlayRefreshFi
         self.assertIn(overlay_request_id, view._rendering_service.cancelled_requests)
         self.assertIsNone(view._overlay_move_preview_base_request_id)
         self.assertIsNone(view._overlay_move_preview_overlay_request_id)
-        self.assertEqual(view._overlay_move_preview_overlay_request_scale, 0.0)
         stale_image = QImage(8, 8, QImage.Format.Format_ARGB32)
         stale_image.fill(QColor(255, 255, 255).rgba())
         base_options["callback"](RenderResult(base_request_id, True, stale_image, None))
@@ -10743,14 +10742,12 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         view._rendering_service.cancelled_requests.clear()
         view._overlay_move_preview_base_request_id = "page-7"
         view._overlay_move_preview_overlay_request_id = "overlay-8"
-        view._overlay_move_preview_overlay_request_scale = 1.5
         view._cancel_overlay_move_preview_requests()
         self.assertEqual(
             view._rendering_service.cancelled_requests, ["page-7", "overlay-8"]
         )
         self.assertIsNone(view._overlay_move_preview_base_request_id)
         self.assertIsNone(view._overlay_move_preview_overlay_request_id)
-        self.assertEqual(view._overlay_move_preview_overlay_request_scale, 0.0)
         view._rendering_service.cancelled_requests.clear()
         view._cancel_overlay_move_preview_requests()
         self.assertEqual(view._rendering_service.cancelled_requests, [])
@@ -10760,11 +10757,9 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         view._rendering_service.cancelled_requests.clear()
         view._overlay_move_preview_base_request_id = "page-7"
         view._overlay_move_preview_overlay_request_id = "overlay-8"
-        view._overlay_move_preview_overlay_request_scale = 1.5
         view._cancel_overlay_move_overlay_request()
         self.assertEqual(view._rendering_service.cancelled_requests, ["overlay-8"])
         self.assertEqual(view._overlay_move_preview_base_request_id, "page-7")
-        self.assertEqual(view._overlay_move_preview_overlay_request_scale, 0.0)
 
     def test_invalidating_preview_requests_advances_the_generation_by_one(self):
         view, _page = self._view()
@@ -11089,9 +11084,6 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
             options["render_scale"], view._overlay_move_overlay_render_scale()
         )
         self.assertEqual(options["render_scale"], 3.0)
-        self.assertEqual(
-            view._overlay_move_preview_overlay_request_scale, options["render_scale"]
-        )
         self.assertIs(options["apply_invert_effect"], True)
         self.assertIs(options["apply_bitonal_effect"], False)
 
@@ -11106,7 +11098,6 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
     def test_overlay_preview_request_replaces_a_pending_request(self):
         view, _page = self._view()
         view._overlay_move_preview_overlay_request_id = "overlay-old"
-        view._overlay_move_preview_overlay_request_scale = 9.0
         view._request_overlay_move_overlay_preview(1, self.RECT)
         self.assertEqual(view._rendering_service.cancelled_requests, ["overlay-old"])
         self.assertNotEqual(
@@ -11155,10 +11146,9 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
         self.assertEqual(loaded, [("result", 6)])
 
     # ---- receiving the overlay preview
-    def _pending(self, view, scale=2.0, generation=3):
+    def _pending(self, view, generation=3):
         view._overlay_move_preview_generation_id = generation
         view._overlay_move_preview_overlay_request_id = "overlay-1"
-        view._overlay_move_preview_overlay_request_scale = scale
         view._overlay_move_preview_rect = (5.0, 6.0, 544.0, 704.0)
         view._overlay_move_normal_visuals_hidden = True
         self.activations = []
@@ -11170,7 +11160,9 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
         self,
     ):
         view, page = self._view()
-        self._pending(view, scale=2.0)
+        self._pending(view)
+        view._overlay_pdf_width_pts = 544.37
+        view._overlay_pdf_height_pts = 704.61
         image = QImage(1088, 1408, QImage.Format.Format_ARGB32)
         view._on_overlay_move_overlay_preview_loaded(
             RenderResult("overlay-1", True, image, None), 3
@@ -11199,9 +11191,10 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
             ),
         )
         self.assertIsNone(view._overlay_move_preview_overlay_request_id)
-        self.assertEqual(view._overlay_move_preview_overlay_request_scale, 0.0)
-        self.assertEqual(view._overlay_pdf_width_pts, 1088.0 / 2.0)
-        self.assertEqual(view._overlay_pdf_height_pts, 1408.0 / 2.0)
+        self.assertEqual(
+            (view._overlay_pdf_width_pts, view._overlay_pdf_height_pts),
+            (544.37, 704.61),
+        )
         self.assertEqual(self.activations, [True])
 
     def test_loaded_overlay_preview_starts_hidden_until_normal_visuals_are_hidden(self):
@@ -11294,22 +11287,6 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
             (view._overlay_pdf_width_pts, view._overlay_pdf_height_pts), (11.0, 12.0)
         )
 
-    def test_overlay_preview_without_a_render_scale_does_not_touch_the_pdf_size(self):
-        view, _page = self._view()
-        self._pending(view, scale=0.0)
-        view._overlay_pdf_width_pts = 11.0
-        view._overlay_pdf_height_pts = 12.0
-        view._on_overlay_move_overlay_preview_loaded(
-            RenderResult(
-                "overlay-1", True, QImage(100, 100, QImage.Format.Format_ARGB32), None
-            ),
-            3,
-        )
-        self.assertEqual(
-            (view._overlay_pdf_width_pts, view._overlay_pdf_height_pts), (11.0, 12.0)
-        )
-        self.assertIsNotNone(view._overlay_move_preview_overlay_item)
-
     def test_stale_or_failed_overlay_preview_results_are_dropped(self):
         image = QImage(100, 100, QImage.Format.Format_ARGB32)
         cases = (
@@ -11328,10 +11305,6 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
                 self.assertEqual(
                     view._overlay_move_preview_overlay_request_id,
                     None if consumed else "overlay-1",
-                )
-                self.assertEqual(
-                    view._overlay_move_preview_overlay_request_scale,
-                    0.0 if consumed else 2.0,
                 )
 
     def test_overlay_preview_without_any_page_is_dropped(self):
@@ -12912,9 +12885,9 @@ class TakeoffPlanViewOverlayMoveSweepTests(_TakeoffPlanViewOverlayRefreshFixture
     def _loaded_base_view(self):
         return TakeoffPlanViewOverlayMoveVisualTests._loaded_base_view(self)
 
-    def _pending(self, view, scale=2.0, generation=3):
+    def _pending(self, view, generation=3):
         TakeoffPlanViewOverlayMoveOverlayPreviewTests._pending(
-            self, view, scale=scale, generation=generation
+            self, view, generation=generation
         )
 
     # ---- show_overlay_move_handle
@@ -13034,32 +13007,27 @@ class TakeoffPlanViewOverlayMoveSweepTests(_TakeoffPlanViewOverlayRefreshFixture
         self.assertIsNot(view._overlay_move_preview_overlay_item, old)
         self.assertIs(view._overlay_move_preview_overlay_item.scene(), view._scene)
 
-    # ---- the overlay point size comes from the pixel size and any positive render scale
-    def test_overlay_pdf_point_size_divides_the_pixel_size_by_any_positive_render_scale(
-        self,
-    ):
-        for scale, expected in (
-            (0.5, (200.0, 240.0)),
-            (1.0, (100.0, 120.0)),
-            (4.0, (25.0, 30.0)),
-        ):
-            with self.subTest(scale=scale):
+    # ---- a preview never changes the exact overlay point size
+    def test_a_pdf_overlay_preview_keeps_the_exact_overlay_point_size(self):
+        for width, height in ((100, 120), (1088, 1408), (7, 3)):
+            with self.subTest(pixels=(width, height)):
                 view, _page = self._view()
-                self._pending(view, scale=scale)
-                view._overlay_pdf_width_pts = 11.0
-                view._overlay_pdf_height_pts = 12.0
+                self._pending(view)
+                view._overlay_pdf_width_pts = 1728.37
+                view._overlay_pdf_height_pts = 1296.61
                 view._on_overlay_move_overlay_preview_loaded(
                     RenderResult(
                         "overlay-1",
                         True,
-                        QImage(100, 120, QImage.Format.Format_ARGB32),
+                        QImage(width, height, QImage.Format.Format_ARGB32),
                         None,
                     ),
                     3,
                 )
+                self.assertIsNotNone(view._overlay_move_preview_overlay_item)
                 self.assertEqual(
                     (view._overlay_pdf_width_pts, view._overlay_pdf_height_pts),
-                    expected,
+                    (1728.37, 1296.61),
                 )
 
     # ---- repainting the moved overlay item
@@ -15192,7 +15160,6 @@ class TakeoffPlanViewClearSweepTests(_TakeoffPlanViewOverlayRefreshFixture):
         ("_overlay_move_preview_overlay_item", "item", None),
         ("_overlay_move_preview_base_request_id", 4, None),
         ("_overlay_move_preview_overlay_request_id", 5, None),
-        ("_overlay_move_preview_overlay_request_scale", 2.0, 0.0),
         ("_overlay_move_normal_visuals_hidden", True, False),
         ("_can_zoom_rerender", True, False),
         ("_is_composite_mode", True, False),
@@ -15672,7 +15639,6 @@ class TakeoffPlanViewConstructionTests(_TakeoffPlanViewOverlayRefreshFixture):
         "_ctrl_held": False,
         "_persistent_cursor_mode": "select",
         "_overlay_move_dragging": False,
-        "_overlay_move_preview_overlay_request_scale": 0.0,
         "_overlay_move_preview_generation_id": 0,
         "_overlay_move_hidden_visual_visibility": {},
         "_overlay_move_normal_visuals_hidden": False,

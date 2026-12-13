@@ -55,6 +55,30 @@ def convert_to_format(image: QImage, target_format: QImage.Format) -> QImage:
     )
 
 
+def mapped_through_color_table(gray: QImage, colors: list[int]) -> QImage:
+    width = gray.width()
+    height = gray.height()
+    result = QImage(width, height, QImage.Format.Format_ARGB32)
+    destination = result.bits()
+    stride = result.bytesPerLine()
+    rows = _band_rows(width)
+    for top in range(0, height, rows):
+        count = min(rows, height - top)
+        band = gray.copy(0, top, width, count)
+        indexed = QImage(
+            band.constBits(),
+            width,
+            count,
+            band.bytesPerLine(),
+            QImage.Format.Format_Indexed8,
+        )
+        indexed.setColorTable(colors)
+        mapped = indexed.convertToFormat(QImage.Format.Format_ARGB32)
+        size = count * stride
+        destination[top * stride : top * stride + size] = mapped.constBits()[:size]
+    return result
+
+
 def copy_image(image: QImage) -> QImage:
     return _apply_in_bands(
         image, image.format(), lambda whole: whole.copy(), lambda band: band

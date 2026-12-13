@@ -446,7 +446,6 @@ class TakeoffPlanView(
         self._overlay_move_preview_overlay_item: Optional[QGraphicsPixmapItem] = None
         self._overlay_move_preview_base_request_id: Optional[str] = None
         self._overlay_move_preview_overlay_request_id: Optional[str] = None
-        self._overlay_move_preview_overlay_request_scale: float = 0.0
         self._overlay_move_preview_generation_id: int = 0
         self._overlay_move_hidden_visual_visibility: Dict[QGraphicsItem, bool] = {}
         self._overlay_move_normal_visuals_hidden: bool = False
@@ -4353,7 +4352,6 @@ class TakeoffPlanView(
                 self._overlay_move_preview_overlay_request_id
             )
         self._overlay_move_preview_overlay_request_id = None
-        self._overlay_move_preview_overlay_request_scale = 0.0
 
     def _invalidate_overlay_move_preview_requests(self) -> None:
         self._overlay_move_preview_generation_id += 1
@@ -4490,7 +4488,6 @@ class TakeoffPlanView(
         if self._overlay_move_preview_overlay_request_id:
             self._cancel_overlay_move_overlay_request()
         render_scale = self._overlay_move_overlay_render_scale()
-        self._overlay_move_preview_overlay_request_scale = render_scale
         weak_self = weakref.ref(self)
 
         def on_loaded(result, _generation_id: int = generation_id) -> None:
@@ -4517,9 +4514,7 @@ class TakeoffPlanView(
     ) -> None:
         if result.request_id != self._overlay_move_preview_overlay_request_id:
             return
-        render_scale = self._overlay_move_preview_overlay_request_scale
         self._overlay_move_preview_overlay_request_id = None
-        self._overlay_move_preview_overlay_request_scale = 0.0
         if (
             generation_id != self._overlay_move_preview_generation_id
             or not result.success
@@ -4534,12 +4529,6 @@ class TakeoffPlanView(
         )
         if page is None:
             return
-        if page.overlay_image_path and is_pdf_suffix(page.overlay_image_path):
-            if render_scale > 0:
-                self._overlay_pdf_width_pts = float(result.image.width()) / render_scale
-                self._overlay_pdf_height_pts = (
-                    float(result.image.height()) / render_scale
-                )
         pixmap = QPixmap.fromImage(result.image)
         item = self._create_overlay_graphics_item(
             pixmap,
@@ -5225,6 +5214,8 @@ class TakeoffPlanView(
         pdf_height_pts = strategy.pdf_height_pts
         self._pdf_width_pts = pdf_width_pts
         self._pdf_height_pts = pdf_height_pts
+        self._overlay_pdf_width_pts = strategy.overlay_pdf_width_pts
+        self._overlay_pdf_height_pts = strategy.overlay_pdf_height_pts
         if strategy.show_canvas:
             self._ensure_page_canvas(
                 strategy.placeholder_width,
@@ -6306,7 +6297,6 @@ class TakeoffPlanView(
         self._overlay_move_preview_overlay_item = None
         self._overlay_move_preview_base_request_id = None
         self._overlay_move_preview_overlay_request_id = None
-        self._overlay_move_preview_overlay_request_scale = 0.0
         self._overlay_move_hidden_visual_visibility.clear()
         self._overlay_move_normal_visuals_hidden = False
         self._can_zoom_rerender = False

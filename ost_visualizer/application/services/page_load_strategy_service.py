@@ -20,6 +20,8 @@ class LoadStrategy:
     load_composite: bool = False
     load_main: bool = False
     load_overlay: bool = False
+    overlay_pdf_width_pts: float = 0.0
+    overlay_pdf_height_pts: float = 0.0
 
 
 class PageLoadStrategyService:
@@ -59,6 +61,9 @@ class PageLoadStrategyService:
         needs_async_loading = bool(
             page.layer_visible and (load_composite or load_main or load_overlay)
         )
+        overlay_pdf_width_pts, overlay_pdf_height_pts = (
+            self._resolve_overlay_pdf_page_size(page) if show_overlay else (0.0, 0.0)
+        )
         return LoadStrategy(
             needs_async_loading=needs_async_loading,
             view_scale=view_scale,
@@ -71,6 +76,8 @@ class PageLoadStrategyService:
             load_main=load_main,
             load_overlay=load_overlay,
             main_scale=main_scale,
+            overlay_pdf_width_pts=overlay_pdf_width_pts,
+            overlay_pdf_height_pts=overlay_pdf_height_pts,
         )
 
     def _calculate_view_scale(
@@ -110,6 +117,14 @@ class PageLoadStrategyService:
         if actual_width > 0 and actual_height > 0:
             return actual_width, actual_height
         return fallback_width, fallback_height
+
+    def _resolve_overlay_pdf_page_size(self, page: Page) -> tuple[float, float]:
+        if not is_pdf_suffix(page.overlay_image_path):
+            return 0.0, 0.0
+        width, height = self._page_size_provider.get_page_size(
+            page.overlay_image_path, 0
+        )
+        return float(width), float(height)
 
     def _calculate_placeholder_size(
         self,

@@ -2715,6 +2715,20 @@
       "proof": "25 of 27 new integration tests failed first (no searchable text, pink/light-blue tint instead of red/blue, faint hairlines, page image present); the benchmark took 6.6 s and 64.8 MB for a 24x36 sheet",
       "fix": "vector layers through ost_pdf_writer (isolated transparency groups, Saturation+Screen tint, Darken overlay, OCG layers named Original/Overlay), overlay_composite.py for the colors, blend and placement matrix, one WARNING plus a user notice when the native merge refuses and the page falls back to a picture",
       "round": "2026-12-12 vector overlay compare PDF export"
+    },
+    {
+      "file": "ost_visualizer/presentation/visualization/utils/image_effects.py",
+      "defect": "starting Align Overlay Image on a scanned sheet blocked the UI for 50 to 95 ms: the worker tinted the 38.9 MP preview with the native tint in one call that holds the GIL",
+      "proof": "integration test failed first with a 19,991,136 px operation; unit tests failed with [880000] native tint pixels and a TypeError on a null image; isolated worst UI wait 52-94 ms before, 8.6-9.4 ms after on the 38.9 MP scan",
+      "fix": "tint_image builds a 256-entry colour table once with ost_image.tint_grayscale and maps the grayscale through it in Qt bands (image_bands.mapped_through_color_table); output byte-identical",
+      "round": "2026-12-13 scanned align start and exact overlay frame size"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/plan_view/components/page_loader.py",
+      "defect": "the Overlay-mode sharp frame shifted up to about 5 device px at 1600 percent against the whole-page overlay: the overlay size was inferred as rounded pixel width / render scale in _apply_overlay_result and view._on_overlay_move_overlay_preview_loaded",
+      "proof": "24 of 24 alignment subtests failed first (0.54 to 5.52 device px); unit tests failed first",
+      "fix": "LoadStrategy carries overlay_pdf_width_pts/overlay_pdf_height_pts from the page-size provider; _overlay_pdf_raster_size swaps them on a quarter turn; the dead request-scale field was removed; nothing stored changed",
+      "round": "2026-12-13 scanned align start and exact overlay frame size"
     }
   ],
   "removed_tests": [
@@ -2941,6 +2955,14 @@
     {
       "test": "tests/presentation/visualization/exporters/test_pdf_exporter.py::PdfExportBackgroundChoiceTests.test_both_images_visible_prefer_the_composite_then_each_source_in_turn",
       "reason": "2026-12-12 vector overlay compare PDF export: renamed to test_the_raster_fallback_prefers_the_composite_then_each_source_in_turn; the overlay page is no longer a raster picture, so the name described removed behavior."
+    },
+    {
+      "test": "tests/presentation/components/plan_view/test_view.py::TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_overlay_preview_without_a_render_scale_does_not_touch_the_pdf_size",
+      "reason": "2026-12-13 scanned align start and exact overlay frame size: the preview no longer derives the overlay size from a render scale, so there is no scale to be missing."
+    },
+    {
+      "test": "tests/presentation/components/plan_view/test_view.py::TakeoffPlanViewOverlayMoveSweepTests.test_overlay_pdf_point_size_divides_the_pixel_size_by_any_positive_render_scale",
+      "reason": "2026-12-13 scanned align start and exact overlay frame size: replaced by test_a_pdf_overlay_preview_keeps_the_exact_overlay_point_size; it pinned the inference that caused the frame shift."
     }
   ],
   "evidence": [
@@ -18834,10 +18856,14 @@
         "PageLoadStrategyTests.test_hidden_layer_disables_loading_without_discarding_source_geometry": "Added exact visible/hidden DTO comparison: only async admission changes, source selection and geometry retained.",
         "PageLoadStrategyTests.test_empty_page_has_canvas_without_metadata_reads_or_async_loading": "Added complete empty-Page strategy with zero metadata reads; default canvas geometry and no loading.",
         "PageLoadStrategyTests.test_pending_data_retains_page_owner_and_captures_display_values": "Added exact pending dictionary for all display modes and absent overlay; exact Page owner, supplied dimensions and captured scalar values survive later Page/strategy changes.",
-        "PageLoadStrategyTests.test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation": "CHANGED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first against the 90/270 swap: the placeholder is 900x600 for rotations 0, 90, 180 and 270, uppercase PDF and nonzero page index, Page unchanged."
+        "PageLoadStrategyTests.test_pdf_placeholder_keeps_the_source_geometry_for_every_rotation": "CHANGED 2026-11-28 (author note; not independently reviewed): 2026-11-28 takeoff drift on page switch: Failed first against the 90/270 swap: the placeholder is 900x600 for rotations 0, 90, 180 and 270, uppercase PDF and nonzero page index, Page unchanged.",
+        "PageLoadStrategyTests.test_a_shown_pdf_overlay_carries_its_exact_page_size": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: the load strategy carries the overlay PDF size in points when the overlay shows (overlay only, both) and 0 for original only, an unreadable size and a scanned overlay. Failed first: the fields did not exist."
       },
       "changes_2026-11-28": [
         "2026-11-28 takeoff drift on page switch: rotation test renamed and its 90/270 expectation changed to the source geometry; no assertion removed."
+      ],
+      "changes_2026-12-13": [
+        "2026-12-13 scanned align start and exact overlay frame size: the fake page-size providers answer for overlay.pdf; one test added."
       ]
     },
     "tests/application/services/test_visualization_service.py": {
@@ -22834,13 +22860,18 @@
         "PlanViewInteractionTests.test_page_result_keeps_white_canvas_behind_transparent_raster": "STRENGTHENED. Fixture page had no image_path, so the canvas was resized to the 20x20 raster instead of the 1224x1584 logical page. Made it a PDF page and added canvas rect == logical page size, visibility and loaded kind, in addition to identity/scene/z-order.",
         "PlanViewInteractionTests.test_move_overlay_hides_late_normal_overlay_result_during_preview": "Sound: late normal overlay result during overlay-move preview stays hidden while preview items stay visible.",
         "PlanViewInteractionTests.test_move_overlay_hides_late_composite_result_during_preview": "Sound: late composite result background stays hidden during preview.",
-        "PlanViewInteractionTests.test_current_x_current_y_do_not_affect_overlay_placement": "Sound negative test: huge current_x/current_y leave the overlay transform translation at 0."
+        "PlanViewInteractionTests.test_current_x_current_y_do_not_affect_overlay_placement": "Sound negative test: huge current_x/current_y leave the overlay transform translation at 0.",
+        "PlanViewInteractionTests.test_an_overlay_render_keeps_the_exact_overlay_page_size": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: an overlay render at scales 1, 1.37 and 7.31 leaves the exact overlay size unchanged and the tile transform uses it. Failed first: the size was recomputed from the rounded pixel width.",
+        "PlanViewInteractionTests.test_the_overlay_page_size_turns_with_the_rendered_page": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: the raster size swaps on 90, 270, -90 and 450 degrees and not on 0 or 180."
       },
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
       ],
       "changes_2026-12-12": [
         "2026-12-12 overlay zoom painting and Reset Overlay Image: the partial views built with __new__ set _current_render_identity to None as __init__ does, since every tile coverage update now reads it for the stale-placement check."
+      ],
+      "changes_2026-12-13": [
+        "2026-12-13 scanned align start and exact overlay frame size: the PDF tile test sets _current_rotation; two tests added."
       ]
     },
     "tests/presentation/components/plan_view/components/test_placement_mode.py": {
@@ -23386,7 +23417,6 @@
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_loaded_overlay_preview_without_a_preview_rect_uses_the_current_page": "Strengthened: the test only asserted that an item exists; it now pins the transform (non-identity, equal to the transform of an explicit preview rect equal to the page rect, different for a moved rect), so the page-rect fallback is observable. Proves: without a preview rect the current page rect is used. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 17 mutants (e.g. L4316 ifexp swap branches: self._overlay_move_page_for_rect(preview_rect)).",
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_loaded_overlay_preview_replaces_the_previous_preview_item": "Retained: a new overlay preview replaces and releases the previous item. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 19 mutants (e.g. L4351 remove call statement: old_item.setPixmap(QPixmap())).",
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_loaded_raster_overlay_preview_keeps_the_pdf_point_size_unchanged": "Retained: raster overlays leave the PDF point size alone. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 7 mutants (e.g. L4322 bool And swap: if page.overlay_image_path and is_pdf_suffix(page.overlay_image_path):).",
-        "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_overlay_preview_without_a_render_scale_does_not_touch_the_pdf_size": "Retained: a zero render scale does not touch the PDF size but still builds the item. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 21 mutants (e.g. L4323 compare Gt -> GtE: if render_scale > 0:).",
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_stale_or_failed_overlay_preview_results_are_dropped": "Retained: wrong request, stale generation, failure and missing image are dropped with request id and scale bookkeeping. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 15 mutants (e.g. L4304 drop early return: return).",
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_overlay_preview_without_any_page_is_dropped": "Retained: no page at all drops the preview. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 3 mutants (e.g. L4321 drop early return: return).",
         "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_overlay_preview_that_cannot_build_an_item_is_dropped": "Retained: an unbuildable item is dropped without activation. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 3 mutants (e.g. L4336 drop early return: return).",
@@ -23422,7 +23452,6 @@
         "TakeoffPlanViewOverlayMoveSweepTests.test_loaded_base_preview_leaves_a_previous_item_outside_the_scene_untouched": "Retained: a previous base item outside the scene keeps its image. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 14 mutants (e.g. L4247 drop bool operand 2: old_item is not None).",
         "TakeoffPlanViewOverlayMoveSweepTests.test_loaded_overlay_preview_replaces_a_previous_item_that_was_already_deleted": "Retained: a deleted previous overlay item is tolerated. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 18 mutants (e.g. L4347 drop bool operand 1: old_item is not None).",
         "TakeoffPlanViewOverlayMoveSweepTests.test_loaded_overlay_preview_leaves_a_previous_item_outside_the_scene_untouched": "Retained: a previous overlay item outside the scene keeps its pixmap. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 19 mutants (e.g. L4347 drop bool operand 2: old_item is not None).",
-        "TakeoffPlanViewOverlayMoveSweepTests.test_overlay_pdf_point_size_divides_the_pixel_size_by_any_positive_render_scale": "Retained: the PDF point size is pixels divided by 0.5, 1 and 4. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 27 mutants (e.g. L4323 const 0 -> 1: if render_scale > 0:).",
         "TakeoffPlanViewOverlayMoveSweepTests.test_preview_rect_repaints_the_moved_item_and_the_viewport": "Retained: the moved item and viewport are repainted exactly once, and not when no transform exists. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 14 mutants (e.g. L4382 remove call statement: item.update()).",
         "TakeoffPlanViewOverlayMoveSweepTests.test_beginning_a_drag_records_the_page_rect_as_original_not_the_preview_rect": "Retained: the original is the page rect while the drag starts from the preview rect. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 17 mutants (e.g. L4512 drop bool operand 0: self._overlay_move_original_rect = original_rect or rect).",
         "TakeoffPlanViewOverlayMoveSweepTests.test_beginning_a_drag_falls_back_to_the_preview_rect_when_the_page_rect_is_unreadable": "Retained: an unreadable page rect falls back to the preview rect. Mutation-checked with the AST sweep of the overlay-move methods of view.py: it kills 16 mutants (e.g. L4512 drop bool operand 1: self._overlay_move_original_rect = original_rect or rect).",
@@ -24097,7 +24126,8 @@
         "TakeoffPlanViewIntelligentPasteSweepTests.test_without_a_pasted_anchor_an_ink_annotation_anchors_after_its_header": "ADDED 2026-11-25 (author note; not independently reviewed): Fallback anchor skips an odd ink header; an ink with no full point ends the pending paste.",
         "ViewPreferenceTests.test_intelligent_paste_multi_object_y_axis_guides_use_the_aligned_bounds": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Renamed from test_intelligent_paste_multi_object_y_axis_guides_use_preview_union_bounds; the guides now sit on the aligned (unrounded) bounds, x 10 and 48 instead of 11 and 49.",
         "ViewPreferenceTests.test_intelligent_paste_multi_object_x_axis_guides_use_the_aligned_bounds": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Renamed from test_intelligent_paste_multi_object_x_axis_guides_use_preview_union_bounds; y 20 and 49 instead of the rounded 15 and 44.",
-        "ViewPreferenceTests.test_intelligent_paste_multi_object_both_axis_guides_use_the_aligned_bounds": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Renamed from test_intelligent_paste_multi_object_both_axis_guides_use_preview_union_bounds; both guide pairs sit on the aligned bounds."
+        "ViewPreferenceTests.test_intelligent_paste_multi_object_both_axis_guides_use_the_aligned_bounds": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Renamed from test_intelligent_paste_multi_object_both_axis_guides_use_preview_union_bounds; both guide pairs sit on the aligned bounds.",
+        "TakeoffPlanViewOverlayMoveSweepTests.test_a_pdf_overlay_preview_keeps_the_exact_overlay_point_size": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: an overlay move preview leaves the exact overlay size from the load strategy unchanged. Failed first: the preview handler divided the pixel size by the request scale."
       },
       "changes_2026-11-25": [
         "2026-11-25: TakeoffPlanViewClearSweepTests.NONE_ATTRIBUTES lists _intelligent_paste_pending_pasted_anchor_ost (new attribute that a new view starts as None; checked by test_a_new_view_starts_from_the_documented_idle_state).",
@@ -24113,6 +24143,9 @@
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests).",
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-13": [
+        "2026-12-13 scanned align start and exact overlay frame size: assertions on the removed _overlay_move_preview_overlay_request_scale field dropped; _pending no longer takes a scale; the preview transform test uses a fractional size it expects unchanged; one test removed and one replaced."
       ]
     },
     "tests/presentation/components/test_area_combo.py": {
@@ -36512,8 +36545,14 @@
         "LargeFrameEffectTests.test_bitonal_on_a_large_frame_is_banded_and_unchanged": "Added: bitonal on a large frame is banded and unchanged. Large-frame invert, bitonal, tint and combined effects are banded (no native call over BAND_PIXELS) and byte-identical to the whole-image implementations.",
         "LargeFrameEffectTests.test_invert_on_a_large_frame_is_banded_and_unchanged": "Added: invert on a large frame is banded and unchanged. Large-frame invert, bitonal, tint and combined effects are banded (no native call over BAND_PIXELS) and byte-identical to the whole-image implementations.",
         "LargeFrameEffectTests.test_tint_on_a_large_frame_is_banded_and_unchanged": "Added: tint on a large frame is banded and unchanged. Large-frame invert, bitonal, tint and combined effects are banded (no native call over BAND_PIXELS) and byte-identical to the whole-image implementations.",
-        "LargeFrameEffectTests.test_bitonal_and_invert_together_on_a_large_frame_are_banded_and_unchanged": "Added: bitonal and invert together on a large frame are banded and unchanged. Large-frame invert, bitonal, tint and combined effects are banded (no native call over BAND_PIXELS) and byte-identical to the whole-image implementations."
-      }
+        "LargeFrameEffectTests.test_bitonal_and_invert_together_on_a_large_frame_are_banded_and_unchanged": "Added: bitonal and invert together on a large frame are banded and unchanged. Large-frame invert, bitonal, tint and combined effects are banded (no native call over BAND_PIXELS) and byte-identical to the whole-image implementations.",
+        "LargeFrameEffectTests.test_the_native_tint_only_builds_the_colour_table": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: the native tint runs once on the 256 gray levels. Failed first with [880000].",
+        "LargeFrameEffectTests.test_tint_matches_the_native_tint_for_every_gray_level_and_width": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: the colour-table tint equals the whole-image native tint byte for byte on a 256-level ramp, a 253-wide ramp and a 1101x801 frame, for three colours.",
+        "LargeFrameEffectTests.test_tint_of_a_null_image_is_null": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: a null image tints to a null image. Errored first: the old tint raised TypeError on constBits() None."
+      },
+      "changes_2026-12-13": [
+        "2026-12-13 scanned align start and exact overlay frame size: three LargeFrameEffectTests added for the colour-table tint."
+      ]
     },
     "tests/presentation/visualization/utils/test_mesh.py": {
       "status": "reviewed; final fresh pass pending",
@@ -44470,8 +44509,13 @@
         "AlignMagnifierCostTests.test_a_mouse_move_reads_only_the_pixels_around_the_cursor": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: zoomed to 1600 percent the whole-page pictures were painted under the sharp frame (3,360,062 and 21,087,688 image pixels against a 1,381,788 budget), the move and align previews of a 36x48 in sheet rendered 80.6 MP, and a visibility-toggle draft left the Pan overview blank outside the frame, a placement changed on the page before the view was told kept the old whole-page overlay at other zooms (in-place rect, rotation and deskew, each alone and together; projection and reload were already right), and every align-mode mouse move re-rendered the whole scene for the magnifier (QGraphicsView.render, about 2 s per move at 100 percent). Mutation sweep: in-memory mutants of the cover check, the paint skip, the preview caps, the stale-placement reload and the magnifier capture.",
         "AlignMagnifierCostTests.test_the_magnifier_shows_the_pixels_on_screen": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: zoomed to 1600 percent the whole-page pictures were painted under the sharp frame (3,360,062 and 21,087,688 image pixels against a 1,381,788 budget), the move and align previews of a 36x48 in sheet rendered 80.6 MP, and a visibility-toggle draft left the Pan overview blank outside the frame, a placement changed on the page before the view was told kept the old whole-page overlay at other zooms (in-place rect, rotation and deskew, each alone and together; projection and reload were already right), and every align-mode mouse move re-rendered the whole scene for the magnifier (QGraphicsView.render, about 2 s per move at 100 percent). Mutation sweep: in-memory mutants of the cover check, the paint skip, the preview caps, the stale-placement reload and the magnifier capture.",
         "OverlayEditPreviewSizeTests.test_the_alignment_preview_of_a_large_sheet_stays_within_budget": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: zoomed to 1600 percent the whole-page pictures were painted under the sharp frame (3,360,062 and 21,087,688 image pixels against a 1,381,788 budget), the move and align previews of a 36x48 in sheet rendered 80.6 MP, and a visibility-toggle draft left the Pan overview blank outside the frame, a placement changed on the page before the view was told kept the old whole-page overlay at other zooms (in-place rect, rotation and deskew, each alone and together; projection and reload were already right), and every align-mode mouse move re-rendered the whole scene for the magnifier (QGraphicsView.render, about 2 s per move at 100 percent). Mutation sweep: in-memory mutants of the cover check, the paint skip, the preview caps, the stale-placement reload and the magnifier capture.",
-        "OverlayEditPreviewSizeTests.test_the_alignment_preview_keeps_the_whole_page_picture_size": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: zoomed to 1600 percent the whole-page pictures were painted under the sharp frame (3,360,062 and 21,087,688 image pixels against a 1,381,788 budget), the move and align previews of a 36x48 in sheet rendered 80.6 MP, and a visibility-toggle draft left the Pan overview blank outside the frame, a placement changed on the page before the view was told kept the old whole-page overlay at other zooms (in-place rect, rotation and deskew, each alone and together; projection and reload were already right), and every align-mode mouse move re-rendered the whole scene for the magnifier (QGraphicsView.render, about 2 s per move at 100 percent). Mutation sweep: in-memory mutants of the cover check, the paint skip, the preview caps, the stale-placement reload and the magnifier capture."
-      }
+        "OverlayEditPreviewSizeTests.test_the_alignment_preview_keeps_the_whole_page_picture_size": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: zoomed to 1600 percent the whole-page pictures were painted under the sharp frame (3,360,062 and 21,087,688 image pixels against a 1,381,788 budget), the move and align previews of a 36x48 in sheet rendered 80.6 MP, and a visibility-toggle draft left the Pan overview blank outside the frame, a placement changed on the page before the view was told kept the old whole-page overlay at other zooms (in-place rect, rotation and deskew, each alone and together; projection and reload were already right), and every align-mode mouse move re-rendered the whole scene for the magnifier (QGraphicsView.render, about 2 s per move at 100 percent). Mutation sweep: in-memory mutants of the cover check, the paint skip, the preview caps, the stale-placement reload and the magnifier capture.",
+        "SharpFrameAlignmentTests.test_the_sharp_frame_lines_up_with_the_whole_page_overlay_at_every_zoom": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: generated fractional-size PDFs (1728.37x1296.61, 2592.29x3456.71 pt, a quarter-turned page and an overlay of another size over a 1728x1296 base); at 100, 400 and 1600 percent (1600 is MAX_ZOOM), loaded and after an alignment preview, the Overlay-mode sharp frame maps the viewport centre to the same whole-page overlay pixel within 0.05 device px; at fit only the frame presence is read. Failed first: all 24 subtests off by 0.54 to 5.52 device px; now 0.0000.",
+        "ScannedPageAlignmentStartTests.test_starting_alignment_on_a_scanned_sheet_renders_off_the_ui_thread_in_bands": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: generated 2592x3456 Grayscale8 TIFF as base and as overlay in Both mode at 400 percent; the page renders run only on worker threads and no image operation exceeds BAND_PIXELS. Failed first: the largest operation was 19,991,136 px (whole-frame native tint)."
+      },
+      "changes_2026-12-13": [
+        "2026-12-13 scanned align start and exact overlay frame size: _write_pdf keeps a fractional MediaBox (:g instead of :.0f); _write_scan writes a generated scan; two classes added."
+      ]
     },
     "tests/domain/entities/test_overlay.py": {
       "status": "added 2026-12-12 (2026-12-12 overlay zoom painting and Reset Overlay Image); author notes, not independently reviewed",
@@ -44533,7 +44577,8 @@
     "tests/helpers/qt_leaks.py": "2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers): new; guard_top_level_widgets fails a test that leaves an ownerless top-level widget alive after deferred deletes are flushed (covered by tests/helpers/test_qt_leaks.py).",
     "tests/helpers/sql/two_session_model.py": "2026-12-01 (2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection)): new; two real SqlCollaborationCoordinators over one shared fake database (sessions, locks, Change Tracking style feed, markers, current-row hydration), a Turnstile per worker, manual clocks, seeded interleavings and invariant checks (covered by tests/helpers/sql/test_two_session_model.py).",
     "tests/presentation/dialogs/cover_sheet/path_support.py": "2026-12-02 (2026-12-02: Area combo click on the text; option to name imported PDF pages after the file): the fake Cover Sheet dialog accepts and records pdf_page_naming_fn.",
-    "tests/presentation/managers/deferred_persistence_support.py": "2026-12-12 overlay 3-point alignment: FakeProjectWriteService gains save_page_overlay_placement_result with a fail switch. 2026-12-12 overlay zoom painting and Reset Overlay Image: the fake placement write carries the deskew."
+    "tests/presentation/managers/deferred_persistence_support.py": "2026-12-12 overlay 3-point alignment: FakeProjectWriteService gains save_page_overlay_placement_result with a fail switch. 2026-12-12 overlay zoom painting and Reset Overlay Image: the fake placement write carries the deskew.",
+    "tests/presentation/visualization/utils/image_op_spy.py": "2026-12-13 scanned align start and exact overlay frame size: also records ost_image.tint_grayscale calls with their pixel count."
   },
   "pending_findings": [
     {
@@ -45390,6 +45435,23 @@
       "stray_folders": "no new top-level entry, known stray folder or ostv_osp_* folder; Config.Msi and Program Files changed by a Windows update at 22:10-22:15",
       "real_files": "the real database, license_cache.json and app.log changed during a real application session (21:03:49-21:06:47 in app.log) that no test or command of this round started; config, file_state, pending_sql_operations and workspace_state unchanged; all unchanged by every test run after 21:06:47",
       "full_suite": "not run, by rule"
+    },
+    "round_2026-12-13_scanned_align_start_and_exact_overlay_frame": {
+      "date": "2026-12-13",
+      "scope": "starting Align Overlay Image on a scanned sheet no longer holds the GIL in a whole-frame native tint (colour-table tint in Qt bands); the Overlay-mode sharp frame uses the exact overlay PDF size in points from the load strategy instead of a size inferred from the rounded whole-page bitmap",
+      "affected_tests": "43 affected test files: 4406 tests OK",
+      "architecture_tests": "131 OK, 3 skipped",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check: all pass",
+      "mutation": "in-memory only: tint group 3 of 3 killed after the redundant null check was removed from mapped_through_color_table; size group 6 of 6 killed after the redundant positive-size filter was removed from _resolve_overlay_pdf_page_size (both survivors were equivalent mutants)",
+      "full_suite": {
+        "tests_run": 20303,
+        "skips": 48,
+        "seconds": 1204.3,
+        "result": "OK",
+        "command": "venv python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP in the session scratch folder, OSTV_SQL_INTEGRATION unset)"
+      },
+      "real_files": "OST Projects.mdb and every file in .ost_visualizer hashed before and after the full suite: unchanged; the last app session in app.log (15:34:21-15:35:26) ended before the run (16:21:22-16:41:33)",
+      "stray_folders": "check_stray_folders compare: no stray folders"
     }
   },
   "skip_observations": [

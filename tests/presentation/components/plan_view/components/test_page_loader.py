@@ -282,6 +282,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
     def test_overlay_pdf_tiles_use_page_calibrated_coordinates(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
+        view._current_rotation = 0
         view._scene_scale = 3.0
         view._overlay_pdf_width_pts = 42.0 * 72.0
         view._overlay_pdf_height_pts = 30.0 * 72.0
@@ -1577,6 +1578,60 @@ class PlanViewInteractionTests(unittest.TestCase):
         self.assertTrue(preview_base.isVisible())
         self.assertTrue(preview_overlay.isVisible())
         view.cleanup()
+
+    def test_an_overlay_render_keeps_the_exact_overlay_page_size(self):
+        view = self._make_plan_view()
+        page = Page(
+            uid="p1",
+            name="P1",
+            image_path="base.pdf",
+            overlay_image_path="overlay.pdf",
+            image_show_mode=1,
+            width_pts=612.0,
+            height_pts=792.0,
+            overlay_rect=(0.0, 0.0, 816.0, 1056.0),
+        )
+        self._install_page_canvas(view, page)
+        view._overlay_pdf_width_pts = 1728.37
+        view._overlay_pdf_height_pts = 1296.61
+        for scale in (1.0, 1.37, 7.31):
+            with self.subTest(scale=scale):
+                rounded = QImage(
+                    round(1728.37 * scale),
+                    round(1296.61 * scale),
+                    QImage.Format.Format_ARGB32,
+                )
+                view._apply_overlay_result(
+                    {
+                        "page": page,
+                        "view_scale": 2.0,
+                        "show_mode": 1,
+                        "overlay_render_scale": scale,
+                    },
+                    RenderResult("overlay", True, rounded, None),
+                )
+                self.assertEqual(
+                    view._overlay_tile_raster_dimensions(), (1728.37, 1296.61)
+                )
+        view.cleanup()
+
+    def test_the_overlay_page_size_turns_with_the_rendered_page(self):
+        view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
+        view._current_page = None
+        view._overlay_pdf_width_pts = 1728.37
+        view._overlay_pdf_height_pts = 1296.61
+        for rotation, expected in (
+            (0, (1728.37, 1296.61)),
+            (90, (1296.61, 1728.37)),
+            (180, (1728.37, 1296.61)),
+            (270, (1296.61, 1728.37)),
+            (-90, (1296.61, 1728.37)),
+            (450, (1296.61, 1728.37)),
+        ):
+            with self.subTest(rotation=rotation):
+                view._current_rotation = rotation
+                self.assertEqual(view._overlay_tile_raster_dimensions(), expected)
 
     def test_move_overlay_hides_late_composite_result_during_preview(self):
         view = self._make_plan_view()

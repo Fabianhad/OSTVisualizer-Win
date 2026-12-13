@@ -194,6 +194,35 @@ class LargeFrameEffectTests(unittest.TestCase):
             _large_frame(),
         )
 
+    def test_the_native_tint_only_builds_the_colour_table(self):
+        """The native tint keeps the interpreter lock for its whole call, so a
+        large picture is mapped through its 256 colours in Qt bands, which let
+        the UI thread run while a render worker tints a sheet."""
+        image = _large_frame()
+        with recorded_image_operations() as operations:
+            tint_image(image, 255, 80, 80)
+        tints = [pixels for name, pixels in operations if name == "tint_grayscale"]
+        self.assertEqual(tints, [256])
+
+    def test_tint_matches_the_native_tint_for_every_gray_level_and_width(self):
+        ramp = QtGui.QImage(256, 3, QtGui.QImage.Format.Format_Grayscale8)
+        for x in range(256):
+            for y in range(3):
+                ramp.setPixelColor(x, y, QtGui.QColor(x, x, x))
+        for color in ((80, 80, 255), (255, 80, 80), (10, 20, 30)):
+            for image in (ramp, ramp.copy(0, 0, 253, 3), _large_frame(1101, 801)):
+                with self.subTest(color=color, width=image.width()):
+                    expected = _whole_image_tint(image, *color)
+                    actual = tint_image(image, *color)
+                    self.assertEqual(actual.format(), expected.format())
+                    self.assertEqual(actual.size(), expected.size())
+                    self.assertEqual(
+                        bytes(actual.constBits()), bytes(expected.constBits())
+                    )
+
+    def test_tint_of_a_null_image_is_null(self):
+        self.assertTrue(tint_image(QtGui.QImage(), 80, 80, 255).isNull())
+
     def test_bitonal_and_invert_together_on_a_large_frame_are_banded_and_unchanged(
         self,
     ):

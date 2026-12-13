@@ -65,7 +65,11 @@ class PageLoadStrategyTests(unittest.TestCase):
 
     def test_load_strategy_uses_canonical_pdf_and_raster_baselines(self):
         size_provider = FakePageSizeProvider(
-            {("page.tif", 0): (612.0, 792.0), ("page.pdf", 0): (612.0, 792.0)}
+            {
+                ("page.tif", 0): (612.0, 792.0),
+                ("page.pdf", 0): (612.0, 792.0),
+                ("overlay.pdf", 0): (612.0, 792.0),
+            }
         )
         pdf_strategy = PageLoadStrategyService(size_provider).determine_load_strategy(
             self._page("pdf", image_path="page.pdf")
@@ -153,7 +157,9 @@ class PageLoadStrategyTests(unittest.TestCase):
 
     def test_show_both_strategy_uses_composite_layer(self):
         strategy = PageLoadStrategyService(
-            FakePageSizeProvider({("base.pdf", 0): (612, 792)})
+            FakePageSizeProvider(
+                {("base.pdf", 0): (612, 792), ("overlay.pdf", 0): (612, 792)}
+            )
         ).determine_load_strategy(
             Page(
                 uid="p1",
@@ -261,7 +267,9 @@ class PageLoadStrategyTests(unittest.TestCase):
         self.assertTrue(strategy.needs_async_loading)
 
     def test_hidden_layer_disables_loading_without_discarding_source_geometry(self):
-        provider = FakePageSizeProvider({("base.pdf", 0): (900, 600)})
+        provider = FakePageSizeProvider(
+            {("base.pdf", 0): (900, 600), ("overlay.pdf", 0): (910, 590)}
+        )
         service = PageLoadStrategyService(provider)
         page = self._page(
             "p1",
@@ -273,6 +281,38 @@ class PageLoadStrategyTests(unittest.TestCase):
         hidden = service.determine_load_strategy(replace(page, layer_visible=False))
         self.assertTrue(visible.needs_async_loading)
         self.assertEqual(hidden, replace(visible, needs_async_loading=False))
+
+    def test_a_shown_pdf_overlay_carries_its_exact_page_size(self):
+        provider = FakePageSizeProvider(
+            {
+                ("base.pdf", 0): (1728.0, 1296.0),
+                ("overlay.pdf", 0): (1801.43, 1213.77),
+                ("missing.pdf", 0): (0.0, 0.0),
+                ("overlay.tif", 0): (5400.0, 7200.0),
+            }
+        )
+        service = PageLoadStrategyService(provider)
+        cases = (
+            ("overlay only", "overlay.pdf", SHOW_OVERLAY, (1801.43, 1213.77)),
+            ("both drawings", "overlay.pdf", SHOW_BOTH, (1801.43, 1213.77)),
+            ("original only", "overlay.pdf", SHOW_ORIGINAL, (0.0, 0.0)),
+            ("unreadable overlay", "missing.pdf", SHOW_OVERLAY, (0.0, 0.0)),
+            ("scanned overlay", "overlay.tif", SHOW_OVERLAY, (0.0, 0.0)),
+        )
+        for label, overlay_path, show_mode, expected in cases:
+            with self.subTest(label):
+                strategy = service.determine_load_strategy(
+                    self._page(
+                        "p1",
+                        image_path="base.pdf",
+                        overlay_image_path=overlay_path,
+                        image_show_mode=show_mode,
+                    )
+                )
+                self.assertEqual(
+                    (strategy.overlay_pdf_width_pts, strategy.overlay_pdf_height_pts),
+                    expected,
+                )
 
     def test_empty_page_has_canvas_without_metadata_reads_or_async_loading(self):
         provider = FakePageSizeProvider()

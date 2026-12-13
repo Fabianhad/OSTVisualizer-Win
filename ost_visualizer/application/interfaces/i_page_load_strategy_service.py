@@ -14,6 +14,8 @@ class ILoadStrategy(Protocol):
     load_composite: bool
     load_main: bool
     load_overlay: bool
+    overlay_pdf_width_pts: float
+    overlay_pdf_height_pts: float
 
 
 class IPageLoadStrategyService(Protocol):

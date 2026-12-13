@@ -1,28 +1,24 @@
+import struct
 from PySide6.QtGui import QColor, QImage
 from ..utils import ost_image
 from .image_bands import (
     convert_to_format,
-    copy_image,
     darkened_premultiplied,
     inverted_rgb,
+    mapped_through_color_table,
 )
+
+_GRAY_LEVELS = bytes(range(256))
+
+
+def _tint_color_table(r: int, g: int, b: int) -> list[int]:
+    tinted = ost_image.tint_grayscale(_GRAY_LEVELS, len(_GRAY_LEVELS), 1, r, g, b, 235)
+    return list(struct.unpack(f"={len(_GRAY_LEVELS)}I", tinted.to_bytes()))
 
 
 def tint_image(image: QImage, r: int, g: int, b: int) -> QImage:
     gray = convert_to_format(image, QImage.Format.Format_Grayscale8)
-    w = gray.width()
-    h = gray.height()
-    bytes_per_line = gray.bytesPerLine()
-    raw_data = bytes(gray.constBits())
-    if bytes_per_line == w:
-        gray_data = raw_data
-    else:
-        gray_data = b"".join(
-            raw_data[row * bytes_per_line : row * bytes_per_line + w]
-            for row in range(h)
-        )
-    result = ost_image.tint_grayscale(gray_data, w, h, r, g, b, 235)
-    return copy_image(QImage(result.to_bytes(), w, h, QImage.Format.Format_ARGB32))
+    return mapped_through_color_table(gray, _tint_color_table(r, g, b))
 
 
 def invert_image(image: QImage) -> QImage:

@@ -1101,6 +1101,13 @@ infrastructure ----------|
   (`PageLoaderMixin.viewportEvent`), so a pan or zoom out past the frame paints
   the whole-page picture again in the same paint, and the picture at rest does
   not change (`tests/integration/rendering/test_overlay_zoom_painting.py`).
+  The Overlay-mode PDF frame is placed with the overlay's exact page size in
+  points (`LoadStrategy.overlay_pdf_width_pts`/`overlay_pdf_height_pts`, read
+  by the load strategy, swapped on a quarter turn by `_overlay_pdf_raster_size`),
+  never a size inferred from the whole-page bitmap: PDFium rounds a whole-page
+  render to whole pixels and stretches the page into them while frames render
+  at the exact scale, so an inferred size shifted the frame by up to about 5
+  device pixels at 1600 percent.
   Repainting a rotated whole-page overlay pixmap under the frame made high zoom
   slow, worst on high-DPI screens. The
   Move and Align Overlay Image previews render both drawings within the
@@ -1150,6 +1157,10 @@ infrastructure ----------|
   must not run one native pixel operation over a whole large frame: conversion,
   copy, invert, bitonal, tint and overlay crops use `presentation/visualization/utils/image_bands.py`,
   which caps each call at `BAND_PIXELS` so the GUI thread keeps running.
+  The tint maps the grayscale through a 256-entry colour table that
+  `ost_image.tint_grayscale` builds once (`mapped_through_color_table`); never
+  run the native tint over a frame, because it holds the GIL for the whole call
+  (a 38.9 MP scan blocked the UI for 50 to 95 ms when Align Overlay Image started).
 - Font and color creation defaults plus the live inactive-object color belong to
   `Config` in `config.json`. Workspace annotation styles retain only alignment
   and unrelated tool defaults; explicit font and color columns on existing

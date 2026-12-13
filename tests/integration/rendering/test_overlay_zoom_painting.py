@@ -2,6 +2,7 @@ import dataclasses
 import math
 import os
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -28,6 +29,11 @@ from ost_visualizer.presentation.components.plan_view.components.graphics_items 
     _ImageGraphicsItem,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
+from tests.presentation.visualization.utils.image_op_spy import (
+    largest_operation,
+    recorded_image_operations,
+)
 
 _WIDTH_PTS = 1728.0
 _HEIGHT_PTS = 1296.0
@@ -52,8 +58,8 @@ def _write_pdf(
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pts:.0f} "
-            f"{height_pts:.0f}] /Resources << >> /Contents 4 0 R >>"
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pts:g} "
+            f"{height_pts:g}] /Resources << >> /Contents 4 0 R >>"
         ).encode(),
         b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content
         + b"endstream",
@@ -632,6 +638,175 @@ class OverlayEditPreviewSizeTests(_PlanViewHarness):
         base, overlay = self.preview_pixels(view)
         self.assertGreater(base, PageCache.BASE_RASTER_MAX_PIXELS * 0.9)
         self.assertGreater(overlay, PageCache.BASE_RASTER_MAX_PIXELS * 0.9)
+
+
+class SharpFrameAlignmentTests(_PlanViewHarness):
+    """The sharp frame of a PDF overlay lands on the same place as the
+    whole-page overlay picture at every zoom, also after the overlay was
+    rendered again for an alignment preview. The whole-page picture stretches
+    the page over its rounded pixel size; the frame is laid out in points, so
+    it needs the exact page size, never one read back from a pixel count."""
+
+    TOLERANCE_DEVICE_PX = 0.05
+
+    def overlay_page_size(self, view):
+        width, height = PageCache().get_page_size(view._current_page.overlay_image_path, 0)
+        if (view._active_page_raster_rotation() % 360) // 90 % 2:
+            return height, width
+        return width, height
+
+    def frame_gap_device_px(self, view):
+        frame = view._visible_frame_item
+        self.assertTrue(frame is not None and isValid(frame))
+        whole = view._overlay_items[0]
+        center = QtCore.QPointF(view.mapToScene(view.viewport().rect().center()))
+        inverse, invertible = frame.sceneTransform().inverted()
+        self.assertTrue(invertible)
+        local = inverse.map(center)
+        width, height = self.overlay_page_size(view)
+        pixmap = whole.pixmap()
+        whole_scene = whole.sceneTransform().map(
+            QtCore.QPointF(
+                local.x() / view._scene_scale * pixmap.width() / width,
+                local.y() / view._scene_scale * pixmap.height() / height,
+            )
+        )
+        on_view = view.transform().map(center)
+        whole_on_view = view.transform().map(whole_scene)
+        return (
+            math.hypot(on_view.x() - whole_on_view.x(), on_view.y() - whole_on_view.y())
+            * view.viewport().devicePixelRatioF()
+        )
+
+    def preview_round_trip(self, view):
+        view.set_editing_enabled(True)
+        self.assertTrue(view.start_overlay_alignment())
+        start = time.perf_counter()
+        while time.perf_counter() - start < 30.0:
+            self.app.processEvents()
+            time.sleep(0.01)
+            item = view._overlay_move_preview_overlay_item
+            if item is not None and isValid(item):
+                break
+        view.cancel_overlay_move_mode()
+        self.settle(view)
+
+    def test_the_sharp_frame_lines_up_with_the_whole_page_overlay_at_every_zoom(self):
+        cases = (
+            ("fractional sheet", (1728.37, 1296.61), None, 0),
+            ("large fractional sheet", (2592.29, 3456.71), None, 0),
+            ("page turned a quarter", (1728.37, 1296.61), None, 90),
+            ("overlay of another size", (1728.0, 1296.0), (1801.43, 1213.77), 0),
+        )
+        for name, base_size, overlay_size, page_rotation in cases:
+            _write_pdf(self.folder / "sheet.pdf", 1, *base_size)
+            _write_pdf(self.folder / "sheet_overlay.pdf", 2, *(overlay_size or base_size))
+            view = self.view(
+                _SHOW_OVERLAY,
+                base="sheet.pdf",
+                overlay="sheet_overlay.pdf",
+                size_pts=base_size,
+            )
+            if page_rotation:
+                view.load_page(
+                    dataclasses.replace(view._current_page, rotation=page_rotation),
+                    [],
+                    {},
+                    {},
+                )
+                self.settle(view)
+            for percent in (100.0, 400.0, 1600.0):
+                for moment in ("loaded", "after an alignment preview"):
+                    with self.subTest(case=name, zoom=percent, moment=moment):
+                        view.set_zoom_percent(percent)
+                        self.settle(view)
+                        if moment != "loaded":
+                            self.preview_round_trip(view)
+                        self.assertLessEqual(
+                            self.frame_gap_device_px(view), self.TOLERANCE_DEVICE_PX
+                        )
+            view.fit_to_page()
+            self.settle(view)
+            if view._visible_frame_item is not None:
+                self.assertLessEqual(
+                    self.frame_gap_device_px(view), self.TOLERANCE_DEVICE_PX
+                )
+
+
+def _write_scan(path: Path, width_px: int, height_px: int) -> None:
+    image = QtGui.QImage(width_px, height_px, QtGui.QImage.Format.Format_Grayscale8)
+    image.fill(245)
+    painter = QtGui.QPainter(image)
+    painter.setPen(QtGui.QPen(QtGui.QColor(20, 20, 20), 2))
+    for x in range(0, width_px, 97):
+        painter.drawLine(x, 0, width_px - x, height_px)
+    painter.end()
+    image.save(str(path), "TIFF")
+
+
+class ScannedPageAlignmentStartTests(_PlanViewHarness):
+    """Starting Align Overlay Image on a scanned sheet renders its preview on
+    the render worker in bands, so the worker never holds the interpreter for
+    a whole sheet and the UI keeps running while the preview is built."""
+
+    def setUp(self):
+        super().setUp()
+        size = (_LARGE_WIDTH_PTS, _LARGE_HEIGHT_PTS)
+        _write_pdf(self.folder / "large_base.pdf", 3, *size)
+        _write_pdf(self.folder / "large_overlay.pdf", 4, *size)
+        _write_scan(self.folder / "scan.tif", *(int(side) for side in size))
+
+    def test_starting_alignment_on_a_scanned_sheet_renders_off_the_ui_thread_in_bands(
+        self,
+    ):
+        size = (_LARGE_WIDTH_PTS, _LARGE_HEIGHT_PTS)
+        for base, overlay in (
+            ("scan.tif", "large_overlay.pdf"),
+            ("large_base.pdf", "scan.tif"),
+        ):
+            with self.subTest(base=base, overlay=overlay):
+                view = self.view(_SHOW_BOTH, base=base, overlay=overlay, size_pts=size)
+                view.set_editing_enabled(True)
+                view.set_zoom_percent(400.0)
+                self.settle(view)
+                render_threads = []
+
+                def recording(method):
+                    def record(cache, *args, **kwargs):
+                        render_threads.append(threading.current_thread())
+                        return method(cache, *args, **kwargs)
+
+                    return record
+
+                with recorded_image_operations() as operations, mock.patch.object(
+                    PageCache, "get_page", recording(PageCache.get_page)
+                ), mock.patch.object(
+                    PageCache,
+                    "get_tinted_page",
+                    recording(PageCache.get_tinted_page),
+                ):
+                    self.assertTrue(view.start_overlay_alignment())
+                    self.wait_for_previews(view)
+                self.assertTrue(render_threads)
+                self.assertNotIn(threading.main_thread(), render_threads)
+                self.assertLessEqual(largest_operation(operations), BAND_PIXELS)
+                view.cancel_overlay_move_mode()
+                self.settle(view)
+
+    def wait_for_previews(self, view):
+        start = time.perf_counter()
+        while time.perf_counter() - start < 60.0:
+            self.app.processEvents()
+            time.sleep(0.01)
+            if all(
+                item is not None and isValid(item)
+                for item in (
+                    view._overlay_move_preview_base_item,
+                    view._overlay_move_preview_overlay_item,
+                )
+            ):
+                return
+        self.fail("the preview did not load")
 
 
 if __name__ == "__main__":

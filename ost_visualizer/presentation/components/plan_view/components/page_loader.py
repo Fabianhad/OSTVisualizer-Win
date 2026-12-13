@@ -335,9 +335,15 @@ class PageLoaderMixin:
             return self._overlay_tile_raster_dimensions()
         return self._rendered_pdf_page_dimensions()
 
-    def _overlay_tile_raster_dimensions(self) -> tuple[float, float]:
+    def _overlay_pdf_raster_size(self) -> tuple[float, float]:
         width = self._overlay_pdf_width_pts
         height = self._overlay_pdf_height_pts
+        if (self._active_page_raster_rotation() % 360) // 90 % 2:
+            return height, width
+        return width, height
+
+    def _overlay_tile_raster_dimensions(self) -> tuple[float, float]:
+        width, height = self._overlay_pdf_raster_size()
         if width > 0.0 and height > 0.0:
             return width, height
         return self._rendered_pdf_page_dimensions()
@@ -348,8 +354,7 @@ class PageLoaderMixin:
         if page is None:
             return transform
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
-        source_w = self._overlay_pdf_width_pts
-        source_h = self._overlay_pdf_height_pts
+        source_w, source_h = self._overlay_pdf_raster_size()
         if rect_w <= 0.0 or rect_h <= 0.0 or source_w <= 0.0 or source_h <= 0.0:
             return transform
         transform.translate(
@@ -482,13 +487,6 @@ class PageLoaderMixin:
         view_scale = data["view_scale"]
         show_mode = data["show_mode"]
         render_scale = data["overlay_render_scale"]
-        if (
-            page.overlay_image_path
-            and is_pdf_suffix(page.overlay_image_path)
-            and render_scale > 0
-        ):
-            self._overlay_pdf_width_pts = float(result.image.width()) / render_scale
-            self._overlay_pdf_height_pts = float(result.image.height()) / render_scale
         overlay_pixmap = QPixmap.fromImage(result.image)
         item = self._create_overlay_graphics_item(
             overlay_pixmap, page, view_scale, show_mode
