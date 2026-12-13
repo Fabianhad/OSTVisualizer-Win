@@ -1,4 +1,8 @@
 import unittest
+from unittest import mock
+
+from ost_visualizer.domain.entities.overlay import InitialOverlayPlacement
+from ost_visualizer.infrastructure.mdb.components import overlay_rect
 from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
     full_page_overlay_rect,
@@ -136,6 +140,29 @@ class OverlayStorageIdentityAndReplacementTests(unittest.TestCase):
                 "OverlayResized": 0,
                 "DeskewRotationOverlay": 0.0,
             },
+        )
+
+    def test_adding_an_overlay_takes_its_placement_from_the_shared_function(self):
+        shared = InitialOverlayPlacement((1.0, 2.0, 30.0, 40.0), 0.5, True, 0.25)
+        with mock.patch.object(
+            overlay_rect, "initial_overlay_placement", return_value=shared
+        ) as initial:
+            values = replacement_overlay_storage_values(
+                "o.pdf", 42.0, 30.0, 0.125, 12.0, original_image_path="plan.pdf"
+            )
+            rect = full_page_overlay_rect(42.0, 30.0, 0.125, 12.0)
+        initial.assert_called_with(42.0, 30.0, 0.125, 12.0)
+        self.assertEqual(rect, "1.000000,2.000000,30.000000,40.000000")
+        self.assertEqual(values["OverlayRect"], rect)
+        self.assertEqual(
+            (
+                values["OverlayOffsetX"],
+                values["OverlayOffsetY"],
+                values["OverlayRotation"],
+                values["OverlayResized"],
+                values["DeskewRotationOverlay"],
+            ),
+            (1.0, 2.0, 0.5, -1, 0.25),
         )
 
     def test_an_overlay_without_an_original_image_is_shown_alone(self):

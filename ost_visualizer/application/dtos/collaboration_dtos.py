@@ -510,6 +510,7 @@ class PageSettingsPayload:
             "show_mode",
             "overlay_image",
             "overlay_rect",
+            "overlay_placement",
             "invert",
             "bitonal",
             "image_adjustments",

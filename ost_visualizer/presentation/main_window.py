@@ -454,6 +454,14 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.handlers.ui_event.set_backout_action(components.backout_action)
         self.handlers.ui_event.set_move_overlay_action(components.move_overlay_action)
+        self.handlers.ui_event.set_overlay_alignment_actions(
+            components.align_overlay_action, components.reset_overlay_image_action
+        )
+        components.reset_overlay_image_action.triggered.connect(
+            lambda _checked=False: (
+                self._plan_view_handler.reset_current_page_overlay_image()
+            )
+        )
         self.handlers.ui_event.set_conditions_sidebar(components.conditions_sidebar)
         self.handlers.ui_event.set_condition_summary_tab(
             components.condition_summary_tab

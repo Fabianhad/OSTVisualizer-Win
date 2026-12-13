@@ -4,6 +4,7 @@ from typing import Dict, Union
 from PySide6 import QtGui, QtWidgets
 from ..actions.action_ids import (
     ACTION_ADD,
+    ACTION_ALIGN_OVERLAY_IMAGE,
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
     ACTION_CONDITIONS_SIDEBAR,
@@ -26,6 +27,7 @@ from ..actions.action_ids import (
     ACTION_PASTE,
     ACTION_PREVIOUS_PAGE,
     ACTION_REDO,
+    ACTION_RESET_OVERLAY_IMAGE,
     ACTION_RESET_VIEW,
     ACTION_SHOW_COVER_SHEET,
     ACTION_UNDO,
@@ -92,6 +94,8 @@ class IconId(Enum):
     MOVE_UP = "move_up"
     MOVE_DOWN = "move_down"
     MOVE_OVERLAY_IMAGE = "move_overlay_image"
+    ALIGN_OVERLAY_IMAGE = "align_overlay_image"
+    RESET_OVERLAY_IMAGE = "reset_overlay_image"
     FORMAT_BOLD = "format_bold"
     FORMAT_ITALIC = "format_italic"
     FORMAT_UNDERLINE = "format_underline"
@@ -211,6 +215,12 @@ ICON_SPECS: Dict[IconId, IconSpec] = {
     IconId.MOVE_OVERLAY_IMAGE: IconSpec(
         "recenter_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
     ),
+    IconId.ALIGN_OVERLAY_IMAGE: IconSpec(
+        "align_overlay_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+    ),
+    IconId.RESET_OVERLAY_IMAGE: IconSpec(
+        "replay_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+    ),
     IconId.FORMAT_BOLD: IconSpec(
         "format_bold_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
     ),
@@ -286,6 +296,8 @@ ACTION_ICONS: Dict[str, IconId] = {
     ACTION_CONDITIONS_SIDEBAR: IconId.CONDITIONS_SIDEBAR,
     ACTION_PAN_SIDEBAR: IconId.PAN_SIDEBAR,
     ACTION_MOVE_OVERLAY_IMAGE: IconId.MOVE_OVERLAY_IMAGE,
+    ACTION_ALIGN_OVERLAY_IMAGE: IconId.ALIGN_OVERLAY_IMAGE,
+    ACTION_RESET_OVERLAY_IMAGE: IconId.RESET_OVERLAY_IMAGE,
 }
 IconTarget = Union[QtGui.QAction, QtWidgets.QAbstractButton]
 

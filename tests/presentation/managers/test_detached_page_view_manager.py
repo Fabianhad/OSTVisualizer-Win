@@ -3609,6 +3609,19 @@ class RefreshScopeTests(unittest.TestCase):
         other_page._window.update_page_scale.assert_not_called()
         other_page._window.refresh_page_labels.assert_not_called()
 
+    def test_an_overlay_alignment_redraws_the_displayed_detached_page(self):
+        manager = self._metadata_manager("42")
+        manager._on_page_metadata_changed(
+            "test.mdb", "7", ("42",), ("overlay_placement",)
+        )
+        manager._window.update_page_scale.assert_called_once_with("page-data")
+        manager._window.refresh_page_labels.assert_not_called()
+        other_page = self._metadata_manager("other")
+        other_page._on_page_metadata_changed(
+            "test.mdb", "7", ("42",), ("overlay_placement",)
+        )
+        other_page._window.update_page_scale.assert_not_called()
+
     def test_name_and_scale_event_updates_labels_and_scale(self):
         manager = self._metadata_manager("42")
         manager._on_page_metadata_changed("test.mdb", "7", ("42",), ("name", "scale"))

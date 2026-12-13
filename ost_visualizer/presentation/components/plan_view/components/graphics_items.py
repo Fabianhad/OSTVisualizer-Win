@@ -1,7 +1,7 @@
 import math
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsTextItem
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsTextItem
 
 _SMOOTHING_SCALE_TOLERANCE = 0.01
 NAMED_VIEW_LABEL_ITEM_KIND = "namedview_label"
@@ -22,6 +22,13 @@ class _ImageGraphicsItem(QGraphicsItem):
         self._rect = rect
         self._source_rect = source_rect
         self._smooth_when_not_upscaled = smooth_when_not_upscaled
+        self._covered_widget = None
+
+    def set_covered_widget(self, widget) -> None:
+        self._covered_widget = widget
+
+    def paints_on(self, widget) -> bool:
+        return widget is None or widget is not self._covered_widget
 
     def boundingRect(self) -> QRectF:
         return self._rect
@@ -55,6 +62,8 @@ class _ImageGraphicsItem(QGraphicsItem):
         )
 
     def paint(self, painter, _option, _widget=None):
+        if not self.paints_on(_widget):
+            return
         if not self._image.isNull():
             painter.setRenderHint(
                 QPainter.RenderHint.SmoothPixmapTransform,
@@ -74,6 +83,30 @@ class ImageBackgroundItem(_ImageGraphicsItem):
             QRectF(0.0, 0.0, scene_width, scene_height),
             QRectF(0.0, 0.0, float(image.width()), float(image.height())),
         )
+
+
+class CoverablePixmapItem(QGraphicsPixmapItem):
+    def __init__(self, pixmap):
+        super().__init__(pixmap)
+        self._covered_widget = None
+        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+
+    def set_covered_widget(self, widget) -> None:
+        if widget is self._covered_widget:
+            return
+        self._covered_widget = widget
+        self.setCacheMode(
+            QGraphicsItem.CacheMode.DeviceCoordinateCache
+            if widget is None
+            else QGraphicsItem.CacheMode.NoCache
+        )
+
+    def paints_on(self, widget) -> bool:
+        return widget is None or widget is not self._covered_widget
+
+    def paint(self, painter, option, widget=None):
+        if self.paints_on(widget):
+            super().paint(painter, option, widget)
 
 
 class TileGraphicsItem(_ImageGraphicsItem):

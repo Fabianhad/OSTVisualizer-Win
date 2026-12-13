@@ -2,9 +2,9 @@ import logging
 import math
 import weakref
 from typing import Any, Optional
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QPixmap, QTransform
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem
+from PySide6.QtWidgets import QGraphicsPixmapItem
 from shiboken6 import isValid
 from .....application.dtos.render_result_dto import RenderResult
 from .....application.render_quality import (
@@ -28,7 +28,7 @@ from ....scene.plan_view_z_order import (
 from ....utils.image_show_mode import SHOW_BOTH, SHOW_OVERLAY
 from ....visualization.pdf.page_cache import PageCache
 from ....visualization.pdf.render_priority import RenderPriority
-from .graphics_items import ImageBackgroundItem, TileGraphicsItem
+from .graphics_items import CoverablePixmapItem, ImageBackgroundItem, TileGraphicsItem
 from ....texts import (
     PAGE_LOADER_LOG_OVERLAY_RENDER_HAS_NO_VALID_CALIBRATED,
 )
@@ -48,6 +48,12 @@ _VISUAL_KIND_LOG_LABELS = {
     VISUAL_KIND_OVERLAY: "Overlay",
     VISUAL_KIND_PAGE: "Page",
 }
+
+
+def _placement_value(value):
+    if isinstance(value, (list, tuple)):
+        return tuple(float(part) for part in value)
+    return value
 
 
 class PageLoaderMixin:
@@ -510,8 +516,7 @@ class PageLoaderMixin:
         view_scale: float,
         show_mode: int,
     ):
-        item = QGraphicsPixmapItem(overlay_pixmap)
-        item.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+        item = CoverablePixmapItem(overlay_pixmap)
         item.setZValue(
             overlay_visual_z(
                 show_mode,
@@ -598,6 +603,66 @@ class PageLoaderMixin:
         if self._white_canvas_item is not None and isValid(self._white_canvas_item):
             self._white_canvas_item.setVisible(self._current_page is not None)
         self._sync_overlay_move_hidden_normal_visuals()
+
+    def _low_res_layer_covered_by_frame(self) -> Optional[str]:
+        item = self._visible_frame_item
+        if item is None or not isValid(item) or not item.isVisible():
+            return None
+        if self._visible_frame_kind == VISUAL_KIND_OVERLAY:
+            if not self._primary_tiles_use_overlay_pdf():
+                return None
+            layer = VISUAL_KIND_OVERLAY
+        else:
+            layer = VISUAL_KIND_BASE
+        visible = item.mapFromScene(self.mapToScene(self.viewport().rect()))
+        bounds = item.boundingRect()
+        if all(bounds.contains(visible.at(index)) for index in range(visible.count())):
+            return layer
+        return None
+
+    def _sync_low_res_layers_under_frame(self) -> None:
+        covered = None
+        if not (
+            self._overlay_move_normal_visuals_hidden
+            or self._defer_page_visual_reveal
+            or self._current_page is None
+        ):
+            covered = self._low_res_layer_covered_by_frame()
+        viewport = self.viewport()
+        self._cover_low_res_item(
+            self._background_item, viewport if covered == VISUAL_KIND_BASE else None
+        )
+        for item in self._overlay_items:
+            self._cover_low_res_item(
+                item, viewport if covered == VISUAL_KIND_OVERLAY else None
+            )
+
+    def _loaded_overlay_placement_is_stale(self) -> bool:
+        loaded = self._current_render_identity
+        page = self._current_page
+        if not loaded or page is None:
+            return False
+        placement = (
+            ("overlay_rect", page.overlay_rect),
+            ("overlay_rotation", page.overlay_rotation),
+            ("overlay_deskew", page.deskew_rotation_overlay),
+            ("overlay_units_per_sheet_inch", page.overlay_units_per_sheet_inch),
+        )
+        return any(
+            _placement_value(loaded.get(key)) != _placement_value(value)
+            for key, value in placement
+            if key in loaded
+        )
+
+    @staticmethod
+    def _cover_low_res_item(item, widget) -> None:
+        if item is not None and isValid(item):
+            item.set_covered_widget(widget)
+
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QEvent.Type.Paint:
+            self._sync_low_res_layers_under_frame()
+        return super().viewportEvent(event)
 
     def _set_low_res_overlay_items_visible(self, visible: bool) -> None:
         for item in self._overlay_items:
@@ -1241,6 +1306,9 @@ class PageLoaderMixin:
 
     def _update_tile_coverage(self, view_m11: float) -> None:
         if not self._current_page:
+            return
+        if self._loaded_overlay_placement_is_stale():
+            self._force_reload_current_page_visuals()
             return
         if self._overlay_move_suppresses_normal_tiles():
             self._clear_tiles()

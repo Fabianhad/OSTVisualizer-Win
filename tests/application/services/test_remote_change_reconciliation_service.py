@@ -622,6 +622,8 @@ class RemoteChangeReconciliationServiceCollaborationTests(unittest.TestCase):
             (("invert", "overlay_image"), ChangeOperation.UPDATE, False),
             (("overlay_rect",), ChangeOperation.UPDATE, True),
             (("overlay_rect", "overlay_image"), ChangeOperation.UPDATE, False),
+            (("overlay_placement",), ChangeOperation.UPDATE, True),
+            (("overlay_placement", "overlay_image"), ChangeOperation.UPDATE, False),
             (("scale",), ChangeOperation.DELETE, False),
         ):
             for local_completion in (False, True):

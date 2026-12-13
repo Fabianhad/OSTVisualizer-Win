@@ -148,6 +148,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_high_resolution_preference_uses_pdf_baseline(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._can_zoom_rerender = True
         view._disable_high_resolution_images = True
         view._current_page = None
@@ -188,6 +189,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self,
     ):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._scene_scale = INTERACTIVE_PDF_RENDER_SCALE
         view.MAX_ZOOM = 8.0
         view._device_pixel_ratio = lambda: 1.5
@@ -197,6 +199,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_frame_scale_quantization_uses_stable_log_steps(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         self.assertEqual(view._quantize_frame_scale(0.75), 1.0)
         self.assertEqual(view._quantize_frame_scale(1.0), 1.0)
         self.assertEqual(view._quantize_frame_scale(2.0), 2.0)
@@ -208,6 +211,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_high_resolution_preference_disables_tiles(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         calls = []
         view._can_zoom_rerender = True
         view._disable_high_resolution_images = True
@@ -222,6 +226,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_pdf_item_keeps_scene_size_when_rendered_above_view_scale(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         page = Page(
             uid="page-1",
             name="Page 1",
@@ -249,6 +254,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_item_uses_page_calibrated_coordinates(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         page = Page(
             uid="6420",
             name="S3.0.pdf",
@@ -275,6 +281,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_pdf_tiles_use_page_calibrated_coordinates(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._scene_scale = 3.0
         view._overlay_pdf_width_pts = 42.0 * 72.0
         view._overlay_pdf_height_pts = 30.0 * 72.0
@@ -297,6 +304,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_raster_item_keeps_default_transformation_mode(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         page = Page(
             uid="page-1",
             name="Page 1",
@@ -322,6 +330,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_visible_frame_placement_uses_returned_bitmap_size_without_stretch(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._scene = QtWidgets.QGraphicsScene()
         view._scene_scale = INTERACTIVE_PDF_RENDER_SCALE
         view._visible_frame_request_id = "frame-1"
@@ -488,6 +497,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_high_dpi_visible_frame_changes_sampling_not_logical_geometry(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._scene_scale = 2.0
         standard_context = _preferences_support__visible_frame_context("base")
         high_dpi_context = dict(standard_context)
@@ -553,6 +563,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_visible_frame_placement_uses_renderer_half_pixel_origin(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._scene_scale = 2.0
         context = _preferences_support__visible_frame_context("base")
         context["scale"] = 2.0
@@ -807,6 +818,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_only_pdf_zoom_requests_visible_overlay_frame(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         calls = []
 
         class FakeRenderingService:
@@ -914,6 +926,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_both_mode_zoom_requests_composite_visible_frame(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         calls = []
 
         class FakeRenderingService:
@@ -1011,6 +1024,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_composite_visible_frame_key_changes_with_overlay_rect(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._current_page = Page(
             uid="page-1",
             name="Page 1",
@@ -1061,6 +1075,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_overlay_only_pdf_high_resolution_disabled_requests_low_scale_base(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         calls = []
         view._current_page = Page(
             uid="page-1",
@@ -1096,6 +1111,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self,
     ):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         calls = []
         view._current_page = Page(
             uid="page-1",
@@ -1122,6 +1138,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_failed_page_render_releases_pending_request_id(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         view._current_render_requests = ["req-1"]
         view._current_load_token = "token"
         view._current_render_identity = {}
@@ -1168,6 +1185,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_failed_render_of_unknown_request_leaves_pending_load_untouched(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         pending = {"load_token": "token", "render_identity": {}}
         view._current_render_requests = ["req-1"]
         view._current_load_token = "token"
@@ -1190,6 +1208,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_failed_render_from_superseded_load_does_not_report_missing_file(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         pending = {"load_token": "old-token", "render_identity": {}}
         view._current_render_requests = ["req-1"]
         view._current_load_token = "new-token"
@@ -1211,6 +1230,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
 
     def test_successful_render_of_current_load_returns_pending_data(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_identity = None
         pending = {"load_token": "token", "render_identity": {"page": "p1"}}
         view._current_render_requests = ["req-1"]
         view._current_load_token = "token"

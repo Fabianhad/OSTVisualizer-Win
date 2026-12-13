@@ -531,6 +531,46 @@ class DeferredPersistenceManager(QtCore.QObject):
             project_value=project_value,
         )
 
+    def schedule_page_overlay_placement(
+        self,
+        db_path: str,
+        page_uid: str,
+        overlay_rect: Tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: float,
+        *,
+        bid_uid: Optional[str] = None,
+        restore_authoritative: Optional[Callable[[], None]] = None,
+        project_value: Optional[Callable[[], None]] = None,
+    ) -> bool:
+        rect = tuple(float(value) for value in overlay_rect)
+        rotation = float(overlay_rotation)
+        resized = bool(overlay_resized)
+        deskew = float(deskew_rotation)
+        return self._schedule_visual_setting(
+            "page_overlay_rect",
+            self._page_visual_key("page_overlay_rect", db_path, page_uid, bid_uid),
+            f"overlay placement for page {page_uid}",
+            db_path,
+            page_uid,
+            "overlay_placement",
+            [list(rect), rotation, resized, deskew],
+            lambda: bool(
+                self._write_service.save_page_overlay_placement_result(
+                    db_path,
+                    page_uid,
+                    rect,
+                    rotation,
+                    resized,
+                    deskew,
+                    publish_database_refreshed_after_write=False,
+                ).write_success
+            ),
+            restore_authoritative=restore_authoritative,
+            project_value=project_value,
+        )
+
     def _schedule_visual_setting(
         self,
         kind: str,

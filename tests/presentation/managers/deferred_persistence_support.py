@@ -177,6 +177,34 @@ class FakeProjectWriteService:
         self.calls.append(("page_bitonal", db_path, page_uid, bitonal))
         return "save_page_bitonal" not in self.fail_methods
 
+    def save_page_overlay_placement_result(
+        self,
+        db_path: str,
+        page_uid: str,
+        overlay_rect: tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: float,
+        publish_database_refreshed_after_write: bool = True,
+    ) -> WriteReloadResult:
+        self.calls.append(
+            (
+                "page_overlay_placement",
+                db_path,
+                page_uid,
+                overlay_rect,
+                overlay_rotation,
+                overlay_resized,
+                deskew_rotation,
+                publish_database_refreshed_after_write,
+            )
+        )
+        success = "save_page_overlay_placement_result" not in self.fail_methods
+        return WriteReloadResult(
+            write_success=success,
+            reload_success=success,
+        )
+
     def save_page_overlay_rect_result(
         self,
         db_path: str,

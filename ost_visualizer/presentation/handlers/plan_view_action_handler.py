@@ -56,6 +56,10 @@ from ...domain.entities.takeoff import Takeoff
 from ...domain.services.annotation_text_storage import (
     first_unstorable_character_in_annotations,
 )
+from ...domain.services.overlay_alignment import (
+    initial_page_overlay_placement,
+    overlay_is_at_initial_placement,
+)
 from ...domain.services.page_scale_transform import (
     PageScale,
     rescale_annotation_position_between_page_scales,
@@ -67,6 +71,7 @@ from ...domain.services.takeoff_domain_service import (
 )
 from ..dialogs.select_named_view_dialog import SelectNamedViewDialog
 from ..managers.ui_access_manager import Feature
+from ..texts import ACTION_ALIGN_OVERLAY_IMAGE_LABEL, ACTION_RESET_OVERLAY_IMAGE_LABEL
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.selection_clipboard_service import SelectionClipboardService
 from ..services.undo_redo_service import (
@@ -412,6 +417,7 @@ class PlanViewActionHandler:
     def connect_signals(self) -> None:
         pv = self._plan_view
         pv.set_overlay_rect_save_handler(self.save_current_page_overlay_rect)
+        pv.set_overlay_placement_save_handler(self.save_current_page_overlay_placement)
         pv.assign_to_area_requested.connect(self.on_assign_to_area)
         pv.reassign_condition_requested.connect(self.on_reassign_condition)
         pv.set_negative_requested.connect(self.on_set_negative)
@@ -677,6 +683,198 @@ class PlanViewActionHandler:
         page.overlay_rect = overlay_rect
         if self._plan_context_is_current(bid_ref, (page_uid,), page_identities):
             self._plan_view.project_overlay_rect(page_uid, overlay_rect)
+
+    def save_current_page_overlay_placement(
+        self,
+        overlay_rect: tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: Optional[float] = None,
+        *,
+        label: str = ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
+    ) -> bool:
+        if not self._is_allowed(Feature.EDIT_PAGE_SETTINGS):
+            return False
+        bid_ref = self._ui_state.get_selected_bid_ref()
+        page_uid = self._ui_state.active_page_uid
+        page = self._data_svc.get_page(page_uid) if bid_ref and page_uid else None
+        if page is None:
+            return False
+        before = self._overlay_placement_of(page)
+        after = (
+            tuple(float(value) for value in overlay_rect),
+            float(overlay_rotation),
+            bool(overlay_resized),
+            before[3] if deskew_rotation is None else float(deskew_rotation),
+        )
+        if not self._schedule_overlay_placement(bid_ref, str(page_uid), after, before):
+            return False
+        self._undo_svc.push_for_bid(
+            bid_ref,
+            lambda done: self._replay_overlay_placement(
+                bid_ref, str(page_uid), before, done
+            ),
+            lambda done: self._replay_overlay_placement(
+                bid_ref, str(page_uid), after, done
+            ),
+            label=label,
+        )
+        return True
+
+    def can_reset_current_page_overlay_image(self) -> bool:
+        page = self._current_overlay_page()
+        return page is not None and initial_page_overlay_placement(page) is not None
+
+    def reset_current_page_overlay_image(self) -> bool:
+        page = self._current_overlay_page()
+        initial = initial_page_overlay_placement(page) if page is not None else None
+        if initial is None or not self._is_allowed(Feature.EDIT_PAGE_SETTINGS):
+            return False
+        self._plan_view.cancel_overlay_move_mode()
+        if overlay_is_at_initial_placement(page):
+            return False
+        return self.save_current_page_overlay_placement(
+            initial.rect,
+            initial.rotation,
+            initial.resized,
+            initial.deskew,
+            label=ACTION_RESET_OVERLAY_IMAGE_LABEL,
+        )
+
+    def _current_overlay_page(self):
+        page_uid = self._ui_state.active_page_uid
+        if not self._ui_state.get_selected_bid_ref() or not page_uid:
+            return None
+        return self._data_svc.get_page(page_uid)
+
+    @staticmethod
+    def _overlay_placement_of(page) -> tuple:
+        return (
+            tuple(float(value) for value in page.overlay_rect),
+            float(page.overlay_rotation),
+            bool(page.overlay_resized),
+            float(page.deskew_rotation_overlay or 0.0),
+        )
+
+    def _schedule_overlay_placement(
+        self, bid_ref, page_uid: str, target: tuple, restore: tuple
+    ) -> bool:
+        page = self._data_svc.get_page(page_uid)
+        if page is None:
+            return False
+        page_identities = ((page_uid, page),)
+        accepted = self._deferred_persistence.schedule_page_overlay_placement(
+            bid_ref.file_path,
+            page_uid,
+            *target,
+            bid_uid=bid_ref.bid_uid,
+            restore_authoritative=lambda: self._project_overlay_placement_if_current(
+                bid_ref, page_uid, restore, page_identities
+            ),
+            project_value=lambda: self._project_overlay_placement_if_current(
+                bid_ref, page_uid, target, page_identities
+            ),
+        )
+        if not accepted:
+            return False
+        self._set_page_overlay_placement(page, target)
+        return bool(self._deferred_persistence.flush_for_file(bid_ref.file_path))
+
+    @staticmethod
+    def _set_page_overlay_placement(page, placement: tuple) -> None:
+        (
+            page.overlay_rect,
+            page.overlay_rotation,
+            page.overlay_resized,
+            page.deskew_rotation_overlay,
+        ) = placement
+
+    def _project_overlay_placement_if_current(
+        self,
+        bid_ref,
+        page_uid: str,
+        placement: tuple,
+        page_identities: tuple[tuple[str, object], ...],
+    ) -> None:
+        if (
+            self._ui_state.get_selected_bid_ref() != bid_ref
+            or not self._page_identities_are_current((page_uid,), page_identities)
+        ):
+            return
+        page = self._data_svc.get_page(page_uid)
+        if page is None:
+            return
+        self._set_page_overlay_placement(page, placement)
+        if self._plan_context_is_current(bid_ref, (page_uid,), page_identities):
+            self._plan_view.project_overlay_placement(
+                page_uid, placement[0], placement[1], placement[3]
+            )
+        self._event_bus.publish(
+            AppEvents.PAGE_METADATA_CHANGED,
+            database_id=bid_ref.file_path,
+            bid_uid=str(bid_ref.bid_uid),
+            page_uids=(page_uid,),
+            changed_fields=("overlay_placement",),
+        )
+
+    def _replay_overlay_placement(
+        self,
+        bid_ref,
+        page_uid: str,
+        placement: tuple,
+        done: Callable[[QueuedMutationResult], None],
+    ) -> None:
+        page = self._data_svc.get_page(page_uid)
+        if page is None:
+            raise HistoryTargetUnavailableError(page_uid)
+        page_identities = ((page_uid, page),)
+        self._deferred_persistence.flush_for_file(bid_ref.file_path)
+
+        def complete(result) -> None:
+            if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+                self._project_overlay_placement_if_current(
+                    bid_ref, page_uid, placement, page_identities
+                )
+            done(result)
+
+        rect, rotation, resized, deskew = placement
+        queued = self._write_svc.queue_page_setting_if_sql(
+            bid_ref.file_path,
+            page_uid,
+            "overlay_placement",
+            [list(rect), rotation, resized, deskew],
+            callback=complete,
+        )
+        if queued is None:
+            result = self._write_svc.save_page_overlay_placement_result(
+                bid_ref.file_path,
+                page_uid,
+                rect,
+                rotation,
+                resized,
+                deskew,
+                publish_database_refreshed_after_write=False,
+            )
+            committed = bool(result.write_success)
+            complete(self._local_history_result(bid_ref, committed))
+        elif not queued:
+            done(self._local_history_result(bid_ref, False))
+
+    @staticmethod
+    def _local_history_result(bid_ref, committed: bool) -> QueuedMutationResult:
+        status = (
+            MutationOutcomeStatus.COMMITTED
+            if committed
+            else MutationOutcomeStatus.REJECTED
+        )
+        return QueuedMutationResult(
+            database_id=bid_ref.file_path,
+            runtime_generation=0,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=status,
+            message="",
+            commit_attempted=committed,
+        )
 
     def can_paste_to_current_bid(self) -> bool:
         bid_ref = self._ui_state.get_selected_bid_ref()

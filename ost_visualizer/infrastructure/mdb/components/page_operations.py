@@ -1,3 +1,4 @@
+import math
 import pyodbc
 from ....application.dtos.page_write_errors import PageScaleRangeError
 from ....domain.entities.annotation import annotation_rotation_index
@@ -353,39 +354,10 @@ class PageOperationsMixin:
         overlay_rect: tuple[float, float, float, float],
     ) -> bool:
         try:
-            rect_text = serialize_overlay_rect_storage(overlay_rect)
-            rect_x, rect_y, _, _ = parse_overlay_rect_storage(rect_text)
-            with self._connection(db_path) as conn:
-                schema = self._schema(conn)
-                cursor = conn.cursor()
-                require_single_bid_scope_for_uids(cursor, "BidPages", (page_uid,))
-                cursor.execute(
-                    "SELECT [ScaleFactor1], [ScaleFactor2] "
-                    "FROM [BidPages] WHERE [UID]=?",
-                    int(page_uid),
-                )
-                row = cursor.fetchone()
-                if row is None:
-                    raise ValueError(f"Page {page_uid} does not exist")
-                if overlay_units_per_sheet_inch(row[0], row[1]) is None:
-                    raise ValueError(
-                        f"Page {page_uid} requires finite positive scale factors"
-                    )
-                values = {
-                    "OverlayRect": rect_text,
-                    "OverlayOffsetX": float(rect_x),
-                    "OverlayOffsetY": float(rect_y),
-                }
-                return self._execute_update_values(
-                    cursor,
-                    schema,
-                    "BidPages",
-                    values,
-                    ("UID",),
-                    "[UID]=?",
-                    [int(page_uid)],
-                    "save_page_overlay_rect",
-                )
+            values = self._overlay_rect_values(overlay_rect)
+            return self._save_overlay_values(
+                db_path, page_uid, values, "save_page_overlay_rect"
+            )
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -395,6 +367,85 @@ class PageOperationsMixin:
                 db_path,
             )
             return False
+
+    def save_page_overlay_placement(
+        self,
+        db_path: str,
+        page_uid: str,
+        overlay_rect: tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: float,
+    ) -> bool:
+        try:
+            values = self._overlay_rect_values(overlay_rect)
+            rotation = float(overlay_rotation)
+            deskew = float(deskew_rotation)
+            if not math.isfinite(rotation) or not math.isfinite(deskew):
+                raise ValueError("Overlay rotation must be finite")
+            _, _, rect_w, rect_h = parse_overlay_rect_storage(values["OverlayRect"])
+            if rect_w <= 0.0 or rect_h <= 0.0:
+                raise ValueError("Overlay placement needs a positive size")
+            values["OverlayRotation"] = rotation
+            values["OverlayResized"] = -1 if overlay_resized else 0
+            values["DeskewRotationOverlay"] = deskew
+            return self._save_overlay_values(
+                db_path, page_uid, values, "save_page_overlay_placement"
+            )
+        except Exception as exc:
+            if self._record_caught_mutation_error(exc):
+                raise
+            self.logger.exception(
+                "Failed to save page overlay placement for page %s in %s",
+                page_uid,
+                db_path,
+            )
+            return False
+
+    @staticmethod
+    def _overlay_rect_values(
+        overlay_rect: tuple[float, float, float, float],
+    ) -> dict[str, object]:
+        rect_text = serialize_overlay_rect_storage(overlay_rect)
+        rect_x, rect_y, _, _ = parse_overlay_rect_storage(rect_text)
+        return {
+            "OverlayRect": rect_text,
+            "OverlayOffsetX": float(rect_x),
+            "OverlayOffsetY": float(rect_y),
+        }
+
+    def _save_overlay_values(
+        self,
+        db_path: str,
+        page_uid: str,
+        values: dict[str, object],
+        operation: str,
+    ) -> bool:
+        with self._connection(db_path) as conn:
+            schema = self._schema(conn)
+            cursor = conn.cursor()
+            require_single_bid_scope_for_uids(cursor, "BidPages", (page_uid,))
+            cursor.execute(
+                "SELECT [ScaleFactor1], [ScaleFactor2] FROM [BidPages] WHERE [UID]=?",
+                int(page_uid),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError(f"Page {page_uid} does not exist")
+            if overlay_units_per_sheet_inch(row[0], row[1]) is None:
+                raise ValueError(
+                    f"Page {page_uid} requires finite positive scale factors"
+                )
+            return self._execute_update_values(
+                cursor,
+                schema,
+                "BidPages",
+                values,
+                ("UID",),
+                "[UID]=?",
+                [int(page_uid)],
+                operation,
+            )
 
     def save_page_invert(self, db_path: str, page_uid: str, invert: bool) -> bool:
         try:

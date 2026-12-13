@@ -1,7 +1,10 @@
 import math
 import ntpath
 from typing import Optional, Sequence
-from ....domain.entities.overlay import overlay_units_per_sheet_inch
+from ....domain.entities.overlay import (
+    InitialOverlayPlacement,
+    initial_overlay_placement,
+)
 
 EMPTY_OVERLAY_RECT = (0.0, 0.0, 0.0, 0.0)
 EMPTY_OVERLAY_RECT_STORAGE_MARKER = "*"
@@ -54,20 +57,10 @@ def full_page_overlay_rect(
     scale_factor1: float,
     scale_factor2: float,
 ) -> str:
-    overlay_units = overlay_units_per_sheet_inch(scale_factor1, scale_factor2)
-    if overlay_units is None:
-        raise ValueError("Overlay calibration must contain finite positive values")
-    try:
-        width = float(width_inches)
-        height = float(height_inches)
-    except OverflowError as exc:
-        raise ValueError("Page dimensions must be finite") from exc
-    if not math.isfinite(width) or not math.isfinite(height):
-        raise ValueError("Page dimensions must be finite")
-    if width <= 0.0 or height <= 0.0:
-        raise ValueError("Page dimensions must be positive")
     return serialize_overlay_rect_storage(
-        (0.0, 0.0, width * overlay_units, height * overlay_units)
+        initial_overlay_placement(
+            width_inches, height_inches, scale_factor1, scale_factor2
+        ).rect
     )
 
 
@@ -81,24 +74,23 @@ def replacement_overlay_storage_values(
     original_image_path: str,
 ) -> dict[str, object]:
     path = str(overlay_image_path or "")
-    values = {
-        "OverlayImagePath": path,
-        "OverlayRect": (
-            full_page_overlay_rect(
-                width_inches,
-                height_inches,
-                scale_factor1,
-                scale_factor2,
-            )
-            if path
-            else ""
-        ),
-        "OverlayOffsetX": 0.0,
-        "OverlayOffsetY": 0.0,
-        "OverlayRotation": 0.0,
-        "OverlayResized": 0,
-        "DeskewRotationOverlay": 0.0,
-    }
+    values: dict[str, object] = {"OverlayImagePath": path, "OverlayRect": ""}
+    if path:
+        placement = initial_overlay_placement(
+            width_inches, height_inches, scale_factor1, scale_factor2
+        )
+        values["OverlayRect"] = serialize_overlay_rect_storage(placement.rect)
+    else:
+        placement = InitialOverlayPlacement(EMPTY_OVERLAY_RECT)
+    values.update(
+        {
+            "OverlayOffsetX": placement.rect[0],
+            "OverlayOffsetY": placement.rect[1],
+            "OverlayRotation": placement.rotation,
+            "OverlayResized": -1 if placement.resized else 0,
+            "DeskewRotationOverlay": placement.deskew,
+        }
+    )
     if not path:
         values["Show"] = 0
     elif not str(original_image_path or ""):

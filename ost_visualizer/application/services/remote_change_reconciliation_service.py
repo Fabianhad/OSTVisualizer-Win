@@ -345,6 +345,7 @@ class RemoteChangeReconciliationService:
                             "scale",
                             "name",
                             "overlay_rect",
+                            "overlay_placement",
                             "invert",
                             "bitonal",
                             "show_mode",

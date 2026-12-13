@@ -569,6 +569,45 @@ class DeferredPersistenceManagerTests(_DeferredPersistenceManagerFixture):
         )
         self.assertEqual(self.manager.pending_count, 0)
 
+    def test_overlay_placement_writes_rect_rotation_resized_and_deskew_on_flush(self):
+        self.assertTrue(
+            self.manager.schedule_page_overlay_placement(
+                "a.mdb", "p1", (1, 2.5, 3, 4.25), 0.125, True, -0.003
+            )
+        )
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(
+            self.service.calls,
+            [
+                (
+                    "page_overlay_placement",
+                    "a.mdb",
+                    "p1",
+                    (1.0, 2.5, 3.0, 4.25),
+                    0.125,
+                    True,
+                    -0.003,
+                    False,
+                )
+            ],
+        )
+
+    def test_overlay_placement_supersedes_a_pending_move_of_the_same_page(self):
+        self.manager.schedule_page_overlay_rect("a.mdb", "p1", (9, 9, 3, 4))
+        self.manager.schedule_page_overlay_rect("a.mdb", "p2", (5, 5, 3, 4))
+        self.manager.schedule_page_overlay_placement(
+            "a.mdb", "p1", (1, 2, 3, 4), -0.5, False, 0.0
+        )
+        self.assertEqual(self.manager.pending_count, 2)
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(
+            sorted(call[:3] for call in self.service.calls),
+            [
+                ("page_overlay_placement", "a.mdb", "p1"),
+                ("page_overlay_rect", "a.mdb", "p2"),
+            ],
+        )
+
     def test_overlay_schedule_is_rejected_after_shutdown_begins(self):
         self.manager.begin_shutdown()
         self.assertFalse(
@@ -5241,6 +5280,9 @@ class DeferredPersistenceManagerSecondPassContractTests(
         manager.schedule_page_invert(self.DB, "p2", True)
         manager.schedule_page_bitonal(self.DB, "p3", False)
         manager.schedule_page_overlay_rect(self.DB, "p4", (1, 2, 3.5, 4))
+        manager.schedule_page_overlay_placement(
+            self.DB, "p5", (1, 2, 3.5, 4), 0.25, True, 0.01
+        )
         self.assertTrue(manager.flush())
         self.assertEqual(
             queue.requests,
@@ -5252,6 +5294,12 @@ class DeferredPersistenceManagerSecondPassContractTests(
                 (self.DB, "p2", "invert", [True]),
                 (self.DB, "p3", "bitonal", [False]),
                 (self.DB, "p4", "overlay_rect", [[1.0, 2.0, 3.5, 4.0]]),
+                (
+                    self.DB,
+                    "p5",
+                    "overlay_placement",
+                    [[1.0, 2.0, 3.5, 4.0], 0.25, True, 0.01],
+                ),
             ],
         )
         self.assertEqual(self.service.calls, [])

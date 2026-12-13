@@ -35,6 +35,8 @@ class ToolbarStateCoordinator:
         self._backout_action: Optional[QtGui.QAction] = None
         self._annotation_tool_actions: list[QtGui.QAction] = []
         self._move_overlay_action: Optional[QtGui.QAction] = None
+        self._align_overlay_action: Optional[QtGui.QAction] = None
+        self._reset_overlay_image_action: Optional[QtGui.QAction] = None
         self._cover_sheet_button: Optional[QtWidgets.QToolButton] = None
         self._page_settings_bar = None
         self._bid_layers_sidebar = None
@@ -88,6 +90,12 @@ class ToolbarStateCoordinator:
 
     def set_move_overlay_action(self, action: QtGui.QAction) -> None:
         self._move_overlay_action = action
+
+    def set_overlay_alignment_actions(
+        self, align_action: QtGui.QAction, reset_action: QtGui.QAction
+    ) -> None:
+        self._align_overlay_action = align_action
+        self._reset_overlay_image_action = reset_action
 
     def set_cover_sheet_button(self, btn: QtWidgets.QToolButton) -> None:
         self._cover_sheet_button = btn
@@ -411,6 +419,19 @@ class ToolbarStateCoordinator:
         )
         if self._move_overlay_action:
             self._move_overlay_action.setEnabled(can_move_overlay)
+        if self._align_overlay_action:
+            self._align_overlay_action.setEnabled(
+                can_move_overlay and self.plan_view.can_align_overlay_image()
+            )
+        if self._reset_overlay_image_action:
+            handler = self.plan_view_handler
+            self._reset_overlay_image_action.setEnabled(
+                bool(
+                    can_move_overlay
+                    and handler
+                    and handler.can_reset_current_page_overlay_image()
+                )
+            )
         select_allowed = page_context_current and plan_access.can_select_plan_items
         edit_allowed = page_context_current and plan_access.can_edit_plan_items
         inline_edit_allowed = (
@@ -521,6 +542,8 @@ class ToolbarStateCoordinator:
         self._backout_action = None
         self._annotation_tool_actions = []
         self._move_overlay_action = None
+        self._align_overlay_action = None
+        self._reset_overlay_image_action = None
         self._cover_sheet_button = None
         self._page_settings_bar = None
         self._bid_layers_sidebar = None

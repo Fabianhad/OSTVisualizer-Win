@@ -1,5 +1,6 @@
 import unittest
 from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_DEFAULT,
     CURSOR_MODE_MOVE_OVERLAY,
@@ -29,6 +30,7 @@ class CursorModeConstantsTest(unittest.TestCase):
         self.assertEqual(CURSOR_MODE_PASTE_BACKOUT, "paste_backout")
         self.assertEqual(CURSOR_MODE_MOVE_OVERLAY, "move_overlay")
         self.assertEqual(CURSOR_MODE_MOVE_OVERLAY_HANDLE, "move_overlay_handle")
+        self.assertEqual(CURSOR_MODE_ALIGN_OVERLAY, "align_overlay")
 
     def test_passive_mouse_tracking_modes_include_select_and_preview_modes(self):
         self.assertEqual(
@@ -42,6 +44,7 @@ class CursorModeConstantsTest(unittest.TestCase):
                 CURSOR_MODE_SLOPE_ROTATE,
                 CURSOR_MODE_MOVE_OVERLAY,
                 CURSOR_MODE_MOVE_OVERLAY_HANDLE,
+                CURSOR_MODE_ALIGN_OVERLAY,
             },
         )
 
@@ -56,6 +59,7 @@ class CursorModeConstantsTest(unittest.TestCase):
                 CURSOR_MODE_PASTE_BACKOUT,
                 CURSOR_MODE_MOVE_OVERLAY,
                 CURSOR_MODE_MOVE_OVERLAY_HANDLE,
+                CURSOR_MODE_ALIGN_OVERLAY,
             },
         )
         for navigation_mode in (

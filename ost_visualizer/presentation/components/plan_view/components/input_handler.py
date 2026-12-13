@@ -44,6 +44,8 @@ from ....actions.action_ids import (
 )
 from ....config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
 from ....managers.shortcut_registry import (
+    KEY_APPLY_OVERLAY_ALIGNMENT,
+    KEY_APPLY_OVERLAY_ALIGNMENT_KEYPAD,
     KEY_CANCEL,
     KEY_COPY,
     KEY_DELETE_SELECTION,
@@ -54,6 +56,7 @@ from ....managers.shortcut_registry import (
     KEY_NUDGE_UP,
     KEY_PASTE,
     KEY_REDO,
+    KEY_REMOVE_ALIGNMENT_POINT,
     KEY_ROTATE,
     KEY_SELECT_ALL,
     KEY_UNDO,
@@ -63,6 +66,7 @@ from ....managers.shortcut_registry import (
 from ....managers.context_menu_manager import ContextMenuManager
 from ....modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY_HANDLE,
     CURSOR_MODE_PAN,
@@ -465,6 +469,7 @@ class InputHandlerMixin:
             CURSOR_MODE_PLACE,
             CURSOR_MODE_MOVE_OVERLAY,
             CURSOR_MODE_MOVE_OVERLAY_HANDLE,
+            CURSOR_MODE_ALIGN_OVERLAY,
         ):
             event.accept()
             return
@@ -522,6 +527,17 @@ class InputHandlerMixin:
                     return
             if event.button() == Qt.MouseButton.LeftButton:
                 self._commit_overlay_move()
+                event.accept()
+                return
+            if (
+                event.button() != Qt.MouseButton.RightButton
+                or not advanced_mouse_controls
+            ):
+                event.accept()
+                return
+        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._handle_overlay_align_press(vp_pos)
                 event.accept()
                 return
             if (
@@ -1031,6 +1047,11 @@ class InputHandlerMixin:
             self._preview_overlay_move(self.mapToScene(cur_vp))
             event.accept()
             return
+        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY:
+            if not self._apply_pan_update(cur_vp):
+                self._update_overlay_align_magnifier(cur_vp)
+            event.accept()
+            return
         if self._rotation_drag_active:
             scene_pos = self.mapToScene(cur_vp)
             dx = scene_pos.x() - self._rotate_center_scene.x()
@@ -1302,6 +1323,12 @@ class InputHandlerMixin:
             event.accept()
             return
         if self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY_HANDLE:
+            event.accept()
+            return
+        if (
+            self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
             event.accept()
             return
         if self._rotation_drag_active and event.button() == Qt.MouseButton.LeftButton:
@@ -2459,6 +2486,20 @@ class InputHandlerMixin:
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
 
+    def _handle_align_key(self, event) -> bool:
+        key = event.key()
+        if key == KEY_CANCEL:
+            self.cancel_overlay_move_mode(restore_preview=True)
+        elif key in (KEY_APPLY_OVERLAY_ALIGNMENT, KEY_APPLY_OVERLAY_ALIGNMENT_KEYPAD):
+            self.apply_overlay_alignment()
+        elif key == KEY_REMOVE_ALIGNMENT_POINT:
+            self.remove_last_overlay_alignment_point()
+            self._update_overlay_align_magnifier(self._last_mouse_vp_pos)
+        else:
+            return False
+        event.accept()
+        return True
+
     def keyPressEvent(self, event) -> None:
         if event.key() == KEY_CANCEL and self.is_text_annotation_inline_edit_active():
             self._finish_active_inline_text_edit(commit=False)
@@ -2561,6 +2602,10 @@ class InputHandlerMixin:
         ):
             self.cancel_overlay_move_mode(restore_preview=True)
             event.accept()
+            return
+        if self._cursor_mode == CURSOR_MODE_ALIGN_OVERLAY and self._handle_align_key(
+            event
+        ):
             return
         if self._cursor_mode == CURSOR_MODE_PLACE and event.key() == KEY_CANCEL:
             self.finish_intelligent_paste_placement()
@@ -2704,6 +2749,7 @@ class InputHandlerMixin:
             CURSOR_MODE_PLACE,
             CURSOR_MODE_ANNOTATION_PLACE,
             CURSOR_MODE_PASTE_BACKOUT,
+            CURSOR_MODE_ALIGN_OVERLAY,
         ):
             return Qt.CursorShape.CrossCursor
         if self._zoom_press_ctrl:

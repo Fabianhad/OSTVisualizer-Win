@@ -67,12 +67,16 @@ from ...shared.texts import (
     EXPORT_SERVICE_TITLE_3D_VIEW,
 )
 from ..texts import (
+    ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
+    ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP,
     ACTION_MOVE_OVERLAY_IMAGE_LABEL,
     ACTION_MOVE_OVERLAY_IMAGE_TOOLTIP,
     ACTION_NEXT_PAGE_LABEL,
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PREVIOUS_PAGE_LABEL,
     ACTION_PREVIOUS_PAGE_TOOLTIP,
+    ACTION_RESET_OVERLAY_IMAGE_LABEL,
+    ACTION_RESET_OVERLAY_IMAGE_TOOLTIP,
     ACTION_RESET_VIEW_LABEL,
     ACTION_RESET_VIEW_TOOLTIP,
     ACTION_ZOOM_IN_LABEL,
@@ -302,6 +306,8 @@ class ComponentBundle:
     zoom_mode_action: QtGui.QAction
     backout_action: QtGui.QAction
     move_overlay_action: QtGui.QAction
+    align_overlay_action: QtGui.QAction
+    reset_overlay_image_action: QtGui.QAction
     cover_sheet_button: QtWidgets.QToolButton
     page_settings_bar: PageSettingsBar
     bid_layers_sidebar: BidLayersSidebar
@@ -1098,6 +1104,23 @@ class ComponentBuilder:
             lambda _checked=False: plan_view.show_overlay_move_handle()
         )
         overlay_tools_toolbar.addAction(move_overlay_action)
+        align_overlay_action = QtGui.QAction(
+            ACTION_ALIGN_OVERLAY_IMAGE_LABEL, viewer_container
+        )
+        IconManager.apply(align_overlay_action, IconId.ALIGN_OVERLAY_IMAGE)
+        align_overlay_action.setToolTip(ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP)
+        align_overlay_action.setEnabled(False)
+        align_overlay_action.triggered.connect(
+            lambda _checked=False: plan_view.start_overlay_alignment()
+        )
+        overlay_tools_toolbar.addAction(align_overlay_action)
+        reset_overlay_image_action = QtGui.QAction(
+            ACTION_RESET_OVERLAY_IMAGE_LABEL, viewer_container
+        )
+        IconManager.apply(reset_overlay_image_action, IconId.RESET_OVERLAY_IMAGE)
+        reset_overlay_image_action.setToolTip(ACTION_RESET_OVERLAY_IMAGE_TOOLTIP)
+        reset_overlay_image_action.setEnabled(False)
+        overlay_tools_toolbar.addAction(reset_overlay_image_action)
         workspace_main_toolbar = QtWidgets.QToolBar(self.window)
         workspace_main_toolbar.setWindowTitle(MAIN_TOOLBAR_LABEL)
         workspace_main_toolbar.setMovable(True)
@@ -1434,6 +1457,8 @@ class ComponentBuilder:
             zoom_mode_action=zoom_mode_action,
             backout_action=backout_action,
             move_overlay_action=move_overlay_action,
+            align_overlay_action=align_overlay_action,
+            reset_overlay_image_action=reset_overlay_image_action,
             cover_sheet_button=cover_sheet_button,
             page_settings_bar=page_settings_bar,
             bid_layers_sidebar=bid_layers_sidebar,

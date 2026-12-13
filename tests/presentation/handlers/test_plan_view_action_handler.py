@@ -52,6 +52,7 @@ from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.file_state import normalize_path
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.overlay import initial_overlay_placement
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.handlers import (
     plan_view_action_handler as handler_module,
@@ -59,12 +60,16 @@ from ost_visualizer.presentation.handlers import (
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.services.annotation_history import (
     HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
     AnnotationHistoryDependencyError,
 )
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
+from ost_visualizer.presentation.services.undo_redo_service import (
+    HistoryTargetUnavailableError,
+    UndoRedoService,
+)
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
     build_placed_annotation_spec,
@@ -251,6 +256,17 @@ class FakePlanView:
     def project_overlay_rect(self, page_uid, overlay_rect):
         self.projected_overlay_rects.append((page_uid, overlay_rect))
         return True
+
+    def project_overlay_placement(
+        self, page_uid, overlay_rect, overlay_rotation, overlay_deskew=None
+    ):
+        self.projected_overlay_rects.append(
+            (page_uid, overlay_rect, overlay_rotation, overlay_deskew)
+        )
+        return True
+
+    def cancel_overlay_move_mode(self):
+        self.overlay_edits_cancelled = getattr(self, "overlay_edits_cancelled", 0) + 1
 
     def get_coordinate_system(self):
         return SimpleNamespace(parse_position=lambda position: list(position))
@@ -3207,6 +3223,343 @@ class PlanViewActionHandlerSaveCurrentPageOverlayRectTests(
         self.assertFalse(handler.save_current_page_overlay_rect((1, 2.5, 3, 4.25)))
         self.assertEqual(deferred.overlay_rect_calls, [])
         self.assertEqual(data.get_page("p1").overlay_rect, original_rect)
+
+
+class _PlacementDeferred:
+    def __init__(self, accepts=True, flushes=True):
+        self.accepts = accepts
+        self.flushes = flushes
+        self.calls = []
+        self.callbacks = []
+        self.flushed = []
+
+    def schedule_page_overlay_placement(
+        self,
+        db_path,
+        page_uid,
+        overlay_rect,
+        overlay_rotation,
+        overlay_resized,
+        deskew_rotation,
+        **callbacks,
+    ):
+        self.calls.append(
+            (db_path, page_uid, tuple(overlay_rect), overlay_rotation, overlay_resized, deskew_rotation)
+        )
+        self.callbacks.append(callbacks)
+        return self.accepts
+
+    def flush_for_file(self, db_path):
+        self.flushed.append(db_path)
+        return self.flushes
+
+
+class _PlacementUndo:
+    def __init__(self):
+        self.entries = []
+
+    def push_for_bid(self, bid_ref, undo_submit, redo_submit, *, label="", **_targets):
+        self.entries.append((bid_ref, undo_submit, redo_submit, label))
+        return object()
+
+    def run(self, index, which):
+        results = []
+        submit = self.entries[index][1 if which == "undo" else 2]
+        submit(results.append)
+        return results
+
+
+class _PlacementWrite(FakeWriteService):
+    def __init__(self, sql=False, sql_accepts=True):
+        super().__init__()
+        self.sql = sql
+        self.sql_accepts = sql_accepts
+        self.placement_saves = []
+        self.queued_placements = []
+        self.save_succeeds = True
+
+    def queue_page_setting_if_sql(self, database_id, page_uid, setting_kind, values, *, callback=None, **_kw):
+        if not self.sql:
+            return None
+        self.queued_placements.append((database_id, page_uid, setting_kind, values, callback))
+        return self.sql_accepts
+
+    def save_page_overlay_placement_result(
+        self, db_path, page_uid, rect, rotation, resized, deskew, publish_database_refreshed_after_write=True
+    ):
+        self.placement_saves.append(
+            (db_path, page_uid, tuple(rect), rotation, resized, deskew, publish_database_refreshed_after_write)
+        )
+        return WriteReloadResult(
+            write_success=self.save_succeeds, reload_success=self.save_succeeds
+        )
+
+
+class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
+    """PlanViewActionHandler.save_current_page_overlay_placement and its history."""
+
+    OLD = ((0.0, 0.0, 10.0, 10.0), 0.0, False, 0.0)
+    NEW = ((1.0, 2.0, 30.0, 20.0), 0.05, True, 0.0)
+    INITIAL = ((0.0, 0.0, 36.0, 24.0), 0.0, False, 0.0)
+
+    def handler(self, *, allowed=True, deferred=None, write=None, undo=None, data=None):
+        data = data or FakeProjectData()
+        page = data.get_page("p1")
+        (
+            page.overlay_rect,
+            page.overlay_rotation,
+            page.overlay_resized,
+            page.deskew_rotation_overlay,
+        ) = self.OLD
+        page.overlay_image_path = "overlay.pdf"
+        page.width_pts, page.height_pts = 36.0 * 72.0, 24.0 * 72.0
+        self.data = data
+        self.deferred = deferred or _PlacementDeferred()
+        self.write = write or _PlacementWrite()
+        self.undo = undo or _PlacementUndo()
+        self.plan_view = FakePlanView()
+        self.bus = FakeEventBus()
+        return PlanViewActionHandler(
+            plan_view=self.plan_view,
+            ui_state_manager=FakeUiState(),
+            project_data_svc=data,
+            project_write_svc=self.write,
+            annotation_write_svc=FakeAnnotationWriteService(),
+            page_settings_bar=FakePageSettingsBar(),
+            undo_svc=self.undo,
+            event_bus=self.bus,
+            ui_access_manager=FakeAccess(
+                {Feature.EDIT_PAGE_SETTINGS} if allowed else set()
+            ),
+            deferred_persistence_manager=self.deferred,
+        )
+
+    def page_state(self):
+        page = self.data.get_page("p1")
+        return (
+            tuple(page.overlay_rect),
+            page.overlay_rotation,
+            page.overlay_resized,
+            page.deskew_rotation_overlay,
+        )
+
+    def test_an_alignment_writes_now_and_is_one_undo_step(self):
+        handler = self.handler()
+        self.assertTrue(handler.save_current_page_overlay_placement(*self.NEW))
+        self.assertEqual(self.deferred.calls, [("bid.mdb", "p1", *self.NEW)])
+        self.assertEqual(self.deferred.callbacks[0]["bid_uid"], "7")
+        self.assertEqual(self.deferred.flushed, ["bid.mdb"])
+        self.assertEqual(self.page_state(), self.NEW)
+        self.assertEqual(len(self.undo.entries), 1)
+        self.assertEqual(self.undo.entries[0][3], texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL)
+
+    def test_undo_and_redo_rewrite_the_placements_on_an_access_bid(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        results = self.undo.run(0, "undo")
+        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.COMMITTED])
+        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.OLD, False))
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0))
+        self.undo.run(0, "redo")
+        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.NEW, False))
+        self.assertEqual(self.page_state(), self.NEW)
+        self.assertEqual(self.deferred.flushed, ["bid.mdb"] * 3)
+
+    def test_a_failed_undo_write_reports_rejected_and_keeps_the_model(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.write.save_succeeds = False
+        results = self.undo.run(0, "undo")
+        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED])
+        self.assertEqual(self.page_state(), self.NEW)
+
+    def test_undo_on_sql_queues_one_placement_and_projects_after_commit(self):
+        handler = self.handler(write=_PlacementWrite(sql=True))
+        handler.save_current_page_overlay_placement(*self.NEW)
+        results = self.undo.run(0, "undo")
+        self.assertEqual(results, [])
+        (db, page_uid, kind, values, callback), = self.write.queued_placements
+        self.assertEqual((db, page_uid, kind), ("bid.mdb", "p1", "overlay_placement"))
+        self.assertEqual(values, [list(self.OLD[0]), self.OLD[1], self.OLD[2], self.OLD[3]])
+        self.assertEqual(self.page_state(), self.NEW)
+        callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.COMMITTED))
+        self.assertEqual(self.page_state(), self.OLD)
+
+    def test_a_rejected_sql_undo_keeps_the_aligned_placement(self):
+        handler = self.handler(write=_PlacementWrite(sql=True))
+        handler.save_current_page_overlay_placement(*self.NEW)
+        results = []
+        self.undo.entries[0][1](results.append)
+        callback = self.write.queued_placements[0][4]
+        rejected = SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED)
+        callback(rejected)
+        self.assertEqual(results, [rejected])
+        self.assertEqual(self.page_state(), self.NEW)
+
+    def test_a_refused_sql_queue_reports_rejected(self):
+        handler = self.handler(write=_PlacementWrite(sql=True, sql_accepts=False))
+        handler.save_current_page_overlay_placement(*self.NEW)
+        results = self.undo.run(0, "undo")
+        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED])
+
+    def test_undo_of_a_deleted_page_is_unavailable(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        del self.data.pages["p1"]
+        with self.assertRaises(HistoryTargetUnavailableError):
+            self.undo.run(0, "undo")
+        self.assertEqual(self.write.placement_saves, [])
+
+    def test_permission_denied_saves_nothing(self):
+        handler = self.handler(allowed=False)
+        self.assertFalse(handler.save_current_page_overlay_placement(*self.NEW))
+        self.assertEqual(self.deferred.calls, [])
+        self.assertEqual(self.undo.entries, [])
+        self.assertEqual(self.page_state(), self.OLD)
+
+    def test_a_refused_schedule_saves_nothing(self):
+        handler = self.handler(deferred=_PlacementDeferred(accepts=False))
+        self.assertFalse(handler.save_current_page_overlay_placement(*self.NEW))
+        self.assertEqual(self.undo.entries, [])
+        self.assertEqual(self.page_state(), self.OLD)
+
+    def test_a_failed_flush_reports_failure_without_history(self):
+        handler = self.handler(deferred=_PlacementDeferred(flushes=False))
+        self.assertFalse(handler.save_current_page_overlay_placement(*self.NEW))
+        self.assertEqual(self.undo.entries, [])
+
+    def test_the_failure_callback_restores_the_previous_placement(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.deferred.callbacks[0]["restore_authoritative"]()
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0))
+
+    def test_an_alignment_keeps_the_page_deskew(self):
+        handler = self.handler()
+        self.data.get_page("p1").deskew_rotation_overlay = 0.004
+        self.assertTrue(handler.save_current_page_overlay_placement(*self.NEW[:3]))
+        self.assertEqual(self.deferred.calls[-1][-1], 0.004)
+        self.assertEqual(self.page_state()[3], 0.004)
+
+    def test_reset_puts_the_overlay_where_adding_it_puts_it(self):
+        handler = self.handler()
+        page = self.data.get_page("p1")
+        page.overlay_rotation, page.overlay_resized = 0.3, True
+        page.deskew_rotation_overlay = 0.002
+        self.assertTrue(handler.can_reset_current_page_overlay_image())
+        self.assertTrue(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.deferred.calls, [("bid.mdb", "p1", *self.INITIAL)])
+        self.assertEqual(self.page_state(), self.INITIAL)
+        self.assertEqual(
+            self.INITIAL[0], initial_overlay_placement(36.0, 24.0, 1.0, 1.0).rect
+        )
+        self.assertEqual(len(self.undo.entries), 1)
+        self.assertEqual(self.undo.entries[0][3], texts.ACTION_RESET_OVERLAY_IMAGE_LABEL)
+
+    def test_reset_after_an_alignment_goes_past_it_to_the_added_placement(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        later = ((5.0, 5.0, 31.0, 21.0), 0.06, True, 0.0)
+        handler.save_current_page_overlay_placement(*later)
+        self.assertTrue(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.page_state(), self.INITIAL)
+        self.assertEqual(len(self.undo.entries), 3)
+
+    def test_undo_brings_back_the_placement_before_reset_and_redo_resets_again(self):
+        handler = self.handler()
+        moved = ((4.0, 3.0, 30.0, 20.0), 0.1, True, -0.003)
+        page = self.data.get_page("p1")
+        (
+            page.overlay_rect,
+            page.overlay_rotation,
+            page.overlay_resized,
+            page.deskew_rotation_overlay,
+        ) = moved
+        handler.reset_current_page_overlay_image()
+        self.undo.run(0, "undo")
+        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *moved, False))
+        self.assertEqual(self.page_state(), moved)
+        self.undo.run(0, "redo")
+        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.INITIAL, False))
+        self.assertEqual(self.page_state(), self.INITIAL)
+
+    def test_reset_at_the_added_placement_does_nothing(self):
+        handler = self.handler()
+        page = self.data.get_page("p1")
+        (
+            page.overlay_rect,
+            page.overlay_rotation,
+            page.overlay_resized,
+            page.deskew_rotation_overlay,
+        ) = self.INITIAL
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.deferred.calls, [])
+        self.assertEqual(self.undo.entries, [])
+
+    def test_reset_ends_a_move_or_alignment_in_progress(self):
+        handler = self.handler()
+        handler.reset_current_page_overlay_image()
+        self.assertEqual(self.plan_view.overlay_edits_cancelled, 1)
+        self.deferred.callbacks[0]["project_value"]()
+        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.INITIAL[:2], 0.0))
+
+    def test_reset_without_permission_changes_nothing(self):
+        handler = self.handler(allowed=False)
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.deferred.calls, [])
+        self.assertEqual(self.undo.entries, [])
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertEqual(getattr(self.plan_view, "overlay_edits_cancelled", 0), 0)
+
+    def test_a_refused_reset_write_keeps_the_placement_and_history(self):
+        handler = self.handler(deferred=_PlacementDeferred(flushes=False))
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.undo.entries, [])
+
+    def test_reset_needs_an_overlay_and_a_calibration(self):
+        handler = self.handler()
+        page = self.data.get_page("p1")
+        page.scale_factor1 = 0.0
+        self.assertFalse(handler.can_reset_current_page_overlay_image())
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        page.scale_factor1 = 1.0
+        page.overlay_image_path = ""
+        self.assertFalse(handler.can_reset_current_page_overlay_image())
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.deferred.calls, [])
+
+    def test_a_committed_alignment_tells_other_page_views(self):
+        handler = self.handler()
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.assertEqual(self.bus.events, [])
+        self.deferred.callbacks[0]["project_value"]()
+        self.assertEqual(
+            self.bus.events,
+            [
+                (
+                    AppEvents.PAGE_METADATA_CHANGED,
+                    {
+                        "database_id": "bid.mdb",
+                        "bid_uid": "7",
+                        "page_uids": ("p1",),
+                        "changed_fields": ("overlay_placement",),
+                    },
+                )
+            ],
+        )
+        self.undo.run(0, "undo")
+        self.assertEqual(len(self.bus.events), 2)
+        self.assertEqual(self.bus.events[-1][1]["page_uids"], ("p1",))
+
+    def test_reset_acts_on_the_active_page_only(self):
+        handler = self.handler()
+        handler._ui_state.active_page_uid = "9"
+        self.data.get_page("9").overlay_image_path = None
+        self.assertFalse(handler.can_reset_current_page_overlay_image())
+        self.assertFalse(handler.reset_current_page_overlay_image())
+        self.assertEqual(self.page_state(), self.OLD)
 
 
 class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture):
@@ -12295,6 +12648,8 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
         saved_handlers = []
         validators = []
         plan_view.set_overlay_rect_save_handler = saved_handlers.append
+        placement_handlers = []
+        plan_view.set_overlay_placement_save_handler = placement_handlers.append
         plan_view.set_named_view_name_validator = validators.append
         undo = FakeUndoService()
         undo.undo = lambda: None
@@ -12308,6 +12663,9 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
         self.assertEqual(signals["undo_requested"].slots, [undo.undo])
         self.assertEqual(signals["redo_requested"].slots, [undo.redo])
         self.assertEqual(saved_handlers, [handler.save_current_page_overlay_rect])
+        self.assertEqual(
+            placement_handlers, [handler.save_current_page_overlay_placement]
+        )
         self.assertEqual(validators, [handler._validate_named_view_name])
 
     def test_the_plan_view_declares_every_signal_the_handler_connects(self):

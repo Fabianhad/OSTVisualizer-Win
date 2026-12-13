@@ -3843,6 +3843,7 @@ _USE_CASE_NAMES = (
     "save_page_show_mode",
     "save_page_overlay_image",
     "save_page_overlay_rect",
+    "save_page_overlay_placement",
     "save_page_invert",
     "save_page_bitonal",
     "save_page_image_adjustments",
@@ -4363,6 +4364,20 @@ def _local_rows(d=_Harness.DATABASE):
             {},
             lambda s: s.save_page_overlay_rect_result(
                 d, "20", (1.0, 2.0, 3.0, 4.0), False
+            ),
+        ),
+        (
+            "save_page_overlay_placement_result",
+            {},
+            lambda s: s.save_page_overlay_placement_result(
+                d, "20", (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01
+            ),
+        ),
+        (
+            "save_page_overlay_placement_result without refresh",
+            {},
+            lambda s: s.save_page_overlay_placement_result(
+                d, "20", (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01, False
             ),
         ),
         ("save_page_invert", {}, lambda s: s.save_page_invert(d, "20", True)),
@@ -5421,6 +5436,14 @@ def _plan_queue_rows(d=_Harness.DATABASE):
             None,
         ),
         (
+            "page overlay_placement",
+            {},
+            lambda s, cb: s.queue_page_settings(
+                d, "7", "overlay_placement", [["20", [1, 2, 3, 4], 0.25, True, 0.01]], cb
+            ),
+            None,
+        ),
+        (
             "page invert",
             {},
             lambda s, cb: s.queue_page_settings(d, "7", "invert", [["20", 1]], cb),
@@ -5952,6 +5975,22 @@ _LOCAL_EXPECTED = {
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record page:20@7 update fields=['overlay_rect']\n"
+    ),
+    "save_page_overlay_placement_result": (
+        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_page_overlay_placement.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01)\n"
+        "request page:20@7 child=False editors=False type=project_write\n"
+        "value True\n"
+        "record page:20@7 update fields=['overlay_placement']\n"
+        "reload C:/jobs/test.mdb\n"
+        "event DatabaseRefreshedEvent {'file_path': 'C:/jobs/test.mdb', 'image_sources_unchanged': True, 'mesh_scene_unchanged': False, 'page_scale_uids': ()}\n"
+    ),
+    "save_page_overlay_placement_result without refresh": (
+        "result=WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call save_page_overlay_placement.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01)\n"
+        "request page:20@7 child=False editors=False type=project_write\n"
+        "value True\n"
+        "record page:20@7 update fields=['overlay_placement']\n"
     ),
     "save_page_invert": (
         "result=True\n"
@@ -7858,6 +7897,21 @@ _PLAN_QUEUE_EXPECTED = {
         "updated page:20@7 deleted \n"
         "pages=('20',) conditions=() families=('pages',)\n"
     ),
+    "page overlay_placement": (
+        "request page_settings surface=main-plan bid=7 page='20'\n"
+        "resources page:20@7\n"
+        "dependencies \n"
+        "payload PageSettingsPayload(setting_kind='overlay_placement', updates_json='[[\"20\",[1,2,3,4],0.25,true,0.01]]')\n"
+        "lease=False\n"
+        "outcome committed\n"
+        "executed page:20@7 child=False editors=False type=page_settings id_ok=True hash_ok=True\n"
+        "call save_page_overlay_placement.execute('C:/jobs/test.mdb', '20', (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01)\n"
+        "value True\n"
+        "record page:20@7 update fields=['overlay_placement']\n"
+        "created=() maps=()\n"
+        "updated page:20@7 deleted \n"
+        "pages=('20',) conditions=() families=('pages',)\n"
+    ),
     "page invert": (
         "request page_settings surface=main-plan bid=7 page='20'\n"
         "resources page:20@7\n"
@@ -8995,6 +9049,70 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_rect_result without refresh|equivalent_path": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result|failure": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result|denied": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result|locked": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result|conflict": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+    ),
+    "save_page_overlay_placement_result|unknown": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result|reload_failed": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=[]"
+    ),
+    "save_page_overlay_placement_result|other_database": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+    ),
+    "save_page_overlay_placement_result|equivalent_path": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+    ),
+    "save_page_overlay_placement_result without refresh|failure": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|denied": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|locked": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|conflict": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=['SynchronizationConflictEvent']"
+    ),
+    "save_page_overlay_placement_result without refresh|unknown": (
+        "WriteReloadResult(value=None, write_success=False, reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|reload_failed": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|other_database": (
+        "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=0 events=[]"
+    ),
+    "save_page_overlay_placement_result without refresh|equivalent_path": (
         "WriteReloadResult(value=None, write_success=True, reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
@@ -12749,6 +12867,18 @@ _PLAN_QUEUE_SCENARIO_EXPECTED = {
         "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
+    "page overlay_placement|denied": (
+        "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+    ),
+    "page overlay_placement|conflict": (
+        "outcome=conflict message='stale' commit=False tokens=() conflict=yes authoritative=no created=() | "
+        "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
+    ),
+    "page overlay_placement|unknown": (
+        "outcome=commit_status_unknown message='The database rejected the page setting update.' commit=True tokens=('lease-1',) conflict=no authoritative=no created=() | "
+        "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
+    ),
     "page invert|denied": (
         "outcome=rejected message='The database rejected the page setting update.' commit=False tokens=() conflict=no authoritative=no created=() | "
         "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
@@ -15320,6 +15450,7 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
         "show_mode",
         "overlay_image",
         "overlay_rect",
+        "overlay_placement",
         "invert",
         "bitonal",
         "image_adjustments",
@@ -15408,6 +15539,16 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
                 (None, True, True),
                 (None, False, False),
                 [["20", [1.0, 2.0, 3.0, 4.0]]],
+            ),
+            page(
+                "overlay_placement",
+                "overlay_placement",
+                lambda s, d, b: s.save_page_overlay_placement_result(
+                    d, "20", (1.0, 2.0, 3.0, 4.0), 0.25, True, 0.01
+                ),
+                (None, True, True),
+                (None, False, False),
+                [["20", [1.0, 2.0, 3.0, 4.0], 0.25, True, 0.01]],
             ),
             page(
                 "invert",
@@ -15591,7 +15732,7 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
             ],
             [f"properties {kind}" for kind in self.PROPERTY_KINDS],
         )
-        self.assertEqual(len(operations), 8 + 7 + 3)
+        self.assertEqual(len(operations), 9 + 7 + 3)
         # The remaining two kinds of the page-setting vocabulary are in the Layer/Area
         # table; any other kind is not part of the vocabulary.
         harness = _Harness(sql=True)
@@ -15721,6 +15862,7 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
             ("show_mode", [2]),
             ("overlay_image", ["C:/o.png"]),
             ("overlay_rect", [[1.0, 2.0, 3.0, 4.0]]),
+            ("overlay_placement", [[1.0, 2.0, 3.0, 4.0], 0.25, True]),
             ("invert", [True]),
             ("bitonal", [False]),
             ("image_adjustments", [90, True, False, True, False]),
@@ -16385,7 +16527,7 @@ class QueuedResourceShapesVsWriterBidLockRuleTests(unittest.TestCase):
                     actual_allowed.add(label)
         self.assertEqual(actual_allowed, set(self.ALLOWED))
         # a new queue_* row must be classified: add it to ALLOWED or to this count
-        self.assertEqual(len(rows) - len(actual_allowed), 47)
+        self.assertEqual(len(rows) - len(actual_allowed), 48)
 
     def test_every_refused_command_is_also_refused_client_side_except_the_placement(
         self,
@@ -17538,6 +17680,11 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
                 "overlay_rect",
                 "save_page_overlay_rect",
                 [["20", [1, 2, 3, 4]], ["21", [1, 2, 3, 4]]],
+            ),
+            (
+                "overlay_placement",
+                "save_page_overlay_placement",
+                [["20", [1, 2, 3, 4], 0.1, False, 0.0], ["21", [1, 2, 3, 4], 0.1, False, 0.0]],
             ),
             ("invert", "save_page_invert", [["20", 1], ["21", 0]]),
             ("bitonal", "save_page_bitonal", [["20", 1], ["21", 0]]),
@@ -19238,6 +19385,7 @@ _PLAN_QUEUE_FAILURE_MESSAGES = {
     "page show_mode": "The page setting update was incomplete.",
     "page overlay_image": "The page setting update was incomplete.",
     "page overlay_rect": "The page setting update was incomplete.",
+    "page overlay_placement": "The page setting update was incomplete.",
     "page invert": "The page setting update was incomplete.",
     "page bitonal": "The page setting update was incomplete.",
     "page image_adjustments": "The page setting update was incomplete.",

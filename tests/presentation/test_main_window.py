@@ -8374,6 +8374,41 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             window.handlers.delete._duplicate_action, toolbar._duplicate_action
         )
 
+    def test_the_overlay_tools_offer_align_and_reset_after_move(self):
+        from ost_visualizer.presentation import texts
+
+        window = self.window
+        toolbar = self._toolbar()
+        align = toolbar._align_overlay_action
+        reset = toolbar._reset_overlay_image_action
+        actions = window._overlay_tools_toolbar.actions()
+        self.assertEqual(
+            actions[-3:], [toolbar._move_overlay_action, align, reset]
+        )
+        self.assertEqual(align.text(), texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(align.toolTip(), texts.ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP)
+        self.assertEqual(reset.text(), texts.ACTION_RESET_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(
+            reset.toolTip(), texts.ACTION_RESET_OVERLAY_IMAGE_TOOLTIP
+        )
+        self.assertFalse(align.icon().isNull())
+        self.assertFalse(reset.icon().isNull())
+        calls = []
+        with patch.object(
+            window.plan_view,
+            "start_overlay_alignment",
+            lambda: calls.append("align") or True,
+        ), patch.object(
+            window._plan_view_handler,
+            "reset_current_page_overlay_image",
+            lambda: calls.append("reset") or True,
+        ):
+            align.setEnabled(True)
+            reset.setEnabled(True)
+            align.trigger()
+            reset.trigger()
+        self.assertEqual(calls, ["align", "reset"])
+
     def test_toolbar_state_receives_the_composed_buttons_and_actions(self):
         window = self.window
         toolbar = self._toolbar()
@@ -8383,6 +8418,8 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         self.assertIsNotNone(toolbar._place_action)
         self.assertIsNotNone(toolbar._backout_action)
         self.assertIsNotNone(toolbar._move_overlay_action)
+        self.assertIsNotNone(toolbar._align_overlay_action)
+        self.assertIsNotNone(toolbar._reset_overlay_image_action)
         self.assertEqual(
             len(toolbar._annotation_tool_actions), len(PLAN_ANNOTATION_TOOL_SPECS)
         )

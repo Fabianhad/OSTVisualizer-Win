@@ -135,6 +135,9 @@ from ..use_cases.project.save_page_overlay_image_use_case import (
 from ..use_cases.project.save_page_overlay_rect_use_case import (
     SavePageOverlayRectUseCase,
 )
+from ..use_cases.project.save_page_overlay_placement_use_case import (
+    SavePageOverlayPlacementUseCase,
+)
 from ..use_cases.project.save_page_scale_use_case import SavePageScaleUseCase
 from ..use_cases.project.save_page_show_mode_use_case import SavePageShowModeUseCase
 from ..use_cases.project.save_page_view_state_use_case import SavePageViewStateUseCase
@@ -332,6 +335,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         save_page_show_mode: SavePageShowModeUseCase,
         save_page_overlay_image: SavePageOverlayImageUseCase,
         save_page_overlay_rect: SavePageOverlayRectUseCase,
+        save_page_overlay_placement: SavePageOverlayPlacementUseCase,
         save_page_invert: SavePageInvertUseCase,
         save_page_bitonal: SavePageBitonalUseCase,
         save_page_image_adjustments: SavePageImageAdjustmentsUseCase,
@@ -440,6 +444,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self._save_page_show_mode = save_page_show_mode
         self._save_page_overlay_image = save_page_overlay_image
         self._save_page_overlay_rect = save_page_overlay_rect
+        self._save_page_overlay_placement = save_page_overlay_placement
         self._save_page_invert = save_page_invert
         self._save_page_bitonal = save_page_bitonal
         self._save_page_image_adjustments = save_page_image_adjustments
@@ -4287,6 +4292,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         )
                         for page_uid, rect in decoded
                     )
+                elif setting_kind == "overlay_placement":
+                    success = all(
+                        self._save_page_overlay_placement.execute(
+                            database_id,
+                            str(page_uid),
+                            tuple(float(value) for value in rect),
+                            float(rotation),
+                            bool(resized),
+                            float(deskew),
+                        )
+                        for page_uid, rect, rotation, resized, deskew in decoded
+                    )
                 elif setting_kind == "invert":
                     success = all(
                         self._save_page_invert.execute(
@@ -6752,6 +6769,46 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 db_path, page_uid, overlay_rect
             ),
             ("overlay_rect",),
+        )
+        if not success:
+            return WriteReloadResult(None, write_success=False, reload_success=False)
+        reload_success = True
+        if publish_database_refreshed_after_write:
+            reload_success = self.reload_and_notify(
+                db_path, image_sources_unchanged=True
+            )
+        return WriteReloadResult(
+            None,
+            write_success=True,
+            reload_success=reload_success,
+        )
+
+    def save_page_overlay_placement_result(
+        self,
+        db_path: str,
+        page_uid: str,
+        overlay_rect: Tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: float,
+        publish_database_refreshed_after_write: bool = True,
+    ) -> WriteReloadResult:
+        if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
+            return WriteReloadResult(None, write_success=False, reload_success=False)
+        resource = ResourceRef("page", page_uid, self._active_bid_uid_for(db_path))
+        success = self._execute_boolean_resource_mutation(
+            db_path,
+            (resource,),
+            ChangeOperation.UPDATE,
+            lambda: self._save_page_overlay_placement.execute(
+                db_path,
+                page_uid,
+                overlay_rect,
+                overlay_rotation,
+                overlay_resized,
+                deskew_rotation,
+            ),
+            ("overlay_placement",),
         )
         if not success:
             return WriteReloadResult(None, write_success=False, reload_success=False)

@@ -261,8 +261,27 @@ class _SummaryTab:
 
 
 class _OverlayPlanView(_PlanView):
+    can_align = True
+
     def can_move_overlay_image(self):
         return True
+
+    def can_align_overlay_image(self):
+        return self.can_align
+
+
+class _ResetHandler:
+    def __init__(self, can_reset):
+        self.can_reset = can_reset
+
+    def can_reset_current_page_overlay_image(self):
+        return self.can_reset
+
+    def reconcile_geometry_edit_access(self, _allowed):
+        pass
+
+    def can_paste_to_current_bid(self):
+        return False
 
 
 class _Signal:
@@ -933,6 +952,58 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
                 coordinator.set_plan_view(_OverlayPlanView())
                 coordinator.refresh()
                 self.assertFalse(action.isEnabled())
+
+    def _alignment_actions(self, plan_view, handler=None, access=None, page="p1"):
+        align_action = QtGui.QAction()
+        reset_action = QtGui.QAction()
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid=page), access or _Access(), _ProjectData()
+        )
+        coordinator.set_overlay_alignment_actions(align_action, reset_action)
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+        coordinator.set_view_stack(_IndexWidget(1))
+        coordinator.set_plan_view(plan_view)
+        if handler is not None:
+            coordinator.set_plan_view_handler(handler)
+        coordinator.refresh()
+        return align_action, reset_action
+
+    def test_align_overlay_action_follows_the_alignable_overlay(self):
+        _app()
+        align, reset = self._alignment_actions(_OverlayPlanView(), _ResetHandler(False))
+        self.assertTrue(align.isEnabled())
+        self.assertFalse(reset.isEnabled())
+        plan_view = _OverlayPlanView()
+        plan_view.can_align = False
+        align, _reset = self._alignment_actions(plan_view, _ResetHandler(False))
+        self.assertFalse(align.isEnabled())
+        align, _reset = self._alignment_actions(_PlanView(), _ResetHandler(True))
+        self.assertFalse(align.isEnabled())
+        self.assertFalse(_reset.isEnabled())
+
+    def test_reset_overlay_image_follows_the_handler(self):
+        _app()
+        _align, reset = self._alignment_actions(_OverlayPlanView(), _ResetHandler(True))
+        self.assertTrue(reset.isEnabled())
+        _align, reset = self._alignment_actions(_OverlayPlanView())
+        self.assertFalse(reset.isEnabled())
+
+    def test_alignment_actions_need_page_settings_access_and_the_active_page(self):
+        _app()
+        cases = {
+            "no page settings access": (
+                _SelectiveAccess({Feature.SELECT_PLAN_ITEMS}),
+                "p1",
+            ),
+            "plan view on another page": (_Access(), "p2"),
+        }
+        for label, (access, page) in cases.items():
+            with self.subTest(label):
+                align, reset = self._alignment_actions(
+                    _OverlayPlanView(), _ResetHandler(True), access=access, page=page
+                )
+                self.assertFalse(align.isEnabled())
+                self.assertFalse(reset.isEnabled())
 
     def test_place_action_enabled_for_active_2d_page_without_3d_page_selection(self):
         class PlanView(_PlanView):

@@ -15877,6 +15877,15 @@ class Sp3a5aToolbarDelegationTests(unittest.TestCase):
                     [(name, (widget,)), ("refresh", ())],
                 )
 
+    def test_overlay_alignment_actions_are_forwarded_before_the_refresh(self):
+        coordinator = _bare()
+        align, reset = object(), object()
+        coordinator.set_overlay_alignment_actions(align, reset)
+        self.assertEqual(
+            _calls(coordinator._toolbar),
+            [("set_overlay_alignment_actions", (align, reset)), ("refresh", ())],
+        )
+
     def test_annotation_tool_actions_are_forwarded_before_the_refresh(self):
         coordinator = _bare()
         actions = [object(), object()]

@@ -1089,6 +1089,30 @@ infrastructure ----------|
   Do not reintroduce per-call page loading. Plan View keeps one visible frame
   plus overscan rather than tiles: with page reuse a tile still costs several
   milliseconds per call, so tiling only pays off with incremental pan rendering.
+- Zoomed in, Plan View paints only what is on screen. When the opaque visible
+  frame (viewport plus overscan, rendered off the UI thread, stale results
+  dropped by request id) covers the whole viewport, the whole-page picture of
+  the same layer skips painting on that viewport only: `_background_item` under
+  a base or composite frame, `_overlay_items` under an Overlay-mode overlay PDF
+  frame, never in Both mode with overlay PDF frames, which lie over the base.
+  The items stay visible, so scene renders such as the Pan thumbnail still draw
+  them and the scene does not change (`set_covered_widget`, `paints_on` in
+  `graphics_items.py`). The check runs before every viewport paint
+  (`PageLoaderMixin.viewportEvent`), so a pan or zoom out past the frame paints
+  the whole-page picture again in the same paint, and the picture at rest does
+  not change (`tests/integration/rendering/test_overlay_zoom_painting.py`).
+  Repainting a rotated whole-page overlay pixmap under the frame made high zoom
+  slow, worst on high-DPI screens. The
+  Move and Align Overlay Image previews render both drawings within the
+  whole-page budget (`PageCache.BASE_RASTER_MAX_PIXELS`, 20 MP), never at the
+  full interactive scale. The whole-page pictures are built for the placement
+  in `_current_render_identity`; the overlay writes change the page's
+  placement before the view is told (the projection runs only when the write
+  completes, later on SQL Server or a queued write), so before a zoom or pan
+  renders a new frame `_update_tile_coverage` compares the page's overlay
+  rect, rotation, deskew and units with that identity (`_loaded_overlay_placement_is_stale`) and reloads the
+  page visuals when it differs. Without this the sharp frame showed the new
+  placement at the current zoom while zooming out showed the old one.
 - PDFium is not thread safe, even across documents, so `ost_pdf` serializes
   every PDFium call itself: init/shutdown, `open`, `close` (including the
   destructor of a renderer that was never closed) and every page, text, path
@@ -1184,6 +1208,7 @@ infrastructure ----------|
   and resized state. Removing it clears that same complete overlay-owned state
   and makes the original image the authoritative page display mode.
 - The `overlay_rect.py` storage helpers raise `ValueError` for every unusable number, including an int too large for `float()` (`OverflowError` becomes 'OverlayRect values must be numeric' in the rect validator and 'Page dimensions must be finite' in `full_page_overlay_rect`); an unexpected error from `__float__` still propagates. Known gaps (owner decisions open): `overlay_units_per_sheet_inch` still leaks `OverflowError` for huge scale factors, and `full_page_overlay_rect` with a `None` or non-numeric page dimension raises a raw `TypeError`/`ValueError` (pinned as a characterization).
+- Align Overlay Image (Overlay toolbar; `domain/services/overlay_alignment.py`, Plan View `components/overlay_align_mode.py`): the user picks up to three pairs, a point on the overlay, then the same point on the drawing, with numbered markers, a magnifier and the usual takeoff and PDF line snapping. The magnifier enlarges the pixels already on screen around the cursor (`_overlay_align_magnifier_source`: `viewport().render` of a 32-pixel region at the device pixel ratio, without child widgets) and does nothing while the view is hidden; never draw it with `QGraphicsView.render`, which re-renders every item at the magnifier scale and rebuilt the device cache of the whole-page pictures on each mouse move (about 2 s per move at 100 percent, over a minute at 400 percent, 5.6 GB peak memory). One pair moves the overlay; two pairs solve move, rotation and uniform scale exactly; three pairs fit move, rotation and separate width and height scales by least squares. There is no shear: the stored placement cannot hold one, so a skew shows as the "Average error", given in real inches on the page scale (`alignment_error_inches`). `solve_overlay_alignment` rejects (`AlignmentRejection`) points closer than 9 pt, three points in a line, a mirrored pick order (checked before the fit, which alone would accept a mirror with a large error), points outside the page or the overlay (0.5 pt tolerance), and a scale change outside 0.05 to 20 or an aspect change beyond 2. A rejected drawing point drops its whole pair and keeps the last good preview; the message shows in the banner. Dialogs come only after Enter, through the error helper: a validation warning when no pair is complete, a warning when the save fails or is queued. The result is stored in the existing columns, with no schema change and no migration: `OverlayRect` in calibrated units, `OverlayRotation` in radians as the solved angle minus the page's overlay deskew (which is kept), `OverlayResized` set when the size changed, `OverlayOffsetX`/`OverlayOffsetY` kept at the rect origin and `DeskewRotationOverlay` written with the rest; older placements load unchanged. Enter saves through `PlanViewActionHandler.save_current_page_overlay_placement` (feature `EDIT_PAGE_SETTINGS`, deferred queue kind `overlay_placement`, one undo step labelled Align Overlay Image), which publishes `PAGE_METADATA_CHANGED` with `changed_fields=("overlay_placement",)` so detached windows redraw. Reset Overlay Image (next to Align Overlay Image, no shortcut) puts the overlay back exactly where adding it put it: `initial_overlay_placement` in `domain/entities/overlay.py`, which the add flow (`replacement_overlay_storage_values`) also uses, gives the page rect from the stored sheet width and height in inches (not rotated, so an overlay of another size or rotation is stretched to the page, as when added), with rotation, resize flag and overlay deskew at zero. It ends an open Move or Align first, saves one undo step labelled Reset Overlay Image through the same placement save, does nothing and adds no undo step when the overlay is already there (`overlay_is_at_initial_placement`), and is refused silently on a locked bid. A remote change to the page's overlay changes the render identity, reloads the page and cancels an open alignment; the align flow is not a remote-refresh blocker. The composite, PDF export and print draw the overlay with the same `overlay_placement_matrix` (`tests/integration/rendering/test_overlay_alignment_agreement.py`). Keys: Enter and keypad Enter apply, Backspace removes the last point, Escape cancels (`KEY_APPLY_OVERLAY_ALIGNMENT`, `KEY_APPLY_OVERLAY_ALIGNMENT_KEYPAD`, `KEY_REMOVE_ALIGNMENT_POINT`, context Aligning overlay). The C# BB reference's auto-align (closed native matcher, unreliable once rotation or scale differ), threshold recolor (tints scanned paper noise solid) and markup delete (the visualizer's flatten keeps the source) were evaluated and not ported.
 - Bid Areas form a same-bid acyclic forest. MDB/SQL reconstruction, area saves,
   Duplicate Bid, and OST/OSP import reject missing, cross-bid, or cyclic area
   parents before mutation; zero-valued parents normalize to the root. Legacy

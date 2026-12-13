@@ -486,6 +486,66 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
                 self.assertEqual(ops.updates, [])
                 self.assertEqual(ops.conn.enter_count, 0)
 
+    def test_saving_overlay_placement_writes_rect_rotation_resized_and_deskew(self):
+        ops = _path_support__PageOverlayOps()
+        self.assertIs(
+            ops.save_page_overlay_placement(
+                "bid.mdb", "11", (12.5, -3.25, 2700.0, 1900.0), 0.0349, True, -0.002
+            ),
+            True,
+        )
+        self.assertEqual(
+            ops.updates[0]["values"],
+            {
+                "OverlayRect": "12.500000,-3.250000,2700.000000,1900.000000",
+                "OverlayOffsetX": 12.5,
+                "OverlayOffsetY": -3.25,
+                "OverlayRotation": 0.0349,
+                "OverlayResized": -1,
+                "DeskewRotationOverlay": -0.002,
+            },
+        )
+
+    def test_saving_overlay_placement_clears_resized_for_the_natural_size(self):
+        ops = _path_support__PageOverlayOps()
+        ops.save_page_overlay_placement(
+            "bid.mdb", "11", (0.0, 0.0, 100.0, 100.0), -0.5, False, 0.0
+        )
+        self.assertEqual(ops.updates[0]["values"]["OverlayResized"], 0)
+        self.assertEqual(ops.updates[0]["values"]["OverlayRotation"], -0.5)
+
+    def test_saving_overlay_placement_rejects_bad_input_before_opening_database(self):
+        cases = (
+            ((0.0, 0.0, 0.0, 100.0), 0.0, 0.0),
+            ((0.0, 0.0, 100.0, float("nan")), 0.0, 0.0),
+            ((0.0, 0.0, 100.0, 100.0), float("inf"), 0.0),
+            ((0.0, 0.0, 100.0, 100.0), float("nan"), 0.0),
+            ((0.0, 0.0, 100.0, 100.0), 0.0, float("nan")),
+            ((0.0, 0.0, 100.0, 100.0), 0.0, float("-inf")),
+        )
+        for rect, rotation, deskew in cases:
+            with self.subTest(rect=rect, rotation=rotation, deskew=deskew):
+                ops = _path_support__PageOverlayOps()
+                self.assertIs(
+                    ops.save_page_overlay_placement(
+                        "bid.mdb", "11", rect, rotation, False, deskew
+                    ),
+                    False,
+                )
+                self.assertEqual(ops.updates, [])
+                self.assertEqual(ops.conn.enter_count, 0)
+
+    def test_saving_overlay_placement_rejects_invalid_page_calibration(self):
+        ops = _path_support__PageOverlayOps(scale_factor1=0.0)
+        self.assertIs(
+            ops.save_page_overlay_placement(
+                "bid.mdb", "11", (0.0, 0.0, 100.0, 100.0), 0.1, False, 0.0
+            ),
+            False,
+        )
+        self.assertEqual(ops.updates, [])
+        self.assertIs(ops.conn.exit_args[-1][0], ValueError)
+
     def test_saving_overlay_rect_rejects_missing_page(self):
         ops = _path_support__PageOverlayOps(page_exists=False)
         self.assertIs(
@@ -1555,6 +1615,28 @@ class PageOperationsRealContractTests(unittest.TestCase):
         self.assertEqual(
             self.pages(conn, "UID, Rotation, FlipX, FlipY, Invert, Bitonal"),
             [(20, 0, 0, -1, -1, 0), (21, 270, -1, 0, 0, -1), (30, 0, 0, 0, 0, 0)],
+        )
+
+    def test_overlay_placement_persists_for_the_requested_page_only(self):
+        conn = self.database()
+        ops = self.ops_class(conn)
+        self.assertIs(
+            ops.save_page_overlay_placement(
+                "x.mdb", "20", (10.0, 20.0, 3000.0, 2000.0), 0.0175, True, 0.004
+            ),
+            True,
+        )
+        self.assertEqual(
+            self.pages(
+                conn,
+                "UID, OverlayRect, OverlayOffsetX, OverlayOffsetY, OverlayRotation, "
+                "OverlayResized, DeskewRotationOverlay",
+            ),
+            [
+                (20, "10.000000,20.000000,3000.000000,2000.000000", 10.0, 20.0, 0.0175, -1, 0.004),
+                (21, "", 0.0, 0.0, 0.0, 0, 0.0),
+                (30, "", 0.0, 0.0, 0.0, 0, 0.0),
+            ],
         )
 
     def test_overlay_image_replacement_persists_every_overlay_owned_column(self):

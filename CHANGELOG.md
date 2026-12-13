@@ -4,6 +4,23 @@ Release-facing changes to OST Visualizer, newest first.
 
 ## Unreleased
 
+### Added
+
+- **Align an overlay by picking points.** Align Overlay Image, next to
+  Move Overlay Image, lines the overlay up with the drawing: click a point on the
+  overlay, then the same point on the drawing, up to three times. Numbered
+  markers, a magnifier and snapping help with each click, the overlay moves
+  as you pick, and the average error shows in real length. Enter applies, Backspace
+  removes the last point and Escape cancels. One point moves the overlay,
+  two also turn and resize it, three also fix a different width and height
+  stretch. Undo, other windows, other users on a shared database, export and
+  print all follow the new placement.
+- **Reset an overlay to where it was added.** Reset Overlay Image, next to
+  Align Overlay Image, puts the overlay back exactly as it was when it was
+  added: on the page, at the page size, not turned and not deskewed. It also
+  ends a move or alignment in progress. Undo brings the previous placement
+  back, and nothing happens when the overlay is already there.
+
 ### Changed
 
 - **Overlay pages export sharp.** Exporting a page to PDF with its overlay
@@ -22,6 +39,16 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Fixed
 
+- **Overlay pages stay fast zoomed in.** With an overlay showing, panning,
+  zooming and redrawing a page zoomed in far no longer slow down, most
+  noticeably on high-resolution screens. Moving or aligning an overlay on a
+  large sheet also uses much less memory.
+- **Align Overlay Image stays fast zoomed in.** Moving the mouse while
+  aligning an overlay no longer slows the program down when zoomed in. The
+  magnifier now enlarges what is on screen around the cursor.
+- **The overlay shows its new place at every zoom.** After Reset Overlay
+  Image, an alignment, a move or a change from another user, zooming out no
+  longer shows the overlay where it was before.
 - **No internal error text in Compact/Repair or AI apply.** When Compact/Repair
   or applying an AI takeoff changeset fails for an unexpected reason, the
   message is a general one and the technical details go to the log.

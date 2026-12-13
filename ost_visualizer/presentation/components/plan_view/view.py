@@ -79,6 +79,7 @@ from ...interfaces.i_takeoff_renderer import ITakeoffRenderer
 from ...managers.icon_manager import IconId, IconManager
 from ...modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY_HANDLE,
     CURSOR_MODE_PASTE_BACKOUT,
@@ -145,6 +146,7 @@ from .components.handle_style import (
     STANDARD_HANDLE_OUTLINE_RGB,
 )
 from .components.input_handler import InputHandlerMixin
+from .components.overlay_align_mode import OverlayAlignModeMixin
 from .components.page_loader import (
     VISUAL_KIND_COMPOSITE,
     VISUAL_KIND_OVERLAY,
@@ -285,6 +287,7 @@ class TakeoffPlanView(
     SelectionManagerMixin,
     DragHandlerMixin,
     PlacementModeMixin,
+    OverlayAlignModeMixin,
     QGraphicsView,
 ):
     hotlink_clicked = Signal(object)
@@ -447,6 +450,7 @@ class TakeoffPlanView(
         self._overlay_move_preview_generation_id: int = 0
         self._overlay_move_hidden_visual_visibility: Dict[QGraphicsItem, bool] = {}
         self._overlay_move_normal_visuals_hidden: bool = False
+        self._init_overlay_align_state()
         self._rotate_handle_item: Optional[QGraphicsPixmapItem] = None
         self._rotate_line_item: Optional[QGraphicsLineItem] = None
         self._rotate_line_outline_item: Optional[QGraphicsLineItem] = None
@@ -4174,17 +4178,9 @@ class TakeoffPlanView(
         rect = self._overlay_rect_tuple(page) if page is not None else None
         if rect is None:
             return False
-        self.finish_intelligent_paste_placement()
-        self._exit_place_mode()
-        self._exit_annotation_place_mode()
-        self._clear_backout_state()
-        self._clear_text_toolbar_target()
-        self._clear_pdf_text_selection()
-        self._selected_uids.clear()
-        self._on_selection_changed()
-        self.update_selection_visuals()
-        self._remove_rotate_handle()
-        self._remove_overlay_move_handle()
+        if self._overlay_align_active:
+            self.cancel_overlay_move_mode(restore_preview=True)
+        self._leave_other_tools_for_overlay_edit()
         self._overlay_move_original_rect = rect
         self._overlay_move_preview_rect = rect
         self._overlay_move_anchor_scene = None
@@ -4201,6 +4197,19 @@ class TakeoffPlanView(
         self._update_cursor()
         return True
 
+    def _leave_other_tools_for_overlay_edit(self) -> None:
+        self.finish_intelligent_paste_placement()
+        self._exit_place_mode()
+        self._exit_annotation_place_mode()
+        self._clear_backout_state()
+        self._clear_text_toolbar_target()
+        self._clear_pdf_text_selection()
+        self._selected_uids.clear()
+        self._on_selection_changed()
+        self.update_selection_visuals()
+        self._remove_rotate_handle()
+        self._remove_overlay_move_handle()
+
     def cancel_overlay_move_mode(self, restore_preview: bool = True) -> None:
         if (
             restore_preview
@@ -4216,11 +4225,13 @@ class TakeoffPlanView(
         self._overlay_move_anchor_scene = None
         self._overlay_move_drag_start_rect = None
         self._overlay_move_dragging = False
+        self._clear_overlay_align_state()
         self._remove_overlay_move_handle()
         self._clear_overlay_move_preview_visuals(restore_normal=True)
         if self._cursor_mode in (
             CURSOR_MODE_MOVE_OVERLAY,
             CURSOR_MODE_MOVE_OVERLAY_HANDLE,
+            CURSOR_MODE_ALIGN_OVERLAY,
         ):
             self._apply_cursor_mode(CURSOR_MODE_SELECT)
             self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
@@ -4241,10 +4252,9 @@ class TakeoffPlanView(
     def _overlay_move_page_for_rect(
         self, overlay_rect: Tuple[float, float, float, float]
     ) -> Optional[Page]:
-        page = self._current_page
-        if page is None:
+        if self._current_page is None:
             return None
-        return replace(page, overlay_rect=tuple(float(value) for value in overlay_rect))
+        return self._overlay_preview_page(overlay_rect)
 
     def _ensure_overlay_move_white_canvas(self) -> None:
         page = self._current_page
@@ -4394,7 +4404,7 @@ class TakeoffPlanView(
         if page is None or not page.image_path:
             return
         scale = (
-            INTERACTIVE_PDF_RENDER_SCALE
+            self._cache_aware_base_raster_scale(INTERACTIVE_PDF_RENDER_SCALE)
             if is_pdf_suffix(page.image_path)
             else self._base_raster_scale or self._scene_scale
         )
@@ -4405,7 +4415,9 @@ class TakeoffPlanView(
             if view is not None:
                 view._on_overlay_move_base_preview_loaded(result, _generation_id)
 
-        tint_rgb = (255, 80, 80) if page.image_show_mode == SHOW_BOTH else None
+        tint_rgb = (
+            (255, 80, 80) if self._overlay_preview_show_mode() == SHOW_BOTH else None
+        )
         self._overlay_move_preview_base_request_id = (
             self._rendering_service.render_page_async(
                 file_path=page.image_path,
@@ -4460,7 +4472,12 @@ class TakeoffPlanView(
         page = self._current_page
         if page is None or not page.overlay_image_path:
             return INTERACTIVE_PDF_RENDER_SCALE
-        return baseline_render_scale(is_pdf=is_pdf_suffix(page.overlay_image_path))
+        if not is_pdf_suffix(page.overlay_image_path):
+            return baseline_render_scale(is_pdf=False)
+        width_pts, height_pts = self._overlay_tile_raster_dimensions()
+        return self._cache_aware_base_raster_scale(
+            INTERACTIVE_PDF_RENDER_SCALE, width_pts, height_pts
+        )
 
     def _request_overlay_move_overlay_preview(
         self,
@@ -4597,6 +4614,7 @@ class TakeoffPlanView(
         self._overlay_move_anchor_scene = None
         self._overlay_move_drag_start_rect = None
         self._overlay_move_dragging = False
+        self._overlay_move_preview_rotation = None
 
     def project_overlay_rect(
         self,

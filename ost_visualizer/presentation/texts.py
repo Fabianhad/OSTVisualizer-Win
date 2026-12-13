@@ -58,6 +58,8 @@ ACTION_RESET_VIEW_LABEL = "Reset View"
 ACTION_ZOOM_IN_LABEL = "Zoom In"
 ACTION_ZOOM_OUT_LABEL = "Zoom Out"
 ACTION_MOVE_OVERLAY_IMAGE_LABEL = "Move Overlay Image"
+ACTION_ALIGN_OVERLAY_IMAGE_LABEL = "Align Overlay Image"
+ACTION_RESET_OVERLAY_IMAGE_LABEL = "Reset Overlay Image"
 ACTION_SELECT_OVERLAY_IMAGE_LABEL = "Select Overlay Image..."
 ACTION_SHOW_OVERLAY_IMAGE_LABEL = "Show Overlay Image"
 ACTION_SHOW_ORIGINAL_IMAGE_LABEL = "Show Original Image"
@@ -82,6 +84,8 @@ ACTION_RESET_VIEW_TOOLTIP = "Reset view"
 ACTION_ZOOM_IN_TOOLTIP = "Zoom in"
 ACTION_ZOOM_OUT_TOOLTIP = "Zoom out"
 ACTION_MOVE_OVERLAY_IMAGE_TOOLTIP = "Move overlay image"
+ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP = "Align overlay image by matching points"
+ACTION_RESET_OVERLAY_IMAGE_TOOLTIP = "Put the overlay image back where it was added"
 NAMED_VIEWS_TOOLTIP = "Named views"
 SCALE_LABEL = "Scale"
 SCALE_TOOLTIP = "Scale"
@@ -275,6 +279,9 @@ SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ZOOM_TOOL_ADVANCED_MOUSE = (
 SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_PLACING = "Plan view, while placing"
 SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_DRAGGING = "Plan view, while dragging items"
 SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ROTATING = "Plan view, while rotating"
+SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ALIGNING_OVERLAY = (
+    "Plan view, while aligning the overlay image"
+)
 SHORTCUTS_LABEL_CONTEXT_3D_VIEW = "3D view"
 SHORTCUTS_LABEL_CONTEXT_3D_VIEW_ZOOM_TOOL = "3D view, Zoom tool"
 SHORTCUTS_LABEL_ACTION_ADJUST_PAGE_IMAGES = "Adjust page images"
@@ -282,6 +289,8 @@ SHORTCUTS_LABEL_ACTION_ROTATE_HANDLE = "Show or hide the rotate handle"
 SHORTCUTS_LABEL_ACTION_SLOPE_ROTATE_HANDLE = "Show or hide the slope rotate handle"
 SHORTCUTS_LABEL_ACTION_CANCEL_ACTIVE_TOOL = "Cancel the active tool or the last step"
 SHORTCUTS_LABEL_ACTION_MOVE_SELECTION = "Move the selected items by the snap increment"
+SHORTCUTS_LABEL_ACTION_APPLY_OVERLAY_ALIGNMENT = "Apply the overlay alignment"
+SHORTCUTS_LABEL_ACTION_REMOVE_LAST_ALIGNMENT_POINT = "Remove the last alignment point"
 SHORTCUTS_LABEL_ACTION_DELETE_3D_SELECTION = "Delete the selected items"
 SHORTCUTS_LABEL_ACTION_CLOSE_PANEL = "Close the panel"
 SHORTCUTS_LABEL_ACTION_CANCEL_PATH_EDIT = "Cancel editing the image path"
@@ -1268,6 +1277,57 @@ PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_COULD_NOT_BE = (
 PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_WAS_QUEUED_FOR = (
     "The overlay position was queued for saving, but the page could not be "
     "refreshed."
+)
+PLAN_VIEW_VIEW_TITLE_ALIGN_OVERLAY_IMAGE = "Align Overlay Image"
+PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_ALIGNMENT_COULD_NOT_BE_SAVED = (
+    "The overlay alignment could not be saved."
+)
+PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_ALIGNMENT_WAS_QUEUED_FOR = (
+    "The overlay alignment was queued for saving, but the page could not be "
+    "refreshed."
+)
+PLAN_VIEW_ALIGN_STEP_OVERLAY_POINT = "Click point {number} on the overlay (blue)."
+PLAN_VIEW_ALIGN_STEP_DRAWING_POINT = (
+    "Click the same point {number} on the drawing (red)."
+)
+PLAN_VIEW_ALIGN_STEP_READY = (
+    "Press Enter to apply, or click point {number} on the overlay for a closer fit."
+)
+PLAN_VIEW_ALIGN_STEP_ALL_POINTS = "Press Enter to apply the alignment."
+PLAN_VIEW_ALIGN_HINT = "Backspace removes the last point. Escape cancels."
+PLAN_VIEW_ALIGN_AVERAGE_ERROR = "Average error: {length}"
+PLAN_VIEW_ALIGN_AVERAGE_ERROR_BELOW_A_SIXTEENTH = 'Average error: less than 1/16"'
+PLAN_VIEW_ALIGN_MESSAGE_PICK_A_POINT_PAIR = (
+    "Click a point on the overlay and the same point on the drawing before you "
+    "apply the alignment."
+)
+PLAN_VIEW_ALIGN_MESSAGE_TOO_MANY_POINTS = "Use up to three pairs of points."
+PLAN_VIEW_ALIGN_MESSAGE_THE_POINT_COULD_NOT_BE_READ = (
+    "The point could not be read. Click it again."
+)
+PLAN_VIEW_ALIGN_MESSAGE_NO_OVERLAY_TO_ALIGN = (
+    "This page has no overlay image that can be aligned."
+)
+PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_DRAWING = (
+    "That point is outside the drawing. Click a point on the page."
+)
+PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_OVERLAY = (
+    "That point is outside the overlay image. Click a point on the overlay."
+)
+PLAN_VIEW_ALIGN_MESSAGE_POINTS_TOO_CLOSE = (
+    "The points are too close together. Click points that are farther apart."
+)
+PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_LINE = (
+    "The three points are almost in a line. Click points near three different "
+    "corners."
+)
+PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_DIFFERENT_ORDER = (
+    "The points are in a different order on the overlay and the drawing. Click "
+    "them in the same order."
+)
+PLAN_VIEW_ALIGN_MESSAGE_THE_OVERLAY_WOULD_STRETCH_TOO_MUCH = (
+    "These points would stretch the overlay image too much. Check that each pair "
+    "marks the same spot."
 )
 # Components: components.progress_dialog
 PROGRESS_DIALOG_TITLE_WORKING = "Working..."

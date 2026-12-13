@@ -233,6 +233,7 @@ def _write_service(
         save_page_show_mode=forbidden,
         save_page_overlay_image=forbidden,
         save_page_overlay_rect=forbidden,
+        save_page_overlay_placement=forbidden,
         save_page_invert=forbidden,
         save_page_bitonal=forbidden,
         save_page_image_adjustments=forbidden,

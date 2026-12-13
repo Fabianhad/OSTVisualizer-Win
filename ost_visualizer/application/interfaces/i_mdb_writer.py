@@ -60,6 +60,15 @@ class IMdbWriter(Protocol):
         page_uid: str,
         overlay_rect: Tuple[float, float, float, float],
     ) -> bool: ...
+    def save_page_overlay_placement(
+        self,
+        db_path: str,
+        page_uid: str,
+        overlay_rect: Tuple[float, float, float, float],
+        overlay_rotation: float,
+        overlay_resized: bool,
+        deskew_rotation: float,
+    ) -> bool: ...
     def save_page_invert(self, db_path: str, page_uid: str, invert: bool) -> bool: ...
     def save_page_bitonal(self, db_path: str, page_uid: str, bitonal: bool) -> bool: ...
     def save_page_image_adjustments(
