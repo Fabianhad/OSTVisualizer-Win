@@ -1,12 +1,17 @@
 import os
 import sys
 import unittest
-from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import isValid
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.folder import Folder
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.page_combo import (
     _ITEM_ROLE_KIND,
     _ITEM_ROLE_PAGE,
@@ -14,30 +19,23 @@ from ost_visualizer.presentation.components.page_combo import (
     _ITEM_ROLE_UID,
     PageComboBox,
     SinglePageComboBox,
-    _PageComboItemDelegate,
     _format_page_label,
+    _PageComboItemDelegate,
 )
 from ost_visualizer.presentation.config import VIEWER_PAGE_COMBO_MIN_WIDTH
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
-from shiboken6 import isValid
+from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.presentation.components.page_combo import PageComboBox
-from PySide6 import QtWidgets
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import tests.integration.pages.test_set_scale_apply as scale_fixture
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
     HierarchyFileEntry,
     HierarchyPageInfo,
-    HierarchyFolderInfo,
 )
-import tests.integration.pages.test_set_scale_apply as scale_fixture
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -768,18 +766,24 @@ class RefreshScopeTests(unittest.TestCase):
                 if isinstance(combo, PageComboBox):
                     combo.restore_selection(["42"], "42")
                     combo.page_selection_changed.connect(
-                        lambda *_args: calls.append("selection")
+                        lambda *_args, calls=calls: calls.append("selection")
                     )
                 else:
                     combo.set_current_page_uid("42")
                     combo.page_activated.connect(
-                        lambda *_args: calls.append("activation")
+                        lambda *_args, calls=calls: calls.append("activation")
                     )
                 item = combo._page_items["42"]
                 state = item.checkState()
-                combo._model.modelReset.connect(lambda: calls.append("reset"))
-                combo._model.itemChanged.connect(lambda *_: calls.append("item"))
-                combo._model.dataChanged.connect(lambda *_: calls.append("data"))
+                combo._model.modelReset.connect(
+                    lambda *, calls=calls: calls.append("reset")
+                )
+                combo._model.itemChanged.connect(
+                    lambda *_, calls=calls: calls.append("item")
+                )
+                combo._model.dataChanged.connect(
+                    lambda *_, calls=calls: calls.append("data")
+                )
                 self.fixture.original.name = "New label"
                 combo.refresh_page_labels([self.fixture.original])
                 self.assertIs(combo._page_items["42"], item)
@@ -1009,7 +1013,7 @@ class PageComboConstructionAndModelTests(_ComboTestCase):
                 active = combo._draft_icon_active.cacheKey()
                 default = combo._draft_icon_default.cacheKey()
 
-                def key(uid):
+                def key(uid, *, combo=combo):
                     return (
                         combo._page_items[uid].data(_ITEM_ROLE_PRECHECK_ICON).cacheKey()
                     )

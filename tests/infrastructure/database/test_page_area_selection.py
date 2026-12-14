@@ -1,5 +1,6 @@
 import unittest
 from copy import deepcopy
+
 from ost_visualizer.infrastructure.database.page_area_selection import (
     canonicalize_page_area_settings,
 )
@@ -50,7 +51,7 @@ class CanonicalizePageAreaSettingsTests(unittest.TestCase):
         )
         expected = [inactive_zero, inactive_none, newer_selection, other_page]
         self.assertEqual(result, expected)
-        for expected_row, actual_row in zip(expected, result):
+        for expected_row, actual_row in zip(expected, result, strict=False):
             self.assertIs(actual_row, expected_row)
 
     def test_higher_selection_rank_beats_a_later_higher_uid(self):
@@ -185,7 +186,7 @@ class CanonicalizePageAreaSettingsTests(unittest.TestCase):
                             "BidPageUID": "",
                             "BidAreaSelected": "0",
                         }
-                        rows = [winner, loser][::order] + [real, inactive]
+                        rows = [*[winner, loser][::order], real, inactive]
                         result = canonicalize_page_area_settings(rows)
                         # Selection rank beats the higher UID of the loser.
                         self.assertEqual(

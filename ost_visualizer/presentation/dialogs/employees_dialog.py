@@ -1,7 +1,8 @@
 from dataclasses import replace
-from typing import List, Optional, Set
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.events.app_events import AppEvents
 from ...domain.entities.employee import Employee, PayClass
 from ..config import (
@@ -14,18 +15,6 @@ from ..config import (
 )
 from ..dtos.employee_edit_dtos import EmployeeRecord, PayClassRecord
 from ..dtos.picker_dialog_result_dto import PickerDialogResult
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.dialog import (
-    authoritative_save_is_current,
-    delete_later_if_valid,
-    save_result_mapping,
-    save_result_succeeded,
-)
-from ..utils.messagebox import confirm_multi_delete, show_warning
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
-from .employee_detail_dialog import EmployeeDetailDialog
 from ..texts import (
     EMPLOYEES_DIALOG_BUTTON_CANCEL,
     EMPLOYEES_DIALOG_BUTTON_CHANGE,
@@ -43,6 +32,18 @@ from ..texts import (
     EMPLOYEES_DIALOG_TITLE_DELETE_EMPLOYEE,
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.dialog import (
+    authoritative_save_is_current,
+    save_result_mapping,
+    save_result_succeeded,
+)
+from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
+from .employee_detail_dialog import EmployeeDetailDialog
 
 _DIALOG_WINDOW_STATE_KEY = "employees"
 
@@ -54,12 +55,12 @@ class EmployeesDialog(QtWidgets.QDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        employees: Optional[List[Employee]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        employees: list[Employee] | None = None,
         selected_uid: str = "",
-        used_uids: Optional[Set[str]] = None,
-        pay_classes: Optional[List[PayClass]] = None,
-        initial_first_name: Optional[str] = None,
+        used_uids: set[str] | None = None,
+        pay_classes: list[PayClass] | None = None,
+        initial_first_name: str | None = None,
         save_fn=None,
         save_async_fn=None,
         pay_classes_save_fn=None,
@@ -86,10 +87,10 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._menu_mode = menu_mode
         self._workspace_state_model = workspace_state_model
         self._save_done: bool = False
-        self._employees: List[EmployeeRecord] = []
+        self._employees: list[EmployeeRecord] = []
         self._new_counter: int = 0
-        self._selected_uid: Optional[str] = selected_uid or None
-        self._used_uids: Set[str] = used_uids or set()
+        self._selected_uid: str | None = selected_uid or None
+        self._used_uids: set[str] = used_uids or set()
         self._used_uids_fn = used_uids_fn
         self._interactive_requested: bool = True
         self._interactive: bool = True
@@ -97,7 +98,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._pending_authoritative_changes = set()
         self._operation_pending = False
         self._deleted_uids: set[str] = set()
-        self._pay_classes: List[PayClassRecord] = [
+        self._pay_classes: list[PayClassRecord] = [
             PayClassRecord.from_pay_class(pc) for pc in (pay_classes or [])
         ]
         for emp in employees or []:
@@ -290,7 +291,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         content_row.addLayout(btn_layout)
         main_layout.addLayout(content_row, 1)
 
-    def _populate(self, select_uid: Optional[str] = None) -> None:
+    def _populate(self, select_uid: str | None = None) -> None:
         target_uid = select_uid or self._selected_uid
         sort_column = self.tree.header().sortIndicatorSection()
         sort_order = self.tree.header().sortIndicatorOrder()
@@ -385,7 +386,7 @@ class EmployeesDialog(QtWidgets.QDialog):
             is_new=True,
             first_name=first_name,
         )
-        all_emps = self._employees + [new_emp]
+        all_emps = [*self._employees, new_emp]
         self._open_detail_dialog(all_emps, len(all_emps) - 1)
 
     def _on_change(self) -> None:
@@ -401,7 +402,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._open_detail_dialog(self._employees, current_index)
 
     def _open_detail_dialog(
-        self, employees: List[EmployeeRecord], current_index: int
+        self, employees: list[EmployeeRecord], current_index: int
     ) -> None:
         pay_classes = [pc.to_pay_class() for pc in self._pay_classes]
         editable_employees = [replace(employee) for employee in employees]
@@ -442,8 +443,8 @@ class EmployeesDialog(QtWidgets.QDialog):
                 delete_later_if_valid(form)
 
     def _save_new_employee(
-        self, employees: List[EmployeeRecord], current_uid: Optional[str]
-    ) -> Optional[str]:
+        self, employees: list[EmployeeRecord], current_uid: str | None
+    ) -> str | None:
         if not current_uid:
             return ""
         new_employees = [employee for employee in employees if employee.is_new]
@@ -636,14 +637,16 @@ class EmployeesDialog(QtWidgets.QDialog):
                     self._apply_interactivity()
                 return
             self._save_done = True
-        if result == QtWidgets.QDialog.DialogCode.Accepted:
-            if self._save_pending() is False:
-                return
+        if (
+            result == QtWidgets.QDialog.DialogCode.Accepted
+            and self._save_pending() is False
+        ):
+            return
         super().done(result)
 
     def get_result(self) -> PickerDialogResult[Employee]:
         by_uid = {e.uid: e for e in self._employees}
-        all_employees: List[Employee] = []
+        all_employees: list[Employee] = []
         for i in range(self.tree.topLevelItemCount()):
             uid = self.tree.topLevelItem(i).data(0, self._UID_ROLE)
             record = by_uid.get(uid)

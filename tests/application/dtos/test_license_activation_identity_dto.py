@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,
@@ -9,13 +10,13 @@ from ost_visualizer.application.dtos.license_activation_identity_dto import (
 
 class LicenseActivationIdentityTests(unittest.TestCase):
     def _identity(self, **changes):
-        values = dict(
-            version="v1",
-            windows_account=r"EXAMPLE\Estimator",
-            computer_name="ESTIMATOR-PC",
-            join_type=WindowsJoinType.DOMAIN,
-            join_name="EXAMPLE",
-        )
+        values = {
+            "version": "v1",
+            "windows_account": r"EXAMPLE\Estimator",
+            "computer_name": "ESTIMATOR-PC",
+            "join_type": WindowsJoinType.DOMAIN,
+            "join_name": "EXAMPLE",
+        }
         values.update(changes)
         return LicenseActivationIdentityDto(**values)
 
@@ -78,9 +79,11 @@ class LicenseActivationIdentityTests(unittest.TestCase):
                 "control\x00name",
                 "x" * (maximum + 1),
             ):
-                with self.subTest(field=field, invalid=invalid):
-                    with self.assertRaises(ValueError):
-                        replace(valid, **{field: invalid})
+                with (
+                    self.subTest(field=field, invalid=invalid),
+                    self.assertRaises(ValueError),
+                ):
+                    replace(valid, **{field: invalid})
         for changes in ({"version": "v2"}, {"join_type": "domain"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(valid, **changes)
@@ -102,6 +105,7 @@ class LicenseActivationIdentityValidationTests(unittest.TestCase):
 
     def test_constants_and_immutability(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.application.dtos import (
             license_activation_identity_dto as module,
         )

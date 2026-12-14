@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from PySide6 import QtWidgets
+
 from ..texts import COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM
 
 

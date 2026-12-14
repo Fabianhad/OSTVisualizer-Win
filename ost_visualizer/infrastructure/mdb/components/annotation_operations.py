@@ -1,4 +1,3 @@
-from typing import Dict, List, Optional, Tuple
 from ....application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ....application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ....domain.entities.annotation import (
@@ -13,6 +12,10 @@ from ....domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
 )
 from ....domain.entities.named_view import normalize_named_view_position
+from ....shared.texts import (
+    ANNOTATION_OPERATIONS_MESSAGE_ANNOTATION_MUTATION_TARGETS_DO_NOT_BELONG,
+    ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY,
+)
 from ...database.annotation_storage import ANNOTATION_TABLE_BY_TYPE
 from ...database.bid_owned_identity import (
     IncoherentBidOwnedScopeError,
@@ -23,10 +26,6 @@ from ...database.bid_owned_identity import (
 from .constants import hex_to_color_int
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_annotation_text, serialize_position_for_table
-from ....shared.texts import (
-    ANNOTATION_OPERATIONS_MESSAGE_ANNOTATION_MUTATION_TARGETS_DO_NOT_BELONG,
-    ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY,
-)
 
 
 class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
@@ -53,7 +52,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
     _ANNOTATION_TABLE = ANNOTATION_TABLE_BY_TYPE
 
     def _require_unique_annotation_targets(self, cursor, schema, annotations) -> None:
-        uids_by_table: Dict[str, List[int]] = {}
+        uids_by_table: dict[str, list[int]] = {}
         for uid, annotation_type, *_rest in annotations:
             table = self._ANNOTATION_TABLE.get(annotation_type)
             if not table or schema.optional_table_missing(table):
@@ -69,7 +68,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             )
 
     def save_annotation_positions(
-        self, db_path: str, positions: List[Tuple[str, str, List[float]]]
+        self, db_path: str, positions: list[tuple[str, str, list[float]]]
     ) -> bool:
         try:
             with self._connection(db_path) as conn:
@@ -103,7 +102,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             return False
 
     def save_annotation_text_properties(
-        self, db_path: str, updates: List[Tuple[str, str, Dict[str, object]]]
+        self, db_path: str, updates: list[tuple[str, str, dict[str, object]]]
     ) -> bool:
         if not updates:
             return True
@@ -194,7 +193,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             return False
 
     def save_annotation_styles(
-        self, db_path: str, updates: List[Tuple[str, str, Dict[str, object]]]
+        self, db_path: str, updates: list[tuple[str, str, dict[str, object]]]
     ) -> bool:
         if not updates:
             return True
@@ -234,10 +233,10 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         schema,
         table: str,
         annotation_type: str,
-        properties: Dict[str, object],
-    ) -> Tuple[List[str], List[object]]:
-        assignments: List[str] = []
-        values: List[object] = []
+        properties: dict[str, object],
+    ) -> tuple[list[str], list[object]]:
+        assignments: list[str] = []
+        values: list[object] = []
         if "Color" in properties:
             color_int = self._style_color_int(properties["Color"])
             if annotation_type in (ANNOTATION_TYPE_DIMENSION, ANNOTATION_TYPE_TEXT):
@@ -265,17 +264,17 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         return int(color or 0)
 
     @staticmethod
-    def _text_annotation_name_value(properties: Dict[str, object]):
+    def _text_annotation_name_value(properties: dict[str, object]):
         text_content = properties.get("Text", "")
         return encode_annotation_text(text_content)
 
     @staticmethod
-    def _named_view_name_value(properties: Dict[str, object]) -> str:
+    def _named_view_name_value(properties: dict[str, object]) -> str:
         return str(properties.get("Text", "") or "")
 
     def _text_property_update_values(
-        self, uid: str, properties: Dict[str, object]
-    ) -> Tuple[object, str, int, int, bool, bool, bool, int, int]:
+        self, uid: str, properties: dict[str, object]
+    ) -> tuple[object, str, int, int, bool, bool, bool, int, int]:
         font_values = self._font_property_update_values(properties, 12)
         return (
             self._text_annotation_name_value(properties),
@@ -285,14 +284,14 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         )
 
     def _dimension_text_property_update_values(
-        self, uid: str, properties: Dict[str, object]
-    ) -> Tuple[str, int, int, bool, bool, bool, int]:
+        self, uid: str, properties: dict[str, object]
+    ) -> tuple[str, int, int, bool, bool, bool, int]:
         font_values = self._font_property_update_values(properties, 10)
         return (*font_values, int(uid))
 
     def _font_property_update_values(
-        self, properties: Dict[str, object], default_size: int
-    ) -> Tuple[str, int, int, bool, bool, bool]:
+        self, properties: dict[str, object], default_size: int
+    ) -> tuple[str, int, int, bool, bool, bool]:
         return (
             str(properties.get("FontName", "Arial") or "Arial"),
             self._text_property_color_int(properties),
@@ -302,7 +301,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             bool(properties.get("FontUnderline", False)),
         )
 
-    def _text_property_color_int(self, properties: Dict[str, object]) -> int:
+    def _text_property_color_int(self, properties: dict[str, object]) -> int:
         color = properties.get("FontColor", 0)
         if isinstance(color, str):
             return hex_to_color_int(color)
@@ -312,9 +311,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         self,
         db_path: str,
         bid_uid: str,
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
+    ) -> list[str]:
         if not specs:
             return []
         new_uids = []
@@ -355,7 +354,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                 require_existing_bid_scoped_uid_matches(
                     cursor, "BidNamedViews", hotlink_target_uids, bid_uid
                 )
-                allocation_counts: Dict[str, int] = {}
+                allocation_counts: dict[str, int] = {}
                 for table in annotation_tables:
                     allocation_counts[table] = allocation_counts.get(table, 0) + 1
                 allocated_uids = {
@@ -366,7 +365,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     )
                     for table, count in allocation_counts.items()
                 }
-                for spec, table in zip(specs, annotation_tables):
+                for spec, table in zip(specs, annotation_tables, strict=False):
                     page_uid = spec.page_uid
                     annotation_type = spec.annotation_type
                     position = (
@@ -420,7 +419,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         color_int,
         width_int,
         properties,
-        ref_remap: Optional[PasteRefRemap] = None,
+        ref_remap: PasteRefRemap | None = None,
     ):
         takeoff_remap = ref_remap.takeoff_uids if ref_remap else {}
         namedview_remap = ref_remap.namedview_uids if ref_remap else {}
@@ -618,7 +617,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             )
 
     @staticmethod
-    def _resolve_takeoff_fk(raw_uid, takeoff_remap: Dict[str, str]):
+    def _resolve_takeoff_fk(raw_uid, takeoff_remap: dict[str, str]):
         if raw_uid in (None, "", "0", 0):
             return None
         remapped = takeoff_remap.get(str(raw_uid))
@@ -627,7 +626,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         return None
 
     def delete_annotations(
-        self, db_path: str, annotations: List[Tuple[str, str]]
+        self, db_path: str, annotations: list[tuple[str, str]]
     ) -> bool:
         if not annotations:
             return True
@@ -655,7 +654,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                             "BidPageViewUID", uid_chunk
                         )
                         cursor.execute(
-                            "SELECT [UID] FROM [BidHotLinks] " f"WHERE {where_sql}",
+                            f"SELECT [UID] FROM [BidHotLinks] WHERE {where_sql}",
                             *where_params,
                         )
                         dependent_uids.extend(int(row[0]) for row in cursor.fetchall())

@@ -9,6 +9,7 @@ import tokenize
 import unicodedata
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMANDS,
     M1A_COMMANDS,
@@ -151,7 +152,7 @@ class AiTakeoffProxyIsolationTests(unittest.TestCase):
             "configure_application",
             "mcp_server",
         )
-        for path in _proxy_sources(self) + [REPO_ROOT / "McpTakeoffServer.py"]:
+        for path in [*_proxy_sources(self), REPO_ROOT / "McpTakeoffServer.py"]:
             text = path.read_text(encoding="utf-8")
             for token in forbidden:
                 self.assertNotIn(token, text, f"{token} should not appear in {path}")

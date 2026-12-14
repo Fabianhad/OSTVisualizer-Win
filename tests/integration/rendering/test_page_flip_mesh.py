@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -7,11 +8,9 @@ from ost_visualizer.presentation.visualization.factories.coordinate_transformer_
     CoordinateTransformerFactory,
 )
 from tests.presentation.visualization.meshing.page_flip_support import (
-    PAGE_HEIGHT_POINTS as _page_flip_support_PAGE_HEIGHT_POINTS,
-    PAGE_WIDTH_POINTS as _page_flip_support_PAGE_WIDTH_POINTS,
     _ColorService as _page_flip_support__ColorService,
-    _TakeoffService as _page_flip_support__TakeoffService,
     _page_info as _page_flip_support__page_info,
+    _TakeoffService as _page_flip_support__TakeoffService,
     _xy_bounds as _page_flip_support__xy_bounds,
 )
 

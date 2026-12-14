@@ -1,8 +1,10 @@
 from __future__ import annotations
-from typing import Callable, List, Optional, Tuple
+
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
-ComboOption = Tuple[str, object, Optional[str]]
+ComboOption = tuple[str, object, str | None]
 
 
 class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
@@ -10,7 +12,7 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
         self,
         *,
         item_role: int,
-        options: Callable[[str], Optional[List[ComboOption]]],
+        options: Callable[[str], list[ComboOption] | None],
         current_value: Callable[[str], object],
         commit_value: Callable[[str, object], None],
         can_edit: Callable[[str], bool],
@@ -42,7 +44,7 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
         parent: QtWidgets.QWidget,
         _option: QtWidgets.QStyleOptionViewItem,
         index: QtCore.QModelIndex,
-    ) -> Optional[QtWidgets.QWidget]:
+    ) -> QtWidgets.QWidget | None:
         page_uid = self._page_uid(index)
         if not page_uid or not self._can_edit(page_uid):
             return None

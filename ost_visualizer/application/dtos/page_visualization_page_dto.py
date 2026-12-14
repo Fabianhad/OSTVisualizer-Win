@@ -1,4 +1,4 @@
-from typing import Optional, TypedDict
+from typing import TypedDict
 
 
 class PageVisualizationPageDto(TypedDict):
@@ -12,7 +12,7 @@ class PageVisualizationPageDto(TypedDict):
     page_width: float
     page_height: float
     image_layer_uid: str
-    pdf_path: Optional[str]
+    pdf_path: str | None
     pdf_page_index: int
     scale_ratio: float
     rotation: int

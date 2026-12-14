@@ -1,5 +1,5 @@
-from typing import Dict, List, Optional, Tuple
 import pyodbc
+
 from ....domain.entities.area import BidArea
 from ....domain.entities.cover_sheet import (
     CoverSheetData,
@@ -60,7 +60,7 @@ class SettingsReaderMixin:
                 if row[index] is not None
             }
 
-    def _parse_job_statuses(self, connection) -> List[JobStatus]:
+    def _parse_job_statuses(self, connection) -> list[JobStatus]:
         rows = self._select_all_unfiltered(connection, "JobStatuses")
         require_unique_master_data_uids((row.get("UID") for row in rows), "JobStatuses")
         return sorted(
@@ -78,7 +78,7 @@ class SettingsReaderMixin:
 
     def _parse_employees_and_pay_classes(
         self, connection
-    ) -> Tuple[List[Employee], List[PayClass]]:
+    ) -> tuple[list[Employee], list[PayClass]]:
         employee_rows = self._select_all_unfiltered(connection, "Employees")
         pay_class_rows = self._select_all_unfiltered(connection, "PayClasses")
         require_unique_master_data_uids(
@@ -116,13 +116,13 @@ class SettingsReaderMixin:
 
     def get_cover_sheet_data(
         self, file_path: str, bid_uid: str
-    ) -> Optional[CoverSheetData]:
+    ) -> CoverSheetData | None:
         with self._connection(file_path) as connection:
             return self._parse_cover_sheet_data(connection, bid_uid)
 
     def _parse_cover_sheet_data(
         self, connection, bid_uid: str
-    ) -> Optional[CoverSheetData]:
+    ) -> CoverSheetData | None:
         bid_row = self._select_all_single(connection, "Bids", "UID", bid_uid)
         if not bid_row:
             return None
@@ -164,10 +164,10 @@ class SettingsReaderMixin:
 
     def _query_cover_sheet_pages(
         self, connection: "pyodbc.Connection", bid_uid: str
-    ) -> Tuple[Dict[str, CoverSheetFolder], List[CoverSheetPage]]:
-        all_folders: Dict[str, CoverSheetFolder] = {}
-        folder_parent_map: Dict[str, Optional[str]] = {}
-        pages_without_folder: List[CoverSheetPage] = []
+    ) -> tuple[dict[str, CoverSheetFolder], list[CoverSheetPage]]:
+        all_folders: dict[str, CoverSheetFolder] = {}
+        folder_parent_map: dict[str, str | None] = {}
+        pages_without_folder: list[CoverSheetPage] = []
         try:
             schema = self._schema(connection)
             schema.require_column("BidPages", "UID")
@@ -204,7 +204,7 @@ class SettingsReaderMixin:
                         folder_parent_map,
                         "BidPageFolders",
                     )
-            root_folders: Dict[str, CoverSheetFolder] = {}
+            root_folders: dict[str, CoverSheetFolder] = {}
             for folder_uid, folder in all_folders.items():
                 parent_uid = folder_parent_map.get(folder_uid)
                 if parent_uid and parent_uid in all_folders:
@@ -277,7 +277,7 @@ class SettingsReaderMixin:
                 raise
             return {}, []
 
-    def get_settings_defaults(self, file_path: str) -> Dict:
+    def get_settings_defaults(self, file_path: str) -> dict:
         try:
             with self._connection(file_path) as connection:
                 return self._parse_settings_defaults(connection)
@@ -287,7 +287,7 @@ class SettingsReaderMixin:
             return self._settings_defaults()
 
     @staticmethod
-    def _settings_defaults() -> Dict:
+    def _settings_defaults() -> dict:
         return {
             "scale_style": 1,
             "scale_factor1": 0.125,
@@ -299,7 +299,7 @@ class SettingsReaderMixin:
             "next_bid_no": 1,
         }
 
-    def _parse_settings_defaults(self, connection) -> Dict:
+    def _parse_settings_defaults(self, connection) -> dict:
         defaults = self._settings_defaults()
         schema = self._schema(connection)
         if schema.optional_table_missing("Settings"):
@@ -358,7 +358,7 @@ class SettingsReaderMixin:
             )
             return default
 
-    def get_job_statuses(self, file_path: str) -> List[JobStatus]:
+    def get_job_statuses(self, file_path: str) -> list[JobStatus]:
         try:
             with self._connection(file_path) as conn:
                 return self._parse_job_statuses(conn)
@@ -370,7 +370,7 @@ class SettingsReaderMixin:
 
     def get_employees_and_pay_classes(
         self, file_path: str
-    ) -> Tuple[List[Employee], List[PayClass]]:
+    ) -> tuple[list[Employee], list[PayClass]]:
         try:
             with self._connection(file_path) as conn:
                 return self._parse_employees_and_pay_classes(conn)
@@ -382,7 +382,7 @@ class SettingsReaderMixin:
             )
             return [], []
 
-    def get_bid_areas(self, file_path: str, bid_uid: str) -> List[BidArea]:
+    def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea]:
         try:
             with self._connection(file_path) as conn:
                 schema = self._schema(conn)

@@ -2,41 +2,12 @@ import math
 import os
 import unittest
 from types import SimpleNamespace
-from ost_visualizer.domain.entities import pattern as pattern_values
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_POLYGON,
-    BidAnnotation,
-)
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
-    DragHandlerMixin,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-)
-from ost_visualizer.presentation.components.plan_view.components.input_handler import (
-    InputHandlerMixin,
-)
-from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-    PolygonControlPointTarget,
-    SelectionManagerMixin,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    AnnotationItemRenderer,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    format_dimension_distance,
-)
+from typing import ClassVar
+from unittest.mock import patch
+
 from PySide6 import QtCore
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import (
-    QAction,
     QBrush,
     QColor,
     QFontMetrics,
@@ -48,13 +19,47 @@ from PySide6.QtWidgets import (
     QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
+    QGraphicsPolygonItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
-    QMenu,
+)
+from shiboken6 import delete
+
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
+from ost_visualizer.domain.entities import pattern as pattern_values
+from ost_visualizer.domain.entities.annotation import (
+    ANNOTATION_TYPE_CLOUD,
+    ANNOTATION_TYPE_POLYGON,
+    BidAnnotation,
+)
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components import (
+    drag_handler as drag_handler_module,
+)
+from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
+    DragHandlerMixin,
+)
+from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
+    DIMENSION_LABEL_ITEM_KIND,
+    ClippedTextGraphicsItem,
+)
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
+    MINIMUM_RENDERED_LINEAR_THICKNESS,
+    compute_line_angle,
+)
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
+    AnnotationItemRenderer,
+    build_highlight_path,
+)
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
+    create_cloud_path_points,
+    format_dimension_distance,
+    highlight_position_coordinates,
 )
 from tests.presentation.components.plan_view.components.interaction_support import (
-    BaseKeyHandler as _interaction_support_BaseKeyHandler,
     FakeColorService as _interaction_support_FakeColorService,
     FakeCoordinateSystem as _interaction_support_FakeCoordinateSystem,
     FakeItem as _interaction_support_FakeItem,
@@ -64,60 +69,6 @@ from tests.presentation.components.plan_view.components.interaction_support impo
     _app as _interaction_support__app,
     _path_has_curve as _interaction_support__path_has_curve,
 )
-from PySide6.QtCore import QPointF, Qt
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeCoordinateSystem,
-    FakeDebouncer,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakePageItem,
-    FakePageSizeProvider,
-    FakeRenderingService,
-    FakeScene,
-    FakeScrollBar,
-    FakeSignal,
-    FakeSizedViewport,
-    FakeTakeoffRenderer,
-    FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
-)
-from PySide6 import QtCore, QtWidgets
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -126,23 +77,8 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeRenderingService,
     FakeTakeoffRenderer,
 )
-from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -405,6 +341,7 @@ class CtrlDragTests(unittest.TestCase):
             if isinstance(item, QGraphicsTextItem):
                 return item
         self.fail("Dimension label item was not found")
+        return None
 
     def _dimension_path(self, view):
         item = view._uid_to_items["d1"][0]
@@ -1209,11 +1146,6 @@ class PlanViewInteractionTests(unittest.TestCase):
         )
 
 
-from ost_visualizer.presentation.components.plan_view.components import (
-    drag_handler as drag_handler_module,
-)
-
-
 class _DragMath(DragHandlerMixin):
     """DragHandlerMixin with only the collaborators the pure maths touches."""
 
@@ -1367,7 +1299,7 @@ class DragHandlerPathAndValidityTests(unittest.TestCase):
         bow_tie = [0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0]
 
         def points(flat):
-            return list(zip(flat[0::2], flat[1::2]))
+            return list(zip(flat[0::2], flat[1::2], strict=False))
 
         self.assertTrue(handler._polygon_edit_geometry_valid(square, points(square)))
         self.assertFalse(
@@ -1396,7 +1328,7 @@ class DragHandlerPathAndValidityTests(unittest.TestCase):
         handler._drag_last_valid_new_pos = flat_previous
         self.assertTrue(
             handler._polygon_edit_geometry_valid(
-                square, list(zip(square[0::2], square[1::2]))
+                square, list(zip(square[0::2], square[1::2], strict=False))
             )
         )
 
@@ -1469,9 +1401,9 @@ class DragHandlerSnapAndDeltaTests(unittest.TestCase):
 class ComputeNewPositionTests(unittest.TestCase):
     def assertPos(self, actual, expected):
         self.assertEqual(len(actual), len(expected), msg=repr(actual))
-        for index, (a, e) in enumerate(zip(actual, expected)):
+        for index, (a, e) in enumerate(zip(actual, expected, strict=False)):
             self.assertAlmostEqual(
-                a, e, places=6, msg="index %d: %r vs %r" % (index, actual, expected)
+                a, e, places=6, msg=f"index {index:d}: {actual!r} vs {expected!r}"
             )
 
     def test_body_drag_translates_every_point_and_keeps_trailing_values(self):
@@ -1696,11 +1628,6 @@ class ComputeNewPositionTests(unittest.TestCase):
         self.assertEqual(handler.snap_angle_calls, [])
 
 
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    create_cloud_path_points,
-)
-
-
 class DragHandlerPathGapTests(unittest.TestCase):
     @staticmethod
     def _elements(path):
@@ -1773,12 +1700,12 @@ class DragHandlerPathGapTests(unittest.TestCase):
 class ComputeNewPositionGapTests(unittest.TestCase):
     def assertPos(self, actual, expected, places=6):
         self.assertEqual(len(actual), len(expected), msg=repr(actual))
-        for index, (a, e) in enumerate(zip(actual, expected)):
+        for index, (a, e) in enumerate(zip(actual, expected, strict=False)):
             self.assertAlmostEqual(
                 a,
                 e,
                 places=places,
-                msg="index %d: %r vs %r" % (index, actual, expected),
+                msg=f"index {index:d}: {actual!r} vs {expected!r}",
             )
 
     def test_body_drag_snaps_with_each_axis_of_the_first_point(self):
@@ -1915,9 +1842,6 @@ class ComputeNewPositionGapTests(unittest.TestCase):
         above = [0.0, 0.0, 1.5e-9, 0.0, 5.0, 3.0]
         result = handler.compute_new_position(above, 0.0, 0.0, 0, 0)
         self.assertPos(result, [0.0, 0.0, 1.5e-9, 0.0, 7.5e-10, 3.0], places=12)
-
-
-from unittest.mock import patch
 
 
 class _RecordingColorService:
@@ -2240,12 +2164,6 @@ class DragPreviewHelperTests(unittest.TestCase):
         self.assertEqual(second.toPlainText(), "stale second label")
 
 
-from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
-    MINIMUM_RENDERED_LINEAR_THICKNESS,
-    compute_line_angle,
-)
-
-
 class _ScriptedLinearGeometry:
     """Linear geometry double that returns scripted curve data and records calls."""
 
@@ -2462,7 +2380,7 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         ]
         elements = self._elements(path_item.path())
         self.assertEqual(len(elements), len(expected))
-        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected):
+        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected, strict=False):
             self.assertEqual(kind, e_kind)
             self.assertAlmostEqual(x, e_x, places=6)
             self.assertAlmostEqual(y, e_y, places=6)
@@ -2686,7 +2604,9 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
                 ]
                 elements = self._elements(path_item.path())
                 self.assertEqual(len(elements), len(expected))
-                for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected):
+                for (kind, x, y), (e_kind, e_x, e_y) in zip(
+                    elements, expected, strict=False
+                ):
                     self.assertEqual(kind, e_kind)
                     self.assertAlmostEqual(x, e_x, places=6)
                     self.assertAlmostEqual(y, e_y, places=6)
@@ -2979,7 +2899,7 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         self.assertEqual(a.pos(), QtCore.QPointF(15.0, 27.0))
 
     def test_body_drag_leaves_untracked_items_alone(self):
-        view, a, b = self._body_move_view(Condition.TYPE_COUNT)
+        view, _a, b = self._body_move_view(Condition.TYPE_COUNT)
         del view._drag_item_orig_positions[id(b)]
         view.update_drag_handle_positions([36.0, 72.0], "t1", 5.0, 7.0)
         self.assertEqual(b.pos(), QtCore.QPointF(30.0, 40.0))
@@ -3069,18 +2989,6 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
             [2.0, 2.0, 12.0, 2.0, 12.0, 12.0, 2.0, 12.0], "t1", 5.0, 7.0
         )
         self.assertNotIn("hole_path", [name for name, _ in view.calls])
-
-
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    ClippedTextGraphicsItem,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    build_highlight_path,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    highlight_position_coordinates,
-)
-from PySide6.QtWidgets import QGraphicsPolygonItem
 
 
 class AnnotationDragTests(unittest.TestCase):
@@ -3550,7 +3458,7 @@ class AnnotationShapeHelperTests(unittest.TestCase):
 
 
 class HierarchyDragTests(unittest.TestCase):
-    SQUARE_100 = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
+    SQUARE_100: ClassVar[list] = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
 
     @classmethod
     def setUpClass(cls):
@@ -3647,7 +3555,7 @@ class HierarchyDragTests(unittest.TestCase):
         self.assertIs(view._attachment_position_valid(attachment, [99.0, 50.0]), False)
 
     def test_attachment_needs_a_parent_on_the_same_page(self):
-        view, attachment = self._attachment_view()
+        view, _attachment = self._attachment_view()
         orphan = self._takeoff("orphan", "cat", [20.0, 20.0], parent="ghost")
         view._current_takeoffs["orphan"] = orphan
         self.assertIs(view._attachment_position_valid(orphan, [20.0, 20.0]), False)
@@ -4109,7 +4017,7 @@ class HierarchyDragTests(unittest.TestCase):
     def test_rebuilt_parent_outline_without_a_parent_condition_only_refreshes_labels(
         self,
     ):
-        view, first, _second = self._outline_view(with_parent_condition=False)
+        view, _first, _second = self._outline_view(with_parent_condition=False)
         view._rebuild_parent_with_holes("p", self._rect_path(0, 0, 20, 20))
         self.assertEqual(view.calls, [("labels", "p")])
 
@@ -4312,7 +4220,7 @@ class UpdateDragGapTests(unittest.TestCase):
         ]
         elements = self._elements(path_item.path())
         self.assertEqual(len(elements), len(expected))
-        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected):
+        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected, strict=False):
             self.assertEqual(kind, e_kind)
             self.assertAlmostEqual(x, e_x, places=6)
             self.assertAlmostEqual(y, e_y, places=6)

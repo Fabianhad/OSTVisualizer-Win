@@ -1,5 +1,7 @@
 import unittest
+
 from PySide6.QtCore import QPointF, QRectF, QSizeF
+
 from ost_visualizer.presentation.utils.minimap_geometry import (
     center_for_click,
     clamp_center,

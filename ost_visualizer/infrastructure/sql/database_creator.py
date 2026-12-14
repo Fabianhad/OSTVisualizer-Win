@@ -1,8 +1,12 @@
 from __future__ import annotations
+
+import contextlib
 import getpass
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Callable, Optional
+
 import pyodbc
+
 from ...application.interfaces.i_sql_database_creator import (
     SqlDatabaseCreationResult,
     SqlDatabaseRuntimeCredentials,
@@ -10,6 +14,28 @@ from ...application.interfaces.i_sql_database_creator import (
 from ...domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
     validate_sql_database_creation_name,
+)
+from ...shared.texts import (
+    DATABASE_CREATOR_LABEL_AUTHENTICATING_APPLICATION_USER,
+    DATABASE_CREATOR_LABEL_CONNECTING_AND_CHECKING_CREATION_PERMISSIONS,
+    DATABASE_CREATOR_LABEL_CREATING_DATABASE,
+    DATABASE_CREATOR_LABEL_INITIALIZING_SCHEMA_AND_REFERENCE_DATA,
+    DATABASE_CREATOR_LABEL_PROVISIONING_APPLICATION_USER,
+    DATABASE_CREATOR_LABEL_VERIFYING_RUNTIME_PERMISSIONS,
+    DATABASE_CREATOR_MESSAGE_A_DATABASE_WITH_THAT_NAME_ALREADY,
+    DATABASE_CREATOR_MESSAGE_AUTHENTICATION_PREFLIGHT_FAILED,
+    DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS,
+    DATABASE_CREATOR_MESSAGE_CREATOR_AND_NORMAL_USE_ACCESS_MUST,
+    DATABASE_CREATOR_MESSAGE_INITIALIZATION_DID_NOT_FINISH,
+    DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED,
+    DATABASE_CREATOR_MESSAGE_RUNTIME_PERMISSION_VERIFICATION_FAILED_DATABASE_RETAINED,
+    DATABASE_CREATOR_MESSAGE_RUNTIME_USER_PROVISIONING_FAILED_DATABASE_RETAINED,
+    DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE,
+    DATABASE_CREATOR_MESSAGE_SQL_SERVER_SNAPSHOT_ISOLATION_COULD_NOT,
+    DATABASE_CREATOR_MESSAGE_THE_DATABASE_CONTAINER_WAS_CREATED_BUT,
+    DATABASE_CREATOR_MESSAGE_THE_EXACT_SQL_DATABASE_TARGET_COULD,
+    DATABASE_CREATOR_MESSAGE_THE_NORMAL_USE_CONNECTION_COULD_NOT,
+    DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK,
 )
 from ..mdb.database_creator import get_reference_seed_data
 from .client_permissions import apply_sql_client_permissions
@@ -29,28 +55,6 @@ from .schema_definition import SQL_CHANGE_TRACKING_RETENTION_DAYS, SQL_SCHEMA_V1
 from .schema_inspector import SqlSchemaInspector
 from .schema_lock import SQL_SCHEMA_LOCK_RESOURCE, acquire_schema_transaction_lock
 from .schema_validator import SqlSchemaValidator
-from ...shared.texts import (
-    DATABASE_CREATOR_LABEL_AUTHENTICATING_APPLICATION_USER,
-    DATABASE_CREATOR_LABEL_CONNECTING_AND_CHECKING_CREATION_PERMISSIONS,
-    DATABASE_CREATOR_LABEL_CREATING_DATABASE,
-    DATABASE_CREATOR_LABEL_INITIALIZING_SCHEMA_AND_REFERENCE_DATA,
-    DATABASE_CREATOR_LABEL_PROVISIONING_APPLICATION_USER,
-    DATABASE_CREATOR_LABEL_VERIFYING_RUNTIME_PERMISSIONS,
-    DATABASE_CREATOR_MESSAGE_AUTHENTICATION_PREFLIGHT_FAILED,
-    DATABASE_CREATOR_MESSAGE_A_DATABASE_WITH_THAT_NAME_ALREADY,
-    DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS,
-    DATABASE_CREATOR_MESSAGE_CREATOR_AND_NORMAL_USE_ACCESS_MUST,
-    DATABASE_CREATOR_MESSAGE_INITIALIZATION_DID_NOT_FINISH,
-    DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED,
-    DATABASE_CREATOR_MESSAGE_RUNTIME_PERMISSION_VERIFICATION_FAILED_DATABASE_RETAINED,
-    DATABASE_CREATOR_MESSAGE_RUNTIME_USER_PROVISIONING_FAILED_DATABASE_RETAINED,
-    DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE,
-    DATABASE_CREATOR_MESSAGE_SQL_SERVER_SNAPSHOT_ISOLATION_COULD_NOT,
-    DATABASE_CREATOR_MESSAGE_THE_DATABASE_CONTAINER_WAS_CREATED_BUT,
-    DATABASE_CREATOR_MESSAGE_THE_EXACT_SQL_DATABASE_TARGET_COULD,
-    DATABASE_CREATOR_MESSAGE_THE_NORMAL_USE_CONNECTION_COULD_NOT,
-    DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK,
-)
 
 _CREATE_PERMISSION_PREDICATE = (
     "HAS_PERMS_BY_NAME(NULL, NULL, N'CREATE ANY DATABASE')=1 "
@@ -66,7 +70,7 @@ def _add_exception_note(error: BaseException, note: str) -> None:
 class SqlDatabaseCreator:
     def __init__(
         self,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ) -> None:
         self._schema_model = SQL_SCHEMA_V1.core_schema
         self._schema_versions, self._default_layers = get_reference_seed_data()
@@ -93,25 +97,22 @@ class SqlDatabaseCreator:
         creator_request = SqlConnectionRequest(
             location, password, database_override="master"
         )
-        with self._connections.connection(creator_request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    f"SELECT CASE WHEN {_CREATE_PERMISSION_PREDICATE} THEN 1 ELSE 0 END, "
-                    "SUSER_SID(), CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName'))"
-                )
-                creator = cursor.fetchone()
-                if (
-                    creator is None
-                    or creator[0] != 1
-                    or not creator[1]
-                    or not creator[2]
-                ):
-                    raise SqlInfrastructureError(
-                        SqlErrorDetails(
-                            SqlErrorCode.PERMISSION_DENIED,
-                            DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS,
-                        )
+        with (
+            self._connections.connection(creator_request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                f"SELECT CASE WHEN {_CREATE_PERMISSION_PREDICATE} THEN 1 ELSE 0 END, "
+                "SUSER_SID(), CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName'))"
+            )
+            creator = cursor.fetchone()
+            if creator is None or creator[0] != 1 or not creator[1] or not creator[2]:
+                raise SqlInfrastructureError(
+                    SqlErrorDetails(
+                        SqlErrorCode.PERMISSION_DENIED,
+                        DATABASE_CREATOR_MESSAGE_CANNOT_CREATE_A_DATABASE_ON_THIS,
                     )
+                )
         client_location = replace(
             location,
             database="",
@@ -212,20 +213,22 @@ class SqlDatabaseCreator:
             password=password,
             database_override="master",
         )
-        with self._connections.connection(master_request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
-                    database_name,
-                )
-                if bool(cursor.fetchone()[0]):
-                    raise SqlInfrastructureError(
-                        SqlErrorDetails(
-                            SqlErrorCode.SCHEMA_MISMATCH,
-                            DATABASE_CREATOR_MESSAGE_A_DATABASE_WITH_THAT_NAME_ALREADY,
-                        )
+        with (
+            self._connections.connection(master_request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
+                database_name,
+            )
+            if bool(cursor.fetchone()[0]):
+                raise SqlInfrastructureError(
+                    SqlErrorDetails(
+                        SqlErrorCode.SCHEMA_MISMATCH,
+                        DATABASE_CREATOR_MESSAGE_A_DATABASE_WITH_THAT_NAME_ALREADY,
                     )
-                cursor.execute(f"CREATE DATABASE {_quote_identifier(database_name)}")
+                )
+            cursor.execute(f"CREATE DATABASE {_quote_identifier(database_name)}")
         target = replace(location, database=database_name)
         try:
             if progress:
@@ -322,10 +325,8 @@ class SqlDatabaseCreator:
                     raise SqlInfrastructureError(classify_pyodbc_error(exc)) from None
                 finally:
                     if not committed:
-                        try:
+                        with contextlib.suppress(pyodbc.Error):
                             lease.rollback()
-                        except pyodbc.Error:
-                            pass
         except Exception as exc:
             initialization_error = exc
             raise
@@ -359,33 +360,35 @@ class SqlDatabaseCreator:
     ) -> bool:
         request = SqlConnectionRequest(location=location, password=password)
         try:
-            with self._connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
+            with (
+                self._connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT [retention_period], [retention_period_units_desc], "
+                    "[is_auto_cleanup_on] FROM sys.change_tracking_databases "
+                    "WHERE [database_id]=DB_ID()"
+                )
+                row = cursor.fetchone()
+                if row is None:
                     cursor.execute(
-                        "SELECT [retention_period], [retention_period_units_desc], "
-                        "[is_auto_cleanup_on] FROM sys.change_tracking_databases "
-                        "WHERE [database_id]=DB_ID()"
+                        "ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON "
+                        "(CHANGE_RETENTION = "
+                        f"{SQL_CHANGE_TRACKING_RETENTION_DAYS} DAYS, "
+                        "AUTO_CLEANUP = ON)"
                     )
-                    row = cursor.fetchone()
-                    if row is None:
-                        cursor.execute(
-                            "ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON "
-                            "(CHANGE_RETENTION = "
-                            f"{SQL_CHANGE_TRACKING_RETENTION_DAYS} DAYS, "
-                            "AUTO_CLEANUP = ON)"
+                    return True
+                if (
+                    int(row[0]) != SQL_CHANGE_TRACKING_RETENTION_DAYS
+                    or str(row[1]).casefold() != "days"
+                    or not bool(row[2])
+                ):
+                    raise SqlInfrastructureError(
+                        SqlErrorDetails(
+                            SqlErrorCode.SCHEMA_MISMATCH,
+                            DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE,
                         )
-                        return True
-                    if (
-                        int(row[0]) != SQL_CHANGE_TRACKING_RETENTION_DAYS
-                        or str(row[1]).casefold() != "days"
-                        or not bool(row[2])
-                    ):
-                        raise SqlInfrastructureError(
-                            SqlErrorDetails(
-                                SqlErrorCode.SCHEMA_MISMATCH,
-                                DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE,
-                            )
-                        )
+                    )
         except pyodbc.Error as exc:
             raise SqlInfrastructureError(classify_pyodbc_error(exc)) from None
         return False
@@ -397,37 +400,39 @@ class SqlDatabaseCreator:
         enabled_by_this_call = False
         verification_error: SqlInfrastructureError | None = None
         try:
-            with self._connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
+            with (
+                self._connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT [snapshot_isolation_state] FROM sys.databases "
+                    "WHERE [database_id]=DB_ID()"
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise SqlInfrastructureError(
+                        SqlErrorDetails(
+                            SqlErrorCode.CONNECTION_FAILED,
+                            DATABASE_CREATOR_MESSAGE_THE_EXACT_SQL_DATABASE_TARGET_COULD,
+                        )
+                    )
+                if int(row[0]) != 1:
+                    cursor.execute(
+                        "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON"
+                    )
+                    enabled_by_this_call = True
                     cursor.execute(
                         "SELECT [snapshot_isolation_state] FROM sys.databases "
                         "WHERE [database_id]=DB_ID()"
                     )
-                    row = cursor.fetchone()
-                    if row is None:
-                        raise SqlInfrastructureError(
+                    verified = cursor.fetchone()
+                    if verified is None or int(verified[0]) != 1:
+                        verification_error = SqlInfrastructureError(
                             SqlErrorDetails(
-                                SqlErrorCode.CONNECTION_FAILED,
-                                DATABASE_CREATOR_MESSAGE_THE_EXACT_SQL_DATABASE_TARGET_COULD,
+                                SqlErrorCode.SCHEMA_MISMATCH,
+                                DATABASE_CREATOR_MESSAGE_SQL_SERVER_SNAPSHOT_ISOLATION_COULD_NOT,
                             )
                         )
-                    if int(row[0]) != 1:
-                        cursor.execute(
-                            "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON"
-                        )
-                        enabled_by_this_call = True
-                        cursor.execute(
-                            "SELECT [snapshot_isolation_state] FROM sys.databases "
-                            "WHERE [database_id]=DB_ID()"
-                        )
-                        verified = cursor.fetchone()
-                        if verified is None or int(verified[0]) != 1:
-                            verification_error = SqlInfrastructureError(
-                                SqlErrorDetails(
-                                    SqlErrorCode.SCHEMA_MISMATCH,
-                                    DATABASE_CREATOR_MESSAGE_SQL_SERVER_SNAPSHOT_ISOLATION_COULD_NOT,
-                                )
-                            )
         except pyodbc.Error as exc:
             verification_error = SqlInfrastructureError(classify_pyodbc_error(exc))
         if verification_error is not None:
@@ -448,29 +453,31 @@ class SqlDatabaseCreator:
     ) -> None:
         request = SqlConnectionRequest(location=location, password=password)
         try:
-            with self._connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "DECLARE @result int; "
-                        "EXEC @result=sys.sp_getapplock @Resource=?, "
-                        "@LockMode=N'Exclusive', @LockOwner=N'Session', "
-                        "@LockTimeout=10000; "
-                        "IF @result < 0 THROW 51000, "
-                        "'Could not verify snapshot-isolation ownership.', 1; "
-                        "BEGIN TRY "
-                        "IF NOT EXISTS (SELECT 1 FROM sys.tables t "
-                        "JOIN sys.schemas s ON s.[schema_id]=t.[schema_id] "
-                        "WHERE s.[name]=N'ostv') "
-                        "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION OFF; "
-                        "EXEC sys.sp_releaseapplock @Resource=?, "
-                        "@LockOwner=N'Session'; "
-                        "END TRY BEGIN CATCH "
-                        "EXEC sys.sp_releaseapplock @Resource=?, "
-                        "@LockOwner=N'Session'; THROW; END CATCH",
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                    )
+            with (
+                self._connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "DECLARE @result int; "
+                    "EXEC @result=sys.sp_getapplock @Resource=?, "
+                    "@LockMode=N'Exclusive', @LockOwner=N'Session', "
+                    "@LockTimeout=10000; "
+                    "IF @result < 0 THROW 51000, "
+                    "'Could not verify snapshot-isolation ownership.', 1; "
+                    "BEGIN TRY "
+                    "IF NOT EXISTS (SELECT 1 FROM sys.tables t "
+                    "JOIN sys.schemas s ON s.[schema_id]=t.[schema_id] "
+                    "WHERE s.[name]=N'ostv') "
+                    "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION OFF; "
+                    "EXEC sys.sp_releaseapplock @Resource=?, "
+                    "@LockOwner=N'Session'; "
+                    "END TRY BEGIN CATCH "
+                    "EXEC sys.sp_releaseapplock @Resource=?, "
+                    "@LockOwner=N'Session'; THROW; END CATCH",
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                )
         except pyodbc.Error as exc:
             raise SqlInfrastructureError(classify_pyodbc_error(exc)) from None
 
@@ -479,29 +486,31 @@ class SqlDatabaseCreator:
     ) -> None:
         request = SqlConnectionRequest(location=location, password=password)
         try:
-            with self._connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "DECLARE @result int; "
-                        "EXEC @result=sys.sp_getapplock @Resource=?, "
-                        "@LockMode=N'Exclusive', @LockOwner=N'Session', "
-                        "@LockTimeout=10000; "
-                        "IF @result < 0 THROW 51000, "
-                        "'Could not verify Change Tracking ownership.', 1; "
-                        "BEGIN TRY "
-                        "IF NOT EXISTS (SELECT 1 FROM sys.tables t "
-                        "JOIN sys.schemas s ON s.[schema_id]=t.[schema_id] "
-                        "WHERE s.[name]=N'ostv') "
-                        "ALTER DATABASE CURRENT SET CHANGE_TRACKING = OFF; "
-                        "EXEC sys.sp_releaseapplock @Resource=?, "
-                        "@LockOwner=N'Session'; "
-                        "END TRY BEGIN CATCH "
-                        "EXEC sys.sp_releaseapplock @Resource=?, "
-                        "@LockOwner=N'Session'; THROW; END CATCH",
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                        SQL_SCHEMA_LOCK_RESOURCE,
-                    )
+            with (
+                self._connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "DECLARE @result int; "
+                    "EXEC @result=sys.sp_getapplock @Resource=?, "
+                    "@LockMode=N'Exclusive', @LockOwner=N'Session', "
+                    "@LockTimeout=10000; "
+                    "IF @result < 0 THROW 51000, "
+                    "'Could not verify Change Tracking ownership.', 1; "
+                    "BEGIN TRY "
+                    "IF NOT EXISTS (SELECT 1 FROM sys.tables t "
+                    "JOIN sys.schemas s ON s.[schema_id]=t.[schema_id] "
+                    "WHERE s.[name]=N'ostv') "
+                    "ALTER DATABASE CURRENT SET CHANGE_TRACKING = OFF; "
+                    "EXEC sys.sp_releaseapplock @Resource=?, "
+                    "@LockOwner=N'Session'; "
+                    "END TRY BEGIN CATCH "
+                    "EXEC sys.sp_releaseapplock @Resource=?, "
+                    "@LockOwner=N'Session'; THROW; END CATCH",
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                    SQL_SCHEMA_LOCK_RESOURCE,
+                )
         except pyodbc.Error as exc:
             raise SqlInfrastructureError(classify_pyodbc_error(exc)) from None
 
@@ -513,19 +522,21 @@ class SqlDatabaseCreator:
             password=password,
             read_only=True,
         )
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT COUNT(*) FROM sys.tables t JOIN sys.schemas s "
-                    "ON s.schema_id=t.schema_id WHERE s.name IN (N'dbo', N'ostv')"
-                )
-                if int(cursor.fetchone()[0]) != 0:
-                    raise SqlInfrastructureError(
-                        SqlErrorDetails(
-                            SqlErrorCode.SCHEMA_MISMATCH,
-                            DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK,
-                        )
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT COUNT(*) FROM sys.tables t JOIN sys.schemas s "
+                "ON s.schema_id=t.schema_id WHERE s.name IN (N'dbo', N'ostv')"
+            )
+            if int(cursor.fetchone()[0]) != 0:
+                raise SqlInfrastructureError(
+                    SqlErrorDetails(
+                        SqlErrorCode.SCHEMA_MISMATCH,
+                        DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK,
                     )
+                )
 
     @staticmethod
     def _record_schema(cursor, *, application_version: str, actor: str) -> None:

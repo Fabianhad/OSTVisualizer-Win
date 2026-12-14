@@ -66,9 +66,6 @@ class FakeDetachedPlanView:
     def set_editing_enabled(self, enabled):
         self.editing_enabled = bool(enabled)
 
-    def is_text_annotation_inline_edit_active(self):
-        return False
-
     def set_text_annotation_inline_edit_enabled(self, enabled):
         self.inline_edit_enabled = bool(enabled)
 

@@ -1,18 +1,24 @@
 import getpass
 import logging
 import threading
-from datetime import datetime
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
-from typing import Callable, Optional
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
 from shiboken6 import isValid
+
+from ..application.dtos.ai_takeoff_audit_dtos import AuditEntry, hash_arguments
 from ..application.dtos.collaboration_dtos import (
     CollaborationShutdownState,
     MutationOutcomeStatus,
 )
 from ..application.dtos.condition_summary_dtos import ConditionSummaryGrouping
+from ..application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ..application.dtos.file_import_args import ProjectFileArgs
 from ..application.events.app_events import AppEvents
 from ..application.use_cases.project.import_project_files_from_args_use_case import (
@@ -21,6 +27,7 @@ from ..application.use_cases.project.import_project_files_from_args_use_case imp
     ProjectImportCurrentTarget,
     ProjectImportTarget,
 )
+from ..domain.entities.ai_changeset import KIND_SCALE
 from ..domain.entities.annotation import (
     ANNOTATION_TYPE_DIMENSION,
     ANNOTATION_TYPE_HIGHLIGHT,
@@ -28,6 +35,7 @@ from ..domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
 )
 from ..domain.entities.annotation_style import AnnotationStyle
+from ..domain.entities.area import UNASSIGNED_AREA_UID
 from ..domain.entities.file_state import normalize_path
 from ..domain.entities.font_definition import FontDefinition
 from ..domain.entities.identity_refs import BidRef
@@ -39,6 +47,9 @@ from ..domain.entities.workspace_state import (
     WORKSPACE_ACTIVE_VIEW_2D,
     WORKSPACE_ACTIVE_VIEW_3D,
 )
+from ..shared.texts import (
+    IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
+)
 from .actions.action_ids import (
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -48,12 +59,12 @@ from .actions.action_ids import (
     ACTION_DELETE,
     ACTION_DUPLICATE,
     ACTION_LAYERS_SIDEBAR,
-    ACTION_PAN_SIDEBAR,
     ACTION_NEW_DATABASE,
     ACTION_NEW_FOLDER,
     ACTION_NEW_PROJECT,
     ACTION_NEXT_PAGE,
     ACTION_OPEN_FILES,
+    ACTION_PAN_SIDEBAR,
     ACTION_PASTE,
     ACTION_PREVIOUS_PAGE,
     ACTION_REDO,
@@ -76,19 +87,49 @@ from .config import (
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
 )
-from ..shared.texts import (
-    IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
+from .configurators.window_configurator import WindowConfigurator
+from .coordinators.event_coordinator import EventCoordinator
+from .coordinators.license_ui_coordinator import LicenseUICoordinator
+from .coordinators.ui_event_coordinator import UIEventCoordinator
+from .coordinators.workspace_state_coordinator import WorkspaceStateCoordinator
+from .dialogs.create_database_dialog import CreateDatabaseDialog
+from .dialogs.update_dialog import UpdateDialog
+from .handlers.cover_sheet_handler import CoverSheetHandler
+from .handlers.export_handler import ExportHandler
+from .handlers.file_operation_handler import FileOperationHandler
+from .handlers.import_handler import ImportHandler
+from .handlers.project_write_handler import ProjectWriteHandler
+from .interfaces.i_workspace_shell import CurrentAreaSelectionContext
+from .managers.app_config_presentation_manager import AppConfigPresentationManager
+from .managers.deferred_persistence_manager import DeferredPersistenceManager
+from .managers.shortcut_manager import ShortcutManager
+from .managers.ui_access_manager import Feature, UIAccessManager
+from .managers.ui_state_manager import UIStateManager
+from .services.ai_changeset_applier import AiChangesetApplier
+from .services.ai_changeset_approval import (
+    AiChangesetApprovalController,
+    AiChangesetPlanPreview,
 )
+from .services.ai_render_3d import AiTopViewSource
+from .services.ai_sidecar_rebind_prompt import AiSidecarRebindPrompt
+from .services.ai_takeoff_bridge import (
+    TakeoffCommandBridge,
+    ai_takeoff_session_token_path,
+)
+from .services.ai_takeoff_write_commands import AiTakeoffWriteCommands
+from .services.ai_undo_refusal_notice import AiUndoRefusalNotice
+from .services.bid_clipboard_service import BidClipboardService
+from .services.mcp_context_bridge import McpContextBridge
 from .texts import (
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
     MAIN_WINDOW_LABEL_AI_SESSION_FOLDER,
-    MAIN_WINDOW_MESSAGE_AI_TAKEOFF_IS_TURNED_OFF_OR,
     MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+    MAIN_WINDOW_MESSAGE_AI_TAKEOFF_IS_TURNED_OFF_OR,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
-    MAIN_WINDOW_MESSAGE_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT_BE,
     MAIN_WINDOW_MESSAGE_IMPORT_IS_NOT_AVAILABLE_FOR_THE,
+    MAIN_WINDOW_MESSAGE_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT_BE,
     MAIN_WINDOW_MESSAGE_OST_VISUALIZER_WILL_CLOSE_NOW_SQL,
     MAIN_WINDOW_MESSAGE_SQL_COLLABORATION_RESOURCES_COULD_NOT_BE,
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT,
@@ -109,56 +150,13 @@ from .texts import (
     SHOW_TOOLBARS_MENU_TITLE,
     VIEW_TOOLBAR_LABEL,
 )
-from .configurators.window_configurator import WindowConfigurator
-from .coordinators.event_coordinator import EventCoordinator
-from .coordinators.license_ui_coordinator import LicenseUICoordinator
-from .coordinators.ui_event_coordinator import UIEventCoordinator
-from .coordinators.workspace_state_coordinator import WorkspaceStateCoordinator
-from .dialogs.create_database_dialog import CreateDatabaseDialog
-from .dialogs.update_dialog import UpdateDialog
-from .handlers.cover_sheet_handler import CoverSheetHandler
-from .handlers.export_handler import ExportHandler
-from .handlers.file_operation_handler import FileOperationHandler
-from .handlers.import_handler import ImportHandler
-from .handlers.project_write_handler import ProjectWriteHandler
-from .interfaces.i_workspace_shell import CurrentAreaSelectionContext
-from .managers.app_config_presentation_manager import AppConfigPresentationManager
-from .managers.deferred_persistence_manager import DeferredPersistenceManager
-from .managers.shortcut_manager import ShortcutManager
-from .managers.ui_access_manager import Feature, UIAccessManager
-from .managers.ui_state_manager import UIStateManager
-from .services.bid_clipboard_service import BidClipboardService
-from ..application.dtos.ai_takeoff_audit_dtos import AuditEntry, hash_arguments
-from ..domain.entities.ai_changeset import KIND_SCALE
-from ..domain.entities.area import UNASSIGNED_AREA_UID
-from .services.ai_changeset_applier import AiChangesetApplier
-from .services.ai_changeset_approval import (
-    AiChangesetApprovalController,
-    AiChangesetPlanPreview,
-)
-from .services.ai_render_3d import AiTopViewSource
-from .services.ai_sidecar_rebind_prompt import AiSidecarRebindPrompt
-from .services.ai_undo_refusal_notice import AiUndoRefusalNotice
-from .services.ai_takeoff_write_commands import AiTakeoffWriteCommands
-from .services.ai_takeoff_bridge import (
-    TakeoffCommandBridge,
-    ai_takeoff_session_token_path,
-)
-from .services.mcp_context_bridge import McpContextBridge
 from .utils.annotation_defaults import (
     get_annotation_style_for_tool as get_active_annotation_style_for_tool,
-)
-from .utils.annotation_defaults import (
     get_annotation_styles_by_tool as get_active_annotation_styles_by_tool,
-)
-from .utils.annotation_defaults import (
     set_annotation_style_for_tool as set_active_annotation_style_for_tool,
-)
-from .utils.annotation_defaults import (
     set_annotation_styles_by_tool as set_active_annotation_styles_by_tool,
 )
 from .utils.annotation_style_controls import apply_annotation_tool_icon_color
-from .utils.dialog import delete_later_if_valid
 from .utils.messagebox import (
     register_shutdown_probe,
     show_error,
@@ -167,17 +165,15 @@ from .utils.messagebox import (
 )
 from .utils.persistent_header import PersistentHeaderController
 from .utils.plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS, PLAN_TOOL_ACTION_KEYS
+from .utils.qt_lifecycle import delete_later_if_valid
 from .utils.qt_window_icon_provider import QtWindowIconProvider
 from .utils.themed_icon import rebuild_all_icons
 from .utils.window_title import format_main_window_title
-from ..application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 logger = logging.getLogger(__name__)
 
 
-def _focus_is_within(widget: Optional[QtWidgets.QWidget]) -> bool:
+def _focus_is_within(widget: QtWidgets.QWidget | None) -> bool:
     focus = QtWidgets.QApplication.focusWidget()
     return bool(
         widget is not None
@@ -308,8 +304,10 @@ class MainWindow(QtWidgets.QMainWindow):
             project_write_service=self._project_write_service,
             project_data_service=self._project_data_service,
             annotation_write_service=self._annotation_write_service,
-            register_hotlink_adapter_fn=lambda adapter: app_controller.container.register_instance(
-                "hotlink_event_adapter", adapter
+            register_hotlink_adapter_fn=lambda adapter: (
+                app_controller.container.register_instance(
+                    "hotlink_event_adapter", adapter
+                )
             ),
             ui_state_manager=self.ui_state_manager,
             ui_event_handler=self.handlers.ui_event,
@@ -1020,7 +1018,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _import_project_files_with_progress(
         self, args: ProjectFileArgs
-    ) -> Optional[ProjectFileImportBatchResult]:
+    ) -> ProjectFileImportBatchResult | None:
         if not args.files:
             return ProjectFileImportBatchResult(rejected=list(args.rejected))
         if not self.ui_access_manager.is_allowed(Feature.IMPORT):
@@ -1216,15 +1214,15 @@ class MainWindow(QtWidgets.QMainWindow):
                             project_name=DELETED_BIDS_PROJECT_NAME
                         )
                     )
-        for item in result.results:
-            if not item.success:
-                lines.append(f"{item.source_path}: {item.message}")
-            elif (
+        lines.extend(
+            f"{item.source_path}: {item.message}"
+            for item in result.results
+            if not item.success
+            or (
                 item.outcome_status == MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
-            ):
-                lines.append(f"{item.source_path}: {item.message}")
-        for item in result.rejected:
-            lines.append(f"{item.value}: {item.reason}")
+            )
+        )
+        lines.extend(f"{item.value}: {item.reason}" for item in result.rejected)
         return "\n".join(lines)
 
     @staticmethod

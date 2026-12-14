@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock, call
+
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadResult,
     NavigationLoadService,
@@ -55,8 +56,10 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
             (RuntimeError("[ODBC] driver exploded"), UNEXPECTED_BID_OPEN),
             (
                 locked,
-                "The bid could not be opened. The file is open in another program. "
-                "Close it there and try again.",
+                (
+                    "The bid could not be opened. The file is open in another program. "
+                    "Close it there and try again."
+                ),
             ),
         ):
             with self.subTest(error=error):
@@ -67,7 +70,8 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                     level="ERROR",
                 ) as logs:
                     self.service.request_load_bid(
-                        BidRef("db", "1"), lambda *args: completed.append(args)
+                        BidRef("db", "1"),
+                        lambda *args, completed=completed: completed.append(args),
                     )
                 self.assertEqual(completed, [(False, expected)])
                 self.assertIsNotNone(logs.records[0].exc_info)
@@ -88,8 +92,9 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                 "LoadBidUseCase",
             ),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(
-                RuntimeError, message + " is not configured"
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(RuntimeError, message + " is not configured"),
             ):
                 operation()
         self.assertEqual(self.navigation.mock_calls, [])
@@ -147,7 +152,8 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                 ):
                     self.assertIs(
                         self.service.request_load_bid(
-                            ref, lambda *args: completed.append(args)
+                            ref,
+                            lambda *args, completed=completed: completed.append(args),
                         ),
                         False,
                     )
@@ -199,7 +205,9 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
         ):
             with self.subTest(state=state):
                 completed = []
-                self.service.request_load_bid(ref, lambda *args: completed.append(args))
+                self.service.request_load_bid(
+                    ref, lambda *args, completed=completed: completed.append(args)
+                )
                 callback = self.navigation.submit.call_args.args[3]
                 callback(
                     NavigationLoadResult(
@@ -230,7 +238,9 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                     outcome if isinstance(outcome, Exception) else None
                 )
                 completed = []
-                self.service.request_load_bid(ref, lambda *args: completed.append(args))
+                self.service.request_load_bid(
+                    ref, lambda *args, completed=completed: completed.append(args)
+                )
                 callback = self.navigation.submit.call_args.args[3]
                 result = NavigationLoadResult(
                     "request",
@@ -270,7 +280,7 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                 completed = []
                 ref = BidRef("db", "1")
 
-                def completion(success, message):
+                def completion(success, message, *, completed=completed):
                     completed.append((success, message))
                     raise RuntimeError("editor closed during projection")
 

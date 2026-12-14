@@ -1,6 +1,6 @@
 import errno
 import os
-from typing import Dict
+
 from ..core import ost_geometry
 from . import ost_dxf
 from .base_exporter import BaseExporter
@@ -27,19 +27,19 @@ class DXFExporter(BaseExporter):
     def _write_output(
         self,
         output_path: str,
-        takeoffs_by_group: Dict,
-        materials_info: Dict,
-        bid_conditions: Dict,
+        takeoffs_by_group: dict,
+        materials_info: dict,
+        bid_conditions: dict,
         display_mode: str,
     ):
         self.native_writer.clear()
-        for key, (material_name, _, hex_color) in materials_info.items():
+        for material_name, _, hex_color in materials_info.values():
             self.native_writer.add_layer(material_name, hex_color)
         for key, pairs in takeoffs_by_group.items():
             if key not in materials_info:
                 continue
             material_name = materials_info[key][0]
-            for takeoff, condition in pairs:
+            for takeoff, _condition in pairs:
                 if takeoff.is_negative:
                     continue
                 mesh_data = self._exported_mesh_for_takeoff(takeoff)

@@ -1,10 +1,13 @@
 import math
-from typing import List, Optional
 
 
 def calc_circ_pts(
-    segments: int, r_x: float, r_y: float = None, ang_off: float = 0.0, rot: float = 0.0
-) -> List[List[float]]:
+    segments: int,
+    r_x: float,
+    r_y: float | None = None,
+    ang_off: float = 0.0,
+    rot: float = 0.0,
+) -> list[list[float]]:
     r_y = r_y or r_x
     pts = []
     for i in range(segments):
@@ -27,7 +30,7 @@ def calc_count_mesh_verts(
     height: float,
     z_offset: float = 0,
     rotation: float = 0.0,
-) -> List[List[float]]:
+) -> list[list[float]]:
     hw, hd = width / 2, depth / 2
     corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
     if rotation != 0:
@@ -54,7 +57,7 @@ def calc_isosceles_triangle_mesh_verts(
     height: float,
     z_offset: float = 0,
     rotation: float = 0.0,
-) -> List[List[float]]:
+) -> list[list[float]]:
     hw, hd = width / 2, depth / 2
     corners = [[0, -hd], [hw, hd], [-hw, hd]]
     if rotation != 0:
@@ -80,7 +83,7 @@ def calc_rhombus_mesh_verts(
     height: float,
     z_offset: float = 0,
     rotation: float = 0.0,
-) -> List[List[float]]:
+) -> list[list[float]]:
     hw = width / 2
     horizontal_scale = 0.575
     h_half = hw * horizontal_scale
@@ -105,14 +108,14 @@ def calc_radial_mesh_verts(
     x: float,
     y: float,
     r_x: float,
-    r_y: Optional[float] = None,
+    r_y: float | None = None,
     height: float = 1.0,
     segments: int = 24,
     z_offset: float = 0,
     rotation: float = 0.0,
     angle_offset: float = 0.0,
     include_centers: bool = True,
-) -> List[List[float]]:
+) -> list[list[float]]:
     pts_2d = calc_circ_pts(segments, r_x, r_y, angle_offset, rotation)
     verts = []
     z_b, z_t = z_offset, z_offset + height

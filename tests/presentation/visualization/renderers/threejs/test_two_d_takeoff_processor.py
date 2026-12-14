@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import create_autospec, patch
+from unittest.mock import patch
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.elevation_callout import ElevationCalloutSettings

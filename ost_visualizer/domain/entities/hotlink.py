@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Optional
+
 from .annotation import BidAnnotation
 
 
@@ -7,15 +7,15 @@ from .annotation import BidAnnotation
 class Hotlink:
     uid: str
     bid_page_uid: str
-    bid_layer_uid: Optional[str]
+    bid_layer_uid: str | None
     position_x: float
     position_y: float
     color: str
-    target_view_uid: Optional[str] = None
+    target_view_uid: str | None = None
     width: float = 2.0
 
 
-def build_hotlink_from_annotation(annotation: BidAnnotation) -> Optional[Hotlink]:
+def build_hotlink_from_annotation(annotation: BidAnnotation) -> Hotlink | None:
     if not annotation.is_hotlink:
         return None
     position = annotation.position

@@ -1,16 +1,13 @@
-import logging
 import re
 import sqlite3
 import unittest
+
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
-)
-from ost_visualizer.shared.texts import (
-    CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
 )
 from ost_visualizer.domain.services.uom_service import (
     CALC_COUNT,
@@ -25,53 +22,22 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_M3,
     UOM_SQUARE_FEET,
 )
-from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     DuplicateBidOwnedUidError,
     MissingBidOwnedUidError,
 )
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
+from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.shared.texts import (
+    CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
 )
+from tests.helpers import skips
+from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteRow
 from tests.helpers.mdb.real_write_contract import (
     ListParamConnection,
     ListParamCursor,
     RealContractOps,
+    contract_db as _contract_db,
 )
-from tests.helpers import skips
 
 _SqliteMdbOps = RealContractOps
 _SqliteDuplicateOps = RealContractOps
@@ -845,13 +811,6 @@ def tearDownModule():
     _SqliteCursorWrapper.execute = _ORIGINAL_CURSOR_EXECUTE
 
 
-from tests.helpers.mdb.real_write_contract import (
-    contract_db as _contract_db,
-)  # noqa: E402
-from ost_visualizer.application.dtos.update_condition_dto import (
-    UpdateConditionDto,
-)  # noqa: E402
-
 _COLUMNS = (
     "UID INTEGER, BidUID INTEGER, GUID TEXT, RefNo INTEGER, IsTemplate INTEGER, Curve INTEGER, "
     "SnapToGrid INTEGER, ManualLength INTEGER, MatAmount INTEGER, LabAmount INTEGER, "
@@ -882,45 +841,45 @@ def _full_db(*extra):
     )
 
 
-_FULL_SPEC = dict(
-    name="Wall",
-    condition_type=3,
-    backout=True,
-    cdn_type_uid="7",
-    layer_uid="30",
-    height=1.5,
-    width=2.5,
-    depth=3.5,
-    thickness=4.5,
-    rise=5.5,
-    run=6.5,
-    display_size=7.5,
-    shape=2,
-    pattern=3,
-    spacing=8.5,
-    color_fill=9,
-    uom1=1,
-    uom2=2,
-    uom3=3,
-    calc_type1=4,
-    calc_type2=5,
-    calc_type3=6,
-    notes="memo",
-    drop_run=True,
-    drop_value=9.5,
-    round_quantity=True,
-    round_up=10.5,
-    trim=True,
-    is_curved_segment=True,
-    grid=True,
-    grid_size1=11.5,
-    grid_size2=12.5,
-    gap=13.5,
-    display_dimension=True,
-    display_name=True,
-    display_grid_while_drawing=True,
-    folder_uid="40",
-)
+_FULL_SPEC = {
+    "name": "Wall",
+    "condition_type": 3,
+    "backout": True,
+    "cdn_type_uid": "7",
+    "layer_uid": "30",
+    "height": 1.5,
+    "width": 2.5,
+    "depth": 3.5,
+    "thickness": 4.5,
+    "rise": 5.5,
+    "run": 6.5,
+    "display_size": 7.5,
+    "shape": 2,
+    "pattern": 3,
+    "spacing": 8.5,
+    "color_fill": 9,
+    "uom1": 1,
+    "uom2": 2,
+    "uom3": 3,
+    "calc_type1": 4,
+    "calc_type2": 5,
+    "calc_type3": 6,
+    "notes": "memo",
+    "drop_run": True,
+    "drop_value": 9.5,
+    "round_quantity": True,
+    "round_up": 10.5,
+    "trim": True,
+    "is_curved_segment": True,
+    "grid": True,
+    "grid_size1": 11.5,
+    "grid_size2": 12.5,
+    "gap": 13.5,
+    "display_dimension": True,
+    "display_name": True,
+    "display_grid_while_drawing": True,
+    "folder_uid": "40",
+}
 _COLUMN_OF_FIELD = {
     "name": "Name",
     "condition_type": "Type",
@@ -977,7 +936,13 @@ class ConditionInsertContractTests(unittest.TestCase):
         new_uid = ops.insert_condition("x.mdb", "1", CreateConditionSpec(**_FULL_SPEC))
         self.assertEqual(new_uid, "1")
         self.assertEqual(ops.skips, [])
-        row = dict(zip(_ALL_COLUMN_NAMES, _cols(conn, _ALL_COLUMN_NAMES, "UID = 1")))
+        row = dict(
+            zip(
+                _ALL_COLUMN_NAMES,
+                _cols(conn, _ALL_COLUMN_NAMES, "UID = 1"),
+                strict=False,
+            )
+        )
         self.assertEqual(
             (
                 row["UID"],
@@ -1007,9 +972,9 @@ class ConditionInsertContractTests(unittest.TestCase):
             if column in ("Backout", "Notes"):
                 continue
             expected = _FULL_SPEC[field]
-            if field in ("cdn_type_uid", "layer_uid", "folder_uid"):
-                expected = int(expected)
-            elif isinstance(expected, bool):
+            if field in ("cdn_type_uid", "layer_uid", "folder_uid") or isinstance(
+                expected, bool
+            ):
                 expected = int(expected)
             with self.subTest(field=field):
                 self.assertEqual(row[column], expected)
@@ -1203,12 +1168,14 @@ class ConditionUpdateContractTests(unittest.TestCase):
                 "INSERT INTO Bids VALUES (1)",
                 f"CREATE TABLE BidConditions ({', '.join(columns)})",
             )
-            with self.subTest(dropped=dropped):
-                with self.assertLogs("test", "ERROR"):
-                    self.assertIs(
-                        RealContractOps(conn).update_condition("x.mdb", "1", "10", dto),
-                        False,
-                    )
+            with (
+                self.subTest(dropped=dropped),
+                self.assertLogs("test", "ERROR"),
+            ):
+                self.assertIs(
+                    RealContractOps(conn).update_condition("x.mdb", "1", "10", dto),
+                    False,
+                )
 
     def test_updating_a_condition_of_another_bid_or_into_another_bids_layer_is_refused(
         self,
@@ -1219,12 +1186,14 @@ class ConditionUpdateContractTests(unittest.TestCase):
         for field, value in (("layer_uid", "31"), ("folder_uid", "41")):
             dto = UpdateConditionDto()
             dto.set(field, value)
-            with self.subTest(field=field):
-                with self.assertLogs("test", "ERROR"):
-                    self.assertIs(
-                        RealContractOps(conn).update_condition("x.mdb", "1", "10", dto),
-                        False,
-                    )
+            with (
+                self.subTest(field=field),
+                self.assertLogs("test", "ERROR"),
+            ):
+                self.assertIs(
+                    RealContractOps(conn).update_condition("x.mdb", "1", "10", dto),
+                    False,
+                )
         dto = UpdateConditionDto()
         dto.set("name", "N")
         with self.assertLogs("test", "ERROR"):
@@ -1558,12 +1527,14 @@ class ConditionRenumberContractTests(unittest.TestCase):
                 if not c.startswith(dropped + " ")
             ]
             conn = _contract_db(f"CREATE TABLE BidConditions ({', '.join(columns)})")
-            with self.subTest(dropped=dropped):
-                with self.assertLogs("test", "ERROR"):
-                    self.assertIs(
-                        RealContractOps(conn).renumber_conditions("x.mdb", "1", ["10"]),
-                        False,
-                    )
+            with (
+                self.subTest(dropped=dropped),
+                self.assertLogs("test", "ERROR"),
+            ):
+                self.assertIs(
+                    RealContractOps(conn).renumber_conditions("x.mdb", "1", ["10"]),
+                    False,
+                )
 
 
 class ConditionDuplicateContractTests(unittest.TestCase):
@@ -1655,14 +1626,14 @@ class ConditionDuplicateContractTests(unittest.TestCase):
                 if not c.startswith(dropped + " ")
             ]
             conn = _contract_db(f"CREATE TABLE BidConditions ({', '.join(columns)})")
-            with self.subTest(dropped=dropped):
-                with self.assertLogs("test", "ERROR"):
-                    self.assertEqual(
-                        RealContractOps(conn).duplicate_conditions(
-                            "x.mdb", "1", ["10"]
-                        ),
-                        [],
-                    )
+            with (
+                self.subTest(dropped=dropped),
+                self.assertLogs("test", "ERROR"),
+            ):
+                self.assertEqual(
+                    RealContractOps(conn).duplicate_conditions("x.mdb", "1", ["10"]),
+                    [],
+                )
 
     def _two_bids(self, measure_base, destination_layer=30):
         conn = _full_db()
@@ -1809,20 +1780,24 @@ class ConditionDuplicateContractTests(unittest.TestCase):
                 "CREATE TABLE Bids (UID INTEGER)",
                 f"CREATE TABLE BidConditions ({', '.join(columns)})",
             )
-            with self.subTest(dropped=dropped):
-                with self.assertLogs("test", "ERROR"):
-                    self.assertEqual(
-                        RealContractOps(conn).duplicate_conditions_to_bid(
-                            "x.mdb", "1", "2", ["10"]
-                        ),
-                        {},
-                    )
+            with (
+                self.subTest(dropped=dropped),
+                self.assertLogs("test", "ERROR"),
+            ):
+                self.assertEqual(
+                    RealContractOps(conn).duplicate_conditions_to_bid(
+                        "x.mdb", "1", "2", ["10"]
+                    ),
+                    {},
+                )
 
 
 class ConditionDeleteCascadeContractTests(unittest.TestCase):
     _CHILD_DDL = (
-        "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER, ParentUID INTEGER, "
-        "TypGroupTakeoffUID INTEGER, TypPageTakeoffUID INTEGER, TypGroupMarkerUID INTEGER)",
+        (
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER, ParentUID INTEGER, "
+            "TypGroupTakeoffUID INTEGER, TypPageTakeoffUID INTEGER, TypGroupMarkerUID INTEGER)"
+        ),
         "CREATE TABLE BidDimensions (UID INTEGER, BidTakeoffFromUID INTEGER, BidTakeoffToUID INTEGER)",
         "CREATE TABLE BidALines (UID INTEGER, BidTakeoffFromUID INTEGER, BidTakeoffToUID INTEGER)",
         "CREATE TABLE BidArrows (UID INTEGER, BidTakeoffFromUID INTEGER, BidTakeoffToUID INTEGER)",
@@ -1999,7 +1974,7 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
             "CREATE TRIGGER boom BEFORE DELETE ON ConditionSetStyles BEGIN SELECT RAISE(ABORT, 'locked'); END"
         )
         conn.execute("INSERT INTO ConditionSetStyles VALUES (1, 10)")
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             Strict(conn).delete_conditions("x.mdb", "1", ["10"])
 
     def test_unusable_requests_are_refused_by_name_when_the_policy_is_strict(self):
@@ -2010,12 +1985,14 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
         conn = self._db()
         self.assertIs(RealContractOps(conn).delete_conditions("x.mdb", "1", []), True)
         for bid, uids in (("1", ["x"]), ("x", ["10"])):
-            with self.subTest(bid=bid, uids=uids):
-                with self.assertLogs("test", "WARNING"):
-                    self.assertIs(
-                        RealContractOps(conn).delete_conditions("x.mdb", bid, uids),
-                        False,
-                    )
+            with (
+                self.subTest(bid=bid, uids=uids),
+                self.assertLogs("test", "WARNING"),
+            ):
+                self.assertIs(
+                    RealContractOps(conn).delete_conditions("x.mdb", bid, uids),
+                    False,
+                )
         with self.assertRaisesRegex(ValueError, "^Invalid BidConditions UID: 'x'$"):
             Strict(conn).delete_conditions("x.mdb", "1", ["x"])
         with self.assertLogs("test", "ERROR"):
@@ -2068,7 +2045,7 @@ class _TextRowsCursor(ListParamCursor):
                 if isinstance(value, int) and (self._only is None or name in self._only)
                 else value
             )
-            for name, value in zip(row._columns, row._values)
+            for name, value in zip(row._columns, row._values, strict=False)
         ]
         return _SqliteRow(row._columns, values)
 
@@ -2512,6 +2489,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
     def _limits_through_real_access(cls):
         import tempfile
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.application.use_cases.project.update_condition_use_case import (
             UpdateConditionUseCase,
@@ -2582,6 +2560,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
     def _allocation_limit_through_real_access(cls):
         import tempfile
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
@@ -2655,7 +2634,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                     call(MdbWriter(manager))
                 except ConditionNumberOverflowError as exc:
                     if str(exc) != message:
-                        raise AssertionError(f"{label}: {exc}")
+                        raise AssertionError(f"{label}: {exc}") from exc
                 else:
                     raise AssertionError(f"{label}: no overflow error")
                 finally:
@@ -2686,7 +2665,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
     def _run_scenario(self, scenario):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -2700,5 +2679,6 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

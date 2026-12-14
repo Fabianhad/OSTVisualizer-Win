@@ -9,12 +9,6 @@ from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_NAMED_VIEW,
 )
 from ost_visualizer.presentation.modes.cursor import CURSOR_MODE_SELECT
-from tests.presentation.managers.test_deferred_persistence_manager import (
-    DeferredPersistenceChaosHarness,
-)
-from tests.presentation.managers.test_detached_page_view_manager import (
-    DetachedWindowChaosHarness,
-)
 from tests.integration.history.test_action_chaos import (
     PlanViewActionHandlerChaosHarness,
     action_handler_module,
@@ -25,6 +19,12 @@ from tests.presentation.components.plan_view.test_view import (
 )
 from tests.presentation.coordinators.test_ui_event_coordinator import (
     UIEventCoordinatorChaosHarness,
+)
+from tests.presentation.managers.test_deferred_persistence_manager import (
+    DeferredPersistenceChaosHarness,
+)
+from tests.presentation.managers.test_detached_page_view_manager import (
+    DetachedWindowChaosHarness,
 )
 
 

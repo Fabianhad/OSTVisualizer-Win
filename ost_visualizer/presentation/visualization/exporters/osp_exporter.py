@@ -1,13 +1,15 @@
+import contextlib
 import hashlib
 import logging
 import os
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
-from typing import Callable, List, Optional
+
 from ....application.dtos.export_dto import (
     ExportErrorCode,
     ExportProgressCallback,
@@ -15,10 +17,15 @@ from ....application.dtos.export_dto import (
 )
 from ....application.interfaces.i_ost_exporter import IOstExporter
 from ....application.interfaces.i_uom_service import IUOMService
-from ....domain.services.file_error_reasons import describe_write_failure
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
-from . import ost_cab
+from ....domain.services.file_error_reasons import describe_write_failure
+from ....shared.texts import (
+    EXPORT_SERVICE_LABEL_BID,
+    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+)
 from ...texts import (
     OSP_EXPORTER_LABEL_COLLECTING,
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING,
@@ -28,12 +35,7 @@ from ...texts import (
     OSP_EXPORTER_STATUS_PACKAGING_ARCHIVE,
     OSP_EXPORTER_STATUS_WRITING_METADATA,
 )
-from ....shared.texts import (
-    EXPORT_SERVICE_LABEL_BID,
-    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-)
+from . import ost_cab
 
 logger = logging.getLogger(__name__)
 _DEFAULT_BID_NAME = EXPORT_SERVICE_LABEL_BID
@@ -68,7 +70,7 @@ class OspExporter:
         raw_data: RawBidData,
         output_file: str,
         bid_name: str = EXPORT_SERVICE_LABEL_BID,
-        on_progress: Optional[ExportProgressCallback] = None,
+        on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         def _report(current: int, total: int, description: str) -> None:
             if on_progress:
@@ -78,8 +80,8 @@ class OspExporter:
             _report(1, 4, OSP_EXPORTER_STATUS_BUILDING_OST)
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
-                source_files: List[str] = []
-                archive_names: List[str] = []
+                source_files: list[str] = []
+                archive_names: list[str] = []
                 package_data, image_sources, missing_images = (
                     self._prepare_package_data(raw_data)
                 )
@@ -156,10 +158,8 @@ class OspExporter:
                     temp_output = ""
                 finally:
                     if temp_output:
-                        try:
+                        with contextlib.suppress(FileNotFoundError):
                             os.remove(temp_output)
-                        except FileNotFoundError:
-                            pass
             return ExportResultDto(success=True, format_name="OSP")
         except OSError as exc:
             logger.exception("OSP export failed: %s", exc)
@@ -185,8 +185,8 @@ class OspExporter:
     def _collect_images(
         self,
         image_sources: dict[str, str],
-        source_files: List[str],
-        archive_names: List[str],
+        source_files: list[str],
+        archive_names: list[str],
         report: Callable[[int, int, str], None],
     ) -> None:
         total = max(len(image_sources), 1)
@@ -317,7 +317,9 @@ class OspExporter:
     def _collision_package_image_member_path(
         self, source_key: str, filename: str, page_uid: str
     ) -> str:
-        digest = hashlib.sha1(source_key.encode("utf-8")).hexdigest()[:16]
+        digest = hashlib.sha1(
+            source_key.encode("utf-8"), usedforsecurity=False
+        ).hexdigest()[:16]
         safe_page_uid = "".join(c if c.isalnum() else "_" for c in page_uid) or "page"
         return (
             f"{_PACKAGE_IMAGE_ROOT}\\{safe_page_uid}_{digest}_"

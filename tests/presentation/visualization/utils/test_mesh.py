@@ -2,9 +2,9 @@ import math
 import unittest
 from collections import Counter
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
-    MeshSceneIdentity,
 )
 from ost_visualizer.presentation.visualization.core.mesh_generator import (
     MeshGenerator,

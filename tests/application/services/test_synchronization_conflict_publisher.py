@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationConflict,
@@ -7,10 +8,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_event_bus import IEventBus
-from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.application.services.synchronization_conflict_publisher import (
     publish_synchronization_conflict,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
 class PublishSynchronizationConflictTests(unittest.TestCase):

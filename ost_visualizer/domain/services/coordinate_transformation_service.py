@@ -1,16 +1,16 @@
 from __future__ import annotations
-from typing import List, Optional, Tuple, Union
+
 from ..dtos.page_render_info_dto import PageRenderInfo
 from ..utils.position import parse_position as parse_position_text
 from . import ost_coord_transform as _native
 
-Holes = Optional[List[List[Tuple[float, float]]]]
+Holes = list[list[tuple[float, float]]] | None
 
 
 class OSTCoordinateSystem:
     PDF_POINTS_PER_INCH = 72.0
 
-    def __init__(self, page_info: Optional[PageRenderInfo] = None):
+    def __init__(self, page_info: PageRenderInfo | None = None):
         self._page_info: PageRenderInfo = {}
         self._set_defaults()
         if page_info:
@@ -100,17 +100,17 @@ class OSTCoordinateSystem:
     def pdf_points_to_screen_pixels(self, pdf_points: float) -> float:
         return pdf_points * self.view_scale
 
-    def transform_to_2d(self, ost_x: float, ost_y: float) -> Tuple[float, float]:
+    def transform_to_2d(self, ost_x: float, ost_y: float) -> tuple[float, float]:
         return _native.transform_to_2d(ost_x, ost_y, self.scale_ratio, self.view_scale)
 
-    def transform_to_3d(self, ost_x: float, ost_y: float) -> Tuple[float, float]:
+    def transform_to_3d(self, ost_x: float, ost_y: float) -> tuple[float, float]:
         if self.rotation or self.flip_x or self.flip_y:
             return self._transform_page_vertices_to_3d([(ost_x, ost_y)])[0]
         return _native.transform_to_3d(ost_x, ost_y, self.scale_ratio)
 
     def transform_vertices_to_3d(
-        self, vertices: List[Tuple[float, float]]
-    ) -> List[Tuple[float, float]]:
+        self, vertices: list[tuple[float, float]]
+    ) -> list[tuple[float, float]]:
         if self.rotation or self.flip_x or self.flip_y:
             return self._transform_page_vertices_to_3d(vertices)
         return _native.transform_vertices_to_3d(vertices, self.scale_ratio)
@@ -123,8 +123,8 @@ class OSTCoordinateSystem:
         return _native.transform_holes_to_3d(holes, self.scale_ratio)
 
     def _transform_page_vertices_to_3d(
-        self, vertices: List[Tuple[float, float]]
-    ) -> List[Tuple[float, float]]:
+        self, vertices: list[tuple[float, float]]
+    ) -> list[tuple[float, float]]:
         if not vertices:
             return []
         position = [coordinate for vertex in vertices for coordinate in vertex]
@@ -153,7 +153,7 @@ class OSTCoordinateSystem:
             for pdf_x, pdf_y in pdf_vertices
         ]
 
-    def transform_vertices_to_2d(self, position: List[float]) -> List[float]:
+    def transform_vertices_to_2d(self, position: list[float]) -> list[float]:
         if not position or len(position) < 2:
             return position
         return _native.transform_vertices_to_2d(
@@ -161,7 +161,7 @@ class OSTCoordinateSystem:
         )
 
     @staticmethod
-    def parse_position(position: Union[str, List[float], None]) -> List[float]:
+    def parse_position(position: str | list[float] | None) -> list[float]:
         if position is None:
             return []
         if isinstance(position, (list, tuple)):
@@ -172,8 +172,8 @@ class OSTCoordinateSystem:
 
     @staticmethod
     def ost_to_pdf_coordinates(
-        ost_position: List[float], page_info: PageRenderInfo
-    ) -> List[Tuple[float, float]]:
+        ost_position: list[float], page_info: PageRenderInfo
+    ) -> list[tuple[float, float]]:
         if len(ost_position) < 2:
             return []
         return _native.ost_to_pdf_coordinates(

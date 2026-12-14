@@ -1,9 +1,13 @@
 from __future__ import annotations
+
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Protocol
+
 from PySide6 import QtCore
+
 from .row_model import PdfPageSize
 
 
@@ -11,8 +15,8 @@ class IRunnablePool(Protocol):
     def start(self, _runnable: QtCore.QRunnable) -> None: ...
 
 
-PdfFileSignature = Tuple[int, int]
-PdfMetadataKey = Tuple[str, PdfFileSignature]
+PdfFileSignature = tuple[int, int]
+PdfMetadataKey = tuple[str, PdfFileSignature]
 
 
 @dataclass(frozen=True)
@@ -29,35 +33,35 @@ class PdfMetadataRequest:
 @dataclass(frozen=True)
 class PdfMetadataResult:
     request: PdfMetadataRequest
-    signature: Optional[PdfFileSignature]
-    page_sizes: Tuple[PdfPageSize, ...]
-    error: Optional[Exception]
+    signature: PdfFileSignature | None
+    page_sizes: tuple[PdfPageSize, ...]
+    error: Exception | None
 
 
 @dataclass(frozen=True)
 class PdfMetadataSnapshot:
     signature: PdfFileSignature
-    page_sizes: Tuple[PdfPageSize, ...]
+    page_sizes: tuple[PdfPageSize, ...]
 
 
 @dataclass(frozen=True)
 class _CacheEntry:
     signature: PdfFileSignature
-    page_sizes: Tuple[PdfPageSize, ...]
+    page_sizes: tuple[PdfPageSize, ...]
 
 
 @dataclass(frozen=True)
 class _LoadResult:
     request_key: PdfMetadataKey
-    signature: Optional[PdfFileSignature]
-    page_sizes: Tuple[PdfPageSize, ...]
-    error: Optional[Exception]
+    signature: PdfFileSignature | None
+    page_sizes: tuple[PdfPageSize, ...]
+    error: Exception | None
 
 
 class _MetadataRunnable(QtCore.QRunnable):
     def __init__(
         self,
-        loader: "PdfMetadataLoader",
+        loader: PdfMetadataLoader,
         path: str,
         request_key: PdfMetadataKey,
     ) -> None:
@@ -77,9 +81,9 @@ class PdfMetadataLoader(QtCore.QObject):
 
     def __init__(
         self,
-        provider: Optional[Callable[[str], List[PdfPageSize]]],
+        provider: Callable[[str], list[PdfPageSize]] | None,
         *,
-        thread_pool: Optional[IRunnablePool] = None,
+        thread_pool: IRunnablePool | None = None,
     ) -> None:
         super().__init__()
         self._provider = provider
@@ -88,9 +92,9 @@ class PdfMetadataLoader(QtCore.QObject):
             if thread_pool is not None
             else QtCore.QThreadPool.globalInstance()
         )
-        self._cache: Dict[str, _CacheEntry] = {}
+        self._cache: dict[str, _CacheEntry] = {}
         self._cache_lock = threading.Lock()
-        self._in_flight: Dict[PdfMetadataKey, List[PdfMetadataRequest]] = {}
+        self._in_flight: dict[PdfMetadataKey, list[PdfMetadataRequest]] = {}
         self._closed = False
         self._worker_completed.connect(
             self._on_worker_completed,
@@ -104,7 +108,7 @@ class PdfMetadataLoader(QtCore.QObject):
 
     def cached(
         self, path_identity: str, signature: PdfFileSignature
-    ) -> Optional[Tuple[PdfPageSize, ...]]:
+    ) -> tuple[PdfPageSize, ...] | None:
         with self._cache_lock:
             entry = self._cache.get(path_identity)
             if entry is None or entry.signature != signature:

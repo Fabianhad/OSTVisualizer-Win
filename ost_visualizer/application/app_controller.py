@@ -1,6 +1,8 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any
+
 from ..domain.entities.database_descriptor import DatabaseBackend
 from ..domain.entities.file_state import FileEntry, normalize_path
 from ..domain.repositories.i_annotation_view_repository import IAnnotationViewRepository
@@ -39,7 +41,7 @@ class AppController:
         working_directory_service,
         file_state_model,
         database_descriptor_registry=None,
-        cleanup_hooks: Optional[List[Callable[[], None]]] = None,
+        cleanup_hooks: list[Callable[[], None]] | None = None,
     ):
         self.container = container
         self.event_bus = event_bus
@@ -51,17 +53,17 @@ class AppController:
         self._working_directory_service = working_directory_service
         self._file_state_model = file_state_model
         self._database_descriptor_registry = database_descriptor_registry
-        self._cleanup_hooks: List[Callable[[], None]] = list(cleanup_hooks or [])
+        self._cleanup_hooks: list[Callable[[], None]] = list(cleanup_hooks or [])
         self._subscriptions = []
         self._cleaned_up = False
 
     def get_service(self, name: str) -> Any:
         return self.container.get(name)
 
-    def get_selected_page_uids(self) -> List[str]:
+    def get_selected_page_uids(self) -> list[str]:
         return self._project_data_service.get_selected_page_uids()
 
-    def unload_file(self, file_path: Optional[str] = None) -> bool:
+    def unload_file(self, file_path: str | None = None) -> bool:
         if not self._project_data_service.get_current_file_path():
             return False
         target_path = file_path or self._project_data_service.get_current_file_path()
@@ -88,7 +90,7 @@ class AppController:
             self.logger.exception("Error unloading file: %s", exc)
             return False
 
-    def load_files_from_config(self) -> List[str]:
+    def load_files_from_config(self) -> list[str]:
         try:
             self._auto_discover_databases()
             if self._database_descriptor_registry is not None:
@@ -147,9 +149,9 @@ class AppController:
 
     def create_new_database(
         self,
-        name: Optional[str] = None,
-        progress_callback: Optional[Callable[[str], None]] = None,
-    ) -> Optional[str]:
+        name: str | None = None,
+        progress_callback: Callable[[str], None] | None = None,
+    ) -> str | None:
         try:
             db_path = self._working_directory_service.create_database(
                 name,
@@ -280,7 +282,7 @@ class AppControllerBuilder:
         self._setup_services(event_bus, shared_conn_manager)
         visualization_service = self.container.get("visualization_service")
         orchestrators.visualization.set_visualization_service(visualization_service)
-        cleanup_hooks: List[Callable[[], None]] = []
+        cleanup_hooks: list[Callable[[], None]] = []
         cleanup_hooks.append(self.container.get("navigation_load_service").cleanup)
         cleanup_hooks.append(self.container.get("sql_workspace_state_service").cleanup)
         if shared_conn_manager is not None:

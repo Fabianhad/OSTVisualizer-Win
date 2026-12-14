@@ -6,14 +6,13 @@ import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     ChangeOperation,
     ConcurrencyToken,
     DatabaseMutationResult,
     DurableOperationResult,
     MutationOutcomeStatus,
-    QueuedMutationResult,
     ResourceRef,
 )
 from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
@@ -31,8 +30,8 @@ from ost_visualizer.application.use_cases.project.save_takeoffs_condition_use_ca
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteSchema
 from tests.application.services.test_project_write_service import _CapturedQueueProvider
+from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteSchema
 
 
 class _Schema(_SqliteSchema):
@@ -479,6 +478,7 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
 
     def test_durable_recovery_retains_both_families_and_original_page(self):
         import json
+
         from ost_visualizer.application.services.sql_collaboration_coordinator import (
             SqlCollaborationCoordinator,
         )

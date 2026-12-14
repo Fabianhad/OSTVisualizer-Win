@@ -1,4 +1,4 @@
-from typing import List, Protocol, Tuple
+from typing import Protocol
 
 
 class ILinearGeometry(Protocol):
@@ -7,14 +7,14 @@ class ILinearGeometry(Protocol):
     ) -> float: ...
     def proc_curved_pos(
         self,
-        pos: List[float],
+        pos: list[float],
         x1: float,
         y1: float,
         x2: float,
         y2: float,
         cx: float,
         cy: float,
-    ) -> Tuple[float, float, float, float, float, float]: ...
+    ) -> tuple[float, float, float, float, float, float]: ...
     def gen_curve_pts(
         self,
         x1: float,
@@ -24,9 +24,9 @@ class ILinearGeometry(Protocol):
         cx: float,
         cy: float,
         num_pts: int,
-    ) -> List[float]: ...
+    ) -> list[float]: ...
     def gen_thick_curve_offsets(
         self,
-        curve_pts: List[float],
+        curve_pts: list[float],
         thickness: float,
-    ) -> Tuple[List[float], List[float]]: ...
+    ) -> tuple[list[float], list[float]]: ...

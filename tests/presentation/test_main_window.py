@@ -1,7 +1,142 @@
 from __future__ import annotations
-import ast
+
 import gc
+import json
+import logging
+import logging as _a3_logging
+import os
+import tempfile
+import tempfile as _a3_tempfile
+import threading
+import unittest
+from contextlib import ExitStack as _A3ExitStack
+from pathlib import Path, Path as _A3Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtGui import QAction as _A3QAction
+from shiboken6 import delete, delete as _a3_delete, isValid as _a3_is_valid
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    CollaborationShutdownState,
+    MutationOutcomeStatus,
+)
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
+from ost_visualizer.application.dtos.file_import_args import (
+    RejectedProjectFileArg as _A3Rejected,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.use_cases.project import (
+    import_project_files_from_args_use_case as import_args_use_case,
+)
+from ost_visualizer.application.use_cases.project.condition_summary_service import (
+    ConditionSummaryService,
+)
+from ost_visualizer.config.di_config import configure_application as _a3_configure
+from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
+from ost_visualizer.domain.entities.annotation import (
+    ANNOTATION_TYPE_DIMENSION as _A3_DIMENSION,
+    ANNOTATION_TYPE_HIGHLIGHT as _A3_HIGHLIGHT,
+    ANNOTATION_TYPE_HOTLINK as _A3_HOTLINK,
+    ANNOTATION_TYPE_TEXT as _A3_TEXT,
+)
+from ost_visualizer.domain.entities.annotation_style import (
+    AnnotationStyle as _A3AnnotationStyle,
+)
+from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config, Config as _A3Config
+from ost_visualizer.domain.entities.cover_sheet import JobStatus
+from ost_visualizer.domain.entities.font_definition import (
+    FontDefinition as _A3FontDefinition,
+)
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo as _A3HierarchyBidInfo,
+    HierarchyData,
+    HierarchyData as _A3HierarchyData,
+    HierarchyFileEntry,
+    HierarchyFileEntry as _A3HierarchyFileEntry,
+    HierarchyProjectInfo,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.project_constants import (
+    DELETED_BIDS_PROJECT_NAME,
+    DELETED_BIDS_PROJECT_UID,
+    DELETED_BIDS_PROJECT_UID as _A3_DELETED_UID,
+)
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.entities.workspace_state import (
+    WORKSPACE_ACTIVE_VIEW_2D,
+    WORKSPACE_ACTIVE_VIEW_3D,
+)
+from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
+from ost_visualizer.infrastructure.logging.logger_factory import (
+    LoggerFactory as _A3LoggerFactory,
+)
+from ost_visualizer.infrastructure.persistence.ai_takeoff_audit_log import (
+    AiTakeoffAuditLog,
+)
+from ost_visualizer.presentation import main_window as main_window_module
+from ost_visualizer.presentation.actions.action_ids import (
+    ACTION_NEW_DATABASE,
+    ACTION_NEW_FOLDER,
+    ACTION_NEW_PROJECT,
+    ACTION_OPEN_FILES,
+)
+from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
+from ost_visualizer.presentation.config import (
+    MAIN_MARGINS,
+    NO_SPACING,
+    PAN_SIDEBAR_DEFAULT_HEIGHT as _A3_PAN_DEFAULT_HEIGHT,
+    SIDEBAR_MIN_WIDTH as _A3_SIDEBAR_MIN_WIDTH,
+    TAB_INDEX_PROJECTS,
+    TAB_INDEX_SUMMARY,
+    TAB_INDEX_TAKEOFF,
+)
+from ost_visualizer.presentation.configurators.window_configurator import (
+    WindowConfigurator as _A3WindowConfigurator,
+)
+from ost_visualizer.presentation.coordinators.license_ui_coordinator import (
+    LicenseUICoordinator as _A3LicenseUICoordinator,
+)
+from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
+    WorkspaceStateCoordinator as _A3WorkspaceStateCoordinator,
+)
+from ost_visualizer.presentation.handlers.cover_sheet_handler import (
+    CoverSheetHandler as _A3CoverSheetHandler,
+)
+from ost_visualizer.presentation.handlers.export_handler import ExportHandler
+from ost_visualizer.presentation.handlers.plan_view_action_handler import (
+    PlanViewActionHandler as _A3PlanViewActionHandler,
+)
+from ost_visualizer.presentation.main_window import MainWindow
+from ost_visualizer.presentation.managers.app_config_presentation_manager import (
+    AppConfigPresentationManager as _A3AppConfigPresentationManager,
+)
+from ost_visualizer.presentation.managers.deferred_persistence_manager import (
+    DeferredPersistenceManager,
+)
+from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
+from ost_visualizer.presentation.services.ai_sidecar_rebind_prompt import (
+    AiSidecarRebindPrompt as _A3AiSidecarRebindPrompt,
+)
+from ost_visualizer.presentation.services.ai_takeoff_bridge import (
+    TakeoffCommandBridge as _A3TakeoffCommandBridge,
+)
+from ost_visualizer.presentation.services.bid_clipboard_service import (
+    BidClipboardService as _A3BidClipboardService,
+)
+from ost_visualizer.presentation.services.mcp_context_bridge import (
+    McpContextBridge as _A3McpContextBridge,
+)
 from ost_visualizer.presentation.texts import (
+    MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
@@ -12,91 +147,19 @@ from ost_visualizer.presentation.texts import (
     MAIN_WINDOW_TITLE_IMPORT_ERROR,
     MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
     MAIN_WINDOW_TITLE_SQL_COLLABORATION,
+    OVERLAY_TOOLS_TOOLBAR_LABEL,
+    PLAN_TOOLS_TOOLBAR_LABEL,
     PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
     PROGRESS_DIALOG_LABEL_IMPORTING,
+    SHOW_TOOLBARS_MENU_TITLE,
+    VIEW_TOOLBAR_LABEL,
 )
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.bid import Bid
-from tests.helpers.workspace_state import make_workspace_state_model
-from PySide6 import QtCore, QtWidgets
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.main_window import MainWindow
-from ost_visualizer.presentation.config import (
-    TAB_INDEX_PROJECTS,
-    TAB_INDEX_SUMMARY,
-    TAB_INDEX_TAKEOFF,
+from ost_visualizer.presentation.utils.plan_tool_registry import (
+    PLAN_ANNOTATION_TOOL_SPECS,
 )
-from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
-from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.area import BidArea
-from ost_visualizer.application.use_cases.project.condition_summary_service import (
-    ConditionSummaryService,
-)
-from types import SimpleNamespace
-import json
-import os
-import unittest
-from pathlib import Path
-import logging
-from unittest.mock import patch
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    CollaborationShutdownState,
-    DatabaseMutationResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-)
-from ost_visualizer.application.services.project_write_service import (
-    ProjectWriteService,
-    WriteReloadResult,
-)
-from ost_visualizer.presentation.managers.deferred_persistence_manager import (
-    DeferredPersistenceManager,
-)
-from tests.presentation.managers.deferred_persistence_support import (
-    FakeCloseEvent,
-    FakeProjectWriteService,
-    FakeSqlWorkspaceService,
-    _workspace_service,
-)
-from ost_visualizer.application.dtos.snap_preferences_dto import SnapPreferencesDto
-from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
-from ost_visualizer.domain.entities.config import Config
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.presentation.dialogs.options.preference_support import (
-    FakeConfigRepository as _preferences_support_FakeConfigRepository,
-    SNAP_PREF_UPDATE as _preferences_support_SNAP_PREF_UPDATE,
-    _app as _preferences_support__app,
-)
-import tempfile
-from ost_visualizer.application.dtos.file_import_args import (
-    PROJECT_IMPORT_EXTENSION_OSP,
-    PROJECT_IMPORT_EXTENSION_OST,
-    parse_project_file_args,
-)
-from ost_visualizer.application.use_cases.project import (
-    import_project_files_from_args_use_case as import_args_use_case,
-)
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-    HierarchyProjectInfo,
-)
-from ost_visualizer.domain.entities.project_constants import (
-    DELETED_BIDS_PROJECT_NAME,
-    DELETED_BIDS_PROJECT_UID,
-)
-from ost_visualizer.presentation import main_window as main_window_module
-from ost_visualizer.infrastructure.persistence.ai_takeoff_audit_log import (
-    AiTakeoffAuditLog,
-)
-from PySide6 import QtWidgets
 from tests.helpers.startup_import import (
     FakeProjectView as _startup_import_FakeProjectView,
     FakeStartupProgressDialog as _startup_import_FakeStartupProgressDialog,
@@ -104,33 +167,30 @@ from tests.helpers.startup_import import (
     _project_file_args as _startup_import__project_file_args,
     _startup_import_window as _startup_import__startup_import_window,
 )
-from unittest.mock import Mock, patch
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from ost_visualizer.domain.entities.cover_sheet import JobStatus
-from shiboken6 import delete
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.options.preference_support import (
+    SNAP_PREF_UPDATE as _preferences_support_SNAP_PREF_UPDATE,
+    FakeConfigRepository as _preferences_support_FakeConfigRepository,
+    _app as _preferences_support__app,
+)
+from tests.presentation.managers.deferred_persistence_support import (
+    FakeCloseEvent,
+    FakeProjectWriteService,
+    _workspace_service,
+)
 from tests.presentation.utils.dialog_lifecycle_support import (
     FakeProgressDialog as _dialog_lifecycle_support_FakeProgressDialog,
     _app as _dialog_lifecycle_support__app,
 )
-from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.workspace_state import (
-    HeaderLayoutState,
     WorkspaceState,
 )
 from tests.presentation.coordinators.workspace_restore_support import (
     FakeCheckAction as _detached_support_FakeCheckAction,
     FakeSplitterForSidebarSizes as _detached_support_FakeSplitterForSidebarSizes,
     _encoded_geometry as _detached_support__encoded_geometry,
-)
-from ost_visualizer.presentation.config import (
-    TAB_INDEX_TAKEOFF,
-    VIEWER_SCALE_COMBO_WIDTH,
-)
-from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
-from tests.presentation.coordinators.workspace_restore_support import (
-    FakeCheckAction as _detached_support_FakeCheckAction,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -666,22 +726,24 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             deleteLater=lambda: calls.append("delete"),
         )
         scheduled = []
-        with patch(
-            "ost_visualizer.presentation.main_window.UpdateDialog",
-            return_value=dialog,
-        ), patch.object(
-            QtCore.QTimer,
-            "singleShot",
-            side_effect=lambda _delay, callback: scheduled.append(callback),
-        ), patch(
-            "ost_visualizer.presentation.main_window.show_error"
-        ) as critical:
+        with (
+            patch(
+                "ost_visualizer.presentation.main_window.UpdateDialog",
+                return_value=dialog,
+            ),
+            patch.object(
+                QtCore.QTimer,
+                "singleShot",
+                side_effect=lambda _delay, callback: scheduled.append(callback),
+            ),
+            patch("ost_visualizer.presentation.main_window.show_error") as critical,
+        ):
             MainWindow._show_update_dialog(window, {"version": "2.0"})
             self.assertEqual(calls, [])
             MainWindow._on_shutdown_mutation_drain_complete(
                 window, False, "shutdown aborted"
             )
-            for callback in list(scheduled):
+            for callback in scheduled:
                 callback()
         critical.assert_called_once_with(
             window, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE, "shutdown aborted"
@@ -733,10 +795,13 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             show_dialog=fail_to_show,
             deleteLater=lambda: deleted.append(True),
         )
-        with patch(
-            "ost_visualizer.presentation.main_window.UpdateDialog",
-            return_value=dialog,
-        ), self.assertRaisesRegex(RuntimeError, "dialog failed"):
+        with (
+            patch(
+                "ost_visualizer.presentation.main_window.UpdateDialog",
+                return_value=dialog,
+            ),
+            self.assertRaisesRegex(RuntimeError, "dialog failed"),
+        ):
             MainWindow._show_update_dialog(window, object())
         self.assertEqual(active_states, [True, False])
         self.assertEqual(deleted, [True])
@@ -751,10 +816,13 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             set_update_dialog_active=lambda active: active_states.append(active)
         )
         window.icon_provider = object()
-        with patch(
-            "ost_visualizer.presentation.main_window.UpdateDialog",
-            side_effect=RuntimeError("constructor failed"),
-        ), self.assertRaisesRegex(RuntimeError, "constructor failed"):
+        with (
+            patch(
+                "ost_visualizer.presentation.main_window.UpdateDialog",
+                side_effect=RuntimeError("constructor failed"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "constructor failed"),
+        ):
             MainWindow._show_update_dialog(window, object())
         self.assertEqual(active_states, [True, False])
 
@@ -994,8 +1062,8 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window.setEnabled = lambda _enabled: self.fail(
             "normal shutdown must not darken the window"
         )
-        window._flush_deferred_persistence_before_close = (
-            lambda: calls.append("flush") or True
+        window._flush_deferred_persistence_before_close = lambda: (
+            calls.append("flush") or True
         )
         event = FakeCloseEvent()
         with patch.object(
@@ -1121,14 +1189,17 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             )
         )
         event = FakeCloseEvent()
-        with patch.object(
-            MainWindow.__mro__[1],
-            "closeEvent",
-            side_effect=lambda _event: calls.append("window_close"),
-        ), patch.object(
-            QtCore.QCoreApplication,
-            "quit",
-            side_effect=lambda: calls.append("qt_quit"),
+        with (
+            patch.object(
+                MainWindow.__mro__[1],
+                "closeEvent",
+                side_effect=lambda _event: calls.append("window_close"),
+            ),
+            patch.object(
+                QtCore.QCoreApplication,
+                "quit",
+                side_effect=lambda: calls.append("qt_quit"),
+            ),
         ):
             window.handlers.file_ops = SimpleNamespace(
                 maintenance_pending=False, sql_creation_pending=False
@@ -1206,14 +1277,17 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         )
         first = FakeCloseEvent()
         second = FakeCloseEvent()
-        with patch.object(
-            MainWindow.__mro__[1],
-            "closeEvent",
-            side_effect=lambda _event: calls.append("window_close"),
-        ), patch.object(
-            QtCore.QCoreApplication,
-            "quit",
-            side_effect=lambda: calls.append("qt_quit"),
+        with (
+            patch.object(
+                MainWindow.__mro__[1],
+                "closeEvent",
+                side_effect=lambda _event: calls.append("window_close"),
+            ),
+            patch.object(
+                QtCore.QCoreApplication,
+                "quit",
+                side_effect=lambda: calls.append("qt_quit"),
+            ),
         ):
             window.handlers.file_ops = SimpleNamespace(
                 maintenance_pending=False, sql_creation_pending=False
@@ -1289,16 +1363,20 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             get_service=_strict_service("lifecycle_orchestrator", lifecycle)
         )
         event = FakeCloseEvent()
-        with self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured, patch.object(
-            MainWindow.__mro__[1],
-            "closeEvent",
-            side_effect=lambda _event: calls.append("window_close"),
-        ), patch.object(
-            QtCore.QCoreApplication,
-            "quit",
-            side_effect=lambda: calls.append("qt_quit"),
+        with (
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+            patch.object(
+                MainWindow.__mro__[1],
+                "closeEvent",
+                side_effect=lambda _event: calls.append("window_close"),
+            ),
+            patch.object(
+                QtCore.QCoreApplication,
+                "quit",
+                side_effect=lambda: calls.append("qt_quit"),
+            ),
         ):
             window.handlers.file_ops = SimpleNamespace(
                 maintenance_pending=False, sql_creation_pending=False
@@ -1400,10 +1478,12 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
                 "lifecycle_orchestrator", SimpleNamespace(shutdown=failing("lifecycle"))
             )
         )
-        with self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured, patch.object(MainWindow.__mro__[1], "closeEvent"), patch.object(
-            QtCore.QCoreApplication, "quit"
+        with (
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+            patch.object(MainWindow.__mro__[1], "closeEvent"),
+            patch.object(QtCore.QCoreApplication, "quit"),
         ):
             MainWindow.closeEvent(window, FakeCloseEvent())
         self.assertEqual(
@@ -1436,8 +1516,8 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             begin_shutdown=lambda: calls.append("begin_shutdown"),
             cancel_for_file=lambda _database_id: calls.append("cancel"),
         )
-        window._flush_deferred_persistence_before_close = (
-            lambda: calls.append("flush") or True
+        window._flush_deferred_persistence_before_close = lambda: (
+            calls.append("flush") or True
         )
         window.hide = lambda: calls.append("hide")
         window.show = lambda: calls.append("show")
@@ -1473,12 +1553,13 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window.show = lambda: self.fail("a closing window must not be shown again")
         window.close = lambda: None
         scheduled = []
-        with patch(
-            "ost_visualizer.presentation.main_window.show_warning"
-        ) as warning, patch.object(
-            QtCore.QTimer,
-            "singleShot",
-            side_effect=lambda *args: scheduled.append(args),
+        with (
+            patch("ost_visualizer.presentation.main_window.show_warning") as warning,
+            patch.object(
+                QtCore.QTimer,
+                "singleShot",
+                side_effect=lambda *args: scheduled.append(args),
+            ),
         ):
             MainWindow._on_collaboration_shutdown_complete(
                 window, False, "The SQL collaboration session could not be closed."
@@ -1551,8 +1632,8 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             close=lambda: events.append("close"),
             _resume_shutdown_deferred_callbacks=lambda: events.append("resume"),
             _discard_shutdown_deferred_callbacks=lambda: events.append("discard"),
-            _flush_deferred_persistence_before_close=lambda: MainWindow._flush_deferred_persistence_before_close(
-                host
+            _flush_deferred_persistence_before_close=lambda: (
+                MainWindow._flush_deferred_persistence_before_close(host)
             ),
             _on_shutdown_mutation_drain_complete=lambda *args: None,
             _on_collaboration_shutdown_complete=lambda *args: events.append(
@@ -1628,8 +1709,8 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
                 host = self.host()
                 with patch(
                     "ost_visualizer.presentation.main_window.show_error",
-                    side_effect=lambda *args, **_options: host.events.append(
-                        ("critical", args)
+                    side_effect=lambda *args, _host=host, **_options: (
+                        _host.events.append(("critical", args))
                     ),
                 ):
                     MainWindow._on_shutdown_mutation_drain_complete(
@@ -1674,15 +1755,20 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             with self.subTest(message=message):
                 host = self.host()
                 scheduled = []
-                with patch(
-                    "ost_visualizer.presentation.main_window.show_warning",
-                    side_effect=lambda *args, **options: host.events.append(
-                        ("warning", args, options)
+                with (
+                    patch(
+                        "ost_visualizer.presentation.main_window.show_warning",
+                        side_effect=lambda *args, _host=host, **options: (
+                            _host.events.append(("warning", args, options))
+                        ),
                     ),
-                ), patch.object(
-                    QtCore.QTimer,
-                    "singleShot",
-                    side_effect=lambda *args: scheduled.append(args),
+                    patch.object(
+                        QtCore.QTimer,
+                        "singleShot",
+                        side_effect=lambda *args, scheduled=scheduled: scheduled.append(
+                            args
+                        ),
+                    ),
                 ):
                     MainWindow._on_collaboration_shutdown_complete(host, False, message)
                 self.assertFalse(host._collaboration_shutdown_pending)
@@ -1867,8 +1953,9 @@ class MainWindowTakeoffPageNavigationTests(unittest.TestCase):
             is_takeoff_tab_active=lambda: tab_active,
             handlers=SimpleNamespace(
                 cover_sheet=SimpleNamespace(
-                    add_blank_page_from_takeoff_tab=lambda: calls.append("add")
-                    or add_result
+                    add_blank_page_from_takeoff_tab=lambda: (
+                        calls.append("add") or add_result
+                    )
                 ),
                 ui_event=SimpleNamespace(
                     navigate_to_takeoff_page=lambda uid: calls.append(("navigate", uid))
@@ -2481,8 +2568,9 @@ class MainWindowCreationDialogIdentityTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_shutdown_cannot_destroy_creation_owner_while_setup_is_pending(self):
-        from ost_visualizer.presentation.main_window import MainWindow
         from PySide6 import QtGui
+
+        from ost_visualizer.presentation.main_window import MainWindow
 
         host = SimpleNamespace(
             handlers=SimpleNamespace(
@@ -2669,9 +2757,11 @@ class MainWindowStartupImportTests(unittest.TestCase):
                         refresh_pending=True,
                     )
                 ),
-                refresh_import_result=lambda result: refresh_calls.append(result)
-                or import_args_use_case.ProjectFileImportBatchResult(
-                    target_db_path=result.target_db_path
+                refresh_import_result=lambda result: (
+                    refresh_calls.append(result)
+                    or import_args_use_case.ProjectFileImportBatchResult(
+                        target_db_path=result.target_db_path
+                    )
                 ),
             )
             window._current_project_import_target = lambda: None
@@ -3024,13 +3114,12 @@ class MainWindowStartupImportTests(unittest.TestCase):
 
         def create_database():
             window._collaboration_shutdown_pending = True
-            return None
 
         window._create_database_with_progress = create_database
         original_show_warning = main_window_module.show_warning
         try:
-            main_window_module.show_warning = (
-                lambda *_args, **_options: warnings.append(True)
+            main_window_module.show_warning = lambda *_args, **_options: (
+                warnings.append(True)
             )
             MainWindow._complete_create_database_prompt(window)
         finally:
@@ -3292,8 +3381,8 @@ class MainWindowStartupImportTests(unittest.TestCase):
         shown = []
         window._select_project_file_import_result = selections.append
         window._show_project_file_import_result = summaries.append
-        window._schedule_pending_project_file_imports = (
-            lambda: scheduled_imports.append(True)
+        window._schedule_pending_project_file_imports = lambda: (
+            scheduled_imports.append(True)
         )
         window.show = lambda: shown.append(True)
         result = import_args_use_case.ProjectFileImportBatchResult(
@@ -3364,15 +3453,14 @@ class MainWindowStartupImportTests(unittest.TestCase):
             source_path="bad.ost", success=False, message="Corrupt file."
         )
         calls = []
-        recorder = lambda level: (
-            lambda parent, title, details: calls.append((level, title, details))
-        )
-        with patch.object(
-            main_window_module, "show_info", recorder("info")
-        ), patch.object(
-            main_window_module, "show_warning", recorder("warning")
-        ), patch.object(
-            main_window_module, "show_error", recorder("critical")
+
+        def recorder(level):
+            return lambda parent, title, details: calls.append((level, title, details))
+
+        with (
+            patch.object(main_window_module, "show_info", recorder("info")),
+            patch.object(main_window_module, "show_warning", recorder("warning")),
+            patch.object(main_window_module, "show_error", recorder("critical")),
         ):
             for results in ([ok], [ok, bad], [bad]):
                 MainWindow._show_project_file_import_result(
@@ -3689,11 +3777,12 @@ class DialogLifecycleTests(unittest.TestCase):
                 self.error = RuntimeError("schema failed")
                 return self.result_code
 
-        with patch.object(
-            main_window_module, "ProgressDialog", FailingProgressDialog
-        ), self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured:
+        with (
+            patch.object(main_window_module, "ProgressDialog", FailingProgressDialog),
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+        ):
             result = MainWindow._create_database_with_progress(window)
         self.assertIsNone(result)
         self.assertIn("schema failed", captured.output[0])
@@ -4460,8 +4549,10 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
         self.assertEqual(
             captured.output,
             [
-                "WARNING:ost_visualizer.presentation.main_window:"
-                "AI takeoff audit entry not written: ValueError"
+                (
+                    "WARNING:ost_visualizer.presentation.main_window:"
+                    "AI takeoff audit entry not written: ValueError"
+                )
             ]
             * 3,
         )
@@ -4472,37 +4563,6 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
 # Second-pass (A3) additions: negative paths and state transitions that a full
 # in-memory mutation sweep of main_window.py showed no earlier test observed.
 # ---------------------------------------------------------------------------
-from PySide6.QtGui import QAction as _A3QAction
-from shiboken6 import delete as _a3_delete, isValid as _a3_is_valid
-from ost_visualizer.application.dtos.file_import_args import (
-    RejectedProjectFileArg as _A3Rejected,
-)
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo as _A3HierarchyBidInfo,
-    HierarchyData as _A3HierarchyData,
-    HierarchyFileEntry as _A3HierarchyFileEntry,
-)
-from ost_visualizer.domain.entities.project_constants import (
-    DELETED_BIDS_PROJECT_UID as _A3_DELETED_UID,
-)
-from ost_visualizer.presentation.config import (
-    PAN_SIDEBAR_DEFAULT_HEIGHT as _A3_PAN_DEFAULT_HEIGHT,
-    SIDEBAR_MIN_WIDTH as _A3_SIDEBAR_MIN_WIDTH,
-)
-from ost_visualizer.presentation.services.bid_clipboard_service import (
-    BidClipboardService as _A3BidClipboardService,
-)
-from ost_visualizer.domain.entities.workspace_state import (
-    WORKSPACE_ACTIVE_VIEW_2D,
-    WORKSPACE_ACTIVE_VIEW_3D,
-)
-from ost_visualizer.presentation.texts import (
-    MAIN_TOOLBAR_LABEL,
-    OVERLAY_TOOLS_TOOLBAR_LABEL,
-    PLAN_TOOLS_TOOLBAR_LABEL,
-    SHOW_TOOLBARS_MENU_TITLE,
-    VIEW_TOOLBAR_LABEL,
-)
 
 
 class _A3Access:
@@ -4617,7 +4677,7 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         mixed.ui_state_manager.get_selected_bid_refs = lambda: [self.A, self.OTHER]
         mixed._copy_selected()
         empty = self._window(access=_A3Access({Feature.COPY_BID}))
-        empty.ui_state_manager.get_selected_bid_refs = lambda: []
+        empty.ui_state_manager.get_selected_bid_refs = list
         empty._copy_selected()
         for window in (denied, mixed, empty):
             self.assertFalse(window._bid_clipboard.has_content())
@@ -4741,13 +4801,13 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         for path, allowed in ((None, True), ("C:/jobs/a.mdb", False)):
             with self.subTest(path=path, allowed=allowed):
                 window = self._window(access=_A3Access(delete_projects=allowed))
-                window.ui_state_manager.get_selected_bid_refs = lambda: []
+                window.ui_state_manager.get_selected_bid_refs = list
                 window.ui_state_manager.selected_project_uids = ["p1"]
                 window.ui_state_manager.selected_project_file_path = path
                 window._delete_selected()
                 self.assertEqual(window.log, [])
         window = self._window()
-        window.ui_state_manager.get_selected_bid_refs = lambda: []
+        window.ui_state_manager.get_selected_bid_refs = list
         window.ui_state_manager.selected_project_uids = ["p1"]
         window.ui_state_manager.selected_project_file_path = "C:/jobs/a.mdb"
         window._delete_selected()
@@ -4892,7 +4952,7 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         state = SimpleNamespace(
             selected_project_uids=["p1"],
             selected_project_file_path=None,
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
             get_selected_bid_ref=lambda: None,
             selected_file_path=None,
         )
@@ -4977,8 +5037,9 @@ class MainWindowA3ProjectTreeCommandTests(unittest.TestCase):
             window = MainWindow.__new__(MainWindow)
             window.ui_access_manager = SimpleNamespace(
                 can_edit_bid_structure=lambda refs: structure,
-                can_create_bid=lambda path, project: created.append((path, project))
-                or create,
+                can_create_bid=lambda path, project: (
+                    created.append((path, project)) or create
+                ),
             )
             return window
 
@@ -5195,11 +5256,12 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 return self.result_code
 
         args = self._args("one.ost")
-        with patch.object(
-            main_window_module, "ProgressDialog", NoResult
-        ), self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured:
+        with (
+            patch.object(main_window_module, "ProgressDialog", NoResult),
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+        ):
             result = MainWindow._import_project_files_with_progress(window, args)
         self.assertIn("worker boom", captured.output[0])
         self.assertEqual([item.success for item in result.results], [False])
@@ -5220,9 +5282,11 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 raise RuntimeError("exec failed")
 
         args = self._args("one.ost")
-        with patch.object(main_window_module, "ProgressDialog", Exploding):
-            with self.assertRaisesRegex(RuntimeError, "exec failed"):
-                MainWindow._import_project_files_with_progress(window, args)
+        with (
+            patch.object(main_window_module, "ProgressDialog", Exploding),
+            self.assertRaisesRegex(RuntimeError, "exec failed"),
+        ):
+            MainWindow._import_project_files_with_progress(window, args)
         (dialog,) = Exploding.instances[-1:]
         self.assertEqual(dialog.cleanup_calls, 1)
         self.assertEqual(dialog.delete_later_calls, 1)
@@ -5342,8 +5406,10 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
                 (
                     "warning",
                     MAIN_WINDOW_TITLE_IMPORT_COMPLETE,
-                    'Successfully imported "a.ost" into the database.\n'
-                    "a.ost: Imported but the view could not refresh.",
+                    (
+                        'Successfully imported "a.ost" into the database.\n'
+                        "a.ost: Imported but the view could not refresh."
+                    ),
                 )
             ],
         )
@@ -5369,9 +5435,10 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
                 else selected["loaded"]
             )
         )
-        select = lambda result: MainWindow._select_project_file_import_result(
-            window, result
-        )
+
+        def select(result):
+            return MainWindow._select_project_file_import_result(window, result)
+
         select(self._result(selected_project_uid="p1", target_db_path="t.mdb"))
         select(self._result(selected_project_uid="p1"))
         select(self._result(selected_project_uid=None, target_db_path="t.mdb"))
@@ -5600,17 +5667,21 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
                 )
                 window.handlers = SimpleNamespace(
                     ui_event=SimpleNamespace(
-                        sync_after_startup_load=lambda: synced.append(True)
+                        sync_after_startup_load=lambda *, synced=synced: synced.append(
+                            True
+                        )
                     )
                 )
                 timers = []
-                window._schedule_pending_project_file_imports = lambda: timers.append(
-                    "schedule"
+                window._schedule_pending_project_file_imports = (
+                    lambda *, timers=timers: timers.append("schedule")
                 )
                 with patch.object(
                     QtCore.QTimer,
                     "singleShot",
-                    side_effect=lambda delay, cb: timers.append((delay, cb)),
+                    side_effect=lambda delay, cb, *, timers=timers: timers.append(
+                        (delay, cb)
+                    ),
                 ):
                     window._load_files_from_config()
                 self.assertEqual(synced, [True] if loaded else [])
@@ -5677,7 +5748,9 @@ class MainWindowA3ShutdownBookkeepingTests(unittest.TestCase):
         )
 
     def test_callbacks_are_deferred_only_while_a_shutdown_is_in_progress(self):
-        callback = lambda: None
+        def callback():
+            return None
+
         idle = self._window()
         self.assertIs(idle._defer_during_application_shutdown("k", callback), False)
         self.assertEqual(idle._shutdown_deferred_callbacks, {})
@@ -6721,9 +6794,10 @@ class MainWindowA3PageAndAreaContextTests(unittest.TestCase):
         return window
 
     def _resolve(self, window, *, focus=None, active=None):
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=focus
-        ), patch.object(QtWidgets.QApplication, "activeWindow", return_value=active):
+        with (
+            patch.object(QtWidgets.QApplication, "focusWidget", return_value=focus),
+            patch.object(QtWidgets.QApplication, "activeWindow", return_value=active),
+        ):
             return window.resolve_current_area_selection_context()
 
     def test_the_area_context_is_the_main_plan_when_the_main_window_has_focus(self):
@@ -7444,21 +7518,6 @@ class MainWindowA3SplitterBoundaryTests(unittest.TestCase):
         self.assertEqual(scale([0, 1], 6), [1, 5])
 
 
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION as _A3_DIMENSION,
-    ANNOTATION_TYPE_HIGHLIGHT as _A3_HIGHLIGHT,
-    ANNOTATION_TYPE_HOTLINK as _A3_HOTLINK,
-    ANNOTATION_TYPE_TEXT as _A3_TEXT,
-)
-from ost_visualizer.domain.entities.annotation_style import (
-    AnnotationStyle as _A3AnnotationStyle,
-)
-from ost_visualizer.domain.entities.config import Config as _A3Config
-from ost_visualizer.domain.entities.font_definition import (
-    FontDefinition as _A3FontDefinition,
-)
-
-
 class MainWindowA3AnnotationStyleTests(unittest.TestCase):
     """Active annotation styles: controls refresh and the persisted defaults."""
 
@@ -7688,14 +7747,17 @@ class MainWindowA3AnnotationStyleTests(unittest.TestCase):
 
     def test_style_getters_read_the_active_styles(self):
         window = MainWindow.__new__(MainWindow)
-        with patch.object(
-            main_window_module,
-            "get_active_annotation_style_for_tool",
-            return_value="one",
-        ) as one, patch.object(
-            main_window_module,
-            "get_active_annotation_styles_by_tool",
-            return_value="all",
+        with (
+            patch.object(
+                main_window_module,
+                "get_active_annotation_style_for_tool",
+                return_value="one",
+            ) as one,
+            patch.object(
+                main_window_module,
+                "get_active_annotation_styles_by_tool",
+                return_value="all",
+            ),
         ):
             self.assertEqual(window.get_annotation_style_for_tool(_A3_TEXT), "one")
             self.assertEqual(window.get_annotation_styles_by_tool(), "all")
@@ -7861,53 +7923,6 @@ class MainWindowA3ShellAccessorTests(unittest.TestCase):
 # configured application with spying wrappers installed on the MainWindow methods the
 # constructor connects to Qt signals, then every connection is exercised.
 # ---------------------------------------------------------------------------
-import logging as _a3_logging
-import tempfile as _a3_tempfile
-from contextlib import ExitStack as _A3ExitStack
-from pathlib import Path as _A3Path
-from ost_visualizer.config.di_config import configure_application as _a3_configure
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.presentation.handlers.export_handler import ExportHandler
-from ost_visualizer.presentation.actions.action_ids import (
-    ACTION_NEW_DATABASE,
-    ACTION_NEW_FOLDER,
-    ACTION_NEW_PROJECT,
-    ACTION_OPEN_FILES,
-)
-from ost_visualizer.presentation.config import MAIN_MARGINS, NO_SPACING
-from ost_visualizer.presentation.utils.plan_tool_registry import (
-    PLAN_ANNOTATION_TOOL_SPECS,
-)
-from ost_visualizer.infrastructure.logging.logger_factory import (
-    LoggerFactory as _A3LoggerFactory,
-)
-from ost_visualizer.presentation.handlers.plan_view_action_handler import (
-    PlanViewActionHandler as _A3PlanViewActionHandler,
-)
-from ost_visualizer.presentation.coordinators.license_ui_coordinator import (
-    LicenseUICoordinator as _A3LicenseUICoordinator,
-)
-from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
-    WorkspaceStateCoordinator as _A3WorkspaceStateCoordinator,
-)
-from ost_visualizer.presentation.services.mcp_context_bridge import (
-    McpContextBridge as _A3McpContextBridge,
-)
-from ost_visualizer.presentation.services.ai_takeoff_bridge import (
-    TakeoffCommandBridge as _A3TakeoffCommandBridge,
-)
-from ost_visualizer.presentation.managers.app_config_presentation_manager import (
-    AppConfigPresentationManager as _A3AppConfigPresentationManager,
-)
-from ost_visualizer.presentation.configurators.window_configurator import (
-    WindowConfigurator as _A3WindowConfigurator,
-)
-from ost_visualizer.presentation.handlers.cover_sheet_handler import (
-    CoverSheetHandler as _A3CoverSheetHandler,
-)
-from ost_visualizer.presentation.services.ai_sidecar_rebind_prompt import (
-    AiSidecarRebindPrompt as _A3AiSidecarRebindPrompt,
-)
 
 
 class MainWindowA3RealWiringTests(unittest.TestCase):
@@ -8145,11 +8160,10 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
 
     def test_detached_window_managers_notify_the_main_window(self):
         window = self.window
-        with patch.object(
-            window, "_sync_annotation_window_action"
-        ) as annotation_sync, patch.object(
-            window, "_sync_view_window_action"
-        ) as view_sync:
+        with (
+            patch.object(window, "_sync_annotation_window_action") as annotation_sync,
+            patch.object(window, "_sync_view_window_action") as view_sync,
+        ):
             window._annotation_view_manager._visibility_changed_callback(False)
             self.assertEqual(annotation_sync.call_count, 1)
             view_sync.reset_mock()
@@ -8382,26 +8396,25 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         align = toolbar._align_overlay_action
         reset = toolbar._reset_overlay_image_action
         actions = window._overlay_tools_toolbar.actions()
-        self.assertEqual(
-            actions[-3:], [toolbar._move_overlay_action, align, reset]
-        )
+        self.assertEqual(actions[-3:], [toolbar._move_overlay_action, align, reset])
         self.assertEqual(align.text(), texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL)
         self.assertEqual(align.toolTip(), texts.ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP)
         self.assertEqual(reset.text(), texts.ACTION_RESET_OVERLAY_IMAGE_LABEL)
-        self.assertEqual(
-            reset.toolTip(), texts.ACTION_RESET_OVERLAY_IMAGE_TOOLTIP
-        )
+        self.assertEqual(reset.toolTip(), texts.ACTION_RESET_OVERLAY_IMAGE_TOOLTIP)
         self.assertFalse(align.icon().isNull())
         self.assertFalse(reset.icon().isNull())
         calls = []
-        with patch.object(
-            window.plan_view,
-            "start_overlay_alignment",
-            lambda: calls.append("align") or True,
-        ), patch.object(
-            window._plan_view_handler,
-            "reset_current_page_overlay_image",
-            lambda: calls.append("reset") or True,
+        with (
+            patch.object(
+                window.plan_view,
+                "start_overlay_alignment",
+                lambda: calls.append("align") or True,
+            ),
+            patch.object(
+                window._plan_view_handler,
+                "reset_current_page_overlay_image",
+                lambda: calls.append("reset") or True,
+            ),
         ):
             align.setEnabled(True)
             reset.setEnabled(True)
@@ -8585,20 +8598,28 @@ class MainWindowA3BaseClassDelegationTests(unittest.TestCase):
         window = self._window()
         order = []
         window._finish_splash_screen = lambda: order.append("splash")
-        with patch.object(
-            QtWidgets.QMainWindow, "showEvent", lambda self, event: order.append("base")
-        ), patch.object(QtCore.QTimer, "singleShot"):
+        with (
+            patch.object(
+                QtWidgets.QMainWindow,
+                "showEvent",
+                lambda self, event: order.append("base"),
+            ),
+            patch.object(QtCore.QTimer, "singleShot"),
+        ):
             window.showEvent(QtGui.QShowEvent())
         self.assertEqual(order, ["base", "splash"])
 
     def test_change_event_delegates_to_the_base_class_for_every_event_type(self):
         window = self._window()
         seen = []
-        with patch.object(
-            QtWidgets.QMainWindow,
-            "changeEvent",
-            lambda self, event: seen.append(event.type()),
-        ), patch.object(main_window_module, "rebuild_all_icons") as rebuild:
+        with (
+            patch.object(
+                QtWidgets.QMainWindow,
+                "changeEvent",
+                lambda self, event: seen.append(event.type()),
+            ),
+            patch.object(main_window_module, "rebuild_all_icons") as rebuild,
+        ):
             window.changeEvent(QtCore.QEvent(QtCore.QEvent.Type.EnabledChange))
             window.changeEvent(QtCore.QEvent(QtCore.QEvent.Type.PaletteChange))
         self.assertEqual(
@@ -8682,10 +8703,6 @@ class MainWindowA3StartupArgumentTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Second-pass (W3-IMPORTDLG): the project-file import progress flow.
 # ---------------------------------------------------------------------------
-import threading
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 
 class _ImportFlowHost(QtWidgets.QWidget):
@@ -8711,8 +8728,9 @@ class _ImportFlowHost(QtWidgets.QWidget):
             flush_for_file=lambda path: self.flushed.append(path) or True
         )
         self._import_project_files_from_args = SimpleNamespace(
-            resolve_target=lambda current: self.resolved_from.append(current)
-            or self.target,
+            resolve_target=lambda current: (
+                self.resolved_from.append(current) or self.target
+            ),
             uses_async_import=lambda _target: False,
             execute_imports=execute_imports,
         )
@@ -8860,11 +8878,14 @@ class MainWindowImportProgressRealDialogTests(unittest.TestCase):
             raise RuntimeError("import boom")
 
         args = self._args("one.ost", "two.osp")
-        with self.assertLogs(
-            "ost_visualizer.presentation.components.progress_dialog", level="ERROR"
-        ), self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured:
+        with (
+            self.assertLogs(
+                "ost_visualizer.presentation.components.progress_dialog", level="ERROR"
+            ),
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+        ):
             result, dialog = self._run(execute_imports, args)
         self.assertIn("import boom", captured.output[0])
         self.assertIs(captured.records[0].exc_info[1], dialog.error)
@@ -8947,19 +8968,20 @@ class MainWindowImportProgressFlowContractTests(unittest.TestCase):
             flush_for_file=lambda path: self.events.append(("flush", path)) or flush
         )
         window._import_project_files_from_args = SimpleNamespace(
-            resolve_target=lambda current: self.events.append(("resolve", current))
-            or self.target,
+            resolve_target=lambda current: (
+                self.events.append(("resolve", current)) or self.target
+            ),
             uses_async_import=lambda target: uses_async,
             execute_imports=lambda args, target, refresh_after_import=True: (
                 self.events.append(("execute", args, target, refresh_after_import))
                 or import_args_use_case.ProjectFileImportBatchResult()
             ),
-            build_no_target_result=lambda args: self.events.append(("no-target", args))
-            or "no-target",
-            build_flush_failure_result=lambda args, target: self.events.append(
-                ("flush-failure", args, target)
-            )
-            or "flush-failure",
+            build_no_target_result=lambda args: (
+                self.events.append(("no-target", args)) or "no-target"
+            ),
+            build_flush_failure_result=lambda args, target: (
+                self.events.append(("flush-failure", args, target)) or "flush-failure"
+            ),
             queue_imports=lambda args, target, completed: self.events.append(
                 ("queue", args, target, completed)
             ),
@@ -9074,11 +9096,12 @@ class MainWindowImportProgressFlowContractTests(unittest.TestCase):
                 self.error = error
                 return QtWidgets.QDialog.DialogCode.Rejected
 
-        with patch.object(
-            main_window_module, "ProgressDialog", Failing
-        ), self.assertLogs(
-            "ost_visualizer.presentation.main_window", level="ERROR"
-        ) as captured:
+        with (
+            patch.object(main_window_module, "ProgressDialog", Failing),
+            self.assertLogs(
+                "ost_visualizer.presentation.main_window", level="ERROR"
+            ) as captured,
+        ):
             MainWindow._import_project_files_with_progress(window, self._args("a.ost"))
         (record,) = captured.records
         self.assertEqual(
@@ -9286,8 +9309,9 @@ class MainWindowImportFlowCallArgumentTests(unittest.TestCase):
         refreshed = import_args_use_case.ProjectFileImportBatchResult()
         refresh_arguments, selected, shown = [], [], []
         window._import_project_files_from_args = SimpleNamespace(
-            refresh_import_result=lambda result: refresh_arguments.append(result)
-            or refreshed
+            refresh_import_result=lambda result: (
+                refresh_arguments.append(result) or refreshed
+            )
         )
         window._select_project_file_import_result = selected.append
         window._show_project_file_import_result = shown.append
@@ -9410,9 +9434,11 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
             "ost_visualizer.presentation.main_window.threading.Thread"
         ) as thread_factory:
             MainWindow._check_for_updates(window)
-        with self.assertNoLogs("ost_visualizer.presentation.main_window"):
-            with self.assertRaises(SystemExit):
-                thread_factory.call_args.kwargs["target"]()
+        with (
+            self.assertNoLogs("ost_visualizer.presentation.main_window"),
+            self.assertRaises(SystemExit),
+        ):
+            thread_factory.call_args.kwargs["target"]()
         self.assertEqual(window.emitted, [])
 
     def test_resuming_never_shows_a_hidden_window_whose_widget_was_destroyed(self):
@@ -9441,8 +9467,9 @@ class MainWindowSecondPassGapTests(unittest.TestCase):
         window = MainWindow.__new__(MainWindow)
         window.ui_access_manager = SimpleNamespace(
             can_edit_bid_structure=lambda refs: True,
-            can_create_bid=lambda path, project: created.append((path, project))
-            or True,
+            can_create_bid=lambda path, project: (
+                created.append((path, project)) or True
+            ),
         )
         self.assertIs(window._can_move_project_bids([first, second], "proj"), True)
         self.assertIs(window._can_move_project_bids([second, first], "proj"), True)

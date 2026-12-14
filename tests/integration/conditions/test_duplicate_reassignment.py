@@ -2,14 +2,16 @@ import unittest
 from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
+import tests.integration.selection.test_condition_objects as selection_tests
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
-    ConcurrencyToken,
-    DatabaseMutationResult,
-    DurableOperationResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
@@ -19,22 +21,6 @@ from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyData,
-    HierarchyFileEntry,
-)
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.components import conditions_sidebar as sidebar_module
-from ost_visualizer.presentation.handlers.condition_action_handler import (
-    ConditionActionHandler,
-)
-from ost_visualizer.presentation.handlers.plan_view_action_handler import (
-    PlanViewActionHandler,
-)
 from ost_visualizer.application.services.annotation_write_service import (
     AnnotationWriteService,
 )
@@ -44,29 +30,42 @@ from ost_visualizer.application.services.project_read_service import (
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
+from ost_visualizer.domain.entities.annotation import (
+    ANNOTATION_TYPE_TEXT,
+    BidAnnotation,
+)
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyData,
+    HierarchyFileEntry,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.components import conditions_sidebar as sidebar_module
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
+from ost_visualizer.presentation.coordinators.placement_coordinator import (
+    PlacementCoordinator,
+)
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
 )
+from ost_visualizer.presentation.handlers.condition_action_handler import (
+    ConditionActionHandler,
+)
+from ost_visualizer.presentation.handlers.plan_view_action_handler import (
+    PlanViewActionHandler,
+)
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
-)
-from tests.helpers.workspace_state import make_workspace_state_model
-from ost_visualizer.presentation.coordinators.placement_coordinator import (
-    PlacementCoordinator,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
     PlanSurfaceAccessState,
 )
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from PySide6 import QtWidgets
-from shiboken6 import delete
-import tests.integration.selection.test_condition_objects as selection_tests
 from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
 )
+from tests.helpers.workspace_state import make_workspace_state_model
 
 
 class ConditionDuplicateReassignmentTests(unittest.TestCase):
@@ -607,10 +606,8 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
 
     def test_mdb_unchanged_context_after_write_places_and_records_history(self):
         # Positive control for the isolated MDB guard scenarios below.
-        self.write.duplicate_conditions_result.side_effect = (
-            lambda *_args, **_options: WriteReloadResult(
-                ["new"], write_success=True, reload_success=True
-            )
+        self.write.duplicate_conditions_result.side_effect = lambda *_args, **_options: (
+            WriteReloadResult(["new"], write_success=True, reload_success=True)
         )
         self.open_menu(during_menu=lambda action: action.trigger())
         self.coordinator.placement.enter.assert_called_once_with("new", ["new"])
@@ -748,7 +745,7 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
                 self.page,
                 self.page.takeoffs,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
                 bid_ref=BidRef(self.bid_ref.file_path, "9"),
             )
         )
@@ -835,7 +832,7 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
                 self.page,
                 stale,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
                 bid_ref=self.bid_ref,
             )
         )
@@ -863,7 +860,7 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
                 self.page,
                 self.page.takeoffs,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
             )
         )
         self.assertIsNone(self.plan._context_menu_owner()[0])
@@ -873,7 +870,7 @@ class ConditionDuplicateReassignmentTests(unittest.TestCase):
                 self.page,
                 self.page.takeoffs,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
                 bid_ref=self.bid_ref,
             )
         )

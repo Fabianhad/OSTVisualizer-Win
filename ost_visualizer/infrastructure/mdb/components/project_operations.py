@@ -1,4 +1,3 @@
-from typing import List, Optional
 from ....domain.entities.project_constants import (
     DELETED_BIDS_PROJECT_NAME,
     DELETED_BIDS_PROJECT_UID,
@@ -15,9 +14,9 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
     def move_bids_to_project(
         self,
         db_path: str,
-        bid_uids: List[str],
+        bid_uids: list[str],
         project_uid: str,
-        orig_project_uid: Optional[str] = None,
+        orig_project_uid: str | None = None,
     ) -> bool:
         if not bid_uids:
             return True
@@ -80,7 +79,7 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
-    def orphan_bids(self, db_path: str, bid_uids: List[str]) -> bool:
+    def orphan_bids(self, db_path: str, bid_uids: list[str]) -> bool:
         if not bid_uids:
             return True
         try:
@@ -110,7 +109,7 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
             self.logger.exception("Failed to orphan bids %s in %s", bid_uids, db_path)
             return False
 
-    def create_project(self, db_path: str, name: str) -> Optional[str]:
+    def create_project(self, db_path: str, name: str) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -154,7 +153,7 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
-    def delete_projects(self, db_path: str, project_uids: List[str]) -> bool:
+    def delete_projects(self, db_path: str, project_uids: list[str]) -> bool:
         if not project_uids:
             return True
         try:

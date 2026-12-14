@@ -1,10 +1,12 @@
 import sqlite3
 import unittest
-from unittest.mock import patch
 import uuid
 from dataclasses import replace
 from itertools import product
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import tests.application.services.test_project_write_service as parity
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
@@ -25,7 +27,6 @@ from ost_visualizer.presentation.managers.detached_page_view_manager import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-import tests.application.services.test_project_write_service as parity
 from tests.helpers.mdb.operations import _SqliteDuplicateOps
 from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeAccess,
@@ -277,13 +278,15 @@ class PlanPropertyHistoryIdentityTests(unittest.TestCase):
                     if surface == "main":
                         owner = UIEventCoordinator.__new__(UIEventCoordinator)
                         owner.ui_state_manager = SimpleNamespace(
-                            get_selected_bid_ref=lambda: bid_ref
+                            get_selected_bid_ref=lambda *, bid_ref=bid_ref: bid_ref
                         )
                         owner._undo_service = undo
                     else:
                         owner = DetachedPageViewManager.__new__(DetachedPageViewManager)
                         owner.repository = SimpleNamespace(
-                            get_active_view=lambda: SimpleNamespace(bid_ref=bid_ref)
+                            get_active_view=lambda *, bid_ref=bid_ref: SimpleNamespace(
+                                bid_ref=bid_ref
+                            )
                         )
                         owner._window_undo_service = undo
                     owner._on_bid_areas_deleted("bid.mdb", "7", ("2",))
@@ -364,7 +367,7 @@ class PlanPropertyHistoryIdentityTests(unittest.TestCase):
     def test_other_local_property_history_follows_delete_restore(self):
         for kind in ("negative", "curve", "text"):
             with self.subTest(kind=kind):
-                handler, data, write, undo = self.make_handler()
+                handler, _data, write, undo = self.make_handler()
                 if kind == "negative":
                     handler.on_set_negative(["parent"], True)
                 elif kind == "curve":

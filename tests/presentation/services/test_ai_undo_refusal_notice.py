@@ -2,14 +2,15 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid
+
 from ost_visualizer.presentation.services.ai_undo_refusal_notice import (
     DISCARD_BUTTON_TEXT,
     DISCARD_FAILED_TEXT,
     UNDO_REFUSED_TITLE,
     AiUndoRefusalNotice,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import isValid
 
 
 class AiUndoRefusalNoticeTests(unittest.TestCase):

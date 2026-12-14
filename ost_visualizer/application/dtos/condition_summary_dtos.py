@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import List, Tuple
+
 from ...shared.texts import (
     CONDITION_SUMMARY_DTOS_LABEL_ITEMS_WITHOUT_PAGE,
     CONDITION_SUMMARY_DTOS_LABEL_MULTI_AREA_TOTAL,
@@ -46,7 +47,7 @@ class ConditionSummaryGrouping:
     by_type: bool = False
     by_area: bool = False
 
-    def active_levels(self) -> Tuple[str, ...]:
+    def active_levels(self) -> tuple[str, ...]:
         levels = []
         if self.by_page:
             levels.append(SUMMARY_GROUP_PAGE)
@@ -82,8 +83,8 @@ class ConditionSummaryNode:
     folder_uid: str = ""
     group_level: str = ""
     values: ConditionSummaryValues = field(default_factory=ConditionSummaryValues)
-    children: List["ConditionSummaryNode"] = field(default_factory=list)
-    bold_columns: Tuple[str, ...] = ()
+    children: list[ConditionSummaryNode] = field(default_factory=list)
+    bold_columns: tuple[str, ...] = ()
     copyable: bool = False
     deletable: bool = False
     color_fill: int = 0

@@ -2,7 +2,9 @@
 so they skip under the offscreen Qt platform the normal test runs use."""
 
 import unittest
+
 from PySide6 import QtCore, QtWidgets
+
 from tests.helpers import skips
 
 

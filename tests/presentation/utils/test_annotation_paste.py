@@ -1,15 +1,17 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_POLYGON,
-    ANNOTATION_TYPE_RECT,
-    ANNOTATION_TYPE_TEXT,
     BidAnnotation,
-    hex_color_to_int,
 )
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    apply_config_owned_annotation_defaults,
+    set_annotation_style_for_tool,
+)
 from ost_visualizer.presentation.utils.annotation_paste import (
     annotation_paste_anchor,
     annotation_paste_source_anchor,
@@ -17,13 +19,6 @@ from ost_visualizer.presentation.utils.annotation_paste import (
     offset_paste_anchor,
     position_paste_anchor,
 )
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
-    set_annotation_style_for_tool,
-    set_annotation_styles_by_tool,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 class AnnotationPasteTranslationTests(unittest.TestCase):

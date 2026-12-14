@@ -4,6 +4,9 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.use_cases.annotation_view.open_annotation_view_use_case import (
     OpenAnnotationViewUseCase,
@@ -14,9 +17,6 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 
 class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
@@ -76,8 +76,9 @@ class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
         view_calls = []
         annotation_manager = SimpleNamespace(
             is_view_open=lambda: False,
-            open_view=lambda **view_options: annotation_calls.append(view_options)
-            or "annotation",
+            open_view=lambda **view_options: (
+                annotation_calls.append(view_options) or "annotation"
+            ),
         )
         view_manager = SimpleNamespace(
             is_view_open=lambda: False,
@@ -127,8 +128,9 @@ class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
         main_calls = []
         annotation_manager = SimpleNamespace(
             is_view_open=lambda: False,
-            open_view=lambda **view_options: annotation_calls.append(view_options)
-            or "annotation",
+            open_view=lambda **view_options: (
+                annotation_calls.append(view_options) or "annotation"
+            ),
         )
         view_manager = SimpleNamespace(
             is_view_open=lambda: False,
@@ -261,8 +263,9 @@ class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
                 calls = []
                 annotation_manager = SimpleNamespace(
                     is_view_open=lambda: False,
-                    open_view=lambda **view_options: calls.append(view_options)
-                    or "annotation",
+                    open_view=lambda *, _calls=calls, **view_options: (
+                        _calls.append(view_options) or "annotation"
+                    ),
                 )
                 use_case = OpenAnnotationViewUseCase(
                     annotation_manager,

@@ -1,9 +1,9 @@
 import threading
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadService,
-    NavigationLoadState,
 )
 from ost_visualizer.application.services.project_operations_service import (
     ProjectOperationsService,
@@ -170,8 +170,10 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
             [
                 (
                     False,
-                    "An unexpected error stopped opening the bid. Please try "
-                    "again; if the problem continues, contact support.",
+                    (
+                        "An unexpected error stopped opening the bid. Please try "
+                        "again; if the problem continues, contact support."
+                    ),
                 )
             ],
         )
@@ -195,8 +197,10 @@ class ProjectOperationsNavigationWorkflowTests(unittest.TestCase):
             [
                 (
                     False,
-                    "An unexpected error stopped opening the bid. Please try "
-                    "again; if the problem continues, contact support.",
+                    (
+                        "An unexpected error stopped opening the bid. Please try "
+                        "again; if the problem continues, contact support."
+                    ),
                 )
             ],
         )

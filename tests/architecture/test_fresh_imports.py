@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from tests.paths import REPO_ROOT
 
 FRESH_IMPORT_MODULES = (
@@ -36,6 +37,7 @@ class FreshImportTests(unittest.TestCase):
                         capture_output=True,
                         text=True,
                         timeout=120,
+                        check=False,
                     )
                     self.assertEqual(
                         completed.returncode,

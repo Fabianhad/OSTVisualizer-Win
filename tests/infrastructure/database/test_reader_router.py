@@ -2,7 +2,15 @@ import contextlib
 import os
 import unittest
 from unittest.mock import patch
+
 import pyodbc
+
+from tests.helpers.sql.strict_sql_fakes import (
+    Reply,
+    StrictSqlServer,
+    snapshot_transaction_rules,
+    sql_server_error,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.database_descriptor import (
@@ -125,8 +133,10 @@ class ReaderRouterSqlCleanupTests(unittest.TestCase):
             statements,
             [
                 (
-                    "SELECT DISTINCT [BidPageUID] FROM [BidTakeoffs] "
-                    "WHERE [BidUID] = ?",
+                    (
+                        "SELECT DISTINCT [BidPageUID] FROM [BidTakeoffs] "
+                        "WHERE [BidUID] = ?"
+                    ),
                     ("1",),
                 )
             ],
@@ -210,11 +220,13 @@ class ReaderRouterSqlCleanupTests(unittest.TestCase):
         def failing_parse(_active_reader, _locator):
             raise RuntimeError("parse failed")
 
-        with patch.object(
-            MdbReader, "parse_file", autospec=True, side_effect=failing_parse
+        with (
+            patch.object(
+                MdbReader, "parse_file", autospec=True, side_effect=failing_parse
+            ),
+            self.assertRaisesRegex(RuntimeError, "parse failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "parse failed"):
-                reader.parse_file("example.mdb")
+            reader.parse_file("example.mdb")
         self.assertIsNone(reader._active_backend.get())
 
     def test_connection_lifecycle_is_routed_to_access_handles_only_for_access(self):
@@ -441,14 +453,16 @@ class ReaderRouterBackendDispatchTests(unittest.TestCase):
         reader = DatabaseProjectReader(
             object(), _RacingRegistry(), _cleanup_support__CredentialStore()
         )
-        with patch.object(
-            SqlProjectReader,
-            "parse_file",
-            autospec=True,
-            side_effect=AssertionError("parsed without a stable descriptor"),
+        with (
+            patch.object(
+                SqlProjectReader,
+                "parse_file",
+                autospec=True,
+                side_effect=AssertionError("parsed without a stable descriptor"),
+            ),
+            self.assertRaisesRegex(LookupError, "SQL Server database descriptor"),
         ):
-            with self.assertRaisesRegex(LookupError, "SQL Server database descriptor"):
-                reader.parse_file(descriptor.database_id)
+            reader.parse_file(descriptor.database_id)
         self.assertIsNone(reader._active_backend.get())
 
     def test_routed_connection_uses_only_the_selected_backends_connection(self):
@@ -498,19 +512,13 @@ class ReaderRouterBackendDispatchTests(unittest.TestCase):
         reader = DatabaseProjectReader(
             object(), registry, _cleanup_support__CredentialStore()
         )
-        with patch.object(SqlProjectReader, "_connection", new=sql_connection):
-            with self.assertRaisesRegex(RuntimeError, "read failed"):
-                with reader._connection(descriptor.database_id):
-                    raise RuntimeError("read failed")
+        with (
+            patch.object(SqlProjectReader, "_connection", new=sql_connection),
+            self.assertRaisesRegex(RuntimeError, "read failed"),
+            reader._connection(descriptor.database_id),
+        ):
+            raise RuntimeError("read failed")
         self.assertIsNone(reader._active_backend.get())
-
-
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    Reply,
-    StrictSqlServer,
-    snapshot_transaction_rules,
-    sql_server_error,
-)
 
 
 class _ForbiddenAccessConnections:
@@ -551,12 +559,14 @@ class ReaderRouterStrictSqlLeaseTests(unittest.TestCase):
     def test_successful_routed_read_is_one_snapshot_lease_closed_afterwards(self):
         server = self._server()
         reader, descriptor = self._router(server)
-        with server.patched():
-            with reader._connection(descriptor.database_id) as lease:
-                self.assertEqual(reader._current_backend(), DatabaseBackend.SQL_SERVER)
-                with lease.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-                    self.assertEqual(cursor.fetchone(), (1,))
+        with (
+            server.patched(),
+            reader._connection(descriptor.database_id) as lease,
+        ):
+            self.assertEqual(reader._current_backend(), DatabaseBackend.SQL_SERVER)
+            with lease.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                self.assertEqual(cursor.fetchone(), (1,))
         self.assertIsNone(reader._active_backend.get())
         self.assertEqual(len(server.connections), 1)
         raw = server.connections[0]
@@ -585,10 +595,12 @@ class ReaderRouterStrictSqlLeaseTests(unittest.TestCase):
                 server = self._server()
                 prepare(server)
                 reader, descriptor = self._router(server)
-                with server.patched():
-                    with self.assertRaisesRegex(RuntimeError, "parse failed"):
-                        with reader._connection(descriptor.database_id):
-                            raise RuntimeError("parse failed")
+                with (
+                    server.patched(),
+                    self.assertRaisesRegex(RuntimeError, "parse failed"),
+                    reader._connection(descriptor.database_id),
+                ):
+                    raise RuntimeError("parse failed")
                 self.assertIsNone(reader._active_backend.get())
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (1, 1))

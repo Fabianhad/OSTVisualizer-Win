@@ -1,16 +1,17 @@
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ..utils.mesh import (
     get_box_edges,
     get_box_faces,
-    outward_faces,
     get_radial_mesh_edges,
     get_radial_mesh_faces,
     get_rhombus_mesh_edges,
     get_rhombus_mesh_faces,
     get_triangle_mesh_edges,
     get_triangle_mesh_faces,
+    outward_faces,
 )
 from .geometry.area import calc_area_faces, calc_area_mesh_verts, get_area_mesh_edges
 from .geometry.ost_linear_geom import (
@@ -35,10 +36,10 @@ from .geometry.radial import (
 class MeshData:
     def __init__(
         self,
-        vertices: List[Tuple[float, float, float]],
-        faces: List[Tuple[int, int, int]],
-        edges: Optional[List[Tuple[int, int]]] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        vertices: list[tuple[float, float, float]],
+        faces: list[tuple[int, int, int]],
+        edges: list[tuple[int, int]] | None = None,
+        metadata: dict[str, Any] | None = None,
     ):
         self.vertices = vertices
         self.faces = faces
@@ -59,14 +60,14 @@ class MeshGenerator:
 
     def generate_area_mesh(
         self,
-        vertices: List[Tuple[float, float]],
+        vertices: list[tuple[float, float]],
         thickness: float,
         z_offset: float = 0,
-        holes: Optional[List[List[Tuple[float, float]]]] = None,
-        rise: Optional[float] = None,
-        run: Optional[float] = None,
+        holes: list[list[tuple[float, float]]] | None = None,
+        rise: float | None = None,
+        run: float | None = None,
         rotation: float = 0.0,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         if not vertices or len(vertices) < 3:
             return None
         verts_3d = self._cs.transform_vertices_to_3d(vertices)
@@ -109,9 +110,9 @@ class MeshGenerator:
         height: float,
         thickness: float,
         z_offset: float = 0,
-        rise: Optional[float] = None,
-        run: Optional[float] = None,
-    ) -> Optional[MeshData]:
+        rise: float | None = None,
+        run: float | None = None,
+    ) -> MeshData | None:
         x1_3d, y1_3d = self._cs.transform_to_3d(x1, y1)
         x2_3d, y2_3d = self._cs.transform_to_3d(x2, y2)
         real_height = self._cs.ost_to_real_units(height)
@@ -157,11 +158,11 @@ class MeshGenerator:
         drop_value: float,
         z_offset: float,
         element_height: float,
-        rise: Optional[float] = None,
-        run: Optional[float] = None,
-        slope_from_x: Optional[float] = None,
-        slope_from_y: Optional[float] = None,
-    ) -> Optional[MeshData]:
+        rise: float | None = None,
+        run: float | None = None,
+        slope_from_x: float | None = None,
+        slope_from_y: float | None = None,
+    ) -> MeshData | None:
         if drop_value == 0:
             return None
         x_from_3d, y_from_3d = self._cs.transform_to_3d(x_from, y_from)
@@ -195,10 +196,7 @@ class MeshGenerator:
         px, py = -dy_n * half, dx_n * half
         sx, sy = x2_3d - dx_n * real_thickness, y2_3d - dy_n * real_thickness
         ex, ey = x2_3d, y2_3d
-        if up:
-            z_extra_start = endpoint_v_chg - slope_over_stub
-        else:
-            z_extra_start = slope_over_stub
+        z_extra_start = endpoint_v_chg - slope_over_stub if up else slope_over_stub
         z_extra_end = endpoint_v_chg
         if drop_value > 0:
             start_z_b = real_z_offset + z_extra_start + real_height
@@ -245,10 +243,10 @@ class MeshGenerator:
         drop_value: float,
         z_offset: float,
         element_height: float,
-        rise: Optional[float] = None,
-        run: Optional[float] = None,
-        position: Optional[List[float]] = None,
-    ) -> Optional[MeshData]:
+        rise: float | None = None,
+        run: float | None = None,
+        position: list[float] | None = None,
+    ) -> MeshData | None:
         if drop_value == 0:
             return None
         x1, y1, x2, y2, cx, cy = proc_curved_pos(position or [], x1, y1, x2, y2, cx, cy)
@@ -331,11 +329,11 @@ class MeshGenerator:
         height: float,
         thickness: float,
         z_offset: float = 0,
-        segments: Optional[int] = None,
-        rise: Optional[float] = None,
-        run: Optional[float] = None,
-        position: Optional[List[float]] = None,
-    ) -> Optional[MeshData]:
+        segments: int | None = None,
+        rise: float | None = None,
+        run: float | None = None,
+        position: list[float] | None = None,
+    ) -> MeshData | None:
         x1, y1, x2, y2, cx, cy = proc_curved_pos(position or [], x1, y1, x2, y2, cx, cy)
         x1_3d, y1_3d = self._cs.transform_to_3d(x1, y1)
         x2_3d, y2_3d = self._cs.transform_to_3d(x2, y2)
@@ -387,7 +385,7 @@ class MeshGenerator:
         height: float,
         z_offset: float = 0,
         rotation: float = 0.0,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_width = self._cs.ost_to_real_units(width)
         real_depth = self._cs.ost_to_real_units(depth)
@@ -422,7 +420,7 @@ class MeshGenerator:
         z_offset: float = 0,
         rotation: float = 0.0,
         segments: int = 24,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_diameter = self._cs.ost_to_real_units(diameter)
         real_height = self._cs.ost_to_real_units(height)
@@ -466,7 +464,7 @@ class MeshGenerator:
         z_offset: float = 0,
         rotation: float = 0.0,
         segments: int = 24,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_width = self._cs.ost_to_real_units(width)
         real_depth = self._cs.ost_to_real_units(depth)
@@ -512,7 +510,7 @@ class MeshGenerator:
         z_offset: float = 0,
         rotation: float = 0.0,
         angle_offset: float = 0.0,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_width = self._cs.ost_to_real_units(width)
         real_height = self._cs.ost_to_real_units(height)
@@ -555,7 +553,7 @@ class MeshGenerator:
         height: float,
         z_offset: float = 0,
         rotation: float = 0.0,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_width = self._cs.ost_to_real_units(width)
         real_depth = self._cs.ost_to_real_units(depth)
@@ -595,7 +593,7 @@ class MeshGenerator:
         height: float,
         z_offset: float = 0,
         rotation: float = 0.0,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         x_3d, y_3d = self._cs.transform_to_3d(x, y)
         real_width = self._cs.ost_to_real_units(width)
         real_height = self._cs.ost_to_real_units(height)

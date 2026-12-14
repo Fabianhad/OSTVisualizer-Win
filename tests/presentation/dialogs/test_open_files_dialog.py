@@ -4,10 +4,18 @@ import secrets
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
+)
+from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
+    WorkspaceStateAggregate,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
@@ -16,56 +24,19 @@ from ost_visualizer.domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
     credential_target_for,
 )
-from ost_visualizer.domain.entities.file_state import FileEntry, FileState
-from ost_visualizer.infrastructure.sql.schema_definition import (
-    SQL_SCHEMA_V1,
-    schema_record_is_canonical,
-)
-from ost_visualizer.presentation.dialogs.open_files_dialog import OpenFilesDialog
-from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialog,
-    SqlConnectionDialogResult,
-)
-from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
-    SqlDatabasePropertiesResult,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import with_workspace_state
-from tests.helpers.sql.database_foundation_support import (
-    OpenFilesDialog as _database_foundation_support_OpenFilesDialog,
-    _Catalog as _database_foundation_support__Catalog,
-    _CredentialStore as _database_foundation_support__CredentialStore,
-    _IconProvider as _database_foundation_support__IconProvider,
-    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
-    _app as _database_foundation_support__app,
-)
-from unittest import mock
-from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
-    WorkspaceStateAggregate,
-)
 from ost_visualizer.domain.entities.file_state import FileEntry
 from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
     JsonWorkspaceStateRepository,
 )
-from tests.presentation.utils.header_support import (
-    _IconProvider as _header_support__IconProvider,
-    _app as _header_support__app,
+from ost_visualizer.infrastructure.sql.schema_definition import (
+    SQL_SCHEMA_V1,
 )
-from types import SimpleNamespace
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
+from ost_visualizer.presentation.dialogs.open_files_dialog import OpenFilesDialog
+from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
+    SqlConnectionDialogResult,
 )
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from ost_visualizer.presentation.dialogs.open_files_dialog import (
-    OpenFilesDialog as StartupOpenFilesDialog,
-)
-from shiboken6 import delete, isValid
-from tests.helpers.startup_database import (
-    StartupOpenFilesDialog as _startup_database_StartupOpenFilesDialog,
+from ost_visualizer.presentation.dialogs.sql_database_dialog import (
+    SqlDatabasePropertiesResult,
 )
 from ost_visualizer.presentation.texts import (
     OPEN_FILES_DIALOG_MESSAGE_THE_SAVED_SQL_SERVER_CONNECTION_WAS,
@@ -73,6 +44,21 @@ from ost_visualizer.presentation.texts import (
     OPEN_FILES_DIALOG_TITLE_CONFIRM_REMOVAL,
     OPEN_FILES_DIALOG_TITLE_DATABASE_CONNECTION_UPDATED,
     OPEN_FILES_DIALOG_TITLE_FILE_ALREADY_ADDED,
+)
+from tests.helpers.sql.database_foundation_support import (
+    OpenFilesDialog as _database_foundation_support_OpenFilesDialog,
+    _app as _database_foundation_support__app,
+    _Catalog as _database_foundation_support__Catalog,
+    _CredentialStore as _database_foundation_support__CredentialStore,
+    _IconProvider as _database_foundation_support__IconProvider,
+    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
+)
+from tests.helpers.startup_database import (
+    StartupOpenFilesDialog as _startup_database_StartupOpenFilesDialog,
+)
+from tests.presentation.utils.header_support import (
+    _app as _header_support__app,
+    _IconProvider as _header_support__IconProvider,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -108,14 +94,17 @@ class OpenFilesDialogSqlDialogTests(unittest.TestCase):
                 self.icon_provider, None, [], None
             )
             try:
-                with patch(
-                    "ost_visualizer.presentation.dialogs.open_files_dialog."
-                    "SelectDatabaseTypeDialog",
-                    _AcceptedAccessDialog,
-                ), patch.object(
-                    QtWidgets.QFileDialog,
-                    "getOpenFileName",
-                    return_value=(path, "Microsoft Access Database (*.mdb)"),
+                with (
+                    patch(
+                        "ost_visualizer.presentation.dialogs.open_files_dialog."
+                        "SelectDatabaseTypeDialog",
+                        _AcceptedAccessDialog,
+                    ),
+                    patch.object(
+                        QtWidgets.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(path, "Microsoft Access Database (*.mdb)"),
+                    ),
                 ):
                     dialog._on_find()
                 self.assertEqual(len(dialog.file_entries), 1)
@@ -124,17 +113,21 @@ class OpenFilesDialogSqlDialogTests(unittest.TestCase):
                 self.assertTrue(dialog.file_entries[0].is_checked)
                 self.assertEqual(dialog.table.topLevelItemCount(), 1)
                 self.assertEqual(dialog.table.topLevelItem(0).text(1), "Access")
-                with patch(
-                    "ost_visualizer.presentation.dialogs.open_files_dialog."
-                    "SelectDatabaseTypeDialog",
-                    _AcceptedAccessDialog,
-                ), patch.object(
-                    QtWidgets.QFileDialog,
-                    "getOpenFileName",
-                    return_value=(path, "Microsoft Access Database (*.mdb)"),
-                ), patch(
-                    "ost_visualizer.presentation.dialogs.open_files_dialog.show_info"
-                ) as info:
+                with (
+                    patch(
+                        "ost_visualizer.presentation.dialogs.open_files_dialog."
+                        "SelectDatabaseTypeDialog",
+                        _AcceptedAccessDialog,
+                    ),
+                    patch.object(
+                        QtWidgets.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(path, "Microsoft Access Database (*.mdb)"),
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.open_files_dialog.show_info"
+                    ) as info,
+                ):
                     dialog._on_find()
                 info.assert_called_once_with(
                     dialog,
@@ -184,15 +177,19 @@ class OpenFilesDialogSqlDialogTests(unittest.TestCase):
                     self.icon_provider, None, [], None
                 )
                 try:
-                    with patch(
-                        "ost_visualizer.presentation.dialogs.open_files_dialog."
-                        "SelectDatabaseTypeDialog",
-                        type_dialog(backend, result),
-                    ), patch.object(
-                        dialog, "_open_access_file_picker"
-                    ) as access_picker, patch.object(
-                        dialog, "_open_sql_server_connection"
-                    ) as sql_picker:
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.dialogs.open_files_dialog."
+                            "SelectDatabaseTypeDialog",
+                            type_dialog(backend, result),
+                        ),
+                        patch.object(
+                            dialog, "_open_access_file_picker"
+                        ) as access_picker,
+                        patch.object(
+                            dialog, "_open_sql_server_connection"
+                        ) as sql_picker,
+                    ):
                         dialog._on_find()
                     self.assertEqual(
                         access_picker.call_count,
@@ -287,14 +284,17 @@ class OpenFilesDialogSqlDialogTests(unittest.TestCase):
             sql_database_creator=_database_foundation_support__SqlDatabaseCreator(),
         )
         try:
-            with patch(
-                "ost_visualizer.presentation.dialogs.open_files_dialog."
-                "SqlConnectionDialog",
-                _ConnectionDialog,
-            ), patch(
-                "ost_visualizer.presentation.dialogs.open_files_dialog."
-                "SqlDatabasePropertiesDialog",
-                _DatabaseDialog,
+            with (
+                patch(
+                    "ost_visualizer.presentation.dialogs.open_files_dialog."
+                    "SqlConnectionDialog",
+                    _ConnectionDialog,
+                ),
+                patch(
+                    "ost_visualizer.presentation.dialogs.open_files_dialog."
+                    "SqlDatabasePropertiesDialog",
+                    _DatabaseDialog,
+                ),
             ):
                 dialog._open_sql_server_connection()
             self.assertEqual(len(dialog.file_entries), 1)
@@ -404,17 +404,21 @@ class OpenFilesDialogSqlDialogTests(unittest.TestCase):
             sql_database_creator=_database_foundation_support__SqlDatabaseCreator(),
         )
         try:
-            with patch(
-                "ost_visualizer.presentation.dialogs.open_files_dialog."
-                "SqlConnectionDialog",
-                _ConnectionDialog,
-            ), patch(
-                "ost_visualizer.presentation.dialogs.open_files_dialog."
-                "SqlDatabasePropertiesDialog",
-                _DatabaseDialog,
-            ), patch(
-                "ost_visualizer.presentation.dialogs.open_files_dialog.show_info"
-            ) as info:
+            with (
+                patch(
+                    "ost_visualizer.presentation.dialogs.open_files_dialog."
+                    "SqlConnectionDialog",
+                    _ConnectionDialog,
+                ),
+                patch(
+                    "ost_visualizer.presentation.dialogs.open_files_dialog."
+                    "SqlDatabasePropertiesDialog",
+                    _DatabaseDialog,
+                ),
+                patch(
+                    "ost_visualizer.presentation.dialogs.open_files_dialog.show_info"
+                ) as info,
+            ):
                 dialog._open_sql_server_connection()
             info.assert_called_once_with(
                 dialog,

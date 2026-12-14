@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
 from tests.paths import REPO_ROOT
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -26,10 +27,11 @@ class SharedTextsLayerTests(unittest.TestCase):
                 path = repo / "ost_visualizer" / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source, encoding="utf-8")
-            with mock.patch.object(
-                check_architecture, "REPO_ROOT", repo
-            ), mock.patch.object(
-                check_architecture, "OST_ROOT", repo / "ost_visualizer"
+            with (
+                mock.patch.object(check_architecture, "REPO_ROOT", repo),
+                mock.patch.object(
+                    check_architecture, "OST_ROOT", repo / "ost_visualizer"
+                ),
             ):
                 check_architecture.check_layer_boundaries()
                 check_architecture.check_shared_module()

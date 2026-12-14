@@ -2,13 +2,14 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_position_between_page_scales,
 )
-from PySide6 import QtWidgets
 
 
 class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):

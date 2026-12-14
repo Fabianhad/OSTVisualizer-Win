@@ -1,14 +1,14 @@
 from __future__ import annotations
+
 import os
 import re
 import secrets
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pyodbc
-from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
-)
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
@@ -41,7 +41,7 @@ class DisposableSqlConfiguration:
         )
 
     @classmethod
-    def from_environment(cls) -> "DisposableSqlConfiguration":
+    def from_environment(cls) -> DisposableSqlConfiguration:
         if os.environ.get("OSTV_SQL_INTEGRATION") != "1":
             raise RuntimeError(
                 "Set OSTV_SQL_INTEGRATION=1 to run disposable SQL integration tests."
@@ -97,11 +97,10 @@ class DisposableSqlDatabase(AbstractContextManager):
         initialize_schema: bool = True,
     ) -> None:
         self.configuration = configuration
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         self.run_marker = secrets.token_hex(16)
         self.database_name = (
-            f"{_TEST_DATABASE_PREFIX}{timestamp}_{os.getpid()}_"
-            f"{self.run_marker[:12]}"
+            f"{_TEST_DATABASE_PREFIX}{timestamp}_{os.getpid()}_{self.run_marker[:12]}"
         )
         _require_test_database_name(self.database_name)
         self.connections = SqlConnectionManager()
@@ -109,7 +108,7 @@ class DisposableSqlDatabase(AbstractContextManager):
         self._marker_verified = False
         self._initialize_schema = initialize_schema
 
-    def __enter__(self) -> "DisposableSqlDatabase":
+    def __enter__(self) -> DisposableSqlDatabase:
         self._create_database()
         self.location = replace(
             self.configuration.location, database=self.database_name
@@ -144,15 +143,17 @@ class DisposableSqlDatabase(AbstractContextManager):
         _require_test_database_name(self.database_name)
         self._verify_server_marker()
         request = self._master_request()
-        with self.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    f"EXEC {_CREATE_PROCEDURE} @DatabaseName=?, @RunMarker=?, "
-                    "@ExpectedServerMarker=?",
-                    self.database_name,
-                    self.run_marker,
-                    self.configuration.server_marker,
-                )
+        with (
+            self.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                f"EXEC {_CREATE_PROCEDURE} @DatabaseName=?, @RunMarker=?, "
+                "@ExpectedServerMarker=?",
+                self.database_name,
+                self.run_marker,
+                self.configuration.server_marker,
+            )
 
     def drop(self) -> None:
         _require_test_database_name(self.database_name)
@@ -161,15 +162,17 @@ class DisposableSqlDatabase(AbstractContextManager):
             return
         self._verify_database_marker()
         request = self._master_request()
-        with self.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    f"EXEC {_DROP_PROCEDURE} @DatabaseName=?, @RunMarker=?, "
-                    "@ExpectedServerMarker=?",
-                    self.database_name,
-                    self.run_marker,
-                    self.configuration.server_marker,
-                )
+        with (
+            self.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                f"EXEC {_DROP_PROCEDURE} @DatabaseName=?, @RunMarker=?, "
+                "@ExpectedServerMarker=?",
+                self.database_name,
+                self.run_marker,
+                self.configuration.server_marker,
+            )
         if self._database_exists():
             raise RuntimeError(
                 "The disposable database still exists after the drop procedure ran."
@@ -177,14 +180,16 @@ class DisposableSqlDatabase(AbstractContextManager):
 
     def _verify_server_marker(self) -> None:
         request = self._master_request(read_only=True)
-        with self.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT CONVERT(nvarchar(128), value) FROM "
-                    "sys.extended_properties WHERE class=0 AND name=?",
-                    _SERVER_MARKER_PROPERTY,
-                )
-                row = cursor.fetchone()
+        with (
+            self.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(128), value) FROM "
+                "sys.extended_properties WHERE class=0 AND name=?",
+                _SERVER_MARKER_PROPERTY,
+            )
+            row = cursor.fetchone()
         if row is None or not secrets.compare_digest(
             str(row[0]), self.configuration.server_marker
         ):
@@ -199,14 +204,16 @@ class DisposableSqlDatabase(AbstractContextManager):
             password=self.configuration.password,
             read_only=True,
         )
-        with self.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT CONVERT(nvarchar(128), value) FROM "
-                    "sys.extended_properties WHERE class=0 AND name=?",
-                    _RUN_MARKER_PROPERTY,
-                )
-                row = cursor.fetchone()
+        with (
+            self.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(128), value) FROM "
+                "sys.extended_properties WHERE class=0 AND name=?",
+                _RUN_MARKER_PROPERTY,
+            )
+            row = cursor.fetchone()
         if row is None or not secrets.compare_digest(str(row[0]), self.run_marker):
             raise RuntimeError(
                 "Refusing disposable SQL access because the database marker is invalid."
@@ -214,10 +221,12 @@ class DisposableSqlDatabase(AbstractContextManager):
 
     def _database_exists(self) -> bool:
         request = self._master_request(read_only=True)
-        with self.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute("SELECT DB_ID(?)", self.database_name)
-                return cursor.fetchone()[0] is not None
+        with (
+            self.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute("SELECT DB_ID(?)", self.database_name)
+            return cursor.fetchone()[0] is not None
 
     def _create_test_roles(self) -> None:
         self._verify_server_marker()
@@ -251,10 +260,8 @@ class DisposableSqlDatabase(AbstractContextManager):
                 committed = True
             finally:
                 if not committed:
-                    try:
+                    with suppress(pyodbc.Error):
                         lease.rollback()
-                    except pyodbc.Error:
-                        pass
 
     def _master_request(self, *, read_only: bool = False) -> SqlConnectionRequest:
         return SqlConnectionRequest(

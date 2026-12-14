@@ -2743,6 +2743,27 @@
       "proof": "5 new MeshViewLostReleaseTests failed first; in-memory mutants 7 of 8 killed (restoring twice is equivalent)",
       "fix": "focusOutEvent ends a drag in progress without arming the context-menu suppression and restores the mode cursor; hideEvent also restores it; _apply_cursor_mode_cursor is shared with set_cursor_mode",
       "round": "2026-12-14 native cursor flake and 3D view lost release"
+    },
+    {
+      "file": "ost_visualizer/infrastructure/mdb/components/hierarchy_reader.py",
+      "defect": "annotations named pyodbc.Connection without importing pyodbc, so typing.get_type_hints on the hierarchy reader raised NameError (no runtime caller; latent for tools and type checkers)",
+      "proof": "in memory: get_type_hints on the HEAD module raised NameError: name 'pyodbc' is not defined; now resolves to pyodbc.Connection on all four methods",
+      "fix": "import pyodbc like the sibling readers",
+      "round": "2026-12-14 ruff lint and format adoption"
+    },
+    {
+      "file": "ost_visualizer/mcp_server/internal_server.py",
+      "defect": "_schema_for_annotation recognized optional parameters only through typing.Union, so a PEP 604 X | None parameter (types.UnionType) got an empty schema {} instead of the nullable type; latent until UP007 rewrote Optional[X] as X | None in this round",
+      "proof": "tests/mcp_server/test_internal_server.py test_optional_and_union_annotations_become_nullable_schemas failed first (int | None gave {})",
+      "fix": "types.UnionType is treated like typing.Union",
+      "round": "2026-12-14 uniform ruff configuration"
+    },
+    {
+      "file": "ost_visualizer/application/services/sql_collaboration_coordinator.py",
+      "defect": "_reject_pending_mutations and _reject_pending_edits raised the first dispatch failure inside except queue.Empty, so the failure's __context__ became the queue.Empty of the drained queue and tracebacks showed an unrelated Empty",
+      "proof": "SqlCollaborationCoordinatorRejectPendingRequestsTests: 2 of 2 failed on the start-tree module loaded in memory (Empty() is not None), pass now",
+      "fix": "the drain loop breaks on queue.Empty and the failure is raised after the loop (B904)",
+      "round": "2026-12-14 uniform ruff configuration"
     }
   ],
   "removed_tests": [
@@ -3029,6 +3050,14 @@
     {
       "test": "tests/helpers/sql/test_integration_support.py::DisposableSqlConfigurationEnvironmentTests.test_every_missing_opt_in_skips_with_a_specific_reason",
       "reason": "2026-12-14 skip cleanup: renamed to test_every_missing_opt_in_fails_with_a_specific_reason; the harness now fails instead of skipping."
+    },
+    {
+      "test": "tests/architecture/test_ruff_guard.py::RuffConfigurationTests.test_production_code_silences_no_rule_with_a_comment",
+      "reason": "2026-12-14 uniform ruff configuration: renamed test_no_python_file_silences_a_rule_with_a_comment; the scan now covers tests, tools and every Python file."
+    },
+    {
+      "test": "tests/architecture/test_ruff_guard.py::SuppressionScannerSelfTests.test_the_scan_covers_every_production_root_and_entry_script",
+      "reason": "2026-12-14 uniform ruff configuration: renamed test_the_scan_covers_production_tests_tools_and_entry_scripts for the wider scan."
     }
   ],
   "evidence": [
@@ -16945,7 +16974,9 @@
         "SqlCollaborationWorkerFailureTextTests.test_a_network_error_shows_its_known_cause_and_an_unknown_one_the_generic_sentence": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
         "SqlCollaborationWorkerFailureTextTests.test_a_developer_value_error_shows_the_generic_sentence_and_reason": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
         "SqlCollaborationWorkerFailureTextTests.test_a_shared_refusal_value_error_is_kept": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: Failed first against the unfixed code: worker disconnect messages: an OSError shows its known-cause or the file-or-network sentence, a developer ValueError the generic sentence as state message and reconciliation reason, a shared refusal is kept; the detail is logged with the traceback.",
-        "SqlCollaborationRecoveryRetryTests.test_automatic_reloads_stop_after_the_retry_budget": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the recovery-retry class expects the bounded automatic retries and RELOAD REQUIRED with the Reload sentence (the single-shot test is renamed, see removed_tests); the projection and completion-callback failure tests expect the single WARNING instead of the separate ERROR line; one stub accepts the new failure keyword."
+        "SqlCollaborationRecoveryRetryTests.test_automatic_reloads_stop_after_the_retry_budget": "RENAMED 2026-12-01 (author note; not independently reviewed): 2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the recovery-retry class expects the bounded automatic retries and RELOAD REQUIRED with the Reload sentence (the single-shot test is renamed, see removed_tests); the projection and completion-callback failure tests expect the single WARNING instead of the separate ERROR line; one stub accepts the new failure keyword.",
+        "SqlCollaborationCoordinatorRejectPendingRequestsTests.test_rejected_mutations_raise_the_first_failure_without_queue_context": "ADDED 2026-12-14 (author note): two queued mutations whose callbacks both fail; the first failure is raised with no __context__ and the queue is drained. Failed first on the start-tree coordinator (Empty() is not None).",
+        "SqlCollaborationCoordinatorRejectPendingRequestsTests.test_rejected_edits_raise_the_first_failure_without_queue_context": "ADDED 2026-12-14 (author note): two queued edit requests; both drafts are finished and the first callback failure is raised with no __context__. Failed first on the start-tree coordinator (Empty() is not None)."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -17297,6 +17328,9 @@
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: five assertions that pinned raw developer ValueError text in dialogs ('invalid geometry', 'second lock was denied', 'A pending mutation already uses this operation ID', 'bad lock request', 'The local draft is no longer active') now expect the generic change sentence; DatabaseCatalogError and OSError texts unchanged.",
         "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the drain test's raw 'join failed' message and the two feed-error tests' raw 'invalid transaction marker' state message and reconciliation reason now expect the generic sentence (developer text no longer reaches the status panel or the shutdown dialog).",
         "2026-12-01 third round: SQL collaboration with two clients on one bid (stuck recovery after a failed projection): the recovery-retry class expects the bounded automatic retries and RELOAD REQUIRED with the Reload sentence (the single-shot test is renamed, see removed_tests); the projection and completion-callback failure tests expect the single WARNING instead of the separate ERROR line; one stub accepts the new failure keyword."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 uniform ruff configuration: SqlCollaborationCoordinatorRejectPendingRequestsTests added for the B904 fix; unused variables removed."
       ]
     },
     "tests/domain/aggregates/test_config_aggregate.py": {
@@ -21824,7 +21858,8 @@
         "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: nine tests that pinned one ODBC connection across the DAO step now expect two connections (schema, then seed) with the same stage order; two renamed tests are listed in removed_tests."
       ],
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 uniform ruff configuration: the cscript call pin includes check=False (PLW1510 made the default explicit); a loop variable call renamed action."
       ]
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -37920,7 +37955,10 @@
         "OstMcpServerUnitTests.test_stdio_loop_survives_bad_lines_and_keeps_serving": "Added: parse error (null id), non-object request (-32600) and a following valid request all answered in order.",
         "OstMcpServerSchemaHelperTests.test_optional_and_union_annotations_become_nullable_schemas": "Added: Optional[int]/Optional[bool] nullable schemas, non-Optional Union -> {}, Any -> object, empty annotation -> {}.",
         "OstMcpServerSchemaHelperTests.test_server_imports_only_stdlib_and_relative_modules": "Added: AST-based check (not a substring grep) that internal_server imports only stdlib or relative modules, enforcing the 'no FastMCP / MCP SDK' guardrail with a positive control (json imported)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 uniform ruff configuration: test_optional_and_union_annotations_become_nullable_schemas also checks PEP 604 int | None and None | str (failed first: empty schema) and str | int; typed-fixture expectations include nullable for options, items and unknown."
+      ]
     },
     "tests/mcp_server/test_main.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38369,7 +38407,8 @@
         }
       },
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 uniform ruff configuration: the run pin asserts capture_output=True (UP022 replaced stdout=PIPE, stderr=PIPE with the identical capture_output)."
       ]
     },
     "tests/tools/test_inspect_sql_schema.py": {
@@ -39260,7 +39299,8 @@
         "InstalledFileAssociationTests.test_msi_creator_omits_name_for_default_registry_value": "Strengthened: added positive control (a named value keeps its Name attribute) so the omission is specific to the default value. Tests third-party createmsi.py, not repo code."
       },
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 ruff lint and format adoption: f\"Software\\Classes\\{prog_id}\" used the invalid escapes \\C and \\{ (same value today, deprecated and an error in a future Python); now doubled backslashes, same value."
       ]
     },
     "tests/integration/build/test_msi_version.py": {
@@ -41436,7 +41476,10 @@
           "AnnotationHistoryBindingTests.test_rebind_without_a_prior_suspend_rebinds_nothing_instead_of_failing": "Added (second pass): rebind before any suspend passes an empty suspended set (kills removing the initial _suspended).",
           "AnnotationHistoryBindingTests.test_rebind_refuses_an_incomplete_identity_map": "Added (second pass): too few or too many identities raise and call nothing."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 uniform ruff configuration: AnnotationHistoryBinding.keys() renamed target_keys() so SIM118 cannot rewrite it as dict iteration; assertions unchanged."
+      ]
     },
     "tests/application/dtos/test_active_bid_locked_error.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43444,7 +43487,8 @@
         }
       },
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 ruff lint and format adoption: RunFailureTests.test_a_pdf_that_cannot_be_prepared_is_one_failed_row_and_main_runs and PlanPageCapTests.run_with used \"2025\\P1\\a.pdf\", whose \\a is the BEL control character (0x07), so the row path was 2025\\P1<BEL>.pdf (local name f7da2d781146db14.pdf instead of 15c6bc7a7bb77d3d.pdf) and never the nested P1\\a.pdf path the rest of the module uses; found by ruff W605 (invalid escape \\P), proved in memory (the literal holds 0x07, compiling warns twice); now \"2025\\\\P1\\\\a.pdf\". Module passes with SyntaxWarning as error."
       ]
     },
     "tests/tools/test_ai_takeoff_corpus_worker.py": {
@@ -43749,7 +43793,8 @@
         "PythonCallerLockTests.test_ai_takeoff_path_extraction_holds_the_lock": "Added: PageCachePdfSource path extraction and release (already under pdfium_lock)."
       },
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 uniform ruff configuration: the worker thread gets the cache through args instead of a closure over a name deleted later (F821); the cache is still collected after del because Thread.run drops its args."
       ]
     },
     "tests/architecture/test_production_package_layout.py": {
@@ -44808,7 +44853,8 @@
       "status": "added 2026-12-14 (2026-12-14 skip cleanup); author notes, not independently reviewed",
       "fixture_review": "Rejects unittest/pytest skip decorators, skipTest, SkipTest, expectedFailure and skips.unless/skip_now without a helper constant; checks every reason starts with Requires and says how to enable it.",
       "changes_2026-12-14": [
-        "2026-12-14 skip cleanup: added."
+        "2026-12-14 skip cleanup: added.",
+        "2026-12-14 ruff lint and format adoption: new reason skips.RUFF (requires_ruff) passes the reason-format pin unchanged."
       ]
     },
     "tests/helpers/test_skips.py": {
@@ -44823,6 +44869,24 @@
       "fixture_review": "Mirror of tools/summarize_skips.py: reads test, class setup and quoted reasons from a verbose log and groups them by count then text.",
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: added."
+      ]
+    },
+    "tests/architecture/test_ruff_guard.py": {
+      "status": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 ruff lint and format adoption",
+      "fixture_review": "Reads the repository's own ruff.toml and production sources; runs ruff check and ruff format --check on the repository (read-only, --no-cache) only when ruff is on PATH (skips.RUFF otherwise).",
+      "reviewed_tests": {
+        "RuffGuardTests.test_the_enforced_lint_rules_find_nothing": "ADDED 2026-12-14 (author note): ruff check . with the enforced rule set exits 0.",
+        "RuffGuardTests.test_every_python_file_keeps_the_ruff_format": "ADDED 2026-12-14 (author note): ruff format --check . exits 0; caught an unformatted line in this file while it was written.",
+        "RuffConfigurationTests.test_the_formatter_keeps_each_file_line_ending": "ADDED 2026-12-14 (author note): ruff.toml, read with tomllib, keeps [format] line-ending = \"auto\" so formatting never normalizes CRLF files.",
+        "SuppressionScannerSelfTests.test_suppression_comments_are_reported_and_plain_text_is_not": "ADDED 2026-12-14 (author note): comments in any case are reported, including type comments and fmt: skip; string text and prose that mentions a type are not.",
+        "RuffConfigurationTests.test_every_file_follows_the_same_rules": "ADDED 2026-12-14 (author note): ruff.toml has no per-file-ignores or extend-per-file-ignores table at the top level or under [lint]; the original configuration fails it (lint.per-file-ignores).",
+        "RuffConfigurationTests.test_no_python_file_silences_a_rule_with_a_comment": "ADDED 2026-12-14 (author note): no noqa, type:, fmt:, ruff: noqa or isort: comment in any Python file of ost_visualizer, sql_server, tests, tools or the entry scripts (tokenized comments only); before the round it found 6 comments in tests that the production-only scan missed.",
+        "SuppressionScannerSelfTests.test_the_scan_covers_production_tests_tools_and_entry_scripts": "ADDED 2026-12-14 (author note): the scanned top-level roots are pinned as literals.",
+        "SuppressionScannerSelfTests.test_the_scan_includes_this_guard_and_skips_build_output": "ADDED 2026-12-14 (author note): the guard scans itself and never enters build, dist, vendor, qpdf, venv or scratch folders.",
+        "SuppressionScannerSelfTests.test_per_file_rule_tables_are_found_at_top_level_and_under_lint": "ADDED 2026-12-14 (author note): the per-file table finder reports top-level, lint and extend tables and accepts a plain ignore list."
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 uniform ruff configuration: the suppression scan covers every Python file (was production only) and rejects any type: comment; a tomllib check rejects per-file-ignores; two tests renamed (see removed_tests)."
       ]
     }
   },
@@ -45778,6 +45842,35 @@
       "mutations": "in-memory only: 3D view 7 of 8 killed (restore twice is equivalent); native: dropping the on-top pin under a covering window fails every subtest with 'another window covers the test window'",
       "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check: all pass",
       "full_suite": "not run, by rule"
+    },
+    "round_2026-12-14_ruff_lint_and_format": {
+      "date": "2026-12-14",
+      "scope": "ruff 0.17.3 adopted (ruff.toml: py311, line length 88, line-ending auto, enforced bug-finding rules); lint fixes in 31 files; whole-codebase ruff format of 246 files with identical ASTs; test-data BEL bug in test_ai_takeoff_corpus fixed; ruff guard added",
+      "late_binding_probe": "in-memory probe of all 590 B023 closures in 107 test modules: 511 called, late reads only at test_window.py (intended rebinding of window; stale reveal callbacks firing after the assertion at teardown); no test whose assertions read a later loop value",
+      "affected_suites": "lint group: 141 modules from the coverage map of the changed files, 8087 tests OK, 8 skipped (gates); format group (ASTs identical for all 246 files): tests/architecture 130 OK, tests/tools 664 OK, 65 modules that read source text or line numbers 3351 OK, 5 skipped",
+      "architecture_tests": "130 OK",
+      "mutations": "in-memory: the suppression scanner and its coverage pin, 5 of 5 mutants killed",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check, ruff check, ruff format --check: all pass",
+      "full_suite": "not run, by rule"
+    },
+    "round_2026-12-14_uniform_ruff_configuration": {
+      "date": "2026-12-14",
+      "scope": "One ruff configuration for production, tests, tools and scripts: per-file-ignores removed, broad select (A, B, C4, E, ERA, F, FURB, I, ISC, PERF, PGH, PIE, PL, RET, RSE, RUF, S, SIM, T20, TC, TRY, UP, W), a global ignore list with measured counts and reasons, explicit isort settings, required-version pinned; every suppression comment removed; ruff guard and AGENTS.md updated.",
+      "families": "patches 01-18 in the scratch folder, one per family: 01 file-specific exemptions 37 files, 02 test exemptions 320, 03 MCP PEP 604 schema 2, 04 I001 1261, 05 UP 523, 06 E402/E731 73, 07 C4/PIE/SIM/RET/RSE/FURB/PERF 386, 08 bugbear 166, 09 B023 108, 10 RUF 197, 11 PL 75, 12 TC006 4, 13 S324 4, 14 ERA001 5, 15 ISC004 84, 16 suppression comments 3, 17 config/guard/AGENTS 3, 18 test pins and coordinator tests 5",
+      "equivalence": "AST identical for I001, ISC004, the SIM117/SIM102 merges and the E family except the 4 tool bootstraps; B023 binder: 110 changed modules, ASTs differ only at the hand-edited license and test_window closures; every changed module imports",
+      "reverted": "TC001/TC002/TC003 moves (99 modules) restored byte-exactly: 89 of 99 modules no longer resolved typing.get_type_hints, which test_interface_contracts relies on; the rules are ignored globally with that reason",
+      "affected_suites": "test exemptions: 365 modules, 14961 tests; I001: 672 modules, 20312 tests; UP to B023 (05-09): 631 modules, 20098 tests, 57 skipped; PL: 167 modules, 10470 tests, 9 skipped. Failures were only the expected ruff-guard lint failure plus 3 pins fixed in patch 18 (capture_output, check=False, test shell classes keep pass).",
+      "full_suite": {
+        "tests_run": 20339,
+        "skips": 51,
+        "seconds": 1299.517,
+        "result": "OK (skipped=51)",
+        "command": ".\\venv\\Scripts\\python.exe -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, PYTHONDONTWRITEBYTECODE=1, TEMP in scratch), run 2026-12-14 after the standardization",
+        "stray_folders": "none (check_stray_folders snapshot/compare)"
+      },
+      "final_consolidated_run": "674 modules (every test module affected by the 1365 changed files, tests/architecture included): 20335 tests OK, 51 skipped (named gates)",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check, ruff check, ruff format --check, stray-folder compare, control-character scan: all pass; line endings of every changed file unchanged",
+      "real_files": "real database and settings hashes unchanged across the final affected run; during the full suite OST Projects.mdb, license_cache.json, workspace_state.json and app.log changed at 16:08 by the user's own application session (app.log startup 16:08:03, clean exit 16:08:34; confirmed by the user), not by any test; config.json, file_state.json and pending_sql_operations.json unchanged"
     }
   },
   "skip_observations": [

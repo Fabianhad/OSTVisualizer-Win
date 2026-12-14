@@ -1,29 +1,19 @@
-from dataclasses import FrozenInstanceError
+import contextlib
 import gc
 import logging
 import os
 import unittest
-from tests.helpers.raised import Raised
-
-_WINDOW_MODULE = "ost_visualizer.presentation.windows.components.window"
+import uuid
 import weakref
+from dataclasses import FrozenInstanceError
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.presentation.components.page_combo import _ITEM_ROLE_PRECHECK_ICON
-from ost_visualizer.presentation.windows.components.window import (
-    DetachedPageViewWindow,
-    DetachedPageViewWindowConfig,
-)
-from tests.presentation.windows.detached_lifecycle_support import (
-    CleanupCombo,
-    CleanupPlanView,
-    CleanupSignal,
-)
-import uuid
+from typing import ClassVar
 from unittest.mock import call, patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
@@ -37,27 +27,27 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceLock,
     ResourceRef,
 )
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_NAMED_VIEW,
     BidAnnotation,
 )
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.workspace_state import (
+    DetachedWindowState,
+)
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.actions.action_ids import ACTION_COPY, ACTION_PASTE
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    PlanSurfaceAccessState,
-)
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_PAN,
-    CURSOR_MODE_SELECT,
-    CURSOR_MODE_ZOOM,
-)
+from ost_visualizer.presentation.components.page_combo import _ITEM_ROLE_PRECHECK_ICON
 from ost_visualizer.presentation.config import (
     COMPACT_MARGINS,
     COMPACT_SPACING,
@@ -67,6 +57,29 @@ from ost_visualizer.presentation.config import (
     NO_SPACING,
     VIEWER_SCALE_COMBO_WIDTH,
 )
+from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
+    WorkspaceStateCoordinator,
+)
+from ost_visualizer.presentation.managers.ui_access_manager import (
+    PlanSurfaceAccessState,
+)
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_PAN,
+    CURSOR_MODE_SELECT,
+    CURSOR_MODE_ZOOM,
+)
+from ost_visualizer.presentation.services.annotation_history import (
+    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
+    AnnotationHistoryDependencyError,
+)
+from ost_visualizer.presentation.services.annotation_write_coordinator import (
+    AnnotationWriteCoordinator,
+)
+from ost_visualizer.presentation.services.selection_clipboard_service import (
+    SelectionClipboardService,
+)
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 from ost_visualizer.presentation.texts import (
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PAN_TOOLTIP,
@@ -94,25 +107,30 @@ from ost_visualizer.presentation.texts import (
     VIEW_LABEL,
     VIEW_WINDOW_TITLE,
 )
-from ost_visualizer.presentation.services.annotation_history import (
-    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-    AnnotationHistoryDependencyError,
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    get_annotation_style_for_tool,
+    set_annotation_style_for_tool,
 )
-from ost_visualizer.presentation.services.annotation_write_coordinator import (
-    AnnotationWriteCoordinator,
-)
-from ost_visualizer.presentation.services.selection_clipboard_service import (
-    SelectionClipboardService,
-)
+from ost_visualizer.presentation.utils.scales import ALL_SCALES
 from ost_visualizer.presentation.windows.annotation_view_window import (
     _ANNOTATION_WINDOW_CONFIG,
     AnnotationViewWindow,
+)
+from ost_visualizer.presentation.windows.components.window import (
+    DetachedPageViewWindow,
+    DetachedPageViewWindowConfig,
 )
 from ost_visualizer.presentation.windows.view_window import (
     _VIEW_WINDOW_CONFIG,
     ViewWindow,
 )
-from PySide6 import QtCore, QtWidgets
+from tests.helpers.raised import Raised
+from tests.presentation.coordinators.hotlink_navigation_support import (
+    _hotlink_annotation,
+    _named_view_annotation,
+    _rect_annotation,
+)
+from tests.presentation.windows.detached_access_support import _full_plan_surface_access
 from tests.presentation.windows.detached_annotation_support import (
     FakeAnnotationProjectData,
     FakeAnnotationWriteService,
@@ -131,34 +149,14 @@ from tests.presentation.windows.detached_controls_support import (
     FakeWindowIconProvider,
     _detached_toolbar_renderers,
 )
-from tests.presentation.windows.detached_access_support import _full_plan_surface_access
-from tests.presentation.coordinators.hotlink_navigation_support import (
-    _hotlink_annotation,
-    _named_view_annotation,
-    _rect_annotation,
+from tests.presentation.windows.detached_lifecycle_support import (
+    CleanupCombo,
+    CleanupPlanView,
 )
-from ost_visualizer.domain.entities.workspace_state import (
-    DetachedWindowState,
-    WorkspaceState,
-)
-from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
-    WorkspaceStateCoordinator,
-)
-from ost_visualizer.presentation.windows.annotation_view_window import (
-    AnnotationViewWindow,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete, isValid
-from ost_visualizer.presentation.utils.scales import ALL_SCALES
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    get_annotation_style_for_tool,
-    set_annotation_style_for_tool,
-)
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
+
+_WINDOW_MODULE = "ost_visualizer.presentation.windows.components.window"
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
@@ -335,7 +333,7 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
             DetachedPageViewWindow.cleanup(window)
         self.assertEqual(
             [record.getMessage() for record in retry_logs.records],
-            ["Failed to unsubscribe edit lease loss during " "detached-window cleanup"],
+            ["Failed to unsubscribe edit lease loss during detached-window cleanup"],
         )
         self.assertIs(window.event_bus, event_bus)
         DetachedPageViewWindow.cleanup(window)
@@ -358,11 +356,14 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window_options = {}
         if include_write_coordinator:
             window_options["annotation_write_coordinator"] = SimpleNamespace()
-        with patch(
-            "ost_visualizer.presentation.windows.components.window.TakeoffPlanView",
-            FakeToolbarPlanView,
-        ), patch.object(
-            DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+        with (
+            patch(
+                "ost_visualizer.presentation.windows.components.window.TakeoffPlanView",
+                FakeToolbarPlanView,
+            ),
+            patch.object(
+                DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+            ),
         ):
             window = window_cls(
                 FakeWindowIconProvider(),
@@ -759,7 +760,7 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         window._file_path = None
         window._project_write_svc = None
         window._ann_write_svc = write_service
-        project_data, event_bus = self._attach_annotation_write_coordinator(
+        _project_data, event_bus = self._attach_annotation_write_coordinator(
             window, write_service, [annotation]
         )
         window._undo_svc = undo_service
@@ -834,10 +835,9 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         window.page_data = FakeDetachedPageData()
         window.plan_view = SimpleNamespace(
             annotation_place_type="",
-            activate_annotation_placement=lambda annotation_type: calls.append(
-                annotation_type
-            )
-            or True,
+            activate_annotation_placement=lambda annotation_type: (
+                calls.append(annotation_type) or True
+            ),
         )
         self.assertFalse(window._activate_annotation_tool("dimension"))
         self.assertEqual(calls, [])
@@ -853,10 +853,9 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         window.page_data = FakeDetachedPageData()
         window.plan_view = SimpleNamespace(
             annotation_place_type="",
-            activate_annotation_placement=lambda annotation_type: calls.append(
-                annotation_type
-            )
-            or True,
+            activate_annotation_placement=lambda annotation_type: (
+                calls.append(annotation_type) or True
+            ),
         )
         for annotation_type in (
             "dimension",
@@ -2607,7 +2606,9 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                 window.plan_view = plan_view
                 window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", "7"))
                 window._get_db_path = lambda: "bid.mdb"
-                window._linked_hotlink_resolver = lambda _uids: [hotlink]
+                window._linked_hotlink_resolver = lambda _uids, *, hotlink=hotlink: [
+                    hotlink
+                ]
                 with patch(
                     "ost_visualizer.presentation.windows.components.window.confirm",
                     return_value=response,
@@ -2833,9 +2834,12 @@ class DetachedPageViewWindowContextMenuActionStateTests(
         window, plan_view, _write_service = self._make_annotation_clipboard_window(
             [line, named_view, static_item]
         )
-        copy_enabled = lambda: DetachedPageViewWindow._context_menu_action_state(
-            window, ACTION_COPY
-        )["enabled"]
+
+        def copy_enabled():
+            return DetachedPageViewWindow._context_menu_action_state(
+                window, ACTION_COPY
+            )["enabled"]
+
         plan_view.set_selected_uids({"nv1"})
         self.assertFalse(copy_enabled())
         plan_view.set_selected_uids({"s1"})
@@ -2859,9 +2863,12 @@ class DetachedPageViewWindowContextMenuActionStateTests(
         )
         plan_view.set_selected_uids({"a1"})
         DetachedPageViewWindow._on_copy_requested(window, ["a1"])
-        paste_enabled = lambda: DetachedPageViewWindow._context_menu_action_state(
-            window, ACTION_PASTE
-        )["enabled"]
+
+        def paste_enabled():
+            return DetachedPageViewWindow._context_menu_action_state(
+                window, ACTION_PASTE
+            )["enabled"]
+
         self.assertTrue(paste_enabled())
         plan_view.current_page_uid = ""
         self.assertFalse(paste_enabled())
@@ -3207,17 +3214,17 @@ class DetachedPageViewWindowOnHotlinkPlacementRequestedTests(
                 dialogs = []
 
                 class ChoiceDialog:
-                    def __init__(self, _named_views, parent=None):
+                    def __init__(self, _named_views, parent=None, *, dialogs=dialogs):
                         dialogs.append(self)
 
-                    def exec(self):
+                    def exec(self, *, label=label, window=window):
                         if label == "access revoked":
                             window._access_state = PlanSurfaceAccessState()
                         if label == "rejected":
                             return QtWidgets.QDialog.DialogCode.Rejected
                         return QtWidgets.QDialog.DialogCode.Accepted
 
-                    def result_data(self):
+                    def result_data(self, *, label=label):
                         # Only the "no named view" case lacks a usable choice.
                         return SimpleNamespace(
                             create_new=False,
@@ -3456,9 +3463,11 @@ class DetachedPageViewWindowLoadPageContentTests(
         loads = len(plan_view.calls_named("load_page"))
         view = window.view
         for bad in (None, "unknown", ""):
-            with self.subTest(navigation_source=bad):
-                with self.assertRaises(ValueError):
-                    window.load_view(view, navigation_source=bad)
+            with (
+                self.subTest(navigation_source=bad),
+                self.assertRaises(ValueError),
+            ):
+                window.load_view(view, navigation_source=bad)
         self.assertEqual(len(plan_view.calls_named("load_page")), loads)
         self.assertIs(window._navigation_source, DetachedViewNavigationSource.RESTORE)
         with self.assertRaises(TypeError):
@@ -3525,8 +3534,8 @@ class DetachedPageViewWindowLoadPageContentTests(
         window._navigation_source = "restore"
         focus_calls = []
         errors = []
-        window._apply_named_view_focus_if_possible = (
-            lambda require_stable_view: focus_calls.append(require_stable_view)
+        window._apply_named_view_focus_if_possible = lambda require_stable_view: (
+            focus_calls.append(require_stable_view)
         )
         window.logger = SimpleNamespace(
             exception=lambda message: errors.append(message)
@@ -4001,7 +4010,7 @@ class _LockedBidQueuedWriteService(FakeQueuedProjectWriteService):
     def _refuse_when_locked(self, name):
         if self.locked:
             self.refused.append(name)
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
     def queue_plan_geometry(self, *args, **kwargs):
         self._refuse_when_locked("geometry")
@@ -4427,18 +4436,18 @@ def _recording_window(test_case, *, config=None, **options):
     """Build a real DetachedPageViewWindow around the recording plan view."""
     window_config = config or _ANNOTATION_WINDOW_CONFIG
     page = Page(uid="p1", name="Page 1")
-    arguments = dict(
-        icon_provider=_RecordingIconProvider(),
-        view=AnnotationView(
+    arguments = {
+        "icon_provider": _RecordingIconProvider(),
+        "view": AnnotationView(
             uid="view-1", bid_uid="7", target_page_uid="p1", file_path="bid.mdb"
         ),
-        event_bus=EventBus(),
-        page_data=PageViewDto(page=page, ordered_pages=[page]),
-        color_service=SimpleNamespace(name="colors"),
-        renderers=_detached_toolbar_renderers(),
-        config=window_config,
-        navigation_source=DetachedViewNavigationSource.RESTORE,
-    )
+        "event_bus": EventBus(),
+        "page_data": PageViewDto(page=page, ordered_pages=[page]),
+        "color_service": SimpleNamespace(name="colors"),
+        "renderers": _detached_toolbar_renderers(),
+        "config": window_config,
+        "navigation_source": DetachedViewNavigationSource.RESTORE,
+    }
     if window_config.allow_annotation_editing:
         arguments["annotation_write_coordinator"] = SimpleNamespace()
     arguments.update(options)
@@ -4454,10 +4463,8 @@ def _recording_window(test_case, *, config=None, **options):
 def _discard_recording_window(window):
     if not isValid(window):
         return
-    try:
+    with contextlib.suppress(Exception):
         window.cleanup()
-    except Exception:
-        pass
     delete(window)
 
 
@@ -4705,7 +4712,9 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         def sentinel_setter(annotation_type, **style):
             return set_annotation_style_for_tool(annotation_type, **style)
 
-        resolver = lambda uids: []
+        def resolver(uids):
+            return []
+
         window = _recording_window(
             self,
             show_page_index=1,
@@ -4894,8 +4903,8 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
                 DetachedPageViewWindow,
                 name,
                 autospec=True,
-                side_effect=lambda window, *args, _name=name, **kwargs: probe.calls.append(
-                    (_name, args)
+                side_effect=lambda window, *args, _name=name, **kwargs: (
+                    probe.calls.append((_name, args))
                 ),
             )
             for name in handler_names
@@ -4976,17 +4985,17 @@ class DetachedWindowNavigationTests(unittest.TestCase):
         view = AnnotationView(
             uid="view-1", bid_uid="7", target_page_uid=target, file_path="bid.mdb"
         )
-        defaults = dict(
-            view=view,
-            bid=_three_page_bid(),
-            on_page_selected=selections["pages"].append,
-            on_named_view_selected=lambda page, view_uid: selections["named"].append(
+        defaults = {
+            "view": view,
+            "bid": _three_page_bid(),
+            "on_page_selected": selections["pages"].append,
+            "on_named_view_selected": lambda page, view_uid: selections["named"].append(
                 (page, view_uid)
             ),
-            on_scale_changed=lambda page, sf1, sf2: selections["scales"].append(
+            "on_scale_changed": lambda page, sf1, sf2: selections["scales"].append(
                 (page, sf1, sf2)
             ),
-        )
+        }
         defaults.update(options)
         window = _recording_window(self, **defaults)
         return window, selections
@@ -5278,7 +5287,7 @@ class DetachedWindowNavigationTests(unittest.TestCase):
         combo = window._scale_combo
         index = 3
         combo.activated.emit(index)
-        self.assertEqual(selections["scales"], [("p2",) + tuple(combo.itemData(index))])
+        self.assertEqual(selections["scales"], [("p2", *tuple(combo.itemData(index)))])
         selections["scales"].clear()
         combo.setItemData(index, None)
         window._on_scale_activated(index)
@@ -5428,29 +5437,29 @@ class DetachedWindowNavigationTests(unittest.TestCase):
             labels.append((a, b)),
             original(a, b),
         )
-        options = dict(
-            show_page_index=1,
-            show_sheet_number=1,
-            roping_selection_method="Crossing",
-            inactive_object_color="#abcdef",
-            disable_high_resolution_images=1,
-            intelligent_paste_enabled=0,
-            advanced_mouse_controls_enabled=0,
-            default_auto_zoom_level="4",
-            use_full_window_crosshairs=1,
-            crosshair_color="#010203",
-            crosshair_line_thickness="2",
-            mouse_unpressed_snap_angle="10",
-            mouse_pressed_snap_angle="20",
-            snap_to_grid_enabled=0,
-            snap_to_grid_threshold_px="11",
-            snap_to_pdf_lines_enabled=0,
-            snap_to_pdf_lines_threshold_px="12",
-            snap_to_takeoffs_enabled=0,
-            snap_to_takeoffs_threshold_px="13",
-            snap_to_right_angle_enabled=1,
-            snap_to_right_angle_threshold_px="14",
-        )
+        options = {
+            "show_page_index": 1,
+            "show_sheet_number": 1,
+            "roping_selection_method": "Crossing",
+            "inactive_object_color": "#abcdef",
+            "disable_high_resolution_images": 1,
+            "intelligent_paste_enabled": 0,
+            "advanced_mouse_controls_enabled": 0,
+            "default_auto_zoom_level": "4",
+            "use_full_window_crosshairs": 1,
+            "crosshair_color": "#010203",
+            "crosshair_line_thickness": "2",
+            "mouse_unpressed_snap_angle": "10",
+            "mouse_pressed_snap_angle": "20",
+            "snap_to_grid_enabled": 0,
+            "snap_to_grid_threshold_px": "11",
+            "snap_to_pdf_lines_enabled": 0,
+            "snap_to_pdf_lines_threshold_px": "12",
+            "snap_to_takeoffs_enabled": 0,
+            "snap_to_takeoffs_threshold_px": "13",
+            "snap_to_right_angle_enabled": 1,
+            "snap_to_right_angle_threshold_px": "14",
+        }
         window.apply_config_preferences(**options)
         self.assertEqual(labels, [(True, True)])
         self.assertEqual(
@@ -5703,9 +5712,11 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
         single_shot.assert_not_called()
         window._is_closing = False
         window._initial_show_requested = True
-        with patch.object(QtCore.QTimer, "singleShot") as single_shot:
-            with self.assertLogs(window.logger, level="WARNING") as logs:
-                window._on_show_timeout()
+        with (
+            patch.object(QtCore.QTimer, "singleShot") as single_shot,
+            self.assertLogs(window.logger, level="WARNING") as logs,
+        ):
+            window._on_show_timeout()
         self.assertEqual(shown, ["show"])
         self.assertEqual(
             [record.getMessage() for record in logs.records],
@@ -5773,12 +5784,15 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
         self.assertTrue(window._pending_named_view_resize_focus)
         self.assertEqual(timer.log, [("start", 120)])
         for label, change in (
-            ("closing", lambda: setattr(window, "_is_closing", True)),
-            ("no view", lambda: setattr(window, "view", None)),
-            ("no target", lambda: setattr(window.view, "target_named_view_uid", None)),
+            ("closing", lambda target: setattr(target, "_is_closing", True)),
+            ("no view", lambda target: setattr(target, "view", None)),
+            (
+                "no target",
+                lambda target: setattr(target.view, "target_named_view_uid", None),
+            ),
             (
                 "no timer",
-                lambda: setattr(window, "_named_view_resize_focus_timer", None),
+                lambda target: setattr(target, "_named_view_resize_focus_timer", None),
             ),
         ):
             with self.subTest(case=label):
@@ -5793,7 +5807,7 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
                 )
                 timer = _RecordingTimer()
                 window._named_view_resize_focus_timer = timer
-                change()
+                change(window)
                 window._schedule_named_view_focus_after_resize()
                 self.assertFalse(window._pending_named_view_resize_focus)
                 self.assertEqual(timer.log, [])
@@ -5854,10 +5868,16 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
                     initial_is_fullscreen=fullscreen,
                 )
                 calls = []
-                window.restoreGeometry = lambda value: calls.append("restore") or True
-                window.show = lambda: calls.append("show")
-                window.showMaximized = lambda: calls.append("showMaximized")
-                window.showFullScreen = lambda: calls.append("showFullScreen")
+                window.restoreGeometry = lambda value, *, calls=calls: (
+                    calls.append("restore") or True
+                )
+                window.show = lambda *, calls=calls: calls.append("show")
+                window.showMaximized = lambda *, calls=calls: calls.append(
+                    "showMaximized"
+                )
+                window.showFullScreen = lambda *, calls=calls: calls.append(
+                    "showFullScreen"
+                )
                 window._initial_show_requested = True
                 window._show_initial_window()
                 self.assertEqual(calls, expected)
@@ -6061,10 +6081,13 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
         ):
             with self.subTest(navigation_source=source):
                 window._navigation_source = source
-                with patch(
-                    f"{_WINDOW_MODULE}.focus_plan_view_on_named_view",
-                    side_effect=failure,
-                ), patch(f"{_WINDOW_MODULE}.show_error") as dialog:
+                with (
+                    patch(
+                        f"{_WINDOW_MODULE}.focus_plan_view_on_named_view",
+                        side_effect=failure,
+                    ),
+                    patch(f"{_WINDOW_MODULE}.show_error") as dialog,
+                ):
                     if shown:
                         window._focus_on_named_view()
                     else:
@@ -6197,8 +6220,8 @@ class DetachedWindowLoadAndToolTests(unittest.TestCase):
     ):
         window = self._window()
         events = []
-        window._reset_annotation_clipboard_if_context_changed = (
-            lambda view: events.append(("clipboard", view))
+        window._reset_annotation_clipboard_if_context_changed = lambda view: (
+            events.append(("clipboard", view))
         )
         window._refresh_annotation_tool_access = lambda: events.append("tools")
         new_view = AnnotationView(
@@ -6377,9 +6400,10 @@ class DetachedWindowLoadAndToolTests(unittest.TestCase):
         window = self._window()
         plan_view = window.plan_view
         plan_view.calls.clear()
-        modes = lambda: [
-            args[0] for args, _k in plan_view.calls_named("set_cursor_mode")
-        ]
+
+        def modes():
+            return [args[0] for args, _k in plan_view.calls_named("set_cursor_mode")]
+
         window._btn_pan.setChecked(True)
         self.assertEqual(modes(), [CURSOR_MODE_PAN])
         window._btn_zoom_mode.setChecked(True)
@@ -6500,10 +6524,10 @@ class DetachedWindowLoadAndToolTests(unittest.TestCase):
         for place_type in ("", "line"):
             for can_continue in (False, True):
                 for inline_active in (False, True):
-                    for can_edit_text in (False, True):
-                        cases.append(
-                            (place_type, can_continue, inline_active, can_edit_text)
-                        )
+                    cases.extend(
+                        (place_type, can_continue, inline_active, can_edit_text)
+                        for can_edit_text in (False, True)
+                    )
         for place_type, can_continue, inline_active, can_edit_text in cases:
             with self.subTest(
                 place=place_type,
@@ -6761,7 +6785,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(plan_view.restored_positions, [])
         window._undo_svc = None
         queued.geometry_calls[0][0][2](_committed())
-        window2, plan_view2, queued2, undo2 = self._fixture()
+        window2, _plan_view2, queued2, undo2 = self._fixture()
         window2._on_positions_flushed([], changes)
         undo2.finished.clear()
         window2._undo_svc = None
@@ -6821,7 +6845,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(undo.finished, [token])
 
     def test_geometry_queue_failure_finishes_the_forward_mutation_and_reraises(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, undo = self._fixture()
 
         def explode(*_args, **_kwargs):
             raise RuntimeError("queue exploded")
@@ -6840,7 +6864,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
             ("annotation_style", "_on_annotation_styles_flushed"),
         ):
             with self.subTest(kind=kind):
-                window, plan_view, queued, undo = self._fixture()
+                window, _, queued, undo = self._fixture()
                 changes = [("a1", "text", {"k": "old"}, {"k": "new"})]
                 getattr(window, flush)(changes)
                 token = undo.forward_mutations[0][0]
@@ -6878,7 +6902,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
                 marker = _committed()
                 undo_args[4](marker)
                 self.assertEqual(replies, [marker])
-                window, plan_view, queued, undo = self._fixture()
+                window, _plan_view, queued, undo = self._fixture()
                 getattr(window, flush)([("a1", "text", {}, {"k": "new"})])
                 queued.property_calls[0][0][4](_committed())
                 self.assertEqual(undo.async_pushes, [])
@@ -6977,13 +7001,13 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(replies, [marker, restored])
 
     def test_insert_completion_edge_cases(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _, queued, undo = self._fixture()
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         with self.assertRaisesRegex(
             RuntimeError, "Committed paste is missing authoritative UID maps$"
         ):
             queued.paste_calls[0][0][2](_committed())
-        window, plan_view, queued, undo = self._fixture(undo=False)
+        window, _, queued, undo = self._fixture(undo=False)
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         source = queued.paste_calls[0][0][1].annotation_source_uids[0]
         queued.paste_calls[0][0][2](
@@ -6994,7 +7018,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
                 )
             )
         )
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, undo = self._fixture()
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         token = undo.forward_mutations[0][0]
         queued.paste_calls[0][0][2](_failed())
@@ -7023,7 +7047,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
             ),
         ):
             with self.subTest(case=label):
-                window, plan_view, queued, undo = self._fixture()
+                window, plan_view, queued, _undo = self._fixture()
                 plan_view.annotation_key_map[("ann-sql", "text")] = "ann-sql_text"
                 plan_view.selected_uids = set()
                 window._on_text_annotation_created(
@@ -7128,7 +7152,7 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         queued.delete_calls[1][0][4](_failed())
 
     def test_delete_queue_failure_finishes_the_forward_mutation_and_reraises(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, undo = self._fixture()
 
         def explode(*_args, **_kwargs):
             raise RuntimeError("delete exploded")
@@ -7710,9 +7734,8 @@ class DetachedWindowHotlinkHistoryDependencyTests(
             with self.assertRaises(AnnotationHistoryDependencyError):
                 window._warn_when_history_view_unavailable(unavailable)()
             self._assert_warned(warning, window)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(ValueError):
-                window._warn_when_history_view_unavailable(other)()
+        with patch(_WARNING_TARGET) as warning, self.assertRaises(ValueError):
+            window._warn_when_history_view_unavailable(other)()
         warning.assert_not_called()
 
     def test_local_hotlink_placement_history_warns_when_its_named_view_is_gone(self):
@@ -7737,9 +7760,11 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         self.assertTrue(undo_command())
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                redo_command()
+        with (
+            patch(_WARNING_TARGET) as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            redo_command()
         self._assert_warned(warning, window)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
@@ -7756,12 +7781,14 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         self.assertEqual(
             write_service.delete_calls, [("bid.mdb", [("hl1", "hotlink")])]
         )
-        undo_command, redo_command = undo.pushes[0]
+        undo_command, _redo_command = undo.pushes[0]
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                undo_command()
+        with (
+            patch(_WARNING_TARGET) as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            undo_command()
         self._assert_warned(warning, window)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
@@ -7781,9 +7808,11 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         self.assertTrue(undo_command())
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                redo_command()
+        with (
+            patch(_WARNING_TARGET) as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            redo_command()
         self._assert_warned(warning, window)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
@@ -7820,9 +7849,11 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         undo_command(lambda _result: None)
         self.assertEqual(len(queued.delete_calls), 1)
         self._remove_named_view(window)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                redo_command(lambda _result: None)
+        with (
+            patch(_WARNING_TARGET) as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            redo_command(lambda _result: None)
         self._assert_warned(warning, window)
         self.assertEqual(len(queued.paste_calls), 1)
 
@@ -7840,9 +7871,11 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         self.assertEqual(len(undo.async_pushes), 1)
         undo_command, _redo_command = undo.async_pushes[0]
         self._remove_named_view(window)
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                undo_command(lambda _result: None)
+        with (
+            patch(_WARNING_TARGET) as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            undo_command(lambda _result: None)
         self._assert_warned(warning, window)
         self.assertEqual(queued.paste_calls, [])
 
@@ -7929,7 +7962,7 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
     def test_completions_whose_forward_mutation_was_invalidated_record_no_history(self):
         for label in ("geometry", "properties", "insert", "delete"):
             with self.subTest(operation=label):
-                window, plan_view, queued, undo = self._fixture()
+                window, _plan_view, queued, undo = self._fixture()
                 result = _committed()
                 if label == "insert":
                     window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
@@ -7961,7 +7994,7 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
                 self.assertEqual(undo.finished, [token])
 
     def test_history_replay_uses_the_page_scale_captured_at_submission(self):
-        window, plan_view, queued, undo = self._fixture(
+        window, _plan_view, queued, undo = self._fixture(
             annotation_type="line", position=[1.0, 1.0, 2.0, 2.0]
         )
         window._on_positions_flushed(
@@ -7985,7 +8018,7 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
         )
 
     def test_history_restore_uses_the_page_scale_captured_at_submission(self):
-        window, plan_view, queued, undo = self._fixture(
+        window, _plan_view, queued, undo = self._fixture(
             annotation_type="line", position=[1.0, 1.0, 2.0, 2.0]
         )
         window._on_elements_deleted(["a1"])
@@ -8001,7 +8034,7 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
     def test_inserted_annotation_history_restores_at_the_scale_captured_at_submission(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, undo = self._fixture()
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         args, _kwargs = queued.paste_calls[0]
         source = args[1].annotation_source_uids[0]
@@ -8362,16 +8395,19 @@ class DetachedWindowConstructionWiringTests(unittest.TestCase):
         self,
     ):
         seen = []
-        with patch.object(
-            DetachedPageViewWindow,
-            "_on_show_timeout",
-            autospec=True,
-            side_effect=lambda window: seen.append("show"),
-        ), patch.object(
-            DetachedPageViewWindow,
-            "_apply_named_view_focus_after_resize",
-            autospec=True,
-            side_effect=lambda window: seen.append("resize-focus"),
+        with (
+            patch.object(
+                DetachedPageViewWindow,
+                "_on_show_timeout",
+                autospec=True,
+                side_effect=lambda window: seen.append("show"),
+            ),
+            patch.object(
+                DetachedPageViewWindow,
+                "_apply_named_view_focus_after_resize",
+                autospec=True,
+                side_effect=lambda window: seen.append("resize-focus"),
+            ),
         ):
             window = _recording_window(self)
             window._show_timer.timeout.emit()
@@ -8446,12 +8482,15 @@ class DetachedWindowConstructionWiringTests(unittest.TestCase):
     def test_initial_show_state_and_navigation_source_have_safe_values_before_they_are_supplied(
         self,
     ):
-        with patch.object(
-            DetachedPageViewWindow,
-            "set_initial_window_state",
-            lambda *_args, **_kwargs: None,
-        ), patch.object(
-            DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+        with (
+            patch.object(
+                DetachedPageViewWindow,
+                "set_initial_window_state",
+                lambda *_args, **_kwargs: None,
+            ),
+            patch.object(
+                DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+            ),
         ):
             window = _recording_window(self, navigation_source="hotlink")
         self.assertEqual(window._initial_geometry, QtCore.QByteArray())
@@ -8617,7 +8656,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
     def test_a_lease_for_other_resources_is_ended_and_the_geometry_is_queued_without_it(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         plan_view.selected_uids = {"a2"}
@@ -8630,7 +8669,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
     def test_a_lease_for_a_sibling_with_identical_dependencies_is_still_not_reused(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         plan_view.selected_uids = {"a3"}
@@ -8639,7 +8678,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertIsNone(queued.geometry_calls[0][1]["edit_lease_handle"])
 
     def test_a_lease_whose_dependencies_changed_is_ended_and_not_reused(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         window.plan_view.annotations["a1"].layer_uid = "layer-moved"
@@ -8652,7 +8691,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         )
 
     def test_a_granted_lease_is_reused_and_a_pending_request_is_not_repeated(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         window._on_geometry_edit_lease_requested(["a1"])
         self.assertEqual(len(queued.edit_lease_requests), 1)
@@ -8685,7 +8724,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         }
         for label, prepare in cases.items():
             with self.subTest(case=label):
-                window, plan_view, queued, undo = self._fixture()
+                window, plan_view, queued, _undo = self._fixture()
                 window._on_geometry_edit_lease_requested(["a1"])
                 handle = self._grant(window, queued)
                 selection, _ = prepare(window, plan_view, queued)
@@ -8698,7 +8737,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
     def test_a_selection_change_without_a_lease_does_not_touch_the_plan_view_leasing(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, _queued, _undo = self._fixture()
         disabled = []
         original = plan_view.disable_geometry_edit_leasing
         plan_view.disable_geometry_edit_leasing = lambda: (
@@ -8714,7 +8753,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(disabled, [1])
 
     def test_only_a_changed_selection_releases_the_lease(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         window._on_plan_item_selection_changed(["a1"])
@@ -8728,7 +8767,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(queued.ended_edit_leases, [handle])
 
     def test_a_sibling_with_identical_dependencies_gets_a_fresh_lease_request(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         window._on_geometry_edit_lease_requested(["a3"])
@@ -8737,7 +8776,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(plan_view.geometry_lease_pending, {"a3"})
 
     def test_a_selection_whose_dependencies_moved_gets_a_fresh_lease_request(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         plan_view.annotations["a1"].layer_uid = "layer-moved"
@@ -8746,7 +8785,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(len(queued.edit_lease_requests), 2)
 
     def test_a_reused_lease_adopts_the_requested_selection(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         window._on_geometry_edit_lease_requested(["a1", "ghost"])
@@ -8758,7 +8797,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(queued.ended_edit_leases, [])
 
     def test_a_pending_request_is_replaced_by_a_request_for_another_selection(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         window._on_geometry_edit_lease_requested(["a2"])
         self.assertEqual(len(queued.edit_lease_requests), 2)
@@ -8769,7 +8808,7 @@ class DetachedWindowGestureLeaseLifecycleTests(
         self.assertEqual(plan_view.geometry_lease_pending, {"a2"})
 
     def test_a_lease_loss_also_forgets_the_leased_selection(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         handle = self._grant(window, queued)
         window._on_edit_lease_lost(
@@ -8881,7 +8920,7 @@ class DetachedWindowPageScopeCaptureTests(_DetachedPageViewManagerLifecycleFixtu
     def test_geometry_across_pages_queues_each_page_once_in_key_order_and_skips_blank_pages(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, _undo = self._fixture()
         changes = [
             ("c3", "text", [1.0, 1.0], [2.0, 2.0]),
             ("b2", "text", [1.0, 1.0], [2.0, 2.0]),
@@ -9016,7 +9055,9 @@ class DetachedWindowPreconditionBranchTests(unittest.TestCase):
                 with self.subTest(case=label):
                     window = ready()
                     reveals = []
-                    window._reveal_named_view_blank_canvas = lambda: reveals.append(1)
+                    window._reveal_named_view_blank_canvas = lambda *, reveals=reveals: (
+                        reveals.append(1)
+                    )
                     change(window)
                     self.assertIs(
                         window._apply_named_view_focus_if_possible(True), False
@@ -9065,7 +9106,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         return window, plan_view, queued, undo
 
     def test_releasing_a_lease_without_a_write_service_only_clears_local_state(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, _undo = self._fixture()
         window._geometry_edit_lease_handle = object()
         window._geometry_edit_lease_selection = {"a1"}
         window._project_write_svc = None
@@ -9075,7 +9116,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         self.assertEqual(queued.ended_edit_leases, [])
 
     def test_a_loss_notice_without_a_held_lease_is_ignored(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, _queued, _undo = self._fixture()
         plan_view.set_geometry_edit_lease_granted({"a1"})
         window._on_edit_lease_lost(
             EditLeaseLoss(
@@ -9091,7 +9132,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         self.assertEqual(plan_view.geometry_lease_granted, {"a1"})
 
     def test_a_grant_after_edit_access_was_lost_is_ended_even_without_a_release(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         _db, resources, dependencies, options, callback = queued.edit_lease_requests[0]
         handle = EditLeaseHandle(
@@ -9110,7 +9151,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_a_refused_lease_request_keeps_nothing_and_ends_no_handle(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, queued, _undo = self._fixture()
         window._on_geometry_edit_lease_requested(["a1"])
         queued.edit_lease_requests[0][4](EditLeaseResult(False))
         self.assertEqual(queued.ended_edit_leases, [])
@@ -9120,7 +9161,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         self.assertEqual(window._geometry_edit_lease_request_id, "")
 
     def test_pending_marks_are_keyed_per_context_and_dropped_when_empty(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, _plan_view, queued, _undo = self._fixture()
         window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
         self.assertEqual(
             window._pending_annotation_mutations_by_context,
@@ -9130,7 +9171,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
         self.assertEqual(window._pending_annotation_mutations_by_context, {})
 
     def test_helpers_tolerate_a_missing_plan_view_or_page_data(self):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, _queued, _undo = self._fixture()
         window.plan_view = None
         self.assertEqual(
             window._annotation_keys_for_identities({("a1", "text")}), set()
@@ -9145,7 +9186,7 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
     def test_the_annotation_context_needs_a_view_and_checks_identities_only_when_given(
         self,
     ):
-        window, plan_view, queued, undo = self._fixture()
+        window, plan_view, _queued, _undo = self._fixture()
         bid_ref = BidRef("bid.mdb", "7")
         plan_view.current_page_uid = "p1"
         self.assertTrue(window._annotation_context_is_current(bid_ref, ("p1",)))
@@ -9210,7 +9251,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         self.assertEqual(plan_view.restored_positions, [])
 
     def test_local_moves_without_a_previous_position_are_written_without_history(self):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         window._on_positions_flushed([], [("a1", "text", [], [2.0, 2.0])])
         self.assertEqual(len(write_service.position_calls), 1)
         self.assertEqual(undo.pushes, [])
@@ -9221,7 +9262,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
     def test_local_text_property_edits_are_written_and_recorded_as_replayable_history(
         self,
     ):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         changes = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
         window._on_annotation_text_properties_flushed(changes)
         self.assertEqual(
@@ -9330,10 +9371,10 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_sql_style_edits_use_the_style_kind_and_restore_styles_on_failure(self):
-        window, plan_view, queued, undo = self._sql()
+        window, plan_view, queued, _undo = self._sql()
         changes = [("a1", "text", {"Color": "#000000"}, {"Color": "#ffffff"})]
         window._on_annotation_styles_flushed(changes)
-        args, kwargs = queued.property_calls[0]
+        args, _kwargs = queued.property_calls[0]
         self.assertEqual(args[2], "annotation_style")
         self.assertEqual(args[3], [("a1", "text", {"Color": "#ffffff"})])
         args[4](_failed())
@@ -9346,7 +9387,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         for label, result in (("committed", _committed()), ("failed", _failed())):
             for operation in ("geometry", "properties"):
                 with self.subTest(operation=operation, result=label):
-                    window, plan_view, queued, undo = self._sql()
+                    window, plan_view, queued, _undo = self._sql()
                     if operation == "geometry":
                         window._on_positions_flushed(
                             [], [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
@@ -9362,7 +9403,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
                     self.assertEqual(plan_view.selected_uids, {"a1"})
 
     def test_a_selection_changed_by_the_user_survives_a_committed_delete(self):
-        window, plan_view, queued, undo = self._sql()
+        window, plan_view, queued, _undo = self._sql()
         window._on_elements_deleted(["a1"])
         plan_view.set_selected_uids({"other"})
         queued.delete_calls[0][0][4](_committed())
@@ -9371,7 +9412,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
     def test_a_created_annotation_without_a_resolvable_key_leaves_the_selection_alone(
         self,
     ):
-        window, plan_view, queued, undo = self._sql()
+        window, plan_view, queued, _undo = self._sql()
         plan_view.selected_uids = {"keep"}
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         args, _kwargs = queued.paste_calls[0]
@@ -9389,7 +9430,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         self.assertEqual(plan_view.intelligent_paste_calls, [])
 
     def test_a_plain_insert_commit_never_reactivates_a_placement_tool(self):
-        window, plan_view, queued, undo = self._sql()
+        window, plan_view, queued, _undo = self._sql()
         plan_view.annotation_key_map[("ann-sql", "line")] = "ann-sql_line"
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         args, _kwargs = queued.paste_calls[0]
@@ -9411,7 +9452,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         def explode(*_args, **_kwargs):
             raise RuntimeError("queue exploded")
 
-        window, plan_view, queued, undo = self._sql()
+        window, _, queued, undo = self._sql()
         queued.queue_plan_properties = explode
         with self.assertRaisesRegex(RuntimeError, "queue exploded"):
             window._on_annotation_text_properties_flushed(
@@ -9419,7 +9460,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
             )
         self.assertEqual(len(undo.finished), 1)
         self.assertEqual(undo.forward_mutations, [])
-        window, plan_view, queued, undo = self._sql()
+        window, _plan_view, queued, undo = self._sql()
         queued.queue_plan_items_paste = explode
         with self.assertRaisesRegex(RuntimeError, "queue exploded"):
             window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
@@ -9429,7 +9470,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
     def test_sql_insert_history_suspends_on_a_committed_undo_and_rebinds_on_the_restore(
         self,
     ):
-        window, plan_view, queued, undo = self._sql(annotation_type="line")
+        window, _plan_view, queued, undo = self._sql(annotation_type="line")
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
         args, _kwargs = queued.paste_calls[0]
         source = args[1].annotation_source_uids[0]
@@ -9476,7 +9517,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
     def test_copying_ignores_unknown_uids_and_a_view_window_has_no_clipboard_to_reset(
         self,
     ):
-        window, plan_view, queued, undo = self._sql()
+        window, plan_view, _queued, _undo = self._sql()
         window._on_copy_requested(["ghost"])
         self.assertFalse(window._annotation_clipboard_svc.has_content())
         self.assertEqual(plan_view.clipboard_emit_count, 0)
@@ -9488,7 +9529,7 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
 class _GuardDialog:
     """Stands in for SelectNamedViewDialog and records how the window uses it."""
 
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, _named_views, parent=None):
         self.deleted = 0
@@ -9531,7 +9572,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
         return window, plan_view, write_service, undo_service
 
     def _run_guarded(self, handler, change):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         change(window)
         _GuardDialog.instances = []
         with patch(
@@ -9557,7 +9598,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
                     self._run_guarded(handler, change)
 
     def test_placement_handlers_ignore_blank_pages_and_names(self):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         window._on_annotation_created("", [1.0, 2.0, 3.0, 4.0], "p1")
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "")
         window._on_text_annotation_created([1.0, 2.0, 3.0, 4.0], "", {"Text": "Hi"})
@@ -9568,7 +9609,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(undo.pushes, [])
 
     def test_placement_commits_that_create_nothing_select_and_record_nothing(self):
-        for handler in _PLACEMENT_HANDLERS:
+        for handler, place in _PLACEMENT_HANDLERS.items():
             with self.subTest(handler=handler):
                 window, plan_view, write_service, undo = self._local()
                 write_service.next_uids = []
@@ -9579,7 +9620,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
                     "SelectNamedViewDialog",
                     _GuardDialog,
                 ):
-                    _PLACEMENT_HANDLERS[handler](window)
+                    place(window)
                 self.assertEqual(len(write_service.insert_calls), 1)
                 self.assertEqual(plan_view.selected_uids, {"keep"})
                 self.assertEqual(plan_view.activate_calls, [])
@@ -9596,7 +9637,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
         }
         for handler, activated in expected_tools.items():
             with self.subTest(handler=handler):
-                window, plan_view, write_service, undo = self._local()
+                window, plan_view, _write_service, _undo = self._local()
                 window._undo_svc = None
                 tool = {
                     "annotation": "line",
@@ -9622,7 +9663,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
             ("number", 5),
             ("text", "#102030"),
         ):
-            window, plan_view, write_service, undo = self._local()
+            window, _plan_view, write_service, _undo = self._local()
             properties = {"Text": "Lobby"}
             if value is not None:
                 properties["Color"] = value
@@ -9654,18 +9695,28 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
             ),
         ):
             with self.subTest(case=label):
-                window, plan_view, write_service, undo = self._local()
+                window, _plan_view, _write_service, _undo = self._local()
                 _GuardDialog.instances = []
                 original_init = _GuardDialog.__init__
 
-                def init(dialog, named_views, parent=None, _change=change):
+                def init(
+                    dialog,
+                    named_views,
+                    parent=None,
+                    _change=change,
+                    *,
+                    original_init=original_init,
+                ):
                     original_init(dialog, named_views, parent)
                     _change(dialog)
 
-                with patch.object(_GuardDialog, "__init__", init), patch(
-                    "ost_visualizer.presentation.windows.components.window."
-                    "SelectNamedViewDialog",
-                    _GuardDialog,
+                with (
+                    patch.object(_GuardDialog, "__init__", init),
+                    patch(
+                        "ost_visualizer.presentation.windows.components.window."
+                        "SelectNamedViewDialog",
+                        _GuardDialog,
+                    ),
                 ):
                     window._on_hotlink_placement_requested([5.0, 6.0], "p1")
                 self.assertEqual([d.deleted for d in _GuardDialog.instances], [1])
@@ -9749,7 +9800,9 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
 
     def test_paste_needs_a_view_and_a_clipboard_that_actually_holds_annotations(self):
         annotation = BidAnnotation(uid="a1", annotation_type="line", page_uid="p1")
-        window, plan_view, _write = self._make_annotation_clipboard_window([annotation])
+        window, _plan_view, _write = self._make_annotation_clipboard_window(
+            [annotation]
+        )
         window._annotation_clipboard_svc.copy(
             [], [], source_bid_uid="7", source_file_path="bid.mdb"
         )
@@ -9765,7 +9818,7 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertIs(window._can_paste_annotations(), False)
 
     def test_helpers_without_a_plan_view_return_empty_collections(self):
-        window, plan_view, _write = self._make_annotation_clipboard_window([])
+        window, _plan_view, _write = self._make_annotation_clipboard_window([])
         window.plan_view = None
         self.assertEqual(window._copyable_annotations_for_uids(["a1"]), [])
         self.assertEqual(window._selected_copyable_annotations(), [])
@@ -9789,9 +9842,13 @@ class DetachedWindowGuardMatrixTests(_DetachedPageViewManagerLifecycleFixture):
     def test_cleanup_unsubscribes_the_lease_loss_handler_and_drops_the_bus(self):
         bus = EventBus()
         window = _recording_window(self, event_bus=bus)
-        subscribers = lambda: [
-            callback for callback, _token in bus._subscribers[AppEvents.EDIT_LEASE_LOST]
-        ]
+
+        def subscribers():
+            return [
+                callback
+                for callback, _token in bus._subscribers[AppEvents.EDIT_LEASE_LOST]
+            ]
+
         self.assertEqual(subscribers(), [window._on_edit_lease_lost])
         window.cleanup()
         self.assertEqual(subscribers(), [])
@@ -9885,7 +9942,7 @@ class DetachedWindowCompletionStateTests(_DetachedPageViewManagerLifecycleFixtur
     def test_a_failed_write_finishes_the_forward_mutation_exactly_once(self):
         for operation in self.OPERATIONS:
             with self.subTest(operation=operation):
-                window, plan_view, queued, undo, _write = self._fixture()
+                window, _plan_view, queued, undo, _write = self._fixture()
                 callback = self._start(operation, window, queued)
                 token = undo.forward_mutations[0][0]
                 callback(_failed())
@@ -9946,13 +10003,13 @@ class DetachedWindowCompletionStateTests(_DetachedPageViewManagerLifecycleFixtur
                         self.assertEqual(undo.async_pushes, [])
 
     def test_an_insert_with_no_specs_queues_nothing(self):
-        window, plan_view, queued, undo, _write = self._fixture()
+        window, _plan_view, queued, undo, _write = self._fixture()
         window._queue_sql_annotation_insert(BidRef("bid.mdb", "7"), [])
         self.assertEqual(queued.paste_calls, [])
         self.assertEqual(undo.forward_mutations, [])
 
     def test_pending_marks_are_keyed_by_text_even_for_numeric_bid_references(self):
-        window, plan_view, queued, undo, _write = self._fixture()
+        window, plan_view, _queued, _undo, _write = self._fixture()
         window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", 7))
         window._set_annotation_items_pending(
             BidRef("bid.mdb", 7), {("a1", "text")}, True
@@ -9969,7 +10026,7 @@ class DetachedWindowCompletionStateTests(_DetachedPageViewManagerLifecycleFixtur
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_an_unresolvable_page_scope_is_only_deduplicated_once_for_identities(self):
-        window, plan_view, queued, undo, _write = self._fixture()
+        window, plan_view, _queued, _undo, _write = self._fixture()
         page = window.page_data.page
         self.assertEqual(
             window._capture_page_identities(("p1", "p1", "ghost")), (("p1", page),)
@@ -9987,7 +10044,7 @@ class DetachedWindowCompletionStateTests(_DetachedPageViewManagerLifecycleFixtur
         self.assertFalse(owner())
 
     def test_the_context_check_never_confuses_an_unset_page_with_the_text_none(self):
-        window, plan_view, queued, undo, _write = self._fixture()
+        window, plan_view, _queued, _undo, _write = self._fixture()
         plan_view.current_page_uid = None
         self.assertFalse(
             window._annotation_context_is_current(BidRef("bid.mdb", "7"), ("None",))
@@ -10132,11 +10189,14 @@ class DetachedWindowHistoryWiringTests(_DetachedPageViewManagerLifecycleFixture)
     def test_creation_history_replays_through_the_coordinator_and_project_data(self):
         for name in self._creators():
             with self.subTest(creation=name):
-                window, plan_view, write_service, undo, kind = self._created(name)
+                window, _plan_view, _write_service, undo, kind = self._created(name)
                 data = window._test_project_data
-                present = lambda: ("ann-1", kind) in {
-                    (item.uid, item.annotation_type) for item in data.annotations
-                }
+
+                def present(*, data=data, kind=kind):
+                    return ("ann-1", kind) in {
+                        (item.uid, item.annotation_type) for item in data.annotations
+                    }
+
                 self.assertTrue(present())
                 undo_command, redo_command = undo.pushes[0]
                 self.assertTrue(undo_command())
@@ -10147,7 +10207,7 @@ class DetachedWindowHistoryWiringTests(_DetachedPageViewManagerLifecycleFixture)
     def test_creation_history_leaves_a_selection_made_on_another_page_alone(self):
         for name in self._creators():
             with self.subTest(creation=name):
-                window, plan_view, write_service, undo, kind = self._created(name)
+                _window, plan_view, _write_service, undo, _kind = self._created(name)
                 plan_view.current_page_uid = "p2"
                 plan_view.set_selected_uids({"theirs"})
                 undo_command, redo_command = undo.pushes[0]
@@ -10159,7 +10219,7 @@ class DetachedWindowHistoryWiringTests(_DetachedPageViewManagerLifecycleFixture)
     def test_creation_history_stops_when_a_peer_window_deleted_the_annotation(self):
         for name in self._creators():
             with self.subTest(creation=name):
-                window, plan_view, write_service, undo, kind = self._created(name)
+                _window, _plan_view, write_service, undo, kind = self._created(name)
                 self._peer_deletes(undo, "ann-1", kind)
                 deletes = len(write_service.delete_calls)
                 undo_command, _redo = undo.pushes[0]
@@ -10181,7 +10241,7 @@ class DetachedWindowHistoryWiringTests(_DetachedPageViewManagerLifecycleFixture)
         }
         for label, flush in cases.items():
             with self.subTest(edit=label):
-                window, plan_view, write_service, undo = self._local()
+                window, _plan_view, _write_service, undo = self._local()
                 flush(window)
                 self.assertEqual(len(undo.pushes), 1)
                 self._peer_deletes(undo, "a1", "line")
@@ -10270,7 +10330,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         return window, plan_view, write_service, undo
 
     def test_local_flushes_without_a_database_path_reach_no_write_service(self):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         window._file_path = ""
         window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
         window._on_annotation_text_properties_flushed(
@@ -10295,7 +10355,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
     def test_local_flush_lists_are_copied_so_later_changes_do_not_alter_the_history(
         self,
     ):
-        window, plan_view, write_service, undo = self._local()
+        window, _, write_service, undo = self._local()
         old_position, new_position = [1.0, 1.0], [2.0, 2.0]
         window._on_positions_flushed([], [("a1", "text", old_position, new_position)])
         old_position[:] = [9.0, 9.0]
@@ -10309,7 +10369,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         self.assertEqual(
             write_service.position_calls[2][1], [("a1", "text", [2.0, 2.0])]
         )
-        window, plan_view, write_service, undo = self._local()
+        window, _, write_service, undo = self._local()
         old_props, new_props = {"k": "o"}, {"k": "n"}
         window._on_annotation_text_properties_flushed(
             [("a1", "text", old_props, new_props)]
@@ -10323,7 +10383,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         self.assertEqual(
             write_service.text_property_calls[2][1], [("a1", "text", {"k": "n"})]
         )
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, undo = self._local()
         old_style, new_style = {"Color": "#000000"}, {"Color": "#ffffff"}
         window._on_annotation_styles_flushed([("a1", "text", old_style, new_style)])
         old_style["Color"], new_style["Color"] = "#111111", "#222222"
@@ -10387,7 +10447,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
     def test_placement_specs_do_not_share_the_lists_and_dicts_the_plan_view_emitted(
         self,
     ):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, _undo = self._local()
         window._named_views = []
         position = [1.0, 2.0, 3.0, 4.0]
         window._on_annotation_created("line", position, "p1")
@@ -10423,7 +10483,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         )
 
     def test_paste_does_nothing_while_the_window_may_not_place_annotations(self):
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, write_service, _undo = self._local("line")
         plan_view.set_selected_uids({"a1"})
         window._on_copy_requested(["a1"])
         window._access_state = PlanSurfaceAccessState(can_edit_annotations=True)
@@ -10431,7 +10491,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         self.assertEqual(write_service.insert_calls, [])
 
     def test_paste_state_requires_the_same_database_and_a_writer_and_a_plan_view(self):
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, write_service, _undo = self._local("line")
         plan_view.set_selected_uids({"a1"})
         window._on_copy_requested(["a1"])
         self.assertIs(window._can_paste_annotations(), True)
@@ -10445,7 +10505,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         self.assertIs(window._can_paste_annotations(), False)
 
     def test_the_clipboard_is_dropped_when_the_window_moves_to_another_database(self):
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, _write_service, _undo = self._local("line")
         plan_view.set_selected_uids({"a1"})
         window._on_copy_requested(["a1"])
         window._reset_annotation_clipboard_if_context_changed(
@@ -10454,14 +10514,14 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
         self.assertFalse(window._annotation_clipboard_svc.has_content())
 
     def test_the_copy_state_is_exactly_true_for_a_selected_copyable_annotation(self):
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, _write_service, _undo = self._local("line")
         plan_view.set_selected_uids({"a1"})
         self.assertIs(window._can_copy_selected_annotations(), True)
         plan_view.set_selected_uids(set())
         self.assertIs(window._can_copy_selected_annotations(), False)
 
     def test_a_local_paste_without_a_history_service_still_inserts_and_selects(self):
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, write_service, _undo = self._local("line")
         window._undo_svc = None
         plan_view.annotation_key_map[("ann-1", "line")] = "ann-1_line"
         plan_view.set_selected_uids({"a1"})
@@ -10472,7 +10532,7 @@ class DetachedWindowLocalWriteAndClipboardGuardTests(
 
     def test_delete_selection_updates_hand_the_plan_view_real_sets(self):
         seen = []
-        window, plan_view, write_service, undo = self._local("line")
+        window, plan_view, write_service, _undo = self._local("line")
         original = plan_view.set_selected_uids
         plan_view.set_selected_uids = lambda uids: (
             seen.append(type(uids)),
@@ -10571,31 +10631,35 @@ class DetachedWindowPlacementBranchTests(_DetachedPageViewManagerLifecycleFixtur
         return window, plan_view, write_service, undo
 
     def test_a_placement_that_builds_no_spec_writes_nothing(self):
-        for handler in _PLACEMENT_HANDLERS:
+        for handler, place in _PLACEMENT_HANDLERS.items():
             with self.subTest(handler=handler):
-                window, plan_view, write_service, undo = self._local()
+                window, _plan_view, write_service, undo = self._local()
                 _GuardDialog.instances = []
-                with patch(
-                    _WINDOW_MODULE + ".build_placed_annotation_spec", return_value=None
-                ), patch(_WINDOW_MODULE + ".SelectNamedViewDialog", _GuardDialog):
-                    _PLACEMENT_HANDLERS[handler](window)
+                with (
+                    patch(
+                        _WINDOW_MODULE + ".build_placed_annotation_spec",
+                        return_value=None,
+                    ),
+                    patch(_WINDOW_MODULE + ".SelectNamedViewDialog", _GuardDialog),
+                ):
+                    place(window)
                 self.assertEqual(write_service.insert_calls, [])
                 self.assertEqual(undo.pushes, [])
 
     def test_placements_are_refused_without_the_placement_capability(self):
-        for handler in _PLACEMENT_HANDLERS:
+        for handler, place in _PLACEMENT_HANDLERS.items():
             with self.subTest(handler=handler):
-                window, plan_view, write_service, undo = self._local(
+                window, _plan_view, write_service, _undo = self._local(
                     PlanSurfaceAccessState(can_edit_annotations=True)
                 )
                 _GuardDialog.instances = []
                 with patch(_WINDOW_MODULE + ".SelectNamedViewDialog", _GuardDialog):
-                    _PLACEMENT_HANDLERS[handler](window)
+                    place(window)
                 self.assertEqual(write_service.insert_calls, [])
                 self.assertEqual(_GuardDialog.instances, [])
 
     def test_a_hotlink_request_needs_a_page_and_a_two_value_position(self):
-        window, plan_view, write_service, undo = self._local()
+        window, plan_view, _write_service, _undo = self._local()
         _GuardDialog.instances = []
         with patch(_WINDOW_MODULE + ".SelectNamedViewDialog", _GuardDialog):
             window._on_hotlink_placement_requested([5.0, 6.0], "")
@@ -10606,7 +10670,7 @@ class DetachedWindowPlacementBranchTests(_DetachedPageViewManagerLifecycleFixtur
     def test_a_window_that_closed_while_the_hotlink_dialog_was_open_writes_nothing(
         self,
     ):
-        window, plan_view, write_service, undo = self._local()
+        window, plan_view, write_service, _undo = self._local()
 
         class ClosingDialog(_GuardDialog):
             def exec(self_inner):
@@ -10619,14 +10683,14 @@ class DetachedWindowPlacementBranchTests(_DetachedPageViewManagerLifecycleFixtur
         self.assertEqual(plan_view.activate_calls, [])
 
     def test_a_named_view_name_must_be_text_that_is_not_blank(self):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, _undo = self._local()
         window._on_named_view_created([1.0, 2.0, 3.0, 4.0], "p1", {"Text": None})
         self.assertEqual(write_service.insert_calls, [])
         window._on_named_view_created([1.0, 2.0, 3.0, 4.0], "p1", {"Text": 5})
         self.assertEqual(write_service.insert_calls[0][2][0].properties, {"Text": "5"})
 
     def test_a_text_annotation_needs_text_after_stringifying_the_property(self):
-        window, plan_view, write_service, undo = self._local()
+        window, _plan_view, write_service, _undo = self._local()
         window._on_text_annotation_created([1.0, 2.0, 3.0, 4.0], "p1", {"Text": None})
         self.assertEqual(len(write_service.insert_calls), 1)
         window._on_text_annotation_created([1.0, 2.0, 3.0, 4.0], "p1", {})
@@ -10695,10 +10759,13 @@ class DetachedWindowToolbarConstantWiringTests(unittest.TestCase):
         ):
             window = _recording_window(self)
             view_window = _recording_window(self, config=_VIEW_WINDOW_CONFIG)
-        margins = lambda layout: tuple(
-            getattr(layout.contentsMargins(), side)()
-            for side in ("left", "top", "right", "bottom")
-        )
+
+        def margins(layout):
+            return tuple(
+                getattr(layout.contentsMargins(), side)()
+                for side in ("left", "top", "right", "bottom")
+            )
+
         nav = window.findChild(QtWidgets.QWidget, "detachedPageViewNavigationToolbar")
         annotation = window.findChild(
             QtWidgets.QWidget, "detachedPageViewAnnotationToolbar"
@@ -10877,7 +10944,7 @@ class DetachedWindowIdentityNormalisationTests(
     def test_a_lease_for_numeric_uids_is_kept_when_the_same_selection_is_reported_again(
         self,
     ):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, plan_view, queued, _undo, _page = self._numeric()
         plan_view.selected_uids = {"11"}
         window._on_geometry_edit_lease_requested([11, None, ""])
         self.assertEqual(window._geometry_edit_lease_selection, {"11"})
@@ -10902,7 +10969,7 @@ class DetachedWindowIdentityNormalisationTests(
         self.assertEqual(queued.ended_edit_leases, [handle])
 
     def test_page_identities_match_numeric_and_text_uids_alike(self):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, _plan_view, _queued, _undo, page = self._numeric()
         self.assertIs(window._page_entity_for_uid("5"), page)
         self.assertIs(window._page_entity_for_uid(5), page)
         self.assertEqual(window._capture_page_identities((5, "5")), (("5", page),))
@@ -10915,7 +10982,7 @@ class DetachedWindowIdentityNormalisationTests(
         self.assertTrue(owner())
 
     def test_pending_marks_use_text_keys_for_path_like_references(self):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, plan_view, _queued, _undo, _page = self._numeric()
         reference = BidRef(PureWindowsPath("bid.mdb"), 7)
         window.view = SimpleNamespace(bid_ref=reference)
         window._set_annotation_items_pending(reference, {("11", "text")}, True)
@@ -10928,7 +10995,7 @@ class DetachedWindowIdentityNormalisationTests(
     def test_numeric_insert_commits_select_the_created_item_and_record_text_payloads(
         self,
     ):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, plan_view, queued, undo, _page = self._numeric()
         plan_view.annotation_key_map[("ann-sql", "line")] = "ann-sql_line"
         plan_view.selected_uids = set()
         window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], 5)
@@ -10967,7 +11034,7 @@ class DetachedWindowIdentityNormalisationTests(
     def test_numeric_delete_commits_notify_peers_with_text_identities(self):
         for label in ("closing", "invalidated token"):
             with self.subTest(case=label):
-                window, plan_view, queued, undo, page = self._numeric()
+                window, _plan_view, queued, undo, _page = self._numeric()
                 window._on_elements_deleted([11])
                 callback = queued.delete_calls[0][0][4]
                 if label == "closing":
@@ -10981,7 +11048,7 @@ class DetachedWindowIdentityNormalisationTests(
                 )
 
     def test_a_numeric_delete_restores_with_text_bid_identities_and_tuple_specs(self):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, _plan_view, queued, undo, _page = self._numeric()
         window._on_elements_deleted([11])
         queued.delete_calls[0][0][4](_committed())
         undo_command, _redo = undo.async_pushes[0]
@@ -11048,7 +11115,7 @@ class DetachedWindowIdentityNormalisationTests(
         self.assertIsInstance(keys, set)
 
     def test_a_numeric_page_uid_still_reaches_the_hotlink_choice_after_the_dialog(self):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, plan_view, _queued, _undo, _page = self._numeric()
         window._named_views = []
         recorded = []
 
@@ -11075,7 +11142,7 @@ class DetachedWindowIdentityNormalisationTests(
         self.assertEqual(recorded, [window])
 
     def test_a_failed_numeric_delete_reselects_the_requested_item(self):
-        window, plan_view, queued, undo, page = self._numeric()
+        window, plan_view, queued, _undo, _page = self._numeric()
         window._on_elements_deleted([11])
         self.assertEqual(plan_view.selected_uids, set())
         queued.delete_calls[0][0][4](_failed())
@@ -11308,9 +11375,11 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
             error, {"queue_plan_geometry"}
         )
         window._undo_svc = None
-        with self.assertNoLogs(window.logger, "ERROR"):
-            with self.assertRaises(RuntimeError) as raised:
-                window._on_positions_flushed([], changes)
+        with (
+            self.assertNoLogs(window.logger, "ERROR"),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            window._on_positions_flushed([], changes)
         self.assertIs(raised.exception, error)
         self.assertEqual(queued_write.ended_edit_leases, [])
         self.assertEqual(plan_view.restored_positions, [([], changes)])
@@ -11331,9 +11400,11 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
         plan_view.restore_flushed_positions = broken
         ended = []
         queued_write.end_plan_edit_lease = lambda lease: (ended.append(lease), broken())
-        with self.assertLogs(window.logger, "ERROR") as logged:
-            with self.assertRaises(RuntimeError) as raised:
-                window._on_positions_flushed([], changes)
+        with (
+            self.assertLogs(window.logger, "ERROR") as logged,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            window._on_positions_flushed([], changes)
         self.assertIs(raised.exception, error)
         self.assertEqual(len(logged.records), 2)
         self.assertEqual(ended, [handle])
@@ -11433,7 +11504,7 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
         for name, act, calls, undo_method, redo_method in replays:
             for direction, method in (("undo", undo_method), ("redo", redo_method)):
                 with self.subTest(entry=name, direction=direction):
-                    window, plan_view, queued_write, undo_service = self._window(
+                    window, _plan_view, queued_write, undo_service = self._window(
                         RuntimeError("unused"), set()
                     )
                     history = undo_service.history
@@ -11463,16 +11534,16 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
                     if direction == "redo":
                         history._redo_stack.append(history._undo_stack.pop())
                     error = RuntimeError("queue unavailable")
-                    original = getattr(queued_write, method)
 
-                    def broken(*_args, **_kwargs):
-                        raise error
+                    def broken(*_args, _error=error, **_kwargs):
+                        raise _error
 
                     setattr(queued_write, method, broken)
                     replay = history.undo if direction == "undo" else history.redo
-                    with patch.object(
-                        QtWidgets.QMessageBox, "critical"
-                    ) as dialog, self.assertLogs(history.logger, "ERROR") as logged:
+                    with (
+                        patch.object(QtWidgets.QMessageBox, "critical") as dialog,
+                        self.assertLogs(history.logger, "ERROR") as logged,
+                    ):
                         replay()
                     title, message = (
                         (
@@ -11489,8 +11560,10 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
                     self.assertEqual(
                         [record.getMessage() for record in logged.records],
                         [
-                            "Error while submitting history mutation [shown: "
-                            f"{title}: {message}]"
+                            (
+                                "Error while submitting history mutation [shown: "
+                                f"{title}: {message}]"
+                            )
                         ],
                     )
                     self.assertFalse(history._history_transition_pending)
@@ -11504,7 +11577,7 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
 
     def test_the_locked_bid_refusal_stays_silent_and_does_not_reraise(self):
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
-        window, plan_view, queued_write, undo_service = self._window(
+        window, plan_view, _queued_write, undo_service = self._window(
             ActiveBidLockedError(), {"queue_plan_geometry"}
         )
         with self.assertLogs(window.logger, "WARNING") as logged:
@@ -11603,7 +11676,7 @@ class DetachedWindowA3GapTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_a_consumed_geometry_lease_forgets_its_request_id_and_selection(self):
-        window, plan_view, queued, _undo = (
+        window, _plan_view, queued, _undo = (
             DetachedWindowGestureLeaseLifecycleTests._fixture(self)
         )
         window._on_geometry_edit_lease_requested(["a1"])

@@ -3,13 +3,15 @@ import os
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
+
+import tests.integration.sql.test_collaboration_acceptance as collaboration_integration
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
 )
-import tests.helpers.sql.integration_support as integration_support
-import tests.integration.sql.test_collaboration_acceptance as collaboration_integration
+from tests.helpers.sql import integration_support
 from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
@@ -23,9 +25,11 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "OSTV_SQL_INTEGRATION": "1",
             "OSTV_SQL_TEST_SERVER": "tcp:localhost",
         }
-        with patch.dict(os.environ, environment, clear=True):
-            with self.assertRaises(RuntimeError) as refused:
-                DisposableSqlConfiguration.from_environment()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            self.assertRaises(RuntimeError) as refused,
+        ):
+            DisposableSqlConfiguration.from_environment()
         self.assertIn("destructive", str(refused.exception).casefold())
 
     def test_nonlocal_server_is_never_accepted_by_the_local_harness(self):
@@ -35,9 +39,11 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "OSTV_SQL_TEST_SERVER": "tcp:shared-server,1433",
             "OSTV_SQL_TEST_SERVER_MARKER": "test-marker",
         }
-        with patch.dict(os.environ, environment, clear=True):
-            with self.assertRaises(RuntimeError) as refused:
-                DisposableSqlConfiguration.from_environment()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            self.assertRaises(RuntimeError) as refused,
+        ):
+            DisposableSqlConfiguration.from_environment()
         self.assertIn("local", str(refused.exception).casefold())
 
     def test_local_harness_accepts_an_explicit_nondefault_fixed_port(self):
@@ -62,9 +68,9 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             with (
                 self.subTest(server=server),
                 patch.dict(os.environ, environment, clear=True),
+                self.assertRaises(RuntimeError),
             ):
-                with self.assertRaises(RuntimeError):
-                    DisposableSqlConfiguration.from_environment()
+                DisposableSqlConfiguration.from_environment()
 
     def test_database_name_guard_accepts_only_the_disposable_prefix(self):
         _require_test_database_name("OSTV_IT_20260718_abc123")
@@ -74,9 +80,11 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "OSTV_IT_safe;DROP DATABASE production",
             "ostv_it_case_changed",
         ):
-            with self.subTest(unsafe_name=unsafe_name):
-                with self.assertRaises(RuntimeError):
-                    _require_test_database_name(unsafe_name)
+            with (
+                self.subTest(unsafe_name=unsafe_name),
+                self.assertRaises(RuntimeError),
+            ):
+                _require_test_database_name(unsafe_name)
 
     def test_configuration_repr_redacts_all_connection_identity(self):
         environment = {
@@ -102,13 +110,15 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
     def test_cleanup_stops_before_ddl_when_server_marker_is_invalid(self):
         database = self._database()
         database.connections = MagicMock()
-        with patch.object(
-            database,
-            "_verify_server_marker",
-            side_effect=RuntimeError("invalid server marker"),
+        with (
+            patch.object(
+                database,
+                "_verify_server_marker",
+                side_effect=RuntimeError("invalid server marker"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "invalid server marker"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "invalid server marker"):
-                database.drop()
+            database.drop()
         database.connections.connection.assert_not_called()
 
     def test_cleanup_stops_before_ddl_when_database_marker_is_invalid(self):
@@ -122,9 +132,9 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
                 "_verify_database_marker",
                 side_effect=RuntimeError("invalid database marker"),
             ),
+            self.assertRaisesRegex(RuntimeError, "invalid database marker"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "invalid database marker"):
-                database.drop()
+            database.drop()
         database.connections.connection.assert_not_called()
 
     def test_client_factory_drops_login_when_database_user_setup_fails(self):
@@ -137,9 +147,7 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "server-marker",
         )
         admin = MagicMock()
-        admin_cursor = (
-            admin.connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
-        )
+        admin_cursor = admin.connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
         with (
             patch(
                 "tests.integration.sql.test_collaboration_acceptance.SqlConnectionManager",
@@ -249,7 +257,7 @@ def _marker_rows(server=SERVER_MARKER, run=None, exists=True, survives_drop=Fals
 
 
 class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
-    BASE = {
+    BASE: ClassVar[dict] = {
         "OSTV_SQL_INTEGRATION": "1",
         "OSTV_SQL_DESTRUCTIVE_TESTS": "1",
         "OSTV_SQL_TEST_SERVER": "tcp:localhost",
@@ -318,7 +326,9 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
         with patch.object(integration_support, "WindowsCredentialStore", store):
             self.assertIn(
                 "requires OSTV_SQL_TEST_USER",
-                self.failure_message(**sql_auth, OSTV_SQL_TEST_CREDENTIAL_TARGET="target"),
+                self.failure_message(
+                    **sql_auth, OSTV_SQL_TEST_CREDENTIAL_TARGET="target"
+                ),
             )
             configuration = self.configuration(
                 **sql_auth,
@@ -376,9 +386,11 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
             "tcp:localhost,65536",
         )
         for server in rejected:
-            with self.subTest(rejected=server):
-                with self.assertRaises(RuntimeError):
-                    self.configuration(OSTV_SQL_TEST_SERVER=server)
+            with (
+                self.subTest(rejected=server),
+                self.assertRaises(RuntimeError),
+            ):
+                self.configuration(OSTV_SQL_TEST_SERVER=server)
 
     def test_configuration_repr_is_exactly_redacted(self):
         configuration = self.configuration()
@@ -432,11 +444,11 @@ class DisposableSqlDatabaseContractTests(unittest.TestCase):
             "master",
             "",
         ):
-            with self.subTest(unsafe=unsafe):
-                with self.assertRaisesRegex(
-                    RuntimeError, "outside the OSTV_IT_ test scope"
-                ):
-                    _require_test_database_name(unsafe)
+            with (
+                self.subTest(unsafe=unsafe),
+                self.assertRaisesRegex(RuntimeError, "outside the OSTV_IT_ test scope"),
+            ):
+                _require_test_database_name(unsafe)
         _require_test_database_name("OSTV_IT_" + "a" * 120)
 
     def test_server_marker_must_match_before_any_database_is_created(self):
@@ -579,9 +591,9 @@ class DisposableSqlDatabaseContractTests(unittest.TestCase):
                 side_effect=RuntimeError("invalid database marker"),
             ),
             patch.object(unproven, "drop") as unproven_drop,
+            self.assertRaisesRegex(RuntimeError, "invalid database marker"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "invalid database marker"):
-                unproven.__enter__()
+            unproven.__enter__()
         unproven_drop.assert_not_called()
 
     def test_failed_setup_drops_a_proven_database_for_any_exception_type(self):

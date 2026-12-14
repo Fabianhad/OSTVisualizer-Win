@@ -1,9 +1,12 @@
 import logging
 import os
+from collections.abc import Callable
 from copy import deepcopy
-from typing import Any, Callable, List, Optional
+from typing import Any
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.annotation_caption_dto import AnnotationCaptionSettingsDto
 from ...application.dtos.export_dto import (
     ExportErrorCode,
@@ -13,23 +16,21 @@ from ...application.dtos.export_dto import (
 )
 from ...application.dtos.page_export_data_dto import PageExportData
 from ...domain.entities.annotation_caption import AnnotationCaptionId
-from ...domain.services.elevation import (
-    elevation_name_collisions,
-    strip_raw_condition_elevations,
-)
 from ...domain.entities.file_extensions import (
     CSV_EXTENSION,
     PDF_EXTENSION,
     is_csv_suffix,
     is_pdf_suffix,
 )
-from ..components.progress_dialog import ProgressDialog, ProgressReporter
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import show_error, show_info, show_warning
+from ...domain.services.elevation import (
+    elevation_name_collisions,
+    strip_raw_condition_elevations,
+)
 from ...shared.texts import (
     EXPORT_SERVICE_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
     SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
 )
+from ..components.progress_dialog import ProgressDialog, ProgressReporter
 from ..texts import (
     EXPORT_HANDLER_FILE_FILTER_ALL_FILES,
     EXPORT_HANDLER_FILE_FILTER_CSV_FILES_CSV_ALL_FILES,
@@ -38,8 +39,8 @@ from ..texts import (
     EXPORT_HANDLER_ITEM_PAGE,
     EXPORT_HANDLER_LABEL_BID_AND_PAGE,
     EXPORT_HANDLER_LABEL_PAGES_PDF,
-    EXPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT_OF,
     EXPORT_HANDLER_MESSAGE_A_SELECTED_PAGE_CHANGED_BEFORE_THE,
+    EXPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT_OF,
     EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
     EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISION,
     EXPORT_HANDLER_MESSAGE_ELEVATION_COLLISIONS,
@@ -47,8 +48,8 @@ from ..texts import (
     EXPORT_HANDLER_MESSAGE_PLEASE_LOAD_A_DATABASE_AND_SELECT,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_ONE_PAGE_TO,
-    EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGES_TO,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGE_TO,
+    EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGES_TO,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_SUMMARY_TO,
     EXPORT_HANDLER_MESSAGE_THE_SELECTED_BID_OR_PAGE_CHANGED,
     EXPORT_HANDLER_TEXT_NAMES_AND_MORE,
@@ -57,8 +58,8 @@ from ..texts import (
     EXPORT_HANDLER_TITLE_EXPORT_CANCELLED,
     EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
     EXPORT_HANDLER_TITLE_EXPORT_ERROR,
-    EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF,
     EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF,
+    EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF,
     EXPORT_HANDLER_TITLE_EXPORT_SUMMARY_AS_CSV,
     EXPORT_HANDLER_TITLE_INVALID_SAVE_LOCATION,
     EXPORT_HANDLER_TITLE_NO_BID_SELECTED,
@@ -66,6 +67,8 @@ from ..texts import (
     EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
     PROGRESS_DIALOG_LABEL_EXPORTING,
 )
+from ..utils.messagebox import show_error, show_info, show_warning
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +106,8 @@ def _elevation_collision_note(collisions) -> str:
 
 
 def _progress_callback(
-    reporter: Optional[ProgressReporter],
-) -> Optional[ExportProgressCallback]:
+    reporter: ProgressReporter | None,
+) -> ExportProgressCallback | None:
     if not reporter:
         return None
     return lambda _current, _total, description: reporter.report(description)
@@ -163,8 +166,8 @@ class ExportHandler:
     def export_format(
         self,
         format_key: str,
-        page_uids: Optional[List[str]] = None,
-        active_page_uid: Optional[str] = None,
+        page_uids: list[str] | None = None,
+        active_page_uid: str | None = None,
     ) -> None:
         if not self._flush_deferred_persistence():
             return
@@ -205,7 +208,7 @@ class ExportHandler:
         )
         self._execute_export(request)
 
-    def export_as_pdf(self, page_uids: Optional[List[str]] = None) -> None:
+    def export_as_pdf(self, page_uids: list[str] | None = None) -> None:
         if not self._flush_deferred_persistence():
             return
         if not page_uids:
@@ -352,9 +355,9 @@ class ExportHandler:
                 context="Error exporting PDF",
             )
 
-    def _build_pdf_export_snapshot(self, page_uids: List[str]) -> List[PageExportData]:
+    def _build_pdf_export_snapshot(self, page_uids: list[str]) -> list[PageExportData]:
         bid_conditions = deepcopy(self.project_data.get_bid_conditions())
-        pages_data: List[PageExportData] = []
+        pages_data: list[PageExportData] = []
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
             if not page or page.width_pts <= 0 or page.height_pts <= 0:
@@ -470,7 +473,7 @@ class ExportHandler:
         extension: str,
         dialog_title: str,
         make_export_fn: Callable[
-            [Any, str, str, Optional[ProgressReporter]], Callable[[], Any]
+            [Any, str, str, ProgressReporter | None], Callable[[], Any]
         ],
     ) -> None:
         bid_ref = self.project_data.get_current_bid_ref()
@@ -563,8 +566,8 @@ class ExportHandler:
     def _report_export_failure(
         self,
         format_name: str,
-        result: Optional[ExportResultDto],
-        worker_error: Optional[Exception],
+        result: ExportResultDto | None,
+        worker_error: Exception | None,
     ) -> None:
         error_msg = result.error_message if result is not None else None
         message = error_msg or (
@@ -603,7 +606,7 @@ class ExportHandler:
                 self.window, EXPORT_HANDLER_TITLE_EXPORT_ERROR, dialog_info.error
             )
 
-    def _show_save_dialog(self, dialog_info) -> Optional[str]:
+    def _show_save_dialog(self, dialog_info) -> str | None:
         filter_str = EXPORT_HANDLER_FILE_FILTER_ALL_FILES.format(
             format_name=dialog_info.format_name, extension=dialog_info.extension
         )

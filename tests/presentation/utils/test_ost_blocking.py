@@ -3,11 +3,12 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.utils.ost_blocking import exec_with_ost_blocking
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )
@@ -142,9 +143,11 @@ class OstBlockingLifecycleTests(unittest.TestCase):
 
         dialog = Dialog()
         try:
-            with patch(OST_SIGNALER, _fake_signaler(deleted)):
-                with self.assertRaises(RuntimeError):
-                    exec_with_ost_blocking(dialog, event_bus)
+            with (
+                patch(OST_SIGNALER, _fake_signaler(deleted)),
+                self.assertRaises(RuntimeError),
+            ):
+                exec_with_ost_blocking(dialog, event_bus)
             self.assertEqual(deleted, [True])
             self.assertNotIn(AppEvents.OST_STATUS_CHANGED, event_bus._subscribers)
         finally:

@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.presentation.visualization.exporters.base_exporter import (
     BaseExporter,

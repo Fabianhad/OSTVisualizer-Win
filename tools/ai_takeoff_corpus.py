@@ -16,6 +16,7 @@ tools and propose_* are called; apply_changeset is never called.
 import argparse
 import csv
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -26,9 +27,10 @@ import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import PIPE_READ_TIMEOUT_SECONDS
 
 PROXY_TIMEOUT_S = PIPE_READ_TIMEOUT_SECONDS
@@ -115,27 +117,26 @@ class TextLine:
 @dataclass(frozen=True)
 class ScaleHit:
     label: str
-    sf1: Optional[float]
-    sf2: Optional[float]
+    sf1: float | None
+    sf2: float | None
 
     @property
-    def ost_per_point(self) -> Optional[float]:
+    def ost_per_point(self) -> float | None:
         if not self.sf1 or not self.sf2:
             return None
         return self.sf2 / (72.0 * self.sf1)
 
 
-def text_lines(runs: Sequence[TextRun]) -> List[TextLine]:
+def text_lines(runs: Sequence[TextRun]) -> list[TextLine]:
     ordered = sorted(runs, key=lambda run: ((run.top + run.bottom) / 2.0, run.left))
-    lines: List[List[TextRun]] = []
+    lines: list[list[TextRun]] = []
     for run in ordered:
         middle = (run.top + run.bottom) / 2.0
         if lines:
             last = lines[-1]
             last_middle = sum((r.top + r.bottom) / 2.0 for r in last) / len(last)
-            tolerance = LINE_TOLERANCE_FRACTION * max(
-                max(r.height for r in last), run.height, 1e-6
-            )
+            tallest = max(r.height for r in last)
+            tolerance = LINE_TOLERANCE_FRACTION * max(tallest, run.height, 1e-6)
             if abs(middle - last_middle) <= tolerance:
                 last.append(run)
                 continue
@@ -164,9 +165,9 @@ def in_title_block(line: TextLine, width: float, height: float) -> bool:
 
 def classify_page(
     lines: Sequence[TextLine], width: float, height: float
-) -> Tuple[str, str]:
-    scores: Dict[str, float] = defaultdict(float)
-    titles: Dict[str, Tuple[float, str]] = {}
+) -> tuple[str, str]:
+    scores: dict[str, float] = defaultdict(float)
+    titles: dict[str, tuple[float, str]] = {}
     for line in lines:
         upper = line.text.upper()
         weight = 3.0 if in_title_block(line, width, height) else 1.0
@@ -185,7 +186,7 @@ def classify_page(
 
 
 def sheet_number(lines: Sequence[TextLine], width: float, height: float) -> str:
-    best: Optional[Tuple[float, float, str]] = None
+    best: tuple[float, float, str] | None = None
     for line in lines:
         upper = line.text.upper()
         for match in _SHEET_PATTERN.finditer(upper):
@@ -202,7 +203,7 @@ def sheet_number(lines: Sequence[TextLine], width: float, height: float) -> str:
     return "" if best is None else best[2]
 
 
-def _fraction_value(whole, numerator, denominator, decimal) -> Optional[float]:
+def _fraction_value(whole, numerator, denominator, decimal) -> float | None:
     if decimal is not None:
         return float(decimal)
     if not float(denominator):
@@ -210,7 +211,7 @@ def _fraction_value(whole, numerator, denominator, decimal) -> Optional[float]:
     return float(numerator) / float(denominator) + (float(whole) if whole else 0.0)
 
 
-def parse_scales(text: str) -> List[ScaleHit]:
+def parse_scales(text: str) -> list[ScaleHit]:
     hits = []
     for match in _ARCH_SCALE.finditer(text):
         value = _fraction_value(*match.groups()[:4])
@@ -235,7 +236,7 @@ def _fraction_label(match) -> str:
     return f"{whole} {fraction}" if whole else fraction
 
 
-def page_scale(lines: Sequence[TextLine]) -> Tuple[str, Optional[ScaleHit], int]:
+def page_scale(lines: Sequence[TextLine]) -> tuple[str, ScaleHit | None, int]:
     hits = [hit for line in lines for hit in parse_scales(line.text)]
     numeric = [hit for hit in hits if hit.sf1]
     if numeric:
@@ -250,10 +251,10 @@ def page_scale(lines: Sequence[TextLine]) -> Tuple[str, Optional[ScaleHit], int]
     return "none", None, 0
 
 
-def width_bucket(width: Optional[float]) -> str:
+def width_bucket(width: float | None) -> str:
     if width is None:
         return "fill"
-    for low, high in zip(WIDTH_BUCKETS, WIDTH_BUCKETS[1:]):
+    for _low, high in itertools.pairwise(WIDTH_BUCKETS):
         if width < high:
             return f"<{high:g}"
     return f">={WIDTH_BUCKETS[-1]:g}"
@@ -267,7 +268,7 @@ def file_pattern(name: str) -> str:
     return "other"
 
 
-def percentile(values: Sequence[float], fraction: float) -> Optional[float]:
+def percentile(values: Sequence[float], fraction: float) -> float | None:
     ordered = sorted(value for value in values if value is not None)
     if not ordered:
         return None
@@ -277,7 +278,7 @@ def percentile(values: Sequence[float], fraction: float) -> Optional[float]:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def structural_parts(relative: str) -> Optional[Tuple[str, str]]:
+def structural_parts(relative: str) -> tuple[str, str] | None:
     parts = Path(relative).parts
     if len(parts) < 6 or parts[0] not in YEARS:
         return None
@@ -288,9 +289,9 @@ def structural_parts(relative: str) -> Optional[Tuple[str, str]]:
 
 def stratified_sample(
     rows: Sequence[dict], count: int, seed: int = 20261008, max_bytes: float = math.inf
-) -> List[dict]:
+) -> list[dict]:
     rng = random.Random(seed)
-    groups: Dict[str, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
+    groups: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
         parts = structural_parts(row["rel"])
         if parts is None or int(row["size"]) > max_bytes:
@@ -299,7 +300,7 @@ def stratified_sample(
     years = sorted(groups)
     if not years:
         return []
-    chosen: List[dict] = []
+    chosen: list[dict] = []
     seen = set()
     large = sorted(
         (row for year in years for project in groups[year].values() for row in project),
@@ -323,7 +324,7 @@ def stratified_sample(
         queues[year] = projects
     pattern_counts: Counter = Counter(file_pattern(row["rel"]) for row in chosen)
 
-    def fresh(year: str) -> List[str]:
+    def fresh(year: str) -> list[str]:
         return [name for name in queues[year] if (year, name) not in used]
 
     while len(chosen) < count:
@@ -365,7 +366,7 @@ def local_name(relative: str) -> str:
     return f"{digest}.pdf"
 
 
-def read_csv(path: Path) -> List[dict]:
+def read_csv(path: Path) -> list[dict]:
     with open(path, newline="", encoding="utf-8-sig") as handle:
         return list(csv.DictReader(handle))
 
@@ -379,8 +380,8 @@ def write_csv(path: Path, rows: Sequence[dict], columns: Sequence[str]) -> None:
             writer.writerow(row)
 
 
-def hand_values(path: Path) -> Dict[Tuple[str, int], List[dict]]:
-    values: Dict[Tuple[str, int], List[dict]] = defaultdict(list)
+def hand_values(path: Path) -> dict[tuple[str, int], list[dict]]:
+    values: dict[tuple[str, int], list[dict]] = defaultdict(list)
     if not path.is_file():
         return values
     for row in read_csv(path):
@@ -396,7 +397,7 @@ def hand_values(path: Path) -> Dict[Tuple[str, int], List[dict]]:
     return values
 
 
-def inventory(source: Path, out: Path) -> List[dict]:
+def inventory(source: Path, out: Path) -> list[dict]:
     rows = []
     for year in YEARS:
         year_dir = source / year
@@ -406,14 +407,14 @@ def inventory(source: Path, out: Path) -> List[dict]:
             structural = project.joinpath(*STRUCTURAL_PARTS)
             if not structural.is_dir():
                 continue
-            for pdf in sorted(structural.rglob("*")):
-                if pdf.is_file() and pdf.suffix.lower() == ".pdf":
-                    rows.append(
-                        {
-                            "rel": str(pdf.relative_to(source)),
-                            "size": pdf.stat().st_size,
-                        }
-                    )
+            rows.extend(
+                {
+                    "rel": str(pdf.relative_to(source)),
+                    "size": pdf.stat().st_size,
+                }
+                for pdf in sorted(structural.rglob("*"))
+                if pdf.is_file() and pdf.suffix.lower() == ".pdf"
+            )
     write_csv(out / "inventory.csv", rows, ("rel", "size"))
     return rows
 
@@ -433,7 +434,7 @@ def copy_sample(
     inventory_rows: Sequence[dict],
     count: int,
     max_bytes: float,
-) -> List[dict]:
+) -> list[dict]:
     files = out / "files"
     files.mkdir(parents=True, exist_ok=True)
     unreadable = set()
@@ -446,9 +447,10 @@ def copy_sample(
             if target.exists():
                 continue
             try:
-                with open(long_path(source / row["rel"]), "rb") as reader, open(
-                    target, "wb"
-                ) as writer:
+                with (
+                    open(long_path(source / row["rel"]), "rb") as reader,
+                    open(target, "wb") as writer,
+                ):
                     shutil.copyfileobj(reader, writer)
             except OSError as exc:
                 target.unlink(missing_ok=True)
@@ -610,7 +612,7 @@ def spread(items: list, cap: int) -> list:
 
 
 def run(
-    out: Path, timeout: float, python: str, max_plan_pages: Optional[int] = None
+    out: Path, timeout: float, python: str, max_plan_pages: int | None = None
 ) -> Path:
     sample = read_csv(out / "sample.csv")
     seeds = hand_values(out / "hand_values.csv")
@@ -712,7 +714,7 @@ def run(
     return path
 
 
-def merge_sheet_hints(rows: List[dict], status: str, hints: Sequence[dict]) -> None:
+def merge_sheet_hints(rows: list[dict], status: str, hints: Sequence[dict]) -> None:
     by_page = {int(hint["index"]) + 1: hint for hint in hints}
     for row in rows:
         row["sheets_status"] = status
@@ -734,6 +736,7 @@ def _run_child(command: Sequence[str], timeout: float) -> dict:
             timeout=timeout,
             cwd=REPO_ROOT,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return {"status": "hang", "error": f"timeout after {timeout:g} s"}
@@ -760,7 +763,7 @@ def _exception_name(line: str) -> str:
     return match.group(1) if match else "no exception line"
 
 
-def _number(value) -> Optional[float]:
+def _number(value) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -779,7 +782,7 @@ def _project(rel: str) -> str:
     return parts[1] if len(parts) > 1 else rel
 
 
-def corpus_ids(rows: Sequence[dict]) -> Tuple[Dict[str, str], Dict[str, str]]:
+def corpus_ids(rows: Sequence[dict]) -> tuple[dict[str, str], dict[str, str]]:
     rels = sorted({row["rel"] for row in rows})
     projects = sorted({_project(rel) for rel in rels})
     width = max(2, len(str(len(rels))))
@@ -791,7 +794,7 @@ def corpus_ids(rows: Sequence[dict]) -> Tuple[Dict[str, str], Dict[str, str]]:
     return pdf_ids, project_ids
 
 
-def _example(rows: Sequence[dict], ids: Dict[str, str], limit: int = 3) -> str:
+def _example(rows: Sequence[dict], ids: dict[str, str], limit: int = 3) -> str:
     return "; ".join(f"{ids[row['rel']]} p{row['page']}" for row in rows[:limit])
 
 
@@ -807,7 +810,7 @@ def _median(values: Sequence[float]) -> str:
 VARIANTS = ("default", "zero", "heavy")
 
 
-def _seeded(rows: Sequence[dict], prefix: str) -> List[dict]:
+def _seeded(rows: Sequence[dict], prefix: str) -> list[dict]:
     return [row for row in rows if row.get(f"{prefix}_found") in ("True", "False")]
 
 
@@ -831,8 +834,8 @@ def _slow(row: dict) -> bool:
 
 
 def _pentest_sections(
-    rows: Sequence[dict], ids: Dict[str, str], project_ids: Dict[str, str]
-) -> List[str]:
+    rows: Sequence[dict], ids: dict[str, str], project_ids: dict[str, str]
+) -> list[str]:
     ok = [row for row in rows if row.get("status") == "ok"]
     plans = [row for row in ok if row.get("kind") == KIND_PLAN]
     profiled = [
@@ -901,7 +904,7 @@ def _pentest_sections(
         values = [value for value in values if value is not None]
         if values:
             lines.append(
-                f"| {prefix} | {percentile(values, .5):.2f} | {percentile(values, .9):.2f} | {max(values):.2f} | "
+                f"| {prefix} | {percentile(values, 0.5):.2f} | {percentile(values, 0.9):.2f} | {max(values):.2f} | "
                 f"{sum(1 for v in values if v > PROXY_TIMEOUT_S / 2.0)} | {sum(1 for v in values if v > PROXY_TIMEOUT_S)} |"
             )
     proposals = Counter(
@@ -927,7 +930,7 @@ def _pentest_sections(
         "| Project | Pages | Plans | Dominant wall width | Dash arrays | Page failures | Wall-filter failures | Proposal failures |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    by_project: Dict[str, List[dict]] = defaultdict(list)
+    by_project: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         by_project[project_ids[_project(row["rel"])]].append(row)
     for project, members in sorted(by_project.items()):
@@ -989,8 +992,8 @@ def _pentest_sections(
     return lines
 
 
-def failure_categories(rows: Sequence[dict]) -> List[Tuple[str, List[dict]]]:
-    categories: Dict[str, List[dict]] = defaultdict(list)
+def failure_categories(rows: Sequence[dict]) -> list[tuple[str, list[dict]]]:
+    categories: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         status = row.get("status", "")
         if status == "not_measured":
@@ -1052,7 +1055,7 @@ def _plan_resolved(row: dict) -> bool:
     return row.get("scale_status") == "single"
 
 
-def _metrics(rows: Sequence[dict]) -> List[Tuple[str, str]]:
+def _metrics(rows: Sequence[dict]) -> list[tuple[str, str]]:
     ok = [row for row in rows if row.get("status") == "ok"]
     plans = [row for row in ok if row.get("kind") == KIND_PLAN]
     repeated = _repeated_sheets(ok)
@@ -1123,10 +1126,12 @@ def _metrics(rows: Sequence[dict]) -> List[Tuple[str, str]]:
 
 def compare_metrics(
     before: Sequence[dict], after: Sequence[dict]
-) -> List[Tuple[str, str, str]]:
+) -> list[tuple[str, str, str]]:
     return [
         (name, old, new)
-        for (name, old), (_same, new) in zip(_metrics(before), _metrics(after))
+        for (name, old), (_same, new) in zip(
+            _metrics(before), _metrics(after), strict=False
+        )
     ]
 
 
@@ -1150,12 +1155,13 @@ def _hand_within(row: dict) -> bool:
     return error is not None and abs(error) <= 0.5
 
 
-def _hand_section(rows: Sequence[dict], ids: Dict[str, str]) -> List[str]:
+def _hand_section(rows: Sequence[dict], ids: dict[str, str]) -> list[str]:
     lines = ["", "## Hand values", ""]
     hand = [row for row in rows if _number(row.get("hand_expected_sf")) is not None]
     if not hand:
-        return lines + [
-            "Not measured: hand_values.csv has no expected_sf rows for these pages."
+        return [
+            *lines,
+            "Not measured: hand_values.csv has no expected_sf rows for these pages.",
         ]
     lines += [
         "| PDF | Page | Expected SF | Measured SF | Error % |",
@@ -1227,14 +1233,14 @@ def report(run_csv: Path, out: Path) -> Path:
         values = [value for value in values if value is not None]
         if values:
             lines.append(
-                f"| {column} | {percentile(values, .5):.2f} | {percentile(values, .9):.2f} | "
-                f"{percentile(values, .99):.2f} | {max(values):.2f} |"
+                f"| {column} | {percentile(values, 0.5):.2f} | {percentile(values, 0.9):.2f} | "
+                f"{percentile(values, 0.99):.2f} | {max(values):.2f} |"
             )
     memory = [_number(row.get("peak_mb")) for row in ok]
     memory = [value for value in memory if value is not None]
     if memory:
         lines.append(
-            f"| peak_mb | {percentile(memory, .5):.0f} | {percentile(memory, .9):.0f} | {percentile(memory, .99):.0f} | {max(memory):.0f} |"
+            f"| peak_mb | {percentile(memory, 0.5):.0f} | {percentile(memory, 0.9):.0f} | {percentile(memory, 0.99):.0f} | {max(memory):.0f} |"
         )
     lines += ["", "## Failure categories (most frequent first)", ""]
     for name, members in failure_categories(rows):
@@ -1248,7 +1254,7 @@ def report(run_csv: Path, out: Path) -> Path:
         "| Project | Pages | wall | dashed | thin | symbol | width histogram |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
-    by_project: Dict[str, List[dict]] = defaultdict(list)
+    by_project: dict[str, list[dict]] = defaultdict(list)
     for row in ok:
         by_project[project_ids[_project(row["rel"])]].append(row)
     for project, members in sorted(by_project.items()):
@@ -1309,7 +1315,7 @@ def inside_repository(path: Path) -> bool:
     return inside(path, REPO_ROOT)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "command", choices=("inventory", "sample", "run", "report", "compare")

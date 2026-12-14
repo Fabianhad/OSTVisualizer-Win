@@ -1,5 +1,6 @@
 import math
-from typing import Callable, List, Optional
+from collections.abc import Callable
+
 from PySide6 import QtCore
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import (
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QRubberBand,
 )
 from shiboken6 import isValid
+
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CALLOUT,
@@ -43,6 +45,7 @@ from ....actions.action_ids import (
     ACTION_SHOW_OVERLAY_IMAGE,
 )
 from ....config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ....managers.context_menu_manager import ContextMenuManager
 from ....managers.shortcut_registry import (
     KEY_APPLY_OVERLAY_ALIGNMENT,
     KEY_APPLY_OVERLAY_ALIGNMENT_KEYPAD,
@@ -63,10 +66,9 @@ from ....managers.shortcut_registry import (
     KEY_ZOOM_MODIFIER,
     NUDGE_KEYS,
 )
-from ....managers.context_menu_manager import ContextMenuManager
 from ....modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_ALIGN_OVERLAY,
+    CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_MOVE_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY_HANDLE,
     CURSOR_MODE_PAN,
@@ -78,8 +80,18 @@ from ....modes.cursor import (
     CURSOR_MODE_ZOOM,
     EDITING_CURSOR_MODES,
 )
-from ....utils.dialog import exec_transient_menu
+from ....texts import (
+    INPUT_HANDLER_ACTION_ADD_CONTROL_POINT,
+    INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
+    INPUT_HANDLER_ACTION_COPY,
+    INPUT_HANDLER_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
+    INPUT_HANDLER_ACTION_SET_AS_CURVED_SEGMENT,
+    INPUT_HANDLER_ACTION_SUBTRACT_CONTROL_POINT,
+    INPUT_HANDLER_LABEL_DELETE,
+    INPUT_HANDLER_LABEL_PASTE,
+)
 from ....utils.overlay_context_menu import resolve_overlay_menu_action
+from ....utils.qt_lifecycle import exec_transient_menu
 from ....utils.view_context_menu import (
     SelectedTakeoffContextState,
     add_common_context_submenus,
@@ -105,34 +117,24 @@ from .geometry_utils import (
     rotate_points_around,
     rotate_position_coords,
 )
-from ....texts import (
-    INPUT_HANDLER_ACTION_ADD_CONTROL_POINT,
-    INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
-    INPUT_HANDLER_ACTION_COPY,
-    INPUT_HANDLER_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
-    INPUT_HANDLER_ACTION_SET_AS_CURVED_SEGMENT,
-    INPUT_HANDLER_ACTION_SUBTRACT_CONTROL_POINT,
-    INPUT_HANDLER_LABEL_DELETE,
-    INPUT_HANDLER_LABEL_PASTE,
-)
 
 
-def _ink_strip_prefix(pos: List[float]) -> List[float]:
+def _ink_strip_prefix(pos: list[float]) -> list[float]:
     start = 1 if len(pos) % 2 == 1 else 0
     return list(pos[start:])
 
 
 def _ink_add_prefix(
-    coords: List[float], orig_pos: List[float], snapped_deg: float = 0.0
-) -> List[float]:
+    coords: list[float], orig_pos: list[float], snapped_deg: float = 0.0
+) -> list[float]:
     delta_rad = math.radians(snapped_deg)
     has_prefix = len(orig_pos) % 2 == 1
     if has_prefix:
-        return [orig_pos[0] + delta_rad] + coords
-    return [delta_rad] + coords
+        return [orig_pos[0] + delta_rad, *coords]
+    return [delta_rad, *coords]
 
 
-def _update_ann_trailing_rotation(pos: List[float], snapped_deg: float) -> None:
+def _update_ann_trailing_rotation(pos: list[float], snapped_deg: float) -> None:
     delta_rad = math.radians(snapped_deg)
     if len(pos) % 2 == 1:
         pos[-1] = pos[-1] + delta_rad
@@ -141,8 +143,8 @@ def _update_ann_trailing_rotation(pos: List[float], snapped_deg: float) -> None:
 
 
 def _rotate_compact_box_annotation(
-    orig_pos: List[float], snapped_deg: float, cx: float, cy: float
-) -> Optional[List[float]]:
+    orig_pos: list[float], snapped_deg: float, cx: float, cy: float
+) -> list[float] | None:
     n_coords = len(orig_pos) - 1 if len(orig_pos) % 2 == 1 else len(orig_pos)
     if n_coords != 4:
         return None
@@ -162,8 +164,8 @@ def _rotate_compact_box_annotation(
 
 
 def _rotate_annotation(
-    ann, orig_pos: List[float], snapped_deg: float, cx: float, cy: float
-) -> List[float]:
+    ann, orig_pos: list[float], snapped_deg: float, cx: float, cy: float
+) -> list[float]:
     if (ann.is_text or ann.annotation_type == ANNOTATION_TYPE_CALLOUT) and len(
         orig_pos
     ) >= 4:
@@ -197,9 +199,9 @@ class InputHandlerMixin:
     _advanced_mouse_controls_enabled: bool = True
     _intelligent_paste_active: bool = False
     _use_full_window_crosshairs: bool = False
-    _pdf_text_drag_anchor: Optional[tuple] = None
-    _editing_text_annotation_uid: Optional[str] = None
-    _drag_model_orig_position: Optional[List[float]] = None
+    _pdf_text_drag_anchor: tuple | None = None
+    _editing_text_annotation_uid: str | None = None
+    _drag_model_orig_position: list[float] | None = None
     _drag_position_before_edit_existed: bool = False
 
     def _request_crosshair_repaint(self) -> None:
@@ -521,10 +523,9 @@ class InputHandlerMixin:
             if (
                 event.button() == Qt.MouseButton.LeftButton
                 and self._is_over_overlay_move_handle(vp_pos)
-            ):
-                if self._begin_overlay_move(vp_pos):
-                    event.accept()
-                    return
+            ) and self._begin_overlay_move(vp_pos):
+                event.accept()
+                return
             if event.button() == Qt.MouseButton.LeftButton:
                 self._commit_overlay_move()
                 event.accept()
@@ -565,8 +566,8 @@ class InputHandlerMixin:
         )
         if (
             event.button() == Qt.MouseButton.LeftButton
-            and self._cursor_mode != CURSOR_MODE_PLACE
-            and self._cursor_mode != CURSOR_MODE_ANNOTATION_PLACE
+            and self._cursor_mode
+            not in (CURSOR_MODE_PLACE, CURSOR_MODE_ANNOTATION_PLACE)
             and not rotate_handle_press
         ):
             dimension_label = self._dimension_text_label_at(vp_pos)
@@ -944,7 +945,9 @@ class InputHandlerMixin:
                             pos = (
                                 list(takeoff.position)
                                 if takeoff
-                                else list(ann.position) if ann else None
+                                else list(ann.position)
+                                if ann
+                                else None
                             )
                             if pos:
                                 self._drag_multi_orig_positions[uid] = pos
@@ -1179,17 +1182,17 @@ class InputHandlerMixin:
                 self._rubber_band.show()
                 event.accept()
                 return
-            if not self._select_band_active and (
-                abs(delta.x()) > 5 or abs(delta.y()) > 5
+            if (
+                not self._select_band_active
+                and (abs(delta.x()) > 5 or abs(delta.y()) > 5)
+                and not self._drag_plan_item_uid
+                and not self._drag_multi_orig_positions
             ):
-                if not self._drag_plan_item_uid and not self._drag_multi_orig_positions:
-                    self._select_band_active = True
-                    if self._rubber_band is None:
-                        self._rubber_band = QRubberBand(
-                            QRubberBand.Shape.Rectangle, self
-                        )
-                    self._rubber_band.setGeometry(QRect(vp_origin, vp_origin))
-                    self._rubber_band.show()
+                self._select_band_active = True
+                if self._rubber_band is None:
+                    self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
+                self._rubber_band.setGeometry(QRect(vp_origin, vp_origin))
+                self._rubber_band.show()
             if self._select_band_active and self._rubber_band is not None:
                 self._rubber_band.setGeometry(QRect(vp_origin, cur_vp).normalized())
                 event.accept()
@@ -1312,9 +1315,11 @@ class InputHandlerMixin:
                 return
             if self.handle_place_release_linear(event):
                 return
-        if event.button() == Qt.MouseButton.LeftButton:
-            if self.handle_annotation_place_release(event):
-                return
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.handle_annotation_place_release(event)
+        ):
+            return
         if (
             self._cursor_mode == CURSOR_MODE_MOVE_OVERLAY
             and event.button() == Qt.MouseButton.LeftButton
@@ -1414,270 +1419,259 @@ class InputHandlerMixin:
                     self._update_cursor()
                 event.accept()
                 return
-            else:
-                tracked_drag = bool(
-                    self._drag_plan_item_uid is not None
-                    or self._drag_multi_orig_positions
-                )
-                resize_release = bool(
-                    self._drag_plan_item_uid is not None
-                    and self._drag_orig_position
-                    and self._drag_handle_index >= 0
-                )
-                commit_tracked_drag = was_dragged
-                if (
+            tracked_drag = bool(
+                self._drag_plan_item_uid is not None or self._drag_multi_orig_positions
+            )
+            resize_release = bool(
+                self._drag_plan_item_uid is not None
+                and self._drag_orig_position
+                and self._drag_handle_index >= 0
+            )
+            commit_tracked_drag = was_dragged
+            if (
+                self._drag_plan_item_uid
+                and self._drag_orig_position
+                and (was_dragged or resize_release)
+            ):
+                release_scene = self.mapToScene(vp_pos)
+                release_sdx = release_scene.x() - origin.x()
+                release_sdy = release_scene.y() - origin.y()
+                ost_dx, ost_dy = self.scene_to_ost_delta(release_sdx, release_sdy)
+                ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(ost_dx, ost_dy)
+                release_drag_ann = self._current_annotations.get(
                     self._drag_plan_item_uid
-                    and self._drag_orig_position
-                    and (was_dragged or resize_release)
+                )
+                if (
+                    release_drag_ann
+                    and release_drag_ann.is_interactive
+                    and self._drag_handle_index >= 0
                 ):
-                    release_scene = self.mapToScene(vp_pos)
-                    release_sdx = release_scene.x() - origin.x()
-                    release_sdy = release_scene.y() - origin.y()
-                    ost_dx, ost_dy = self.scene_to_ost_delta(release_sdx, release_sdy)
-                    ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(
-                        ost_dx, ost_dy
+                    release_new_pos = self._compute_ann_resize(
+                        release_drag_ann,
+                        self._drag_orig_position,
+                        ost_dx,
+                        ost_dy,
+                        self._drag_handle_index,
+                        self._drag_handle_corner_count,
                     )
-                    release_drag_ann = self._current_annotations.get(
-                        self._drag_plan_item_uid
+                else:
+                    text_move = bool(
+                        release_drag_ann is not None
+                        and release_drag_ann.is_text
+                        and self._drag_handle_index == -1
                     )
-                    if (
-                        release_drag_ann
-                        and release_drag_ann.is_interactive
-                        and self._drag_handle_index >= 0
-                    ):
-                        release_new_pos = self._compute_ann_resize(
-                            release_drag_ann,
+                    if release_drag_ann and release_drag_ann.is_ink:
+                        release_new_pos = self._compute_ink_drag_position(
+                            self._drag_orig_position, ost_dx, ost_dy
+                        )
+                    else:
+                        free_mode = bool(
+                            event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
+                        )
+                        release_new_pos = self.compute_new_position(
                             self._drag_orig_position,
                             ost_dx,
                             ost_dy,
                             self._drag_handle_index,
                             self._drag_handle_corner_count,
+                            move_only_first_pair=text_move,
+                            free_mode=free_mode,
                         )
-                    else:
-                        text_move = bool(
-                            release_drag_ann is not None
-                            and release_drag_ann.is_text
-                            and self._drag_handle_index == -1
+                release_takeoff = self._current_takeoffs.get(self._drag_plan_item_uid)
+                release_condition = (
+                    self._current_conditions.get(release_takeoff.condition_uid)
+                    if release_takeoff
+                    else None
+                )
+                if (
+                    release_condition
+                    and release_condition.is_area
+                    and self._drag_last_valid_new_pos
+                ):
+                    release_new_pos = self._drag_last_valid_new_pos
+                if (
+                    release_drag_ann
+                    and release_drag_ann.annotation_type
+                    in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
+                    and self._drag_handle_index >= 0
+                    and self._drag_last_valid_new_pos
+                ):
+                    release_new_pos = self._drag_last_valid_new_pos
+                commit_tracked_drag = self._positions_meaningfully_different(
+                    self._drag_orig_position,
+                    release_new_pos,
+                )
+                if release_condition and release_condition.is_attachment:
+                    if not self._attachment_position_valid(
+                        release_takeoff, release_new_pos
+                    ):
+                        release_new_pos = (
+                            self._drag_last_valid_new_pos or self._drag_orig_position
                         )
-                        if release_drag_ann and release_drag_ann.is_ink:
-                            release_new_pos = self._compute_ink_drag_position(
-                                self._drag_orig_position, ost_dx, ost_dy
-                            )
-                        else:
-                            free_mode = bool(
-                                event.modifiers()
-                                & QtCore.Qt.KeyboardModifier.ShiftModifier
-                            )
-                            release_new_pos = self.compute_new_position(
-                                self._drag_orig_position,
-                                ost_dx,
-                                ost_dy,
-                                self._drag_handle_index,
-                                self._drag_handle_corner_count,
-                                move_only_first_pair=text_move,
-                                free_mode=free_mode,
-                            )
-                    release_takeoff = self._current_takeoffs.get(
-                        self._drag_plan_item_uid
+                    commit_tracked_drag = self._attachment_position_valid(
+                        release_takeoff, release_new_pos
+                    ) and self._positions_meaningfully_different(
+                        self._drag_orig_position, release_new_pos
                     )
-                    release_condition = (
-                        self._current_conditions.get(release_takeoff.condition_uid)
-                        if release_takeoff
-                        else None
-                    )
-                    if (
-                        release_condition
-                        and release_condition.is_area
-                        and self._drag_last_valid_new_pos
-                    ):
-                        release_new_pos = self._drag_last_valid_new_pos
-                    if (
-                        release_drag_ann
-                        and release_drag_ann.annotation_type
-                        in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
-                        and self._drag_handle_index >= 0
-                        and self._drag_last_valid_new_pos
-                    ):
-                        release_new_pos = self._drag_last_valid_new_pos
-                    commit_tracked_drag = self._positions_meaningfully_different(
-                        self._drag_orig_position,
-                        release_new_pos,
-                    )
-                    if release_condition and release_condition.is_attachment:
-                        if not self._attachment_position_valid(
-                            release_takeoff, release_new_pos
+            if not commit_tracked_drag and tracked_drag:
+                self._clear_drag_tracking(restore_preview=True)
+                if was_dragged:
+                    self.finish_intelligent_paste_placement()
+                    self._update_cursor()
+                    event.accept()
+                    return
+            if commit_tracked_drag and tracked_drag:
+                if self._drag_plan_item_uid and self._drag_orig_position:
+                    new_pos = release_new_pos
+                    condition = release_condition
+                    uid = self._drag_plan_item_uid
+                    if uid in self._current_takeoffs:
+                        takeoff = self._current_takeoffs.get(uid)
+                        if takeoff:
+                            takeoff.position = new_pos
+                        if uid not in self._position_before_edit:
+                            self._position_before_edit[uid] = list(
+                                self._drag_orig_position
+                            )
+                        self._dirty_positions[uid] = new_pos
+                        if (
+                            self._drag_handle_index == -1
+                            and condition
+                            and condition.is_area
                         ):
-                            release_new_pos = (
-                                self._drag_last_valid_new_pos
-                                or self._drag_orig_position
+                            parent_dx = new_pos[0] - self._drag_orig_position[0]
+                            parent_dy = new_pos[1] - self._drag_orig_position[1]
+                            for child in self._current_takeoffs.values():
+                                if child.uid in self._expanded_takeoff_transform_uids(
+                                    {uid}
+                                ) - {uid}:
+                                    orig_child_pos = list(child.position)
+                                    if child.uid not in self._position_before_edit:
+                                        self._position_before_edit[child.uid] = (
+                                            orig_child_pos
+                                        )
+                                    new_child_pos = self._translate_position(
+                                        orig_child_pos, parent_dx, parent_dy
+                                    )
+                                    child.position = new_child_pos
+                                    self._dirty_positions[child.uid] = new_child_pos
+                    elif uid in self._current_annotations:
+                        ann = self._current_annotations.get(uid)
+                        if ann:
+                            if ann.is_dimension:
+                                self.update_drag_handle_positions(
+                                    new_pos,
+                                    uid,
+                                    release_sdx,
+                                    release_sdy,
+                                )
+                            ann.position = new_pos
+                            if uid not in self._position_before_edit:
+                                self._position_before_edit[uid] = list(
+                                    self._drag_orig_position
+                                )
+                            self._dirty_ann_positions[uid] = (
+                                ann.annotation_type,
+                                new_pos,
                             )
-                        commit_tracked_drag = self._attachment_position_valid(
-                            release_takeoff, release_new_pos
-                        ) and self._positions_meaningfully_different(
-                            self._drag_orig_position, release_new_pos
-                        )
-                if not commit_tracked_drag and tracked_drag:
-                    self._clear_drag_tracking(restore_preview=True)
-                    if was_dragged:
-                        self.finish_intelligent_paste_placement()
-                        self._update_cursor()
-                        event.accept()
-                        return
-                if commit_tracked_drag and tracked_drag:
-                    if self._drag_plan_item_uid and self._drag_orig_position:
-                        new_pos = release_new_pos
-                        condition = release_condition
-                        uid = self._drag_plan_item_uid
+                if self._drag_multi_orig_positions:
+                    release_scene = self.mapToScene(vp_pos)
+                    sdx = release_scene.x() - origin.x()
+                    sdy = release_scene.y() - origin.y()
+                    ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
+                    ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(
+                        ost_dx, ost_dy
+                    )
+                    new_positions = self._compute_group_translation_positions(
+                        self._drag_multi_orig_positions, ost_dx, ost_dy
+                    )
+                    for uid, new_pos in new_positions.items():
+                        orig_pos = self._drag_multi_orig_positions[uid]
+                        if new_pos == orig_pos:
+                            continue
                         if uid in self._current_takeoffs:
                             takeoff = self._current_takeoffs.get(uid)
                             if takeoff:
                                 takeoff.position = new_pos
                             if uid not in self._position_before_edit:
-                                self._position_before_edit[uid] = list(
-                                    self._drag_orig_position
-                                )
+                                self._position_before_edit[uid] = list(orig_pos)
                             self._dirty_positions[uid] = new_pos
-                            if (
-                                self._drag_handle_index == -1
-                                and condition
-                                and condition.is_area
-                            ):
-                                parent_dx = new_pos[0] - self._drag_orig_position[0]
-                                parent_dy = new_pos[1] - self._drag_orig_position[1]
-                                for child in self._current_takeoffs.values():
-                                    if (
-                                        child.uid
-                                        in self._expanded_takeoff_transform_uids({uid})
-                                        - {uid}
-                                    ):
-                                        orig_child_pos = list(child.position)
-                                        if child.uid not in self._position_before_edit:
-                                            self._position_before_edit[child.uid] = (
-                                                orig_child_pos
-                                            )
-                                        new_child_pos = self._translate_position(
-                                            orig_child_pos, parent_dx, parent_dy
-                                        )
-                                        child.position = new_child_pos
-                                        self._dirty_positions[child.uid] = new_child_pos
                         elif uid in self._current_annotations:
                             ann = self._current_annotations.get(uid)
                             if ann:
-                                if ann.is_dimension:
-                                    self.update_drag_handle_positions(
-                                        new_pos,
-                                        uid,
-                                        release_sdx,
-                                        release_sdy,
-                                    )
                                 ann.position = new_pos
                                 if uid not in self._position_before_edit:
-                                    self._position_before_edit[uid] = list(
-                                        self._drag_orig_position
-                                    )
+                                    self._position_before_edit[uid] = list(orig_pos)
                                 self._dirty_ann_positions[uid] = (
                                     ann.annotation_type,
                                     new_pos,
                                 )
-                    if self._drag_multi_orig_positions:
-                        release_scene = self.mapToScene(vp_pos)
-                        sdx = release_scene.x() - origin.x()
-                        sdy = release_scene.y() - origin.y()
-                        ost_dx, ost_dy = self.scene_to_ost_delta(sdx, sdy)
-                        ost_dx, ost_dy = self.apply_intelligent_paste_axis_snap(
-                            ost_dx, ost_dy
-                        )
-                        new_positions = self._compute_group_translation_positions(
-                            self._drag_multi_orig_positions, ost_dx, ost_dy
-                        )
-                        for uid, new_pos in new_positions.items():
-                            orig_pos = self._drag_multi_orig_positions[uid]
-                            if new_pos == orig_pos:
-                                continue
-                            if uid in self._current_takeoffs:
-                                takeoff = self._current_takeoffs.get(uid)
-                                if takeoff:
-                                    takeoff.position = new_pos
-                                if uid not in self._position_before_edit:
-                                    self._position_before_edit[uid] = list(orig_pos)
-                                self._dirty_positions[uid] = new_pos
-                            elif uid in self._current_annotations:
-                                ann = self._current_annotations.get(uid)
-                                if ann:
-                                    ann.position = new_pos
-                                    if uid not in self._position_before_edit:
-                                        self._position_before_edit[uid] = list(orig_pos)
-                                    self._dirty_ann_positions[uid] = (
-                                        ann.annotation_type,
-                                        new_pos,
-                                    )
-                    self._flush_dirty_positions()
-                    self._clear_drag_tracking()
-                    self.finish_intelligent_paste_placement()
-                    self._update_cursor()
-                    event.accept()
-                    return
-                self._drag_handle_index = -2
-                scene_pos = origin
-                multi = bool(
-                    event.modifiers()
-                    & (
-                        Qt.KeyboardModifier.ControlModifier
-                        | Qt.KeyboardModifier.ShiftModifier
-                    )
-                )
-                cycle_uid = None
-                if (
-                    not multi
-                    and not self._press_changed_selection
-                    and len(self._selected_uids) == 1
-                ):
-                    current_uid = next(iter(self._selected_uids))
-                    hits = self.find_takeoffs_at(scene_pos)
-                    if current_uid in hits and len(hits) > 1:
-                        cycle_uid = current_uid
-                hotlink_info = self.find_hotlink_at(scene_pos)
-                if hotlink_info:
-                    self._clear_pdf_text_selection()
-                    self.hotlink_clicked.emit(hotlink_info)
-                else:
-                    uid = self.find_takeoff_at(scene_pos, cycle_from_uid=cycle_uid)
-                    if uid:
-                        self._clear_pdf_text_selection()
-                        if multi:
-                            if uid in self._selected_uids:
-                                self._flush_dirty_positions()
-                                self._selected_uids.discard(uid)
-                            else:
-                                self._selected_uids.add(uid)
-                        else:
-                            if uid not in self._selected_uids:
-                                self._flush_dirty_positions()
-                            self._selected_uids = {uid}
-                        self._on_selection_changed()
-                        self.update_selection_visuals()
-                        ann = self._current_annotations.get(uid)
-                        if not multi and ann is not None and ann.is_text:
-                            self._select_text_annotation_label(uid)
-                    else:
-                        selected_pdf_text = self.select_pdf_text_at(scene_pos)
-                        if not multi:
-                            self._flush_dirty_positions()
-                            self._selected_uids.clear()
-                        self._on_selection_changed()
-                        self.update_selection_visuals()
-                        if not selected_pdf_text:
-                            self._clear_pdf_text_selection()
-                if (
-                    self._cursor_mode == CURSOR_MODE_ROTATE
-                    and len(self._selected_uids) == 1
-                ):
-                    if not self._create_rotate_handle(next(iter(self._selected_uids))):
-                        self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                        self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+                self._flush_dirty_positions()
+                self._clear_drag_tracking()
+                self.finish_intelligent_paste_placement()
                 self._update_cursor()
                 event.accept()
                 return
+            self._drag_handle_index = -2
+            scene_pos = origin
+            multi = bool(
+                event.modifiers()
+                & (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                )
+            )
+            cycle_uid = None
+            if (
+                not multi
+                and not self._press_changed_selection
+                and len(self._selected_uids) == 1
+            ):
+                current_uid = next(iter(self._selected_uids))
+                hits = self.find_takeoffs_at(scene_pos)
+                if current_uid in hits and len(hits) > 1:
+                    cycle_uid = current_uid
+            hotlink_info = self.find_hotlink_at(scene_pos)
+            if hotlink_info:
+                self._clear_pdf_text_selection()
+                self.hotlink_clicked.emit(hotlink_info)
+            else:
+                uid = self.find_takeoff_at(scene_pos, cycle_from_uid=cycle_uid)
+                if uid:
+                    self._clear_pdf_text_selection()
+                    if multi:
+                        if uid in self._selected_uids:
+                            self._flush_dirty_positions()
+                            self._selected_uids.discard(uid)
+                        else:
+                            self._selected_uids.add(uid)
+                    else:
+                        if uid not in self._selected_uids:
+                            self._flush_dirty_positions()
+                        self._selected_uids = {uid}
+                    self._on_selection_changed()
+                    self.update_selection_visuals()
+                    ann = self._current_annotations.get(uid)
+                    if not multi and ann is not None and ann.is_text:
+                        self._select_text_annotation_label(uid)
+                else:
+                    selected_pdf_text = self.select_pdf_text_at(scene_pos)
+                    if not multi:
+                        self._flush_dirty_positions()
+                        self._selected_uids.clear()
+                    self._on_selection_changed()
+                    self.update_selection_visuals()
+                    if not selected_pdf_text:
+                        self._clear_pdf_text_selection()
+            if (
+                self._cursor_mode == CURSOR_MODE_ROTATE
+                and len(self._selected_uids) == 1
+            ) and not self._create_rotate_handle(next(iter(self._selected_uids))):
+                self._apply_cursor_mode(CURSOR_MODE_SELECT)
+                self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+            self._update_cursor()
+            event.accept()
+            return
         if (
             self._rubber_band is not None
             and self._rubber_band_origin is not None
@@ -1709,7 +1703,7 @@ class InputHandlerMixin:
             super().mouseReleaseEvent(event)
 
     def _should_defer_text_annotation_press_side_effects(
-        self, scene_pos: QtCore.QPointF, event: QMouseEvent, text_uid: Optional[str]
+        self, scene_pos: QtCore.QPointF, event: QMouseEvent, text_uid: str | None
     ) -> bool:
         if text_uid is None or not self._selected_uids:
             return False
@@ -2126,7 +2120,7 @@ class InputHandlerMixin:
             slope_mode=True,
         )
 
-    def _apply_slope_rotation(self, uid: Optional[str], snapped_deg: float) -> None:
+    def _apply_slope_rotation(self, uid: str | None, snapped_deg: float) -> None:
         if not uid:
             return
         takeoff = self._current_takeoffs.get(uid)
@@ -2149,7 +2143,7 @@ class InputHandlerMixin:
             sc = self._element_center(
                 uid, self._scene_builder.get_coordinate_system(), "ost"
             )
-            cx, cy = sc if sc else (orig_pos[0], orig_pos[1])
+            cx, cy = sc or (orig_pos[0], orig_pos[1])
             new_pos = _rotate_annotation(ann, orig_pos, snapped_deg, cx, cy)
             ann.position = new_pos
             if uid not in self._position_before_edit:
@@ -2188,18 +2182,22 @@ class InputHandlerMixin:
                 is_linear,
                 linear_geom=self._linear_geom,
             )
-            if is_area and takeoff.is_hole and takeoff.parent_uid:
-                if not self._validate_hole_position(
+            if (
+                is_area
+                and takeoff.is_hole
+                and takeoff.parent_uid
+                and not self._validate_hole_position(
                     takeoff,
                     new_pos,
-                ):
-                    for item in self._uid_to_items.get(uid, []):
-                        if isinstance(item, QGraphicsPathItem):
-                            item.setRotation(0.0)
-                            item.setTransformOriginPoint(0.0, 0.0)
-                    self.update_selection_visuals()
-                    self._create_rotate_handle(uid)
-                    return
+                )
+            ):
+                for item in self._uid_to_items.get(uid, []):
+                    if isinstance(item, QGraphicsPathItem):
+                        item.setRotation(0.0)
+                        item.setTransformOriginPoint(0.0, 0.0)
+                self.update_selection_visuals()
+                self._create_rotate_handle(uid)
+                return
             if uid not in self._position_before_edit:
                 self._position_before_edit[uid] = list(orig_pos)
             takeoff.position = new_pos
@@ -2214,7 +2212,7 @@ class InputHandlerMixin:
     def _rotate_area_children(
         self,
         parent_uid: str,
-        orig_pos: List[float],
+        orig_pos: list[float],
         snapped_deg: float,
         excluded_uids=None,
     ) -> None:
@@ -2888,11 +2886,9 @@ class InputHandlerMixin:
             return False
         if overlay_mode != current_mode:
             self._trigger_context_command(
-                (
-                    ACTION_SHOW_OVERLAY_IMAGE
-                    if action == overlay_action
-                    else ACTION_SHOW_ORIGINAL_IMAGE
-                )
+                ACTION_SHOW_OVERLAY_IMAGE
+                if action == overlay_action
+                else ACTION_SHOW_ORIGINAL_IMAGE
             )
         return True
 
@@ -2906,7 +2902,7 @@ class InputHandlerMixin:
             self._current_conditions,
         )
 
-    def _polygon_control_point_position(self, target) -> Optional[List[float]]:
+    def _polygon_control_point_position(self, target) -> list[float] | None:
         if not self._editing_enabled:
             return None
         uid = target.plan_item_uid
@@ -2926,11 +2922,12 @@ class InputHandlerMixin:
             ):
                 return None
             insert_at = (target.edge_index + 1) * 2
-            new_pos = (
-                raw_pos[:insert_at]
-                + [float(target.insert_point[0]), float(target.insert_point[1])]
-                + raw_pos[insert_at:]
-            )
+            new_pos = [
+                *raw_pos[:insert_at],
+                float(target.insert_point[0]),
+                float(target.insert_point[1]),
+                *raw_pos[insert_at:],
+            ]
         elif target.kind == "vertex":
             if point_count <= 3 or not (0 <= target.vertex_index < point_count):
                 return None
@@ -2945,12 +2942,18 @@ class InputHandlerMixin:
         ]
         if len(area_pts) < 3 or not polygon_is_valid(area_pts):
             return None
-        if takeoff is not None and takeoff.is_hole:
-            if not self._validate_hole_position(takeoff, new_pos):
-                return None
-        if takeoff is not None and self._has_child_holes(uid):
-            if not self._validate_parent_contains_holes(uid, new_pos):
-                return None
+        if (
+            takeoff is not None
+            and takeoff.is_hole
+            and not self._validate_hole_position(takeoff, new_pos)
+        ):
+            return None
+        if (
+            takeoff is not None
+            and self._has_child_holes(uid)
+            and not self._validate_parent_contains_holes(uid, new_pos)
+        ):
+            return None
         return new_pos
 
     def _add_polygon_control_point_context_action(self, menu: QMenu, target):
@@ -3103,10 +3106,9 @@ class InputHandlerMixin:
         if not self._context_annotations_are_current(owner, annotations):
             event.accept()
             return
-        if add_control_point_action and action == add_control_point_action:
-            if self._plan_item_edit_actions_enabled():
-                self._apply_polygon_control_point_target(control_point_target)
-        elif subtract_control_point_action and action == subtract_control_point_action:
+        if (add_control_point_action and action == add_control_point_action) or (
+            subtract_control_point_action and action == subtract_control_point_action
+        ):
             if self._plan_item_edit_actions_enabled():
                 self._apply_polygon_control_point_target(control_point_target)
         else:
@@ -3289,9 +3291,9 @@ class InputHandlerMixin:
             event.accept()
             return
         selected_takeoff_uids = list(selected_state.takeoff_uids)
-        if add_control_point_action and action == add_control_point_action:
-            self._apply_polygon_control_point_target(control_point_target)
-        elif subtract_control_point_action and action == subtract_control_point_action:
+        if (add_control_point_action and action == add_control_point_action) or (
+            subtract_control_point_action and action == subtract_control_point_action
+        ):
             self._apply_polygon_control_point_target(control_point_target)
         elif reassign_condition_menu and action in reassign_condition_menu.actions:
             self.reassign_condition_requested.emit(

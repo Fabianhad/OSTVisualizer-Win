@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.ai_sheet_text import (
     SheetCandidate,
     TextLine,
@@ -447,8 +448,10 @@ class TitleBlockCropTests(unittest.TestCase):
         self.assertTrue(
             x <= 2300.0 and y <= 1600.0 and x + w >= 2400.0 and y + h >= 1630.0
         )
-        self.assertTrue(0.0 <= x and 0.0 <= y and x + w <= W and y + h <= H)
-        for got, expected in zip((x, y, w, h), (1911.2, 1340.8, 618.4, 375.6)):
+        self.assertTrue(x >= 0.0 and y >= 0.0 and x + w <= W and y + h <= H)
+        for got, expected in zip(
+            (x, y, w, h), (1911.2, 1340.8, 618.4, 375.6), strict=False
+        ):
             self.assertAlmostEqual(got, expected, places=6)
         self.assertEqual(title_block_crop(W, H, None), [0.78 * W, 0.0, 0.22 * W, H])
         for box in (
@@ -461,8 +464,8 @@ class TitleBlockCropTests(unittest.TestCase):
                     W, H, SheetCandidate("S-101", box, 4.0, "title_block")
                 )
                 self.assertTrue(
-                    0.0 <= x
-                    and 0.0 <= y
+                    x >= 0.0
+                    and y >= 0.0
                     and w >= 0.0
                     and h >= 0.0
                     and x + w <= W

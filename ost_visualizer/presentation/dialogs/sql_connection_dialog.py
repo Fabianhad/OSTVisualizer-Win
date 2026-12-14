@@ -1,7 +1,11 @@
 from __future__ import annotations
+
+import contextlib
 from dataclasses import dataclass, replace
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.database_descriptor import (
     SqlAuthenticationMode,
@@ -14,8 +18,6 @@ from ..config import (
     RELAXED_SPACING,
     SQL_CONNECTION_DIALOG_WIDTH,
 )
-from ..utils.messagebox import show_warning
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     SQL_CONNECTION_DIALOG_BUTTON_CONNECT,
     SQL_CONNECTION_DIALOG_LABEL_CONNECT_USING,
@@ -36,6 +38,8 @@ from ..texts import (
     SQL_CONNECTION_DIALOG_TITLE_SQL_SERVER_AUTHENTICATION,
     SQL_CONNECTION_DIALOG_TOOLTIP_CLEAR_THIS_TO_VALIDATE_THE_SERVER,
 )
+from ..utils.messagebox import show_warning
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 
 @dataclass(frozen=True, repr=False)
@@ -205,10 +209,8 @@ class SqlConnectionFormMixin:
             self.windows_auth_radio.toggled,
             self.sql_auth_radio.toggled,
         ):
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 signal.disconnect()
-            except (TypeError, RuntimeError):
-                pass
 
 
 class SqlConnectionDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
@@ -310,7 +312,5 @@ class SqlConnectionDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
                 self.username_input.returnPressed,
                 self.password_input.returnPressed,
             ):
-                try:
+                with contextlib.suppress(TypeError, RuntimeError):
                     signal.disconnect()
-                except (TypeError, RuntimeError):
-                    pass

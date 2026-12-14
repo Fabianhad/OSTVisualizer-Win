@@ -1,31 +1,35 @@
 from __future__ import annotations
+
 from typing import Protocol
+
 import pyodbc
 
 
 class ICursorOwner(Protocol):
-    def _unregister_cursor(self, cursor: "CursorLease") -> None: ...
+    def _unregister_cursor(self, cursor: CursorLease) -> None: ...
+
+
 class CursorLease:
     def __init__(self, owner: ICursorOwner, cursor: pyodbc.Cursor) -> None:
         self._owner = owner
         self._cursor = cursor
         self._closed = False
 
-    def __enter__(self) -> "CursorLease":
+    def __enter__(self) -> CursorLease:
         return self
 
     def __exit__(self, _exc_type, _exc_value, _traceback) -> None:
         self.close()
 
-    def execute(self, *args, **kwargs) -> "CursorLease":
+    def execute(self, *args, **kwargs) -> CursorLease:
         self._cursor.execute(*args, **kwargs)
         return self
 
-    def columns(self, *args, **kwargs) -> "CursorLease":
+    def columns(self, *args, **kwargs) -> CursorLease:
         self._cursor.columns(*args, **kwargs)
         return self
 
-    def tables(self, *args, **kwargs) -> "CursorLease":
+    def tables(self, *args, **kwargs) -> CursorLease:
         self._cursor.tables(*args, **kwargs)
         return self
 

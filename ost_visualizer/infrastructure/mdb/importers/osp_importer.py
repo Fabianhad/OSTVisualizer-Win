@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import Optional
+
 from ....application.dtos.import_result import (
     IMPORT_FAILED_UNEXPECTEDLY,
     ImportResult,
@@ -16,12 +16,12 @@ from ....application.dtos.import_result import (
 )
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
 from ....presentation.visualization.exporters import ost_cab
-from ...app_paths import get_default_working_dir
-from .ost_importer import OstImporter
 from ....shared.texts import (
     OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED,
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
 )
+from ...app_paths import get_default_working_dir
+from .ost_importer import OstImporter
 
 logger = logging.getLogger(__name__)
 _OSP_TEMP_PREFIX = "ostv_osp_"
@@ -111,7 +111,7 @@ def _is_safe_cab_member_name(member_name: str) -> bool:
 
 
 def _create_extract_temp_dir(member_names: tuple[str, ...]) -> Path:
-    fallback_error: Optional[OSError] = None
+    fallback_error: OSError | None = None
     candidates = _extract_temp_parent_candidates()
     default_parent = candidates[0]
     for parent in candidates:
@@ -126,9 +126,9 @@ def _create_extract_temp_dir(member_names: tuple[str, ...]) -> Path:
         _remove_temp_tree(tmp_path)
     try:
         return Path(tempfile.mkdtemp(prefix=_OSP_TEMP_PREFIX))
-    except OSError:
+    except OSError as system_temp_error:
         if fallback_error is not None:
-            raise fallback_error
+            raise fallback_error from system_temp_error
         raise
 
 
@@ -219,7 +219,7 @@ class OspImporter:
         self,
         osp_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> ImportResult:
         try:
             with self._extracted_ost(osp_file_path) as ost_path:
@@ -240,7 +240,7 @@ class OspImporter:
         self,
         osp_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         recorder,
     ) -> dict[str, object]:
         try:
@@ -401,11 +401,11 @@ def _windows_path_parts(path: str) -> tuple[str, ...]:
 def _resolve_image_member(
     image_path: str,
     image_members_by_path: dict[str, str],
-) -> Optional[str]:
+) -> str | None:
     reference_parts = tuple(part.casefold() for part in _windows_path_parts(image_path))
     if reference_parts[0] == _IMAGE_MEMBER_ROOT.casefold():
         return image_members_by_path.get("\\".join(reference_parts))
-    best_match: Optional[str] = None
+    best_match: str | None = None
     best_match_depth = 0
     for member_name in image_members_by_path.values():
         member_parts = _windows_path_parts(member_name)[1:]
@@ -430,7 +430,9 @@ def _image_destination_relative_path(member_name: str) -> Path:
     filename = member_parts[-1]
     if len(member_parts) == 2:
         return Path(filename)
-    digest = hashlib.sha1(member_name.casefold().encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(
+        member_name.casefold().encode("utf-8"), usedforsecurity=False
+    ).hexdigest()[:16]
     return Path("Images") / digest / filename
 
 

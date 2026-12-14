@@ -1,5 +1,7 @@
-from typing import Optional, Protocol
+from typing import Protocol
+
 from PySide6 import QtWidgets
+
 from ...application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
@@ -23,6 +25,8 @@ class IModalEditLeaseOwner(Protocol):
         owning_surface: str = "desktop",
     ) -> None: ...
     def end_collaboration_edit(self, handle: EditLeaseHandle) -> None: ...
+
+
 class ModalEditLeaseSession:
     def __init__(
         self,
@@ -42,8 +46,8 @@ class ModalEditLeaseSession:
         self._operation_id = operation_id
         self._owning_surface = owning_surface
         self._event_bus = event_bus
-        self._handle: Optional[EditLeaseHandle] = None
-        self._dialog: Optional[QtWidgets.QDialog] = None
+        self._handle: EditLeaseHandle | None = None
+        self._dialog: QtWidgets.QDialog | None = None
         self._closed = False
         self._event_bus.subscribe(AppEvents.EDIT_LEASE_LOST, self._on_edit_lease_lost)
 

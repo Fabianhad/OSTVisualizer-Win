@@ -2,7 +2,7 @@ import base64
 import hashlib
 import hmac
 import logging
-from typing import Optional, Tuple
+
 from ...config.license_config import TRUSTED_LICENSE_PUBLIC_KEY_PEM
 
 _SHA256_DIGEST_SIZE = 32
@@ -12,11 +12,11 @@ _RSA_ENCRYPTION_OID = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
 class LicenseSignatureVerifier:
     def __init__(
         self,
-        public_key_pem: Optional[str] = None,
-        logger: Optional[logging.Logger] = None,
+        public_key_pem: str | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
-        self._public_key: Optional[Tuple[int, int]] = None
+        self._public_key: tuple[int, int] | None = None
         pem = (
             public_key_pem
             if public_key_pem is not None
@@ -25,7 +25,7 @@ class LicenseSignatureVerifier:
         if pem:
             self._load_public_key(pem)
 
-    def verify_license_payload(self, payload: dict, signature: Optional[str]) -> bool:
+    def verify_license_payload(self, payload: dict, signature: str | None) -> bool:
         if not self._public_key:
             self.logger.warning(
                 "License signature verification unavailable: "
@@ -97,7 +97,9 @@ class LicenseSignatureVerifier:
             return False
         digest = encoded[em_len - hash_len - 1 : em_len - 1]
         db_mask = LicenseSignatureVerifier._mgf1_sha256(digest, len(masked_db))
-        db = bytes(left ^ right for left, right in zip(masked_db, db_mask))
+        db = bytes(
+            left ^ right for left, right in zip(masked_db, db_mask, strict=False)
+        )
         if expected_zero_bits:
             db = bytes([db[0] & (0xFF >> expected_zero_bits)]) + db[1:]
         if db[: em_len - hash_len - salt_len - 2] != b"\x00" * (
@@ -121,7 +123,7 @@ class LicenseSignatureVerifier:
         return bytes(output[:length])
 
     @staticmethod
-    def _parse_public_key_pem(public_key_pem: str) -> Tuple[int, int]:
+    def _parse_public_key_pem(public_key_pem: str) -> tuple[int, int]:
         lines = []
         for raw_line in public_key_pem.strip().splitlines():
             line = raw_line.strip()
@@ -151,7 +153,7 @@ class LicenseSignatureVerifier:
         return modulus, exponent
 
     @staticmethod
-    def _parse_pkcs1_public_key(der: bytes) -> Tuple[int, int]:
+    def _parse_pkcs1_public_key(der: bytes) -> tuple[int, int]:
         parser = _DerReader(der)
         sequence = parser.read_sequence()
         modulus = sequence.read_integer()
@@ -165,7 +167,7 @@ class LicenseSignatureVerifier:
         license_key = payload.get("license_key") or ""
         expiry_date = payload.get("expiry_date") or ""
         hwid = payload.get("hwid") or ""
-        return f"{license_key}:{expiry_date}:{hwid}".encode("utf-8")
+        return f"{license_key}:{expiry_date}:{hwid}".encode()
 
 
 class _DerReader:

@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config

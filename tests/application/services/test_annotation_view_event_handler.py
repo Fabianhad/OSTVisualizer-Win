@@ -1,13 +1,14 @@
 import logging
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.events.app_events import (
     AppEvents,
 )
-from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.application.services.annotation_view_event_handler import (
     AnnotationViewEventHandler,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
 class AnnotationViewEventHandlerLifecycleTests(unittest.TestCase):
@@ -107,12 +108,12 @@ class AnnotationViewEventHandlerLifecycleTests(unittest.TestCase):
                 events = []
                 bus = EventBus()
 
-                def execute(event):
+                def execute(event, *, events=events, failure_stage=failure_stage):
                     events.append(event.hotlink_uid)
                     if failure_stage == "execute" and len(events) == 1:
                         raise RuntimeError("failed execution")
 
-                def factory():
+                def factory(*, calls=calls, failure_stage=failure_stage):
                     calls.append("create")
                     if failure_stage == "factory" and len(calls) == 1:
                         raise RuntimeError("failed construction")
@@ -276,6 +277,8 @@ class AnnotationViewEventHandlerCachingTests(unittest.TestCase):
             use_case_factory=lambda: SimpleNamespace(execute_from_hotlink=interrupted),
             logger=logging.getLogger("test"),
         )
-        with self.assertNoLogs("test", level="DEBUG"):
-            with self.assertRaises(KeyboardInterrupt):
-                handler._on_hotlink_clicked(hotlink_uid="a")
+        with (
+            self.assertNoLogs("test", level="DEBUG"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            handler._on_hotlink_clicked(hotlink_uid="a")

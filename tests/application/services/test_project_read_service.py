@@ -1,6 +1,7 @@
 import unittest
 from copy import deepcopy
 from unittest.mock import create_autospec
+
 from ost_visualizer.application.interfaces.i_mdb_reader import IMdbReader
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.area import BidArea
@@ -13,10 +14,10 @@ from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.services.uom_service import (
     UOM_EACH,
     UOM_INCHES,
-    UOM_M,
-    UOM_MM,
     UOM_LINEAR_FEET,
     UOM_LINEAR_YARDS,
+    UOM_M,
+    UOM_MM,
 )
 
 
@@ -53,7 +54,7 @@ class ProjectReadServiceTests(unittest.TestCase):
         self.reader.get_bid_layers_for_sidebar.return_value = source
         layers = self.service.get_merged_bid_layers("a.mdb", "bid-1")
         self.assertEqual(layers, [default, override, custom])
-        for actual, expected in zip(layers, [default, override, custom]):
+        for actual, expected in zip(layers, [default, override, custom], strict=False):
             self.assertIs(actual, expected)
         self.assertEqual(source, before)
         self.reader.get_bid_layers_for_sidebar.assert_called_once_with("a.mdb", "bid-1")
@@ -246,7 +247,8 @@ class ProjectReadServiceTests(unittest.TestCase):
                 self.assertEqual(len(self.reader.mock_calls), 1)
 
     def test_optional_read_failures_use_documented_empty_or_unknown_results(self):
-        reads = self._reads() + [
+        reads = [
+            *self._reads(),
             (
                 self.service.get_default_layers,
                 self.reader.get_default_layers,

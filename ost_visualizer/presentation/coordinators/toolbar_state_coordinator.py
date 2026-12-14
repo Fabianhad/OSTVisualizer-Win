@@ -1,6 +1,7 @@
 import logging
-from typing import Optional
+
 from PySide6 import QtGui, QtWidgets
+
 from ..config import TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..managers.ui_access_manager import Feature, PlanSurfaceAccessState
 from ..services.bid_clipboard_service import BidClipboardService
@@ -23,24 +24,24 @@ class ToolbarStateCoordinator:
         self._ui_state = ui_state_manager
         self._access = ui_access_manager
         self._project_data = project_data
-        self._copy_action: Optional[QtGui.QAction] = None
-        self._cut_action: Optional[QtGui.QAction] = None
-        self._paste_action: Optional[QtGui.QAction] = None
-        self._delete_action: Optional[QtGui.QAction] = None
-        self._undo_action: Optional[QtGui.QAction] = None
-        self._redo_action: Optional[QtGui.QAction] = None
-        self._duplicate_action: Optional[QtGui.QAction] = None
-        self._select_action: Optional[QtGui.QAction] = None
-        self._select_all_action: Optional[QtGui.QAction] = None
-        self._backout_action: Optional[QtGui.QAction] = None
+        self._copy_action: QtGui.QAction | None = None
+        self._cut_action: QtGui.QAction | None = None
+        self._paste_action: QtGui.QAction | None = None
+        self._delete_action: QtGui.QAction | None = None
+        self._undo_action: QtGui.QAction | None = None
+        self._redo_action: QtGui.QAction | None = None
+        self._duplicate_action: QtGui.QAction | None = None
+        self._select_action: QtGui.QAction | None = None
+        self._select_all_action: QtGui.QAction | None = None
+        self._backout_action: QtGui.QAction | None = None
         self._annotation_tool_actions: list[QtGui.QAction] = []
-        self._move_overlay_action: Optional[QtGui.QAction] = None
-        self._align_overlay_action: Optional[QtGui.QAction] = None
-        self._reset_overlay_image_action: Optional[QtGui.QAction] = None
-        self._cover_sheet_button: Optional[QtWidgets.QToolButton] = None
+        self._move_overlay_action: QtGui.QAction | None = None
+        self._align_overlay_action: QtGui.QAction | None = None
+        self._reset_overlay_image_action: QtGui.QAction | None = None
+        self._cover_sheet_button: QtWidgets.QToolButton | None = None
         self._page_settings_bar = None
         self._bid_layers_sidebar = None
-        self._place_action: Optional[QtGui.QAction] = None
+        self._place_action: QtGui.QAction | None = None
         self.plan_view = None
         self.plan_view_handler = None
         self.bid_clipboard = None
@@ -178,9 +179,7 @@ class ToolbarStateCoordinator:
             return False
         if not self.is_plan_page_context_current():
             return False
-        if not self._access.is_allowed(Feature.PLACE_PLAN_ITEMS):
-            return False
-        return True
+        return self._access.is_allowed(Feature.PLACE_PLAN_ITEMS)
 
     def current_backout_candidate_uid(self):
         if not self.is_backout_context_available():
@@ -265,9 +264,7 @@ class ToolbarStateCoordinator:
                     and self._access.is_allowed(Feature.COPY_BID)
                 )
         if self._cut_action:
-            if on_takeoff_tab:
-                self._cut_action.setEnabled(False)
-            elif on_summary_tab:
+            if on_takeoff_tab or on_summary_tab:
                 self._cut_action.setEnabled(False)
             else:
                 self._cut_action.setEnabled(
@@ -476,7 +473,7 @@ class ToolbarStateCoordinator:
             )
         self.refresh_backout_action()
 
-    def _active_placement_feature(self) -> Optional[Feature]:
+    def _active_placement_feature(self) -> Feature | None:
         if self._place_action and self._place_action.isChecked():
             return Feature.PLACE_PLAN_ITEMS
         if any(action.isChecked() for action in self._annotation_tool_actions):
@@ -598,11 +595,6 @@ class ToolbarStateCoordinator:
         feature = (
             Feature.DELETE_BID if self.bid_clipboard.is_cut else Feature.DUPLICATE_BID
         )
-        if not self._access.is_project_bid_clipboard_allowed(
-            feature,
-            target_file_path,
-            self.bid_clipboard.bid_refs,
-            target_project_uid,
-        ):
-            return False
-        return True
+        return self._access.is_project_bid_clipboard_allowed(
+            feature, target_file_path, self.bid_clipboard.bid_refs, target_project_uid
+        )

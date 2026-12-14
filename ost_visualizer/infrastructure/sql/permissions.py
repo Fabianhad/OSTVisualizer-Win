@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional
+
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
@@ -15,7 +15,7 @@ class SqlDatabasePermissionProbe:
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ) -> None:
         self._requests = SqlDescriptorConnectionFactory(
             descriptor_registry, credential_store
@@ -25,9 +25,11 @@ class SqlDatabasePermissionProbe:
     def can_edit(self, database_id: str) -> bool:
         try:
             request = self._requests.request(database_id, read_only=True)
-            with self._connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    require_sql_client_editability(cursor)
+            with (
+                self._connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                require_sql_client_editability(cursor)
         except SqlInfrastructureError:
             return False
         return True

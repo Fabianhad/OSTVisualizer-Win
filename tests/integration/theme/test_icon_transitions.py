@@ -6,6 +6,9 @@ from collections import Counter
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 from ost_visualizer.presentation.components.project_tree_view import ProjectView
 from ost_visualizer.presentation.main_window import MainWindow
@@ -17,8 +20,6 @@ from ost_visualizer.presentation.utils.annotation_style_controls import (
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete
 
 
 class PaletteWindow(MainWindow):

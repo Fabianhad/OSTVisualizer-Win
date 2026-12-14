@@ -1,10 +1,12 @@
+import contextlib
 import logging
 import sys
 import weakref
-from typing import Callable, List, Optional, Sequence, Set, Tuple
+from collections.abc import Callable, Sequence
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
-from .qt_lifecycle import delete_later_if_valid
+
 from ...application.utils.user_text import user_error_message
 from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
@@ -29,6 +31,7 @@ from ..texts import (
     MESSAGEBOX_TITLE_DELETE_VERIFICATION,
     MESSAGEBOX_TITLE_NOT_FOUND,
 )
+from .qt_lifecycle import delete_later_if_valid
 
 _Yes = QtWidgets.QMessageBox.StandardButton.Yes
 _No = QtWidgets.QMessageBox.StandardButton.No
@@ -38,7 +41,7 @@ SAVE_ANYWAY_LABEL = MESSAGEBOX_BUTTON_SAVE_ANYWAY
 GO_BACK_LABEL = MESSAGEBOX_BUTTON_GO_BACK
 _LOGGER = logging.getLogger(__name__)
 _LOGGER_NAMES = ("logger", "_logger", "LOGGER", "_LOGGER")
-_shutdown_probes: List[weakref.WeakMethod] = []
+_shutdown_probes: list[weakref.WeakMethod] = []
 _NOT_SHOWN_NOTE = f" {MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN}"
 
 
@@ -65,7 +68,7 @@ def application_shutting_down() -> bool:
     return False
 
 
-def _caller_logger(logger: Optional[logging.Logger], depth: int) -> logging.Logger:
+def _caller_logger(logger: logging.Logger | None, depth: int) -> logging.Logger:
     if logger is not None:
         return logger
     try:
@@ -83,9 +86,9 @@ def _log_shown_text(
     level: int,
     title: str,
     message: str,
-    exc: Optional[BaseException],
-    context: Optional[str],
-    logger: Optional[logging.Logger],
+    exc: BaseException | None,
+    context: str | None,
+    logger: logging.Logger | None,
     depth: int,
     note: str = "",
 ) -> logging.Logger:
@@ -98,10 +101,8 @@ def _log_shown_text(
         text = f"{context} [shown: {text}]"
     text += note
     exc_info = (type(exc), exc, exc.__traceback__) if exc is not None else None
-    try:
+    with contextlib.suppress(Exception):
         target.log(level, "%s", text, exc_info=exc_info, stacklevel=depth + 1)
-    except Exception:
-        pass
     return target
 
 
@@ -109,10 +110,10 @@ def log_user_notice(
     level: int,
     title: str,
     message: str,
-    exc: Optional[BaseException] = None,
+    exc: BaseException | None = None,
     *,
-    context: Optional[str] = None,
-    logger: Optional[logging.Logger] = None,
+    context: str | None = None,
+    logger: logging.Logger | None = None,
 ) -> None:
     _log_shown_text(level, title, message, exc, context, logger, 2)
 
@@ -120,13 +121,13 @@ def log_user_notice(
 def _report(
     level: int,
     show: Callable[..., object],
-    parent: Optional[QtWidgets.QWidget],
+    parent: QtWidgets.QWidget | None,
     title: str,
     message: str,
-    exc: Optional[BaseException],
-    context: Optional[str],
-    logger: Optional[logging.Logger],
-) -> Optional[QtWidgets.QMessageBox]:
+    exc: BaseException | None,
+    context: str | None,
+    logger: logging.Logger | None,
+) -> QtWidgets.QMessageBox | None:
     shutting_down = application_shutting_down()
     if exc is not None:
         level = max(level, logging.ERROR)
@@ -151,16 +152,14 @@ def _report(
     try:
         shown = show(parent, title, message)
     except Exception:
-        try:
+        with contextlib.suppress(Exception):
             target.exception("Failed to show the %s dialog", title, stacklevel=3)
-        except Exception:
-            pass
         return None
     return shown if isinstance(shown, QtWidgets.QMessageBox) else None
 
 
 def _non_modal_warning(
-    parent: Optional[QtWidgets.QWidget], title: str, message: str
+    parent: QtWidgets.QWidget | None, title: str, message: str
 ) -> QtWidgets.QMessageBox:
     owner = parent if isinstance(parent, QtWidgets.QWidget) else None
     box = QtWidgets.QMessageBox(
@@ -177,13 +176,13 @@ def _non_modal_warning(
 
 
 def show_error(
-    parent: Optional[QtWidgets.QWidget],
+    parent: QtWidgets.QWidget | None,
     title: str,
     message: str,
-    exc: Optional[BaseException] = None,
+    exc: BaseException | None = None,
     *,
-    context: Optional[str] = None,
-    logger: Optional[logging.Logger] = None,
+    context: str | None = None,
+    logger: logging.Logger | None = None,
 ) -> None:
     _report(
         logging.ERROR,
@@ -198,16 +197,16 @@ def show_error(
 
 
 def show_warning(
-    parent: Optional[QtWidgets.QWidget],
+    parent: QtWidgets.QWidget | None,
     title: str,
     message: str,
-    exc: Optional[BaseException] = None,
+    exc: BaseException | None = None,
     *,
-    context: Optional[str] = None,
-    logger: Optional[logging.Logger] = None,
+    context: str | None = None,
+    logger: logging.Logger | None = None,
     validation: bool = False,
     modal: bool = True,
-) -> Optional[QtWidgets.QMessageBox]:
+) -> QtWidgets.QMessageBox | None:
     return _report(
         logging.INFO if validation else logging.WARNING,
         QtWidgets.QMessageBox.warning if modal else _non_modal_warning,
@@ -221,12 +220,12 @@ def show_warning(
 
 
 def show_info(
-    parent: Optional[QtWidgets.QWidget],
+    parent: QtWidgets.QWidget | None,
     title: str,
     message: str,
     *,
-    context: Optional[str] = None,
-    logger: Optional[logging.Logger] = None,
+    context: str | None = None,
+    logger: logging.Logger | None = None,
 ) -> None:
     _report(
         logging.INFO,
@@ -278,7 +277,7 @@ def confirm_delete_page_with_contents(
 
 def confirm_save_discard_cancel(
     parent: QtWidgets.QWidget, title: str, message: str
-) -> Optional[bool]:
+) -> bool | None:
     _Cancel = QtWidgets.QMessageBox.StandardButton.Cancel
     reply = QtWidgets.QMessageBox.question(
         parent, title, message, _Yes | _No | _Cancel, _Cancel
@@ -293,9 +292,9 @@ def confirm_save_discard_cancel(
 def confirm_multi_delete(
     parent: QtWidgets.QWidget,
     title: str,
-    items: List[Tuple[str, str]],
-    used_uids: Set[str],
-) -> Optional[List[Tuple[str, str]]]:
+    items: list[tuple[str, str]],
+    used_uids: set[str],
+) -> list[tuple[str, str]] | None:
     in_use = [(name, uid) for name, uid in items if str(uid) in used_uids]
     deletable = [(name, uid) for name, uid in items if str(uid) not in used_uids]
     if in_use and deletable:
@@ -353,8 +352,8 @@ def queued_change_failure_message(error: BaseException) -> str:
 def confirm_all_or_nothing_delete(
     parent: QtWidgets.QWidget,
     title: str,
-    items: List[Tuple[str, str]],
-    blocked_uids: Set[str],
+    items: list[tuple[str, str]],
+    blocked_uids: set[str],
 ) -> bool:
     if not items:
         return False
@@ -387,9 +386,9 @@ def confirm_all_or_nothing_delete(
 
 def confirm_delete_conditions(
     parent: QtWidgets.QWidget,
-    names: List[Tuple[str, str]],
-) -> List[str]:
-    confirmed: List[str] = []
+    names: list[tuple[str, str]],
+) -> list[str]:
+    confirmed: list[str] = []
     for i, (uid, name) in enumerate(names):
         remaining = len(names) - i
         box = QtWidgets.QMessageBox(parent)

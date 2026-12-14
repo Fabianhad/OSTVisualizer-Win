@@ -2,11 +2,12 @@ import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_styles_by_tool,
 )
 from ost_visualizer.presentation.utils.font_catalog import (
@@ -15,7 +16,6 @@ from ost_visualizer.presentation.utils.font_catalog import (
     qfont_from_resolved_definition,
     resolve_font_definition,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 class FontCatalogTests(unittest.TestCase):
@@ -89,9 +89,11 @@ class FontCatalogTests(unittest.TestCase):
 
     def test_resolution_requires_gui_application(self):
         definition = FontDefinition("Arial", "Regular", 12, 400, False, False)
-        with patch.object(QtGui.QGuiApplication, "instance", return_value=None):
-            with self.assertRaises(RuntimeError):
-                resolve_font_definition(definition)
+        with (
+            patch.object(QtGui.QGuiApplication, "instance", return_value=None),
+            self.assertRaises(RuntimeError),
+        ):
+            resolve_font_definition(definition)
 
     def test_resolved_definition_round_trips_to_matching_qfont(self):
         resolved = resolve_font_definition(

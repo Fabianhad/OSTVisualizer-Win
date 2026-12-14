@@ -4,7 +4,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+
 import pyodbc
+from PySide6.QtWidgets import QApplication, QGraphicsTextItem
+
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
@@ -30,14 +33,12 @@ from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer im
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
-from PySide6.QtWidgets import QApplication, QGraphicsTextItem
+from tests.helpers import skips
 from tests.integration.mdb.text_style_support import (
     _ACCESS_DRIVER as _text_style_support__ACCESS_DRIVER,
     _IdentityCoordinateSystem as _text_style_support__IdentityCoordinateSystem,
     _project_settings_snapshot as _text_style_support__project_settings_snapshot,
-    _win32_client as _text_style_support__win32_client,
 )
-from tests.helpers import skips
 
 
 class TakeoffTextStylePersistenceTests(unittest.TestCase):
@@ -64,6 +65,7 @@ class TakeoffTextStylePersistenceTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=environment,
+                check=False,
             )
             self.assertEqual(
                 result.returncode,

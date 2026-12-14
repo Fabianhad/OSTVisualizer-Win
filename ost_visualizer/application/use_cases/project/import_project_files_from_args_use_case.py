@@ -1,21 +1,16 @@
 from __future__ import annotations
+
 import logging
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional
+
 from ....domain.entities.database_descriptor import DatabaseBackend
 from ....domain.entities.file_state import normalize_path
 from ....domain.entities.project_constants import is_deleted_bids_project_uid
 from ....domain.entities.workspace_state import (
     WORKSPACE_NODE_KIND_BID,
     WORKSPACE_NODE_KIND_PROJECT,
-)
-from ...dtos.collaboration_dtos import MutationOutcomeStatus, QueuedMutationResult
-from ...dtos.file_import_args import (
-    PROJECT_IMPORT_EXTENSION_OST,
-    ParsedProjectFileArg,
-    ProjectFileArgs,
-    RejectedProjectFileArg,
 )
 from ....shared.texts import (
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED,
@@ -27,18 +22,25 @@ from ....shared.texts import (
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_QUEUED,
 )
+from ...dtos.collaboration_dtos import MutationOutcomeStatus, QueuedMutationResult
+from ...dtos.file_import_args import (
+    PROJECT_IMPORT_EXTENSION_OST,
+    ParsedProjectFileArg,
+    ProjectFileArgs,
+    RejectedProjectFileArg,
+)
 
 
 @dataclass(frozen=True)
 class ProjectImportCurrentTarget:
-    file_path: Optional[str] = None
-    project_uid: Optional[str] = None
+    file_path: str | None = None
+    project_uid: str | None = None
 
 
 @dataclass(frozen=True)
 class ProjectImportTarget:
     file_path: str
-    project_uid: Optional[str] = None
+    project_uid: str | None = None
     import_as_orphaned_due_to_deleted_target: bool = False
 
 
@@ -47,16 +49,16 @@ class ProjectFileImportResult:
     source_path: str
     success: bool
     message: str
-    project_name: Optional[str] = None
-    outcome_status: Optional[MutationOutcomeStatus] = None
+    project_name: str | None = None
+    outcome_status: MutationOutcomeStatus | None = None
 
 
 @dataclass(frozen=True)
 class ProjectFileImportBatchResult:
-    results: List[ProjectFileImportResult] = field(default_factory=list)
-    rejected: List[RejectedProjectFileArg] = field(default_factory=list)
-    target_db_path: Optional[str] = None
-    selected_project_uid: Optional[str] = None
+    results: list[ProjectFileImportResult] = field(default_factory=list)
+    rejected: list[RejectedProjectFileArg] = field(default_factory=list)
+    target_db_path: str | None = None
+    selected_project_uid: str | None = None
     import_as_orphaned_due_to_deleted_target: bool = False
     refresh_pending: bool = False
     project_uids_before: frozenset[str] = field(default_factory=frozenset)
@@ -79,7 +81,7 @@ class ImportProjectFilesFromArgsUseCase:
         project_data_service,
         file_state_model,
         workspace_state_model,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._import_service = import_service
         self._project_data = project_data_service
@@ -91,7 +93,7 @@ class ImportProjectFilesFromArgsUseCase:
         self,
         args: ProjectFileArgs,
         flush_for_file: Callable[[str], bool],
-        current_target: Optional[ProjectImportCurrentTarget] = None,
+        current_target: ProjectImportCurrentTarget | None = None,
         refresh_after_import: bool = True,
     ) -> ProjectFileImportBatchResult:
         target = self.resolve_target(current_target)
@@ -174,7 +176,7 @@ class ImportProjectFilesFromArgsUseCase:
         target: ProjectImportTarget,
         callback: Callable[[ProjectFileImportBatchResult], None],
     ) -> None:
-        results: list[Optional[ProjectFileImportResult]] = [None] * len(args.files)
+        results: list[ProjectFileImportResult | None] = [None] * len(args.files)
         remaining = len(args.files)
         if not remaining:
             callback(
@@ -258,7 +260,7 @@ class ImportProjectFilesFromArgsUseCase:
                     target.project_uid,
                     on_result,
                 )
-            except Exception as exc:
+            except Exception:
                 self._logger.exception(
                     "Project file import could not be queued for %s", item.path
                 )
@@ -334,7 +336,7 @@ class ImportProjectFilesFromArgsUseCase:
                     target.project_uid,
                     refresh=False,
                 )
-        except Exception as exc:
+        except Exception:
             self._logger.exception("Project file import failed for %s", item.path)
             return ProjectFileImportResult(
                 source_path=item.path,
@@ -358,8 +360,8 @@ class ImportProjectFilesFromArgsUseCase:
         )
 
     def _mark_successes_refresh_failed(
-        self, results: List[ProjectFileImportResult]
-    ) -> List[ProjectFileImportResult]:
+        self, results: list[ProjectFileImportResult]
+    ) -> list[ProjectFileImportResult]:
         return [
             (
                 replace(
@@ -377,12 +379,12 @@ class ImportProjectFilesFromArgsUseCase:
 
     def _with_single_success_project_name(
         self,
-        results: List[ProjectFileImportResult],
+        results: list[ProjectFileImportResult],
         file_path: str,
-        project_uid: Optional[str],
-    ) -> List[ProjectFileImportResult]:
+        project_uid: str | None,
+    ) -> list[ProjectFileImportResult]:
         project_name = self._project_name(file_path, project_uid)
-        updated: List[ProjectFileImportResult] = []
+        updated: list[ProjectFileImportResult] = []
         for result in results:
             if result.success and project_name:
                 updated.append(replace(result, project_name=project_name))
@@ -391,8 +393,8 @@ class ImportProjectFilesFromArgsUseCase:
         return updated
 
     def resolve_target(
-        self, current_target: Optional[ProjectImportCurrentTarget]
-    ) -> Optional[ProjectImportTarget]:
+        self, current_target: ProjectImportCurrentTarget | None
+    ) -> ProjectImportTarget | None:
         enabled_paths = self._enabled_existing_paths()
         if not enabled_paths:
             return None
@@ -416,9 +418,7 @@ class ImportProjectFilesFromArgsUseCase:
             if not entry.is_checked:
                 continue
             locator = entry.runtime_locator
-            if entry.backend == DatabaseBackend.SQL_SERVER:
-                paths[normalize_path(locator)] = locator
-            elif Path(locator).is_file():
+            if entry.backend == DatabaseBackend.SQL_SERVER or Path(locator).is_file():
                 paths[normalize_path(locator)] = locator
         return paths
 
@@ -426,8 +426,8 @@ class ImportProjectFilesFromArgsUseCase:
         self,
         file_path: str,
         enabled_paths: dict[str, str],
-        project_uid: Optional[str] = None,
-    ) -> Optional[ProjectImportTarget]:
+        project_uid: str | None = None,
+    ) -> ProjectImportTarget | None:
         resolved = enabled_paths.get(normalize_path(file_path))
         if not resolved:
             return None
@@ -441,7 +441,7 @@ class ImportProjectFilesFromArgsUseCase:
 
     def _workspace_target(
         self, enabled_paths: dict[str, str]
-    ) -> Optional[ProjectImportTarget]:
+    ) -> ProjectImportTarget | None:
         selected = self._workspace_state_model.state.project_workspace.selected_node
         if selected is None:
             return None
@@ -456,7 +456,7 @@ class ImportProjectFilesFromArgsUseCase:
             )
         return self._target_if_enabled(selected.file_path, enabled_paths, project_uid)
 
-    def _project_uid_for_bid(self, file_path: str, bid_uid: str) -> Optional[str]:
+    def _project_uid_for_bid(self, file_path: str, bid_uid: str) -> str | None:
         target_norm = normalize_path(file_path)
         hierarchy = self._project_data.get_hierarchy()
         for file_entry in hierarchy.loaded_files:
@@ -477,7 +477,7 @@ class ImportProjectFilesFromArgsUseCase:
 
     def _detect_new_project_uid(
         self, file_path: str, before_uids: Iterable[str]
-    ) -> Optional[str]:
+    ) -> str | None:
         before = {str(uid) for uid in before_uids}
         after = self._project_uids_for_file(file_path)
         new_uids = sorted(after - before)
@@ -485,9 +485,7 @@ class ImportProjectFilesFromArgsUseCase:
             return new_uids[0]
         return None
 
-    def _project_name(
-        self, file_path: str, project_uid: Optional[str]
-    ) -> Optional[str]:
+    def _project_name(self, file_path: str, project_uid: str | None) -> str | None:
         if not project_uid:
             return None
         target_norm = normalize_path(file_path)

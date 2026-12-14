@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.elevation_text import (
     ELEVATION_TEXT_PATTERNS,
     is_elevation_text,
@@ -594,9 +595,11 @@ class ElevationTextInchMarkAndRangeTests(unittest.TestCase):
         from ost_visualizer.domain.services.elevation_text import elevation_text_inches
 
         for text in ("9" * 400 + "'x", "9" * 400 + "'6\"", "1" + "0" * 400 + '"'):
-            with self.subTest(length=len(text)):
-                with self.assertRaisesRegex(ValueError, "out of range"):
-                    elevation_text_inches(text)
+            with (
+                self.subTest(length=len(text)),
+                self.assertRaisesRegex(ValueError, "out of range"),
+            ):
+                elevation_text_inches(text)
 
     def test_large_finite_values_are_still_read(self):
         from ost_visualizer.domain.services.elevation_text import elevation_text_inches

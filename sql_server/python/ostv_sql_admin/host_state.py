@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import argparse
 import ipaddress
 import json
@@ -9,14 +10,15 @@ import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+
 from .common import (
     PRIVATE_STATE_ROOT,
     atomic_write_private,
     load_environment,
     read_secret,
     redact_text,
-    require_private_directory,
     require_marker,
+    require_private_directory,
     require_private_file,
     write_secret,
 )
@@ -92,7 +94,7 @@ def sync_credential_endpoint() -> dict[str, object]:
             raise ExceptionGroup(
                 "Credential endpoint synchronization and rollback both failed.",
                 (update_error, *rollback_errors),
-            )
+            ) from update_error
         raise
     return {
         "status": "credential-endpoint-synchronized",
@@ -124,7 +126,8 @@ def sync_bootstrap_password() -> dict[str, object]:
                 raise RuntimeError(
                     "The protected bootstrap credential disagrees with the private configuration."
                 )
-            line = "OSTV_SA_PASSWORD=" + bootstrap.password
+            result.append("OSTV_SA_PASSWORD=" + bootstrap.password)
+            continue
         result.append(line)
     if not found:
         raise RuntimeError(
@@ -206,12 +209,12 @@ def render_wireguard_config() -> dict[str, object]:
     require_private_file(private_path, label="WireGuard server private key")
     private_key = _read_wireguard_key(private_path)
     network = ipaddress.ip_interface(
-        f'{values["OSTV_WG_SERVER_ADDRESS"]}/{values["OSTV_WG_PREFIX_LENGTH"]}'
+        f"{values['OSTV_WG_SERVER_ADDRESS']}/{values['OSTV_WG_PREFIX_LENGTH']}"
     )
     blocks = [
         "[Interface]",
         f"Address = {network}",
-        f'ListenPort = {int(values["OSTV_WG_LISTEN_PORT"])}',
+        f"ListenPort = {int(values['OSTV_WG_LISTEN_PORT'])}",
         f"PrivateKey = {private_key}",
         "",
     ]
@@ -243,7 +246,7 @@ def create_wireguard_peer(
         raise RuntimeError("The WireGuard peer name is invalid.")
     values = load_environment()
     network = ipaddress.ip_interface(
-        f'{values["OSTV_WG_SERVER_ADDRESS"]}/{values["OSTV_WG_PREFIX_LENGTH"]}'
+        f"{values['OSTV_WG_SERVER_ADDRESS']}/{values['OSTV_WG_PREFIX_LENGTH']}"
     )
     try:
         peer = ipaddress.ip_address(peer_ip)
@@ -291,12 +294,12 @@ def create_wireguard_peer(
             "",
             "[Peer]",
             f"PublicKey = {server_public}",
-            f'Endpoint = {endpoint}:{int(values["OSTV_WG_LISTEN_PORT"])}',
+            f"Endpoint = {endpoint}:{int(values['OSTV_WG_LISTEN_PORT'])}",
             f"AllowedIPs = {network.ip}/32",
             "PersistentKeepalive = 25",
             "",
-            f'# SQL Server: {network.ip},{int(values["OSTV_SQL_VPN_PORT"])}',
-            f'# Certificate name: {values["OSTV_SQL_CERTIFICATE_NAME"]}',
+            f"# SQL Server: {network.ip},{int(values['OSTV_SQL_VPN_PORT'])}",
+            f"# Certificate name: {values['OSTV_SQL_CERTIFICATE_NAME']}",
             "",
         )
     )
@@ -393,8 +396,7 @@ def _run_command(
         command,
         check=False,
         env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
     )
     if result.returncode != 0:

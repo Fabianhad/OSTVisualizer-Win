@@ -1,7 +1,10 @@
 from __future__ import annotations
+
+import contextlib
 from dataclasses import replace
-from typing import Optional
+
 import pyodbc
+
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     DatabaseChange,
@@ -28,9 +31,6 @@ from ...application.interfaces.i_database_descriptor_registry import (
 from ...application.interfaces.i_remote_change_reader import IRemoteChangeReader
 from ...domain.entities.file_results import BidLoadResult
 from ...domain.entities.page import build_pages_from_bid_data
-from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
-from .descriptor_connection import SqlDescriptorConnectionFactory
-from .reader import SqlProjectReader
 from ...shared.texts import (
     REMOTE_CHANGE_READER_MESSAGE_A_SQL_HYDRATION_QUERY_EXCEEDS_THE,
     REMOTE_CHANGE_READER_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE,
@@ -40,6 +40,9 @@ from ...shared.texts import (
     REMOTE_CHANGE_READER_MESSAGE_THE_SQL_HYDRATION_REPLAY_QUERY_ORDER,
     REMOTE_CHANGE_READER_MESSAGE_THE_SQL_TAKEOFF_HYDRATION_BATCH_RETURNED,
 )
+from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
+from .descriptor_connection import SqlDescriptorConnectionFactory
+from .reader import SqlProjectReader
 
 _MAX_HYDRATION_BATCH_PARAMETERS = 2000
 _MAX_HYDRATION_BATCH_QUERIES = 400
@@ -50,7 +53,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ) -> None:
         self._requests = SqlDescriptorConnectionFactory(
             descriptor_registry, credential_store
@@ -698,7 +701,5 @@ def _normalized_sql(sql) -> str:
 
 
 def _rollback(connection) -> None:
-    try:
+    with contextlib.suppress(pyodbc.Error):
         connection.rollback()
-    except pyodbc.Error:
-        pass

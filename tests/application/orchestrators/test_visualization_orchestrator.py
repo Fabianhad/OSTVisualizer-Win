@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.orchestrators.visualization_orchestrator import (
     VisualizationOrchestrator,
 )

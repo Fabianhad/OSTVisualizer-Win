@@ -4,6 +4,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QComboBox
 from shiboken6 import delete
+
 from ost_visualizer.presentation.utils.combo_identity import (
     AmbiguousComboIdentityError,
     resolve_editable_combo_uid,

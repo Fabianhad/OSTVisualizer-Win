@@ -2,27 +2,17 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.condition_quantity_service import (
     compute_page_quantities,
 )
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
-    CALC_LINEAR_BOTH_SIDES,
-    CALC_LINEAR_LENGTH,
-    CALC_VOLUME,
     UOM_CUBIC_FEET,
-    UOM_EACH,
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_M2,
     UOM_M3,
     UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
     normalize_condition_uoms_for_system,
 )
 from tests.integration.quantities.uom_support import (
@@ -88,7 +78,9 @@ class ConditionUomConsistencyTests(unittest.TestCase):
         )[condition.uid]
         # 120 in = 10 ft = 3.048 m; 20 sq ft = 1.8580608 m2; 5 cu ft = 0.14158423296 m3.
         expected_quantities = (3.048, 1.8580608, 0.14158423296)
-        for actual, expected in zip(first_quantities, expected_quantities):
+        for actual, expected in zip(
+            first_quantities, expected_quantities, strict=False
+        ):
             self.assertAlmostEqual(actual, expected)
         for _iteration in range(3):
             normalize_condition_uoms_for_system(condition, metric=True)

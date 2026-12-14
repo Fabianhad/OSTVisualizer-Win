@@ -1,12 +1,10 @@
 import threading
 import unittest
 from dataclasses import FrozenInstanceError
-from ost_visualizer.application.interfaces.i_database_maintenance import (
-    DatabaseMaintenanceError,
-)
+from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
-from unittest.mock import Mock
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
     DatabaseMaintenanceResult,
@@ -21,9 +19,9 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyFileEntry,
 )
 from ost_visualizer.shared.texts import (
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_COMPACT_REPAIR_COMPLETED_SUCCESSFULLY,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_COMPACTION_COMPLETED_BUT_RELOAD_AND_UNLOAD,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_COMPACTION_COMPLETED_BUT_THE_RELOAD_FAILED,
-    DATABASE_MAINTENANCE_SERVICE_MESSAGE_COMPACT_REPAIR_COMPLETED_SUCCESSFULLY,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_DATABASE_MAINTENANCE_IS_ALREADY_RUNNING,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST,
     DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_MAINTENANCE_WAS,
@@ -146,7 +144,7 @@ class _MaintenanceCase(unittest.TestCase):
         return target, self.service.prepare(target)
 
     def _assert_retry_can_acquire(self):
-        target, prepared = self._prepare()
+        _target, prepared = self._prepare()
         self.service.discard(prepared)
 
 
@@ -212,13 +210,15 @@ class MaintenanceRefreshTests(_MaintenanceCase):
             ),
             (
                 locked,
-                "Database maintenance failed. The file is open in another program. "
-                "Close it there and try again.",
+                (
+                    "Database maintenance failed. The file is open in another program. "
+                    "Close it there and try again."
+                ),
             ),
         ):
             with self.subTest(error=error):
 
-                def fail(_locator):
+                def fail(_locator, *, error=error):
                     raise error
 
                 self.backend.compact_work = fail
@@ -344,7 +344,9 @@ class MaintenanceServiceOwnershipTests(_MaintenanceCase):
                     self.backend.identity = object()
                 self.assertFalse(self.service.is_target_current(target))
                 self.trace.clear()
-                with self.assertRaisesRegex(DatabaseMaintenanceError, "selected database changed"):
+                with self.assertRaisesRegex(
+                    DatabaseMaintenanceError, "selected database changed"
+                ):
                     self.service.prepare(target)
                 self.assertEqual(
                     self.trace[-1], ("release", "db.mdb", target.source_identity)
@@ -477,7 +479,9 @@ class MaintenanceBoundaryTests(_MaintenanceCase):
                 self.backend.prepare_error = prepare_error
                 original_release = self.backend.release_target
 
-                def failing_release(locator, identity):
+                def failing_release(
+                    locator, identity, *, original_release=original_release
+                ):
                     original_release(locator, identity)
                     raise PermissionError("release failed")
 
@@ -652,13 +656,17 @@ class MaintenanceFailureTextTests(unittest.TestCase):
         self.backend.compact.side_effect = RuntimeError(DEVELOPER_DETAIL)
         with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
             result = self.service.compact("C:/db.mdb")
-        self.assertEqual(result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE))
+        self.assertEqual(
+            result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE)
+        )
         self.assert_logged_once_with_detail(logs)
 
     def test_a_developer_error_in_the_commit_shows_the_generic_text(self):
         with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
             result = self.finish_with_commit_error(RuntimeError(DEVELOPER_DETAIL))
-        self.assertEqual(result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE))
+        self.assertEqual(
+            result, DatabaseMaintenanceResult(False, UNEXPECTED_MAINTENANCE)
+        )
         self.assert_logged_once_with_detail(logs)
 
     def test_a_maintenance_error_in_the_commit_shows_its_text(self):

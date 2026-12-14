@@ -1,6 +1,8 @@
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
+
+import tests.integration.navigation.test_token_overlap as test_navigation_token_overlap
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     ConcurrencyToken,
@@ -8,7 +10,6 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
 )
 from ost_visualizer.domain.entities.condition import Condition
-import tests.integration.navigation.test_token_overlap as test_navigation_token_overlap
 from tests.helpers.sql.collaboration import (
     _batch,
     _change,
@@ -106,7 +107,12 @@ class LocalMutationNavigationHandoffTests(unittest.TestCase):
         )
         self.assertEqual(self.context.fixture.model.get_selected_pages(), ["1"])
         self.assertTrue(
-            all(a is b for a, b in zip(self.pages, self.context.data.get_all_pages()))
+            all(
+                a is b
+                for a, b in zip(
+                    self.pages, self.context.data.get_all_pages(), strict=False
+                )
+            )
         )
         self.assertEqual(
             self.context.tokens.expected_versions("database", (self.fixture.resource,))[

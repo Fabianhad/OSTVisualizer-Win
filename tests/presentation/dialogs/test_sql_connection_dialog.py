@@ -1,48 +1,37 @@
-import os
-import unittest
 import dataclasses
+import json
+import os
+import secrets
+import unittest
+
+from PySide6 import QtWidgets
 from shiboken6 import delete, isValid
+
 from ost_visualizer.presentation import config
+from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
+    SqlConnectionDialog,
+)
 from tests.presentation.dialogs.sql_dialog_support import (
     NoModalWarnings,
     RecordingIconProvider,
     form_rows,
     margins,
 )
-from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialog,
-)
-from PySide6 import QtWidgets
-import json
-import secrets
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialog,
-    SqlConnectionDialogResult,
-)
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from tests.helpers.sql.database_foundation_support import (
-    _IconProvider as _database_foundation_support__IconProvider,
-    _app as _database_foundation_support__app,
-)
 from dataclasses import replace
 from unittest.mock import Mock, patch
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    SqlDatabaseCreationResult,
-    SqlDatabaseRuntimeCredentials,
-)
+
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
 )
-from tests.helpers.sql.creation_handoff_support import (
-    _CREATOR as _creation_handoff_support__CREATOR,
-    _RUNTIME as _creation_handoff_support__RUNTIME,
+from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
+    SqlConnectionDialogResult,
 )
 from ost_visualizer.presentation.texts import (
     SQL_CONNECTION_DIALOG_BUTTON_CONNECT,
@@ -59,6 +48,14 @@ from ost_visualizer.presentation.texts import (
     SQL_CONNECTION_DIALOG_PLACEHOLDER_LOCALHOST_SERVER_INSTANCE_OR_HOST_PORT,
     SQL_CONNECTION_DIALOG_TITLE_SQL_SERVER,
     SQL_CONNECTION_DIALOG_TITLE_SQL_SERVER_AUTHENTICATION,
+)
+from tests.helpers.sql.creation_handoff_support import (
+    _CREATOR as _creation_handoff_support__CREATOR,
+    _RUNTIME as _creation_handoff_support__RUNTIME,
+)
+from tests.helpers.sql.database_foundation_support import (
+    _app as _database_foundation_support__app,
+    _IconProvider as _database_foundation_support__IconProvider,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -702,12 +699,12 @@ class SqlConnectionDialogLayoutConstantsTests(NoModalWarnings, unittest.TestCase
 
     def test_the_connection_dialog_layouts_use_the_configured_constants(self):
         module = "ost_visualizer.presentation.dialogs.sql_connection_dialog"
-        with patch(f"{module}.COMPACT_SPACING", 23), patch(
-            f"{module}.RELAXED_SPACING", 29
-        ), patch(f"{module}.NO_MARGINS", (1, 2, 3, 4)), patch(
-            f"{module}.RELAXED_MARGINS", (7, 8, 9, 10)
-        ), patch(
-            f"{module}.SQL_CONNECTION_DIALOG_WIDTH", 411
+        with (
+            patch(f"{module}.COMPACT_SPACING", 23),
+            patch(f"{module}.RELAXED_SPACING", 29),
+            patch(f"{module}.NO_MARGINS", (1, 2, 3, 4)),
+            patch(f"{module}.RELAXED_MARGINS", (7, 8, 9, 10)),
+            patch(f"{module}.SQL_CONNECTION_DIALOG_WIDTH", 411),
         ):
             dialog = SqlConnectionDialog(
                 RecordingIconProvider(), creator_for=_creation_handoff_support__CREATOR

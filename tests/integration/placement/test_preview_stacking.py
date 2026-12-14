@@ -3,6 +3,11 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtGui import QPainterPath
+from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsPathItem, QGraphicsRectItem
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -25,10 +30,6 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_ren
 from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
     TakeoffRenderer,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtGui import QPainterPath
-from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsPathItem, QGraphicsRectItem
-from shiboken6 import delete, isValid
 from tests.integration.annotations.dimension_support import _page_info
 from tests.presentation.components.plan_view.overlay_support import (
     FakeColorService,
@@ -131,7 +132,7 @@ class PlacementPreviewStackingTests(unittest.TestCase):
             color="#ff0000",
             properties={},
         )
-        results, uid_to_items = (
+        results, _uid_to_items = (
             self.view._scene_builder._annotation_renderer.create_all_annotation_items(
                 [(ANNOTATION_UID, annotation)], _page_info(), "p1"
             )

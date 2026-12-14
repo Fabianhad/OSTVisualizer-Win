@@ -2,6 +2,9 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.cover_sheet import JobStatus
@@ -25,35 +28,9 @@ from ost_visualizer.presentation.config import (
     PAYROLL_CLASS_WINDOW_HEIGHT,
     PAYROLL_CLASS_WINDOW_WIDTH,
 )
-from ost_visualizer.presentation.dialogs.areas_dialog import (
-    BidAreaPickerDialog as MasterBidAreaPickerDialog,
-    BidAreasDialog as MasterBidAreasDialog,
-)
-from ost_visualizer.presentation.dialogs.condition_types_dialog import (
-    ConditionTypesDialog as MasterConditionTypesDialog,
-)
-from ost_visualizer.presentation.dialogs.employees_dialog import (
-    EmployeesDialog as MasterEmployeesDialog,
-)
-from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
-    JobStatusesDialog as MasterJobStatusesDialog,
-)
-from ost_visualizer.presentation.dialogs.layers_dialog import (
-    LayersDialog as MasterLayersDialog,
-    LayersDialogMode,
-)
-from ost_visualizer.presentation.dialogs.open_files_dialog import (
-    OpenFilesDialog as MasterOpenFilesDialog,
-)
-from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
-    PayrollClassListDialog as MasterPayrollClassListDialog,
-)
 from ost_visualizer.presentation.utils.tree_widget import DEFAULT_TREE_ROW_HEIGHT
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -409,7 +386,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
                     submissions = []
                     completions = []
 
-                    def save(changes):
+                    def save(changes, *, submissions=submissions):
                         submissions.append(
                             {
                                 key: [dict(row) for row in changes[key]]
@@ -420,7 +397,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
                             False if len(submissions) == 1 else {"new_0": "created-1"}
                         )
 
-                    def queue(changes, completed):
+                    def queue(changes, completed, *, completions=completions):
                         save(changes)
                         completions.append(completed)
                         return True
@@ -503,7 +480,11 @@ class MasterDataDialogContractTests(unittest.TestCase):
         for make_dialog, mutate in cases:
             for action in ("close", "cancel", "escape"):
                 save_calls = []
-                dialog = make_dialog(lambda changes: save_calls.append(changes) or True)
+                dialog = make_dialog(
+                    lambda changes, *, save_calls=save_calls: (
+                        save_calls.append(changes) or True
+                    )
+                )
                 try:
                     mutate(dialog)
                     if action == "close":
@@ -544,7 +525,11 @@ class MasterDataDialogContractTests(unittest.TestCase):
         )
         for make_dialog, mutate in cases:
             save_calls = []
-            dialog = make_dialog(lambda changes: save_calls.append(changes) or True)
+            dialog = make_dialog(
+                lambda changes, *, save_calls=save_calls: (
+                    save_calls.append(changes) or True
+                )
+            )
             try:
                 mutate(dialog)
                 dialog.accept()

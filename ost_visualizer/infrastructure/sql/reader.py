@@ -1,12 +1,16 @@
 from __future__ import annotations
+
 import logging
-from contextlib import contextmanager
-from typing import Generator, Optional
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+
 import pyodbc
+
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
+from ...shared.texts import READER_MESSAGE_THE_SQL_SERVER_DATABASE_DESCRIPTOR_IS
 from ..database.schema_inspector_contract import IDatabaseSchemaInspector
 from ..mdb.mdb_reader import MdbReader
 from .connection_manager import (
@@ -20,7 +24,6 @@ from .schema_definition import SQL_SCHEMA_V1
 from .schema_inspector import SqlSchemaInspector
 from .schema_validator import SqlSchemaValidator
 from .write_schema import CurrentSqlWriteSchema
-from ...shared.texts import READER_MESSAGE_THE_SQL_SERVER_DATABASE_DESCRIPTOR_IS
 
 
 class SqlProjectReader(MdbReader):
@@ -28,8 +31,8 @@ class SqlProjectReader(MdbReader):
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        connection_manager: Optional[SqlConnectionManager] = None,
-        logger: Optional[logging.Logger] = None,
+        connection_manager: SqlConnectionManager | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self._descriptor_registry = descriptor_registry
@@ -55,10 +58,8 @@ class SqlProjectReader(MdbReader):
                 completed = True
             finally:
                 if not completed:
-                    try:
+                    with suppress(pyodbc.Error):
                         lease.rollback()
-                    except pyodbc.Error:
-                        pass
 
     def parse_file(self, database_id: str):
         with self._connection(database_id) as lease:
@@ -87,7 +88,7 @@ class SqlProjectReader(MdbReader):
 
     @staticmethod
     def _record_caught_read_error(
-        _exc: BaseException, _locator: Optional[str] = None
+        _exc: BaseException, _locator: str | None = None
     ) -> bool:
         return True
 

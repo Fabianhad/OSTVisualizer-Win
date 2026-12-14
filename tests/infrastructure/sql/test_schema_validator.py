@@ -1,10 +1,9 @@
-from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-import unittest
 import os
+import unittest
 from dataclasses import replace
+
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import (
-    SqlSchemaInspector,
     SqlSchemaInventory,
 )
 from ost_visualizer.infrastructure.sql.schema_validator import (
@@ -16,30 +15,24 @@ from tests.helpers.sql.cleanup_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.infrastructure.mdb.database_creator import (
-    get_reference_schema_model,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import (
-    SQL_SCHEMA_V1,
-    schema_record_is_canonical,
-)
 from ost_visualizer.infrastructure.database.schema_model import (
     sql_server_type_for_access,
+)
+from ost_visualizer.infrastructure.mdb.database_creator import (
+    get_reference_schema_model,
 )
 from ost_visualizer.infrastructure.sql.schema_inspector import (
     SqlCheckConstraintInventory,
     SqlColumnInventory,
     SqlForeignKeyInventory,
     SqlIndexInventory,
-    SqlSchemaInventory,
+    SqlModuleInventory,
 )
 from ost_visualizer.infrastructure.sql.schema_validator import (
-    SqlSchemaValidator,
     _matches_default,
     _matches_type,
     _normalize_filter,
 )
-from ost_visualizer.infrastructure.sql.schema_inspector import SqlModuleInventory
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -247,42 +240,42 @@ def _canonical_inventory():
                     "dbo", table.name, f"PK_{table.name}", True, True, primary, ""
                 )
             )
-        for index in table.indexes:
-            indexes.append(
-                SqlIndexInventory(
-                    "dbo",
-                    table.name,
-                    index.name,
-                    index.unique,
-                    False,
-                    index.columns,
-                    "",
-                )
-            )
-        for column in table.columns:
-            columns.append(
-                _inventory_column(
-                    "dbo",
-                    table.name,
-                    column.name,
-                    sql_server_type_for_access(column.access_type),
-                    not column.required,
-                    column.access_type.strip().upper() == "COUNTER",
-                    column.default or "",
-                )
-            )
-    for key in core.foreign_keys:
-        foreign_keys.append(
-            SqlForeignKeyInventory(
-                key.name,
+        indexes.extend(
+            SqlIndexInventory(
                 "dbo",
-                key.child_table,
-                key.child_column,
-                "dbo",
-                key.parent_table,
-                key.parent_column,
+                table.name,
+                index.name,
+                index.unique,
+                False,
+                index.columns,
+                "",
             )
+            for index in table.indexes
         )
+        columns.extend(
+            _inventory_column(
+                "dbo",
+                table.name,
+                column.name,
+                sql_server_type_for_access(column.access_type),
+                not column.required,
+                column.access_type.strip().upper() == "COUNTER",
+                column.default or "",
+            )
+            for column in table.columns
+        )
+    foreign_keys.extend(
+        SqlForeignKeyInventory(
+            key.name,
+            "dbo",
+            key.child_table,
+            key.child_column,
+            "dbo",
+            key.parent_table,
+            key.parent_column,
+        )
+        for key in core.foreign_keys
+    )
     for table in SQL_SCHEMA_V1.tables:
         tables.add((table.schema, table.name))
         indexes.append(
@@ -302,32 +295,32 @@ def _canonical_inventory():
                     table.schema, table.name, name, True, False, unique_columns, ""
                 )
             )
-        for index in table.indexes:
-            indexes.append(
-                SqlIndexInventory(
-                    table.schema,
-                    table.name,
-                    index.name,
-                    index.unique,
-                    False,
-                    index.columns,
-                    index.filter_expression,
-                )
+        indexes.extend(
+            SqlIndexInventory(
+                table.schema,
+                table.name,
+                index.name,
+                index.unique,
+                False,
+                index.columns,
+                index.filter_expression,
             )
-        for column in table.columns:
-            columns.append(
-                _inventory_column(
-                    table.schema,
-                    table.name,
-                    column.name,
-                    column.data_type,
-                    column.nullable,
-                    column.identity,
-                    column.default,
-                )
+            for index in table.indexes
+        )
+        columns.extend(
+            _inventory_column(
+                table.schema,
+                table.name,
+                column.name,
+                column.data_type,
+                column.nullable,
+                column.identity,
+                column.default,
             )
+            for column in table.columns
+        )
         for key in table.foreign_keys:
-            for child, parent in zip(key.columns, key.referenced_columns):
+            for child, parent in zip(key.columns, key.referenced_columns, strict=False):
                 foreign_keys.append(
                     SqlForeignKeyInventory(
                         key.name,
@@ -435,8 +428,10 @@ class SchemaValidatorCanonicalInventoryTests(unittest.TestCase):
             "dbo.Bids.JobName": replace(canonical, columns=without(job_name)),
             "dbo.Bids.Extra.unexpected": replace(
                 canonical,
-                columns=canonical.columns
-                + (_inventory_column("dbo", "Bids", "Extra", "int", True, False),),
+                columns=(
+                    *canonical.columns,
+                    _inventory_column("dbo", "Bids", "Extra", "int", True, False),
+                ),
             ),
             "dbo.Bids.JobName (type)": replace(
                 canonical, columns=swapped(job_name, data_type="int", max_length=4)
@@ -546,8 +541,10 @@ class SchemaValidatorCanonicalInventoryTests(unittest.TestCase):
 
         sessions_pk = pick(
             canonical.indexes,
-            lambda i: (i.schema_name, i.table_name, i.primary_key)
-            == ("ostv", "Sessions", True),
+            lambda i: (
+                (i.schema_name, i.table_name, i.primary_key)
+                == ("ostv", "Sessions", True)
+            ),
         )
         heartbeat = pick(
             canonical.indexes,
@@ -571,8 +568,10 @@ class SchemaValidatorCanonicalInventoryTests(unittest.TestCase):
         )
         session_id = pick(
             canonical.columns,
-            lambda c: (c.schema_name, c.table_name, c.column_name)
-            == ("ostv", "Sessions", "SessionId"),
+            lambda c: (
+                (c.schema_name, c.table_name, c.column_name)
+                == ("ostv", "Sessions", "SessionId")
+            ),
         )
         self.assertEqual(cascade_fk.on_delete_action, "CASCADE")
         cases = {
@@ -955,7 +954,10 @@ class SchemaValidatorConstraintDriftTests(unittest.TestCase):
         self,
     ):
         canonical = self.canonical
-        ostv = lambda index: index.schema_name == "ostv"  # noqa: E731
+
+        def ostv(index):
+            return index.schema_name == "ostv"
+
         sessions_pk = next(
             i
             for i in canonical.indexes
@@ -1217,17 +1219,18 @@ class SchemaValidatorScopeTests(unittest.TestCase):
         # Evidence for decision D1 (see A1.json open2_decision): all three places of
         # SqlProjectWriter that insert a dbo row and read its identity back use
         # "OUTPUT INSERTED.[UID] VALUES" with no INTO target.
+        import contextlib
+        from types import SimpleNamespace
+
         from ost_visualizer.infrastructure.sql.write_schema import (
             CurrentSqlWriteSchema,
         )
         from tests.infrastructure.sql.test_writer import (
+            _plain_writer,
             _ScriptedConnection,
             _ScriptedCursor,
-            _plain_writer,
             strict_cursor,
         )
-        import contextlib
-        from types import SimpleNamespace
 
         schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
         writer = _plain_writer()
@@ -1286,6 +1289,7 @@ class SchemaValidatorScopeTests(unittest.TestCase):
         # SQL Server restriction. Source-text guard: a third statement of this
         # shape must be classified before this count changes.
         import inspect
+
         from ost_visualizer.infrastructure.sql import collaboration_store
 
         source = inspect.getsource(collaboration_store)
@@ -1362,7 +1366,7 @@ class SchemaValidatorScopeTests(unittest.TestCase):
             "dbo", "BidLayers", "Notes", "nvarchar", 100, 0, True, False, False, ""
         )
         with_column = replace(
-            self.canonical, columns=self.canonical.columns + (extra_nullable_column,)
+            self.canonical, columns=(*self.canonical.columns, extra_nullable_column)
         )
         self.assertEqual(
             self.problems(with_column), ("dbo.BidLayers.Notes.unexpected",)
@@ -1371,7 +1375,7 @@ class SchemaValidatorScopeTests(unittest.TestCase):
             "ostv", "Sessions", "Notes", "nvarchar", 100, 0, True, False, False, ""
         )
         with_ostv_column = replace(
-            self.canonical, columns=self.canonical.columns + (extra_ostv_column,)
+            self.canonical, columns=(*self.canonical.columns, extra_ostv_column)
         )
         self.assertEqual(
             self.problems(with_ostv_column), ("ostv.Sessions.Notes.unexpected",)

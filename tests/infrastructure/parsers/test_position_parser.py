@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services import elevation_text
 from ost_visualizer.infrastructure.parsers import position_parser
 from ost_visualizer.infrastructure.parsers.position_parser import (
@@ -130,9 +131,8 @@ class FractionalInchesParsingTests(unittest.TestCase):
 
     def test_unreadable_values_are_refused(self):
         for text in ("", "abc", "1/0x", "1/2/3"):
-            with self.subTest(text=text):
-                with self.assertRaises(ValueError):
-                    self.parse(text)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.parse(text)
 
     def test_any_unicode_whitespace_separates_a_mixed_number_like_a_space(self):
         separators = {
@@ -153,9 +153,8 @@ class FractionalInchesParsingTests(unittest.TestCase):
 
     def test_unicode_whitespace_does_not_make_a_malformed_fraction_readable(self):
         for text in ("1 /2/3", "abc ", "1 1/0x", " "):
-            with self.subTest(text=text):
-                with self.assertRaises(ValueError):
-                    self.parse(text)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.parse(text)
 
 
 class ZeroDenominatorElevationTests(unittest.TestCase):
@@ -176,15 +175,13 @@ class ZeroDenominatorElevationTests(unittest.TestCase):
 
     def test_extracting_an_elevation_with_a_zero_denominator_is_a_value_error(self):
         for name in ('Wall @B 1/0"', 'Slab @T 6 1/0"', "Slab @T 12' 6 1/0\""):
-            with self.subTest(name=name):
-                with self.assertRaises(ValueError):
-                    extract_z_value_from_name(name)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                extract_z_value_from_name(name)
 
     def test_converting_an_elevation_with_a_zero_denominator_is_a_value_error(self):
         for metric in (True, False):
-            with self.subTest(metric=metric):
-                with self.assertRaises(ValueError):
-                    convert_elevation_in_name('Wall @B 1/0"', metric)
+            with self.subTest(metric=metric), self.assertRaises(ValueError):
+                convert_elevation_in_name('Wall @B 1/0"', metric)
 
     def test_a_failed_lookup_is_not_cached_and_valid_names_are_unaffected(self):
         with self.assertRaises(ValueError):
@@ -1028,7 +1025,7 @@ class MetricFormattingDropsRoundingNoiseTests(unittest.TestCase):
     def test_every_two_decimal_centimetre_value_is_stable_under_repeated_conversion(
         self,
     ):
-        for hundredths in range(0, 2001):
+        for hundredths in range(2001):
             text = f"Wall @T {hundredths / 100:.2f} cm"
             with self.subTest(text=text):
                 once = convert_elevation_in_name(text, True)

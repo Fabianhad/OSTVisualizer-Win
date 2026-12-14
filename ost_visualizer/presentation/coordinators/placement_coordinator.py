@@ -1,5 +1,6 @@
+import contextlib
 from enum import Enum, auto
-from typing import Optional
+
 from ..managers.ui_access_manager import MAIN_PLAN_SURFACE_ID, Feature
 from .navigation_state_machine import NavState
 
@@ -22,7 +23,7 @@ class PlacementCoordinator:
         self._state = PlacementState.IDLE
         self._nav = None
         self._area_placement_in_progress = False
-        self._condition_type: Optional[int] = None
+        self._condition_type: int | None = None
         self._condition_identities: tuple[tuple[str, object], ...] = ()
 
     def set_nav(self, nav) -> None:
@@ -37,7 +38,7 @@ class PlacementCoordinator:
         return self._state != PlacementState.IDLE
 
     @property
-    def condition_uid(self) -> Optional[str]:
+    def condition_uid(self) -> str | None:
         return self._ui_state.place_condition_uid
 
     def set_plan_view(self, view) -> None:
@@ -131,12 +132,11 @@ class PlacementCoordinator:
     def _has_active_page_context(self) -> bool:
         if not self._ui_state.active_page_uid:
             return False
-        if self._nav and self._nav.current_state not in (
-            NavState.BID_ACTIVE_PAGES_SELECTED,
-            NavState.PLACE_MODE,
-        ):
-            return False
-        return True
+        return not (
+            self._nav
+            and self._nav.current_state
+            not in (NavState.BID_ACTIVE_PAGES_SELECTED, NavState.PLACE_MODE)
+        )
 
     def _normalize_place_condition_uids(
         self, active_uid: str, condition_uids: list
@@ -146,7 +146,7 @@ class PlacementCoordinator:
         active_type = active.condition_type if active is not None else None
         ordered = []
         seen = set()
-        for uid in list(condition_uids or []) + [active_uid]:
+        for uid in [*list(condition_uids or []), active_uid]:
             condition = conditions.get(uid) if uid else None
             if (
                 not uid
@@ -223,10 +223,8 @@ class PlacementCoordinator:
             (view.area_placement_in_progress, self._on_area_placement_changed),
         )
         for signal, callback in connections:
-            try:
+            with contextlib.suppress(RuntimeError):
                 signal.disconnect(callback)
-            except RuntimeError:
-                pass
 
     def cleanup(self) -> None:
         if self._plan_view:

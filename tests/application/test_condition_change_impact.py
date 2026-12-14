@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.condition_change_impact import (
     condition_changes_require_mesh_refresh,
     condition_changes_require_plan_refresh,
@@ -60,16 +61,54 @@ class ConditionChangesRequirePlanRefreshTests(unittest.TestCase):
         self.assertTrue(condition_changes_require_plan_refresh([], ["unknown"]))
 
 
-MESH_FIELDS = (
-    "color_fill condition_type depth display_size drop_run drop_value height is_top "
-    "layer_uid pattern rise run shape thickness width z_value"
-).split()
-PLAN_ONLY_FIELDS = (
-    "backout calc_type1 calc_type2 calc_type3 display_dimension display_grid_while_drawing "
-    "display_name gap grid grid_size1 grid_size2 is_curved_segment name round_quantity "
-    "round_up spacing trim uom1 uom2 uom3"
-).split()
-METADATA_FIELDS = "cdn_type_uid condition_folder condition_type_catalog folder_uid notes ref_no".split()
+MESH_FIELDS = [
+    "color_fill",
+    "condition_type",
+    "depth",
+    "display_size",
+    "drop_run",
+    "drop_value",
+    "height",
+    "is_top",
+    "layer_uid",
+    "pattern",
+    "rise",
+    "run",
+    "shape",
+    "thickness",
+    "width",
+    "z_value",
+]
+PLAN_ONLY_FIELDS = [
+    "backout",
+    "calc_type1",
+    "calc_type2",
+    "calc_type3",
+    "display_dimension",
+    "display_grid_while_drawing",
+    "display_name",
+    "gap",
+    "grid",
+    "grid_size1",
+    "grid_size2",
+    "is_curved_segment",
+    "name",
+    "round_quantity",
+    "round_up",
+    "spacing",
+    "trim",
+    "uom1",
+    "uom2",
+    "uom3",
+]
+METADATA_FIELDS = [
+    "cdn_type_uid",
+    "condition_folder",
+    "condition_type_catalog",
+    "folder_uid",
+    "notes",
+    "ref_no",
+]
 
 
 class ConditionFieldClassificationTableTests(unittest.TestCase):

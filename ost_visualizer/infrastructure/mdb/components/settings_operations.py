@@ -1,8 +1,31 @@
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any
+
 import pyodbc
+
 from ....domain.entities.area import BidAreaChangeset
 from ....domain.services.uom_service import normalize_uoms_for_calculations
+from ....shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
+    SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
+    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTI,
+    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_PARENT_IS_NOT_AUTHORITATIVE,
+    SETTINGS_OPERATIONS_MESSAGE_NEW_BID_AREA_PARENT_GRAPH_CONTAINS,
+    SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_3,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
+    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
+)
 from ...database.bid_owned_identity import (
     DanglingBidOwnedReferenceError,
     MissingBidOwnedUidError,
@@ -32,27 +55,6 @@ from .overlay_rect import (
     replacement_overlay_storage_values,
 )
 from .serialization import encode_text_blob
-from ....shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
-    SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
-    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTI,
-    SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_PARENT_IS_NOT_AUTHORITATIVE,
-    SETTINGS_OPERATIONS_MESSAGE_NEW_BID_AREA_PARENT_GRAPH_CONTAINS,
-    SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_10,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_3,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_4,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_5,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_6,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_7,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_8,
-    SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_9,
-)
 
 
 def _require_unique_master_data_row(cursor, table: str, uid: int) -> None:
@@ -264,7 +266,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     {
                         local_uid: assigned_uid
                         for (local_uid, _folder), assigned_uid in zip(
-                            pending_new_folders, new_folder_uids
+                            pending_new_folders, new_folder_uids, strict=False
                         )
                     }
                 )
@@ -511,8 +513,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         for uid in deleted:
             if uid not in parent_by_uid:
                 raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={uid} does not belong to "
-                    f"Bids.UID={bid_uid}."
+                    f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}."
                 )
             del parent_by_uid[uid]
         for uid, parent_uid in tuple(parent_by_uid.items()):
@@ -546,8 +547,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 ) from exc
             if key not in parent_by_uid:
                 raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={key} does not belong to "
-                    f"Bids.UID={bid_uid}."
+                    f"BidPageFolders.UID={key} does not belong to Bids.UID={bid_uid}."
                 )
             return key
 
@@ -555,8 +555,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             uid = str(int(folder["uid"]))
             if uid not in parent_by_uid:
                 raise MissingBidOwnedUidError(
-                    f"BidPageFolders.UID={uid} does not belong to "
-                    f"Bids.UID={bid_uid}."
+                    f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}."
                 )
             parent_by_uid[uid] = resolve_parent(folder.get("parent_uid"))
         for index, folder in enumerate(new_folders):
@@ -663,13 +662,14 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             f"[{column}]" for column in selected_condition_columns
         ]
         cursor.execute(
-            f"SELECT {', '.join(select_columns)} "
-            "FROM [BidConditions] WHERE [BidUID]=?",
+            f"SELECT {', '.join(select_columns)} FROM [BidConditions] WHERE [BidUID]=?",
             bid_uid_int,
         )
         rows = cursor.fetchall()
         for row in rows:
-            row_data = dict(zip([c.strip("[]") for c in select_columns], row))
+            row_data = dict(
+                zip([c.strip("[]") for c in select_columns], row, strict=False)
+            )
             uid = row_data["UID"]
             name = row_data["Name"]
             old_u1 = int(row_data.get("UOM1") or 0)
@@ -743,8 +743,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    "SELECT [UID] FROM [BidComments] "
-                    f"WHERE [BidUID]=? AND {where_sql}",
+                    f"SELECT [UID] FROM [BidComments] WHERE [BidUID]=? AND {where_sql}",
                     bid_uid,
                     *where_params,
                 )
@@ -774,8 +773,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidPageUID", page_chunk
                 )
                 cursor.execute(
-                    "SELECT [UID] FROM [BidTakeoffs] "
-                    f"WHERE [BidUID]=? AND {where_sql}",
+                    f"SELECT [UID] FROM [BidTakeoffs] WHERE [BidUID]=? AND {where_sql}",
                     bid_uid,
                     *where_params,
                 )
@@ -915,8 +913,8 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         self._execute_uid_in_delete_chunks(cursor, "BidPages", "UID", page_ints)
 
     def save_job_statuses(
-        self, db_path: str, changes: Dict[str, Any]
-    ) -> Optional[Dict[str, str]]:
+        self, db_path: str, changes: dict[str, Any]
+    ) -> dict[str, str] | None:
         uid_map: dict[str, str] = {}
         try:
             with self._connection(db_path) as conn:
@@ -981,7 +979,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                         cursor, schema, "JobStatuses", len(new_statuses)
                     )
                 )
-                for s, assigned_uid in zip(new_statuses, new_status_uids):
+                for s, assigned_uid in zip(new_statuses, new_status_uids, strict=False):
                     try:
                         locked_val = -1 if s.get("locked") else 0
                         self._execute_insert_values(
@@ -1160,7 +1158,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                         cursor, schema, "Employees", len(new_employees)
                     )
                 )
-                for e, assigned_uid in zip(new_employees, new_employee_uids):
+                for e, assigned_uid in zip(
+                    new_employees, new_employee_uids, strict=False
+                ):
                     try:
                         raw_pc_uid = e.pay_class_uid
                         pc_uid_val = (
@@ -1202,8 +1202,8 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             return None
 
     def save_pay_classes(
-        self, db_path: str, changes: Dict[str, Any]
-    ) -> Optional[Dict[str, str]]:
+        self, db_path: str, changes: dict[str, Any]
+    ) -> dict[str, str] | None:
         uid_map: dict[str, str] = {}
         try:
             with self._connection(db_path) as conn:
@@ -1274,7 +1274,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                         cursor, schema, "PayClasses", len(new_pay_classes)
                     )
                 )
-                for pc, assigned_uid in zip(new_pay_classes, new_pay_class_uids):
+                for pc, assigned_uid in zip(
+                    new_pay_classes, new_pay_class_uids, strict=False
+                ):
                     try:
                         self._execute_insert_values(
                             cursor,
@@ -1379,7 +1381,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 )
                 for item, assigned_uid in zip(
-                    new_condition_types, new_condition_type_uids
+                    new_condition_types, new_condition_type_uids, strict=False
                 ):
                     temp_uid = str(item.get("uid", ""))
                     try:
@@ -1467,7 +1469,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             for uid, parent_uid in existing_parent_by_uid.items()
             if uid not in deleted
         }
-        final_parent_by_uid.update({uid: None for uid in pending_uids})
+        final_parent_by_uid.update(dict.fromkeys(pending_uids))
 
         def resolve_parent(raw_parent_uid, child_uid: str) -> str | None:
             if raw_parent_uid in (None, "", 0, "0"):
@@ -1647,7 +1649,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 uid_map.update(
                     {
                         area.uid: str(assigned_uid)
-                        for area, assigned_uid in zip(new_areas, new_area_uids)
+                        for area, assigned_uid in zip(
+                            new_areas, new_area_uids, strict=False
+                        )
                     }
                 )
                 for area in ordered_new_areas:

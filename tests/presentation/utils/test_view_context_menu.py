@@ -1,25 +1,12 @@
+import os
+import unittest
+
 from PySide6 import QtWidgets
-from ost_visualizer.presentation.utils.view_context_menu import (
-    CONTEXT_CLIPBOARD_ACTIONS,
-    add_common_context_submenus,
-    add_context_clipboard_actions,
-    add_context_command_submenu,
-    add_context_page_actions,
-    context_command_state,
-    add_reassign_condition_submenu,
-    add_selected_annotation_style_actions,
-    build_selected_annotation_style_context_state,
-    build_selected_takeoff_context_state,
-)
-from ost_visualizer.presentation.utils.compact_context_menu import (
-    COMPACT_CONTEXT_MENU_MAX_VISIBLE_ROWS,
-    COMPACT_CONTEXT_MENU_NEXT_TEXT,
-    COMPACT_CONTEXT_MENU_PREVIOUS_TEXT,
-)
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    get_annotation_style_for_tool,
-    set_annotation_style_for_tool,
-)
+
+from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.pattern import SOLID
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_COPY,
     ACTION_CUT,
@@ -28,18 +15,28 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_PASTE,
 )
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.domain.entities.pattern import SOLID
-import unittest
-import os
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    get_annotation_style_for_tool,
+    set_annotation_style_for_tool,
+)
+from ost_visualizer.presentation.utils.compact_context_menu import (
+    COMPACT_CONTEXT_MENU_MAX_VISIBLE_ROWS,
+    COMPACT_CONTEXT_MENU_NEXT_TEXT,
+    COMPACT_CONTEXT_MENU_PREVIOUS_TEXT,
+)
+from ost_visualizer.presentation.utils.view_context_menu import (
+    add_common_context_submenus,
+    add_context_clipboard_actions,
+    add_context_command_submenu,
+    add_context_page_actions,
+    add_reassign_condition_submenu,
+    add_selected_annotation_style_actions,
+    build_selected_annotation_style_context_state,
+    build_selected_takeoff_context_state,
+    context_command_state,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.utils.view_context_menu import (
-    build_selected_takeoff_context_state,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
 from ost_visualizer.presentation.texts import (
     VIEW_CONTEXT_MENU_ACTION_PX,
     VIEW_CONTEXT_MENU_ACTION_SELECT_COLOR,
@@ -871,7 +868,7 @@ class ViewContextMenuTests(unittest.TestCase):
                     uid="rect-1", annotation_type="rect", width=width
                 )
                 state = build_selected_annotation_style_context_state(
-                    ["rect-1"], lambda _uid: annotation
+                    ["rect-1"], lambda _uid, *, annotation=annotation: annotation
                 )
                 menu = QtWidgets.QMenu()
                 try:
@@ -899,7 +896,7 @@ class ViewContextMenuTests(unittest.TestCase):
                 )
                 state = build_selected_annotation_style_context_state(
                     ["line-1"],
-                    lambda _uid: annotation,
+                    lambda _uid, *, annotation=annotation: annotation,
                 )
                 menu = QtWidgets.QMenu()
                 try:
@@ -937,7 +934,7 @@ class ViewContextMenuTests(unittest.TestCase):
             with self.subTest(annotation_type=annotation_type):
                 annotation = BidAnnotation(uid="a", annotation_type=annotation_type)
                 state = build_selected_annotation_style_context_state(
-                    ["a"], lambda _uid: annotation
+                    ["a"], lambda _uid, *, annotation=annotation: annotation
                 )
                 self.assertEqual(state.annotation_uids, ["a"])
                 self.assertFalse(state.show_color)

@@ -1,9 +1,13 @@
 from __future__ import annotations
+
+import contextlib
 import logging
 import math
-from typing import Callable, Mapping, Optional, Sequence, Union
+from collections.abc import Callable, Mapping, Sequence
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QTimer, Signal
+
 from ...application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
     normalize_scene_page_uids,
@@ -23,8 +27,16 @@ from ..config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
 from ..managers.context_menu_manager import ContextMenuManager
 from ..managers.shortcut_registry import KEY_DELETE_SELECTION
 from ..modes.cursor import CURSOR_MODE_DEFAULT, CURSOR_MODE_PAN, CURSOR_MODE_ZOOM
-from ..utils.dialog import exec_transient_menu
+from ..texts import (
+    MESH_VIEW_ACTION_ASSIGN_TO_CURRENT_AREA,
+    MESH_VIEW_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
+    MESH_VIEW_ACTION_SET_AS_CURVED_SEGMENT,
+    MESH_VIEW_LABEL_PASTE,
+    MESH_VIEW_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
+    MESH_VIEW_LOG_TOWER_CRANE_MODEL_COULD_NOT_BE,
+)
 from ..utils.overlay_context_menu import resolve_overlay_menu_action
+from ..utils.qt_lifecycle import exec_transient_menu
 from ..utils.theme import set_palette_background
 from ..utils.view_context_menu import (
     SelectedTakeoffContextState,
@@ -42,14 +54,6 @@ from ..visualization.assets.tower_crane_models import (
 from ..visualization.native_page_plane import NativePageImagePlaneData
 from ..visualization.render_surface_metrics import RenderSurfaceMetrics
 from . import ost_renderer
-from ..texts import (
-    MESH_VIEW_ACTION_ASSIGN_TO_CURRENT_AREA,
-    MESH_VIEW_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
-    MESH_VIEW_ACTION_SET_AS_CURVED_SEGMENT,
-    MESH_VIEW_LABEL_PASTE,
-    MESH_VIEW_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
-    MESH_VIEW_LOG_TOWER_CRANE_MODEL_COULD_NOT_BE,
-)
 
 logger = logging.getLogger(__name__)
 _CLICK_DRAG_THRESHOLD_PX = 3
@@ -87,11 +91,11 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._render_surface_size: tuple[int, int] | None = None
         self._surface_window: QtGui.QWindow | None = None
         self._surface_screen: QtGui.QScreen | None = None
-        self._current_bid_ref: Optional[BidRef] = None
+        self._current_bid_ref: BidRef | None = None
         self._displayed_scene_page_uids: tuple[str, ...] = ()
-        self._loading_bid_ref: Optional[BidRef] = None
-        self._accepted_scene_bid_ref: Optional[BidRef] = None
-        self._requested_scene_page_uids: Optional[tuple[str, ...]] = None
+        self._loading_bid_ref: BidRef | None = None
+        self._accepted_scene_bid_ref: BidRef | None = None
+        self._requested_scene_page_uids: tuple[str, ...] | None = None
         self._page_floor_elevations: dict[str, float] = {}
         self._latest_scene_generation = 0
         self._scene_refresh_pending = False
@@ -112,10 +116,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WA_NativeWindow)
         self.setAttribute(QtCore.Qt.WA_NoSystemBackground)
         self._set_palette_background()
-        self._last_mouse_pos: Optional[QtCore.QPointF] = None
+        self._last_mouse_pos: QtCore.QPointF | None = None
         self._zoom_reference_distance: float = 0.0
         self._cursor_mode: str = CURSOR_MODE_DEFAULT
-        self._zoom_cursor: Optional[QtGui.QCursor] = None
+        self._zoom_cursor: QtGui.QCursor | None = None
         self._animation_timer = QTimer(self)
         self._animation_timer.timeout.connect(self._on_animation_frame)
         self._animation_timer.setInterval(0)
@@ -126,10 +130,10 @@ class OpenGLViewer(QtWidgets.QWidget):
             self._apply_queued_mesh_data, QtCore.Qt.ConnectionType.QueuedConnection
         )
         self._camera_moving = False
-        self._click_pos: Optional[QtCore.QPointF] = None
+        self._click_pos: QtCore.QPointF | None = None
         self._click_threshold = _CLICK_DRAG_THRESHOLD_PX
         self._dragged = False
-        self._right_button_press_pos: Optional[QtCore.QPointF] = None
+        self._right_button_press_pos: QtCore.QPointF | None = None
         self._right_button_press_timer = QtCore.QElapsedTimer()
         self._right_button_dragged = False
         self._suppress_next_context_menu = False
@@ -140,18 +144,18 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._negative_check_fn = lambda _uids: False
         self._curved_check_fn = lambda _uids: (False, False)
         self._selected_context_state_fn = None
-        self._plan_texture_provider: Optional[
+        self._plan_texture_provider: (
             Callable[
-                [Sequence[str], Mapping[str, float]],
-                Optional[NativePageImagePlaneData],
+                [Sequence[str], Mapping[str, float]], NativePageImagePlaneData | None
             ]
-        ] = None
-        self._current_plan_texture: Optional[NativePageImagePlaneData] = None
+            | None
+        ) = None
+        self._current_plan_texture: NativePageImagePlaneData | None = None
         self._has_visible_plan_texture = False
         self._image_show_mode: int = 0
         self._context_menu_command_trigger = None
         self._context_menu_action_state = None
-        self._context_menu_conditions_fn = lambda: {}
+        self._context_menu_conditions_fn = dict
         self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.DefaultContextMenu)
 
     def paintEngine(self) -> None:
@@ -236,9 +240,8 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._resize_render_surface()
 
     def refresh_viewport(self) -> None:
-        if self._resize_render_surface():
-            if self._render_suspended:
-                self._renderer.clear_frame()
+        if self._resize_render_surface() and self._render_suspended:
+            self._renderer.clear_frame()
         self.update()
 
     def _current_render_surface_metrics(self) -> RenderSurfaceMetrics:
@@ -266,12 +269,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         )
         if surface_window is not self._surface_window:
             if self._surface_window is not None:
-                try:
+                with contextlib.suppress(RuntimeError, TypeError):
                     self._surface_window.screenChanged.disconnect(
                         self._on_surface_screen_changed
                     )
-                except (RuntimeError, TypeError):
-                    pass
             self._surface_window = surface_window
             if surface_window is not None:
                 surface_window.screenChanged.connect(self._on_surface_screen_changed)
@@ -282,12 +283,10 @@ class OpenGLViewer(QtWidgets.QWidget):
         if screen is self._surface_screen:
             return
         if self._surface_screen is not None:
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 self._surface_screen.logicalDotsPerInchChanged.disconnect(
                     self._on_surface_dpi_changed
                 )
-            except (RuntimeError, TypeError):
-                pass
         self._surface_screen = screen
         if screen is not None:
             screen.logicalDotsPerInchChanged.connect(self._on_surface_dpi_changed)
@@ -431,11 +430,10 @@ class OpenGLViewer(QtWidgets.QWidget):
                 self._renderer.camera.pan(delta.x(), delta.y())
             elif event.buttons() & QtCore.Qt.RightButton:
                 self._renderer.camera.rotate(delta.x(), delta.y())
-        else:
-            if event.buttons() & QtCore.Qt.LeftButton:
-                self._renderer.camera.rotate(delta.x(), delta.y())
-            elif event.buttons() & QtCore.Qt.RightButton:
-                self._renderer.camera.pan(delta.x(), delta.y())
+        elif event.buttons() & QtCore.Qt.LeftButton:
+            self._renderer.camera.rotate(delta.x(), delta.y())
+        elif event.buttons() & QtCore.Qt.RightButton:
+            self._renderer.camera.pan(delta.x(), delta.y())
         self._last_mouse_pos = position
         self.update()
         event.accept()
@@ -511,12 +509,11 @@ class OpenGLViewer(QtWidgets.QWidget):
                         scene.set_selected(i, True)
                         if tk_uid not in selected_uids:
                             selected_uids.append(tk_uid)
-                elif cond_uid:
-                    if scene.get_condition_uid(i) == cond_uid:
-                        scene.set_selected(i, True)
-                        uid = scene.get_takeoff_uid(i)
-                        if uid and uid not in selected_uids:
-                            selected_uids.append(uid)
+                elif cond_uid and scene.get_condition_uid(i) == cond_uid:
+                    scene.set_selected(i, True)
+                    uid = scene.get_takeoff_uid(i)
+                    if uid and uid not in selected_uids:
+                        selected_uids.append(uid)
             self._selected_takeoff_uids = selected_uids
         self.mesh_clicked.emit(list(self._selected_takeoff_uids))
         self.update()
@@ -584,7 +581,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._context_menu_action_state = action_state_fn
 
     def set_context_menu_conditions_fn(self, fn) -> None:
-        self._context_menu_conditions_fn = fn or (lambda: {})
+        self._context_menu_conditions_fn = fn or dict
 
     def set_cursor_mode(self, mode: str) -> None:
         self._cursor_mode = mode
@@ -776,14 +773,13 @@ class OpenGLViewer(QtWidgets.QWidget):
             if curved_action or assign_action or negative_action:
                 menu.addSeparator()
         overlay_action, original_action = self._add_common_context_submenus(menu)
-        if has_selected_takeoffs:
-            if selected_state.reassign_geometry_type is not None:
-                reassign_condition_menu = add_reassign_condition_submenu(
-                    menu,
-                    dict(self._context_menu_conditions_fn() or {}),
-                    selected_state.reassign_geometry_type,
-                    enabled=edit_enabled,
-                )
+        if has_selected_takeoffs and selected_state.reassign_geometry_type is not None:
+            reassign_condition_menu = add_reassign_condition_submenu(
+                menu,
+                dict(self._context_menu_conditions_fn() or {}),
+                selected_state.reassign_geometry_type,
+                enabled=edit_enabled,
+            )
         menu.addSeparator()
         if has_selected_takeoffs:
             self._add_context_clipboard_actions(menu)
@@ -1015,7 +1011,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._apply_section_cuts()
         self.update()
 
-    def section_cut_offset_feet(self, cut: str) -> Optional[float]:
+    def section_cut_offset_feet(self, cut: str) -> float | None:
         fraction = self._section_cut_fractions[cut]
         if fraction >= 1.0:
             return None
@@ -1024,7 +1020,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             return None
         return fraction * (extent[1] - extent[0]) / MODEL_UNITS_PER_FOOT
 
-    def _section_cut_extent(self, axis: int) -> Optional[tuple[float, float]]:
+    def _section_cut_extent(self, axis: int) -> tuple[float, float] | None:
         if self._renderer is None:
             return None
         bounds = self._renderer.scene.get_bounds()
@@ -1046,7 +1042,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             position = extent[0] + fraction * (extent[1] - extent[0])
             self._renderer.set_section_cut(axis, True, position)
 
-    def set_background_color(self, color: Union[QtGui.QColor, Sequence[float]]) -> None:
+    def set_background_color(self, color: QtGui.QColor | Sequence[float]) -> None:
         if isinstance(color, QtGui.QColor):
             r, g, b, a = color.getRgbF()
         else:
@@ -1072,12 +1068,10 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def set_plan_texture_provider(
         self,
-        provider: Optional[
-            Callable[
-                [Sequence[str], Mapping[str, float]],
-                Optional[NativePageImagePlaneData],
-            ]
-        ],
+        provider: Callable[
+            [Sequence[str], Mapping[str, float]], NativePageImagePlaneData | None
+        ]
+        | None,
     ) -> None:
         self._plan_texture_provider = provider
 
@@ -1100,8 +1094,8 @@ class OpenGLViewer(QtWidgets.QWidget):
         *,
         scene_identity: MeshSceneIdentity,
         page_floor_elevations: Mapping[str, float],
-        condition_uids: Optional[Sequence[str]] = None,
-        takeoff_uids: Optional[Sequence[str]] = None,
+        condition_uids: Sequence[str] | None = None,
+        takeoff_uids: Sequence[str] | None = None,
         tower_cranes: Sequence[TowerCranePlacement] = (),
     ) -> None:
         if self._destroyed:
@@ -1154,9 +1148,7 @@ class OpenGLViewer(QtWidgets.QWidget):
             return False
         if scene_identity.page_uids != self._requested_scene_page_uids:
             return False
-        if scene_identity.generation <= self._latest_scene_generation:
-            return False
-        return True
+        return not scene_identity.generation <= self._latest_scene_generation
 
     @staticmethod
     def _validate_mesh_buffer_lengths(
@@ -1164,8 +1156,8 @@ class OpenGLViewer(QtWidgets.QWidget):
         normals_list: Sequence[Sequence[float]],
         indices_list: Sequence[Sequence[int]],
         colors: Sequence[object],
-        condition_uids: Optional[Sequence[str]] = None,
-        takeoff_uids: Optional[Sequence[str]] = None,
+        condition_uids: Sequence[str] | None = None,
+        takeoff_uids: Sequence[str] | None = None,
     ) -> None:
         expected = len(vertices_list)
         lengths = {
@@ -1230,8 +1222,8 @@ class OpenGLViewer(QtWidgets.QWidget):
         colors: Sequence[object],
         scene_identity: MeshSceneIdentity,
         page_floor_elevations: Mapping[str, float],
-        condition_uids: Optional[Sequence[str]] = None,
-        takeoff_uids: Optional[Sequence[str]] = None,
+        condition_uids: Sequence[str] | None = None,
+        takeoff_uids: Sequence[str] | None = None,
         tower_cranes: Sequence[TowerCranePlacement] = (),
     ) -> None:
         self._validate_mesh_buffer_lengths(
@@ -1253,7 +1245,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         meshes = []
         footing_colors: dict[str, tuple[float, float, float]] = {}
         for i, (verts, norms, idxs, color) in enumerate(
-            zip(vertices_list, normals_list, indices_list, colors)
+            zip(vertices_list, normals_list, indices_list, colors, strict=False)
         ):
             if not verts or not idxs:
                 continue
@@ -1415,8 +1407,8 @@ class OpenGLViewer(QtWidgets.QWidget):
     def discard_saved_camera_states(
         self,
         *,
-        bid_ref: Optional[BidRef] = None,
-        file_path: Optional[str] = None,
+        bid_ref: BidRef | None = None,
+        file_path: str | None = None,
     ) -> None:
         if bid_ref is not None and file_path is not None:
             raise ValueError("Specify either bid_ref or file_path, not both")
@@ -1441,7 +1433,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         dz = state[2] - state[5]
         return dx * dx + dy * dy + dz * dz > 1e-12 and 1.0 < state[6] < 179.0
 
-    def _restore_saved_camera(self, bid_ref: Optional[BidRef], bounds) -> bool:
+    def _restore_saved_camera(self, bid_ref: BidRef | None, bounds) -> bool:
         if bid_ref is None:
             return False
         state = self._saved_camera_states.get(bid_ref)
@@ -1534,10 +1526,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         )
         if not has_scene and not has_plan:
             return None
-        if has_scene:
-            bounds = self._renderer.scene.get_bounds()
-        else:
-            bounds = ost_renderer.Box3()
+        bounds = self._renderer.scene.get_bounds() if has_scene else ost_renderer.Box3()
         if has_plan:
             plan = self._current_plan_texture
             padding = max(max(plan.page_width, plan.page_height) * 0.001, 0.05)
@@ -1637,7 +1626,7 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._has_visible_plan_texture = False
         self._context_menu_command_trigger = None
         self._context_menu_action_state = None
-        self._context_menu_conditions_fn = lambda: {}
+        self._context_menu_conditions_fn = dict
         self._zoom_cursor = None
         self._disconnect_surface_notifications()
         self._animation_timer.stop()
@@ -1660,19 +1649,15 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def _disconnect_surface_notifications(self) -> None:
         if self._surface_window is not None:
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 self._surface_window.screenChanged.disconnect(
                     self._on_surface_screen_changed
                 )
-            except (RuntimeError, TypeError):
-                pass
         if self._surface_screen is not None:
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 self._surface_screen.logicalDotsPerInchChanged.disconnect(
                     self._on_surface_dpi_changed
                 )
-            except (RuntimeError, TypeError):
-                pass
         self._surface_window = None
         self._surface_screen = None
 

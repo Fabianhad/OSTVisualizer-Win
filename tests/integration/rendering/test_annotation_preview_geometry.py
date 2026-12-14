@@ -1,9 +1,11 @@
 import math
 import unittest
 from unittest.mock import patch
-from PySide6.QtWidgets import QApplication
-import tests.presentation.components.plan_view.test_view as view_fixtures
+
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtWidgets import QApplication
+
+import tests.presentation.components.plan_view.test_view as view_fixtures
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
@@ -60,6 +62,7 @@ class AnnotationDragPreviewTests(unittest.TestCase):
 
     def test_ink_body_preview_uses_snapped_candidate_not_raw_mouse_delta(self):
         from PySide6.QtGui import QTransform
+
         from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
             AnnotationItemRenderer,
         )
@@ -74,7 +77,7 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                         "ink",
                         "ink",
                         page_uid="p1",
-                        position=prefix + [10.0, 10.0, 20.0, 20.0, 30.0, 10.0],
+                        position=[*prefix, 10.0, 10.0, 20.0, 20.0, 30.0, 10.0],
                     )
                     rendered, _ = AnnotationItemRenderer(
                         cs
@@ -82,7 +85,9 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                     item = rendered[0][0]
                     view._scene.addItem(item)
                     transform = QTransform().rotate(rotation)
-                    view._current_page_transform = lambda: transform
+                    view._current_page_transform = lambda *, transform=transform: (
+                        transform
+                    )
                     item.setTransform(transform)
                     view._current_annotations = {"ink": annotation}
                     view._uid_to_items = {"ink": [item]}
@@ -100,11 +105,11 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                     self.assertEqual(view._drag_last_valid_new_pos, candidate)
 
     def test_rotated_oval_resize_preview_equals_reconstructed_geometry(self):
-        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-            AnnotationItemRenderer,
-        )
         from ost_visualizer.presentation.components.plan_view.components.input_handler import (
             _rotate_annotation,
+        )
+        from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
+            AnnotationItemRenderer,
         )
 
         view = self.make_view()
@@ -131,7 +136,7 @@ class AnnotationDragPreviewTests(unittest.TestCase):
         # Independent oracle for the resize itself: the unrotated 40x20 box
         # grows by the 10-unit handle drag along y.
         self.assertEqual(len(candidate), 4)
-        for actual, expected in zip(candidate, [10.0, 10.0, 50.0, 40.0]):
+        for actual, expected in zip(candidate, [10.0, 10.0, 50.0, 40.0], strict=False):
             self.assertAlmostEqual(actual, expected)
         view.update_drag_handle_positions(candidate, "oval", 0.0, 10.0)
         reconstructed = BidAnnotation("oval", "oval", position=candidate)

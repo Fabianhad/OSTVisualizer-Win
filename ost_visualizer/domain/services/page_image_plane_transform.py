@@ -1,6 +1,6 @@
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Optional
 
 PAGE_PLANE_FLOOR_OFFSET = 0.01
 
@@ -38,7 +38,7 @@ def threejs_page_plane_transform(
     page_width: float,
     page_height: float,
     page_floor_elevation: float,
-) -> Optional[PagePlaneTransform]:
+) -> PagePlaneTransform | None:
     if page_width <= 0.0 or page_height <= 0.0:
         return None
     return PagePlaneTransform(
@@ -56,7 +56,7 @@ def native_page_plane_transform(
     page_width: float,
     page_height: float,
     page_floor_elevation: float,
-) -> Optional[PagePlaneTransform]:
+) -> PagePlaneTransform | None:
     if page_width <= 0.0 or page_height <= 0.0:
         return None
     return PagePlaneTransform(

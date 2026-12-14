@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import ClassVar, Dict, List, Optional
+from typing import ClassVar
+
 from .annotation import (
     ANNOTATION_TYPE_DIMENSION,
     ANNOTATION_TYPE_HIGHLIGHT,
@@ -48,7 +50,7 @@ _FULLY_CONFIG_OWNED_ANNOTATION_STYLE_KEYS = frozenset(
 )
 
 
-def _coerce_optional_str(value) -> Optional[str]:
+def _coerce_optional_str(value) -> str | None:
     if value in (None, ""):
         return None
     return str(value)
@@ -58,10 +60,10 @@ def _coerce_bool(value, default: bool) -> bool:
     return value if isinstance(value, bool) else default
 
 
-def _coerce_int_list(value) -> List[int]:
+def _coerce_int_list(value) -> list[int]:
     if not isinstance(value, list):
         return []
-    result: List[int] = []
+    result: list[int] = []
     for item in value:
         try:
             result.append(max(0, int(item)))
@@ -70,10 +72,10 @@ def _coerce_int_list(value) -> List[int]:
     return result
 
 
-def _coerce_size_dict(value) -> Dict[str, List[int]]:
+def _coerce_size_dict(value) -> dict[str, list[int]]:
     if not isinstance(value, dict):
         return {}
-    result: Dict[str, List[int]] = {}
+    result: dict[str, list[int]] = {}
     for key, raw_size in value.items():
         size = _coerce_int_list(raw_size)
         if len(size) >= 2 and size[0] > 0 and size[1] > 0:
@@ -81,7 +83,7 @@ def _coerce_size_dict(value) -> Dict[str, List[int]]:
     return result
 
 
-def _coerce_bool_dict(value) -> Dict[str, bool]:
+def _coerce_bool_dict(value) -> dict[str, bool]:
     if not isinstance(value, dict):
         return {}
     return {
@@ -91,10 +93,10 @@ def _coerce_bool_dict(value) -> Dict[str, bool]:
     }
 
 
-def _coerce_positive_int_dict(value) -> Dict[str, int]:
+def _coerce_positive_int_dict(value) -> dict[str, int]:
     if not isinstance(value, dict):
         return {}
-    result: Dict[str, int] = {}
+    result: dict[str, int] = {}
     for key, raw_value in value.items():
         try:
             width = int(raw_value)
@@ -105,13 +107,13 @@ def _coerce_positive_int_dict(value) -> Dict[str, int]:
     return result
 
 
-def _coerce_str_list(value) -> List[str]:
+def _coerce_str_list(value) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value if item not in (None, "")]
 
 
-def _coerce_header_order(value) -> Optional[List[str]]:
+def _coerce_header_order(value) -> list[str] | None:
     if not isinstance(value, list):
         return None
     if any(not isinstance(item, str) or not item for item in value):
@@ -121,10 +123,10 @@ def _coerce_header_order(value) -> Optional[List[str]]:
     return list(value)
 
 
-def _load_workspace_annotation_styles(value) -> Dict[str, AnnotationStyle]:
+def _load_workspace_annotation_styles(value) -> dict[str, AnnotationStyle]:
     if not isinstance(value, dict):
         return {}
-    styles: Dict[str, AnnotationStyle] = {}
+    styles: dict[str, AnnotationStyle] = {}
     for raw_key, raw_style in value.items():
         key = str(raw_key)
         if key in _FULLY_CONFIG_OWNED_ANNOTATION_STYLE_KEYS:
@@ -138,9 +140,9 @@ def _load_workspace_annotation_styles(value) -> Dict[str, AnnotationStyle]:
 
 @dataclass
 class HeaderLayoutState:
-    widths: Dict[str, int] = field(default_factory=dict)
-    order: List[str] = field(default_factory=list)
-    sort_column: Optional[str] = None
+    widths: dict[str, int] = field(default_factory=dict)
+    order: list[str] = field(default_factory=list)
+    sort_column: str | None = None
     sort_descending: bool = False
 
     def to_dict(self) -> dict:
@@ -184,8 +186,8 @@ class HeaderLayoutState:
 
 @dataclass
 class MainWindowWorkspaceState:
-    geometry_b64: Optional[str] = None
-    state_b64: Optional[str] = None
+    geometry_b64: str | None = None
+    state_b64: str | None = None
     is_maximized: bool = True
     status_bar_visible: bool = True
 
@@ -217,16 +219,16 @@ class TakeoffWorkspaceState:
     view_3d_tab_visible: bool = True
     conditions_sidebar_visible: bool = True
     layers_sidebar_visible: bool = True
-    takeoff_splitter_sizes: List[int] = field(default_factory=list)
-    left_splitter_sizes: List[int] = field(default_factory=list)
+    takeoff_splitter_sizes: list[int] = field(default_factory=list)
+    left_splitter_sizes: list[int] = field(default_factory=list)
     pan_sidebar_visible: bool = False
-    left_column_pan_first_sizes: List[int] = field(default_factory=list)
-    dropdown_popup_sizes: Dict[str, List[int]] = field(default_factory=dict)
+    left_column_pan_first_sizes: list[int] = field(default_factory=list)
+    dropdown_popup_sizes: dict[str, list[int]] = field(default_factory=dict)
     conditions_group_by_type: bool = True
     summary_group_by_area: bool = True
     summary_group_by_type: bool = True
     summary_group_by_page: bool = False
-    annotation_styles: Dict[str, AnnotationStyle] = field(default_factory=dict)
+    annotation_styles: dict[str, AnnotationStyle] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -302,8 +304,8 @@ class TakeoffWorkspaceState:
 class ProjectTreeSelectionState:
     kind: str
     file_path: str
-    bid_uid: Optional[str] = None
-    project_uid: Optional[str] = None
+    bid_uid: str | None = None
+    project_uid: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -314,7 +316,7 @@ class ProjectTreeSelectionState:
         }
 
     @classmethod
-    def from_dict(cls, data) -> Optional[ProjectTreeSelectionState]:
+    def from_dict(cls, data) -> ProjectTreeSelectionState | None:
         if not isinstance(data, dict):
             return None
         kind = _coerce_optional_str(data.get(WORKSPACE_KEY_KIND))
@@ -337,9 +339,9 @@ class ProjectTreeSelectionState:
 
 @dataclass
 class ProjectWorkspaceState:
-    expanded_node_keys: Optional[List[str]] = None
+    expanded_node_keys: list[str] | None = None
     group_by_job_status: bool = False
-    selected_node: Optional[ProjectTreeSelectionState] = None
+    selected_node: ProjectTreeSelectionState | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -374,7 +376,7 @@ class ProjectWorkspaceState:
 @dataclass
 class DetachedWindowState:
     open: bool = False
-    geometry_b64: Optional[str] = None
+    geometry_b64: str | None = None
     is_maximized: bool = False
     is_fullscreen: bool = False
 
@@ -476,9 +478,9 @@ class WorkspaceState:
         default_factory=ToolbarVisibilityState
     )
     detached_windows: DetachedWindowsState = field(default_factory=DetachedWindowsState)
-    header_layouts: Dict[str, HeaderLayoutState] = field(default_factory=dict)
-    dialog_sizes: Dict[str, List[int]] = field(default_factory=dict)
-    dialog_maximized: Dict[str, bool] = field(default_factory=dict)
+    header_layouts: dict[str, HeaderLayoutState] = field(default_factory=dict)
+    dialog_sizes: dict[str, list[int]] = field(default_factory=dict)
+    dialog_maximized: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {

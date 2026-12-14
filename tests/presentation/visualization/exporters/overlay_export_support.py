@@ -1,32 +1,26 @@
 import os
 import re
 import tempfile
-import unittest
 import zlib
 from types import SimpleNamespace
-from unittest.mock import patch
+
+from ost_visualizer.presentation.visualization.pdf import ost_pdf as _ost_pdf
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import contextlib
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
 from ost_visualizer.application.dtos.page_export_data_dto import (
     PageExportData as PageExportDto,
 )
-from ost_visualizer.application.render_quality import (
-    INTERACTIVE_PDF_RENDER_SCALE,
-    RASTER_NATIVE_RENDER_SCALE,
-)
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.utils.image_show_mode import (
-    SHOW_BOTH,
     SHOW_ORIGINAL,
-    SHOW_OVERLAY,
 )
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
-from PySide6.QtGui import QColor, QImage
 
 _DISABLED_CAPTION_SETTINGS = AnnotationCaptionSettingsDto(False, ())
 
@@ -214,17 +208,12 @@ def _read_pdf_stream_text(path):
     with open(path, "rb") as handle:
         pdf_bytes = handle.read()
     parts = []
-    for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.S):
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
         stream_data = match.group(1)
-        try:
+        with contextlib.suppress(zlib.error):
             stream_data = zlib.decompress(stream_data)
-        except zlib.error:
-            pass
         parts.append(stream_data.decode("latin-1", errors="ignore"))
     return "\n".join(parts)
-
-
-from ost_visualizer.presentation.visualization.pdf import ost_pdf as _ost_pdf
 
 
 class _RenderedPdfPage:
@@ -259,4 +248,4 @@ def _render_pdf_page(path, scale=1.0, page_index=0):
 
 
 def _near(rgb, expected, tolerance=8):
-    return all(abs(a - b) <= tolerance for a, b in zip(rgb, expected))
+    return all(abs(a - b) <= tolerance for a, b in zip(rgb, expected, strict=False))

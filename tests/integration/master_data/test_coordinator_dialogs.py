@@ -5,6 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     EditLeaseHandle,
@@ -29,25 +32,21 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-from ost_visualizer.presentation.main_window import MainWindow
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    _app as _master_data_support__app,
-)
 from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_BUTTON_OK,
     AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
     AREAS_DIALOG_TITLE_DELETE_BID_AREA,
     UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
 )
-from tests.helpers.raised import Raised
 from tests.helpers.dialog_log import records_for_shown_box
+from tests.helpers.raised import Raised
+from tests.helpers.workspace_state import (
+    make_workspace_state_model,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    _app as _master_data_support__app,
+)
 
 
 class MasterDataCoordinatorDialogTests(unittest.TestCase):
@@ -330,8 +329,10 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
             [
                 (
                     UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                    "The bid area changes were saved, but the area list could not "
-                    "be refreshed. Reopen the database to see the latest bid areas.",
+                    (
+                        "The bid area changes were saved, but the area list could not "
+                        "be refreshed. Reopen the database to see the latest bid areas."
+                    ),
                 )
             ],
         )
@@ -718,8 +719,8 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         coordinator.ui_state_manager = SimpleNamespace(
             get_selected_bid_ref=lambda: None
         )
-        coordinator._exec_with_collaboration_lease = (
-            lambda dialog, *_args, **_kwargs: dialogs.append(dialog)
+        coordinator._exec_with_collaboration_lease = lambda dialog, *_args, **_kwargs: (
+            dialogs.append(dialog)
         )
         try:
             coordinator.open_employees_dialog()

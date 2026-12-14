@@ -2,6 +2,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
@@ -252,9 +253,11 @@ class PdfPathItemsTests(unittest.TestCase):
                 (float("nan"), 0.0, 10.0, 10.0),
                 (0.0, 0.0, float("inf"), 10.0),
             ):
-                with self.subTest(box=bad):
-                    with self.assertRaises(ValueError):
-                        renderer.extract_path_items(0, CAP, bad)
+                with (
+                    self.subTest(box=bad),
+                    self.assertRaises(ValueError),
+                ):
+                    renderer.extract_path_items(0, CAP, bad)
         finally:
             renderer.close()
 

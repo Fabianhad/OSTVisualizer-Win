@@ -1,5 +1,6 @@
 import unittest
 from unittest import mock
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.elevation_callout import (
     ElevationCallout,
@@ -286,12 +287,14 @@ class ElevationCalloutQuantityFailureTests(unittest.TestCase):
         )
 
     def test_only_a_value_error_from_the_quantity_is_absorbed(self):
-        with mock.patch(
-            self.SERVICE + ".compute_takeoff_cubic_yards",
-            side_effect=RuntimeError("quantity engine broke"),
+        with (
+            mock.patch(
+                self.SERVICE + ".compute_takeoff_cubic_yards",
+                side_effect=RuntimeError("quantity engine broke"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "quantity engine broke"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "quantity engine broke"):
-                self.resolve()
+            self.resolve()
 
     def test_the_quantity_line_is_the_two_decimal_cubic_yards_with_the_uom_label(
         self,
@@ -313,7 +316,7 @@ class ElevationCalloutQuantityFailureTests(unittest.TestCase):
             ),
             _elevation_support__area_takeoff(),
             [],
-            ((Decimal("1"), Decimal("2")), (Decimal("5"), Decimal("8"))),
+            ((Decimal(1), Decimal(2)), (Decimal(5), Decimal(8))),
             ElevationCalloutSettings(
                 include_condition=True,
                 include_top=False,
@@ -356,5 +359,5 @@ class ElevationCalloutValueTests(unittest.TestCase):
                 )
                 self.assertTrue(settings.has_content)
         self.assertFalse(
-            ElevationCalloutSettings(**{flag: False for flag in flags}).has_content
+            ElevationCalloutSettings(**dict.fromkeys(flags, False)).has_content
         )

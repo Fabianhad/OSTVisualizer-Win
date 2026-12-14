@@ -2,6 +2,16 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsPathItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsTextItem,
+)
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.scene.plan_view_z_order import (
@@ -13,15 +23,6 @@ from ost_visualizer.presentation.scene.plan_view_z_order import (
     takeoff_z_value,
 )
 from ost_visualizer.presentation.scene.scene_builder import SceneBuilder
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-)
 
 
 class FakeCoordinateSystem:
@@ -211,9 +212,11 @@ class SceneBuilderTakeoffZOrderTests(unittest.TestCase):
 
     def test_unrecognized_non_numeric_takeoff_uid_remains_invalid(self):
         for invalid_uid in ("invalid", "", "-1", "1.5", "pending"):
-            with self.subTest(uid=invalid_uid):
-                with self.assertRaisesRegex(ValueError, "must be numeric"):
-                    self._build_scene([Takeoff(uid=invalid_uid, condition_uid="c1")])
+            with (
+                self.subTest(uid=invalid_uid),
+                self.assertRaisesRegex(ValueError, "must be numeric"),
+            ):
+                self._build_scene([Takeoff(uid=invalid_uid, condition_uid="c1")])
 
     def test_condition_labels_follow_same_takeoff_draw_order_in_label_band(self):
         _scene, _renderer, uid_to_items = self._build_scene(

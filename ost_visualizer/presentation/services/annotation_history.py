@@ -1,4 +1,5 @@
 from dataclasses import replace
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_NAMED_VIEW,
@@ -6,8 +7,8 @@ from ...domain.entities.annotation import (
 from ...domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
 )
-from .undo_redo_service import AnnotationHistoryTarget, HistoryTargetUnavailableError
 from ..texts import ANNOTATION_HISTORY_MESSAGE_A_HOTLINK_CANNOT_BE_RESTORED_BECAUSE
+from .undo_redo_service import AnnotationHistoryTarget, HistoryTargetUnavailableError
 
 HOTLINK_VIEW_UNAVAILABLE_MESSAGE = (
     ANNOTATION_HISTORY_MESSAGE_A_HOTLINK_CANNOT_BE_RESTORED_BECAUSE
@@ -169,7 +170,7 @@ class AnnotationHistoryBinding:
     def updates(self, updates):
         return resolve_annotation_updates(self._data, updates, self.targets)
 
-    def keys(self):
+    def target_keys(self):
         return self.updates(list(self.targets))
 
     def positions(self, positions):
@@ -179,6 +180,7 @@ class AnnotationHistoryBinding:
             for (uid, kind, position), target in zip(
                 resolved,
                 (self.targets[(str(uid), str(kind))] for uid, kind, _ in positions),
+                strict=False,
             )
         ]
 
@@ -201,21 +203,23 @@ class AnnotationHistoryBinding:
             self._data,
             [
                 replace(spec, position=self._position(target, spec.position))
-                for spec, target in zip(specs, self.targets.values())
+                for spec, target in zip(specs, self.targets.values(), strict=False)
             ],
             self.view_dependencies,
         )
 
     def saved_annotations(self, annotations, *, restoring=False):
         if not restoring:
-            self.keys()
+            self.target_keys()
         saved = [
             replace(
                 annotation,
                 uid=annotation.uid if restoring else target.uid,
                 position=self._position(target, annotation.position),
             )
-            for annotation, target in zip(annotations, self.targets.values())
+            for annotation, target in zip(
+                annotations, self.targets.values(), strict=False
+            )
         ]
         if restoring:
             return resolve_hotlink_view_targets(
@@ -235,7 +239,7 @@ class AnnotationHistoryBinding:
             self.bid_ref,
             {
                 target.identity: str(uid)
-                for target, uid in zip(self.targets.values(), uids)
+                for target, uid in zip(self.targets.values(), uids, strict=False)
             },
             self._suspended,
         )

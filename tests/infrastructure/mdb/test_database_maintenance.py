@@ -9,6 +9,9 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
@@ -21,11 +24,10 @@ from ost_visualizer.infrastructure.mdb.database_maintenance import (
     _signature,
     _table_counts,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from ost_visualizer.shared.texts import (
     DATABASE_MAINTENANCE_MESSAGE_ACCESS_REPORTED_REPAIR_ERRORS_THE_ORIGINAL,
-    DATABASE_MAINTENANCE_MESSAGE_COMPACTED_DATABASE_VALIDATION_FAILED_THE_ORIGINA,
     DATABASE_MAINTENANCE_MESSAGE_COMPACT_REPAIR_COMPLETED_SUCCESSFULLY,
+    DATABASE_MAINTENANCE_MESSAGE_COMPACTED_DATABASE_VALIDATION_FAILED_THE_ORIGINA,
     DATABASE_MAINTENANCE_MESSAGE_SELECT_AN_EXISTING_MICROSOFT_ACCESS_MDB,
     DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE,
     DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_ITS,
@@ -49,11 +51,15 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             identity = backend.capture_target(str(source))
             try:
                 for mode in (True, False):
-                    with self.assertRaisesRegex(RuntimeError, "maintenance"):
-                        with manager.connection(str(source), autocommit=mode):
-                            self.fail("confirmation reopened an MDB connection")
+                    with (
+                        self.assertRaisesRegex(RuntimeError, "maintenance"),
+                        manager.connection(str(source), autocommit=mode),
+                    ):
+                        self.fail("confirmation reopened an MDB connection")
                 self.assertTrue(backend.is_target_current(str(source), identity))
-                with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
+                with self.assertRaisesRegex(
+                    DatabaseMaintenanceError, "active operations"
+                ):
                     backend.capture_target(str(source))
             finally:
                 backend.release_target(str(source), identity)
@@ -74,7 +80,9 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             writer = Mock()
             writer.close.side_effect = lambda: os.replace(replacement, source)
             manager._write_conns[os.path.normcase(str(source))] = writer
-            with self.assertRaisesRegex(DatabaseMaintenanceError, "selected database changed"):
+            with self.assertRaisesRegex(
+                DatabaseMaintenanceError, "selected database changed"
+            ):
                 MdbDatabaseMaintenance(manager).capture_target(str(source))
             self.assertFalse(manager._maintenance_paths)
             self.assertFalse(manager._write_conns)
@@ -92,7 +100,9 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 ).write_bytes(b"compacted")
                 real_rename = os.rename
 
-                def replace(src, dst, backup):
+                def replace(
+                    src, dst, backup, *, failure=failure, real_rename=real_rename
+                ):
                     if failure in ("partial_replace", "restore"):
                         real_rename(src, backup)
                     if failure != "none":
@@ -100,26 +110,32 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                     real_rename(src, backup)
                     real_rename(dst, src)
 
-                def rename(src, dst):
+                def rename(src, dst, *, failure=failure, real_rename=real_rename):
                     if failure == "restore":
                         raise OSError("recovery blocked")
                     real_rename(src, dst)
 
-                with patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                    return_value=engine,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                    return_value={"Data": 1},
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.os.fsync",
-                    side_effect=OSError("fsync") if failure == "fsync" else None,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                    replace,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.os.rename",
-                    rename,
+                with (
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                        return_value=engine,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                        return_value={"Data": 1},
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.os.fsync",
+                        side_effect=OSError("fsync") if failure == "fsync" else None,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                        replace,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.os.rename",
+                        rename,
+                    ),
                 ):
                     backend = MdbDatabaseMaintenance(manager)
                     if failure == "fsync":
@@ -133,9 +149,11 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                         )
                         try:
                             self.assertEqual(source.read_bytes(), b"original")
-                            with self.assertRaisesRegex(RuntimeError, "maintenance"):
-                                with manager.connection(str(source)):
-                                    self.fail("lease escaped staging exclusion")
+                            with (
+                                self.assertRaisesRegex(RuntimeError, "maintenance"),
+                                manager.connection(str(source)),
+                            ):
+                                self.fail("lease escaped staging exclusion")
                             if failure == "none":
                                 self.assertTrue(staged.commit().success)
                             else:
@@ -181,18 +199,22 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 os.rename(src, backup)
                 os.rename(dst, src)
 
-            with patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                return_value=engine,
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                return_value={"Data": 1},
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                replace,
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                    return_value=engine,
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                    return_value={"Data": 1},
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                    replace,
+                ),
+                self.assertRaisesRegex(DatabaseMaintenanceError, "changed"),
             ):
-                with self.assertRaisesRegex(DatabaseMaintenanceError, "changed"):
-                    MdbDatabaseMaintenance(manager).compact(str(source))
+                MdbDatabaseMaintenance(manager).compact(str(source))
             self.assertEqual(source.read_bytes(), b"newer external data")
             self.assertEqual(list(Path(folder).iterdir()), [source])
             self.assertFalse(manager._maintenance_paths)
@@ -229,15 +251,18 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             engine.CompactDatabase.side_effect = lambda _src, dst: Path(
                 dst
             ).write_bytes(b"compacted")
-            with patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                return_value=engine,
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                side_effect=[{"Data": 2}, {"Data": 1}],
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                    return_value=engine,
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                    side_effect=[{"Data": 2}, {"Data": 1}],
+                ),
+                self.assertRaisesRegex(DatabaseMaintenanceError, "validation failed"),
             ):
-                with self.assertRaisesRegex(DatabaseMaintenanceError, "validation failed"):
-                    MdbDatabaseMaintenance(manager).compact(str(source))
+                MdbDatabaseMaintenance(manager).compact(str(source))
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(list(Path(folder).iterdir()), [source])
             self.assertFalse(manager._maintenance_paths)
@@ -256,15 +281,19 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 os.rename(src, backup)
                 os.rename(dst, src)
 
-            with patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                return_value=engine,
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                return_value={"Data": 1},
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                replace,
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                    return_value=engine,
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                    return_value={"Data": 1},
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                    replace,
+                ),
             ):
                 backend = MdbDatabaseMaintenance(manager)
                 blocked = backend.prepare(
@@ -272,7 +301,9 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 )
                 try:
                     manager.set_write_blocked(True)
-                    with self.assertRaisesRegex(DatabaseMaintenanceError, "interrupted"):
+                    with self.assertRaisesRegex(
+                        DatabaseMaintenanceError, "interrupted"
+                    ):
                         blocked.commit()
                     self.assertEqual(source.read_bytes(), b"original")
                 finally:
@@ -283,7 +314,9 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 )
                 try:
                     self.assertTrue(prepared.commit().success)
-                    with self.assertRaisesRegex(DatabaseMaintenanceError, "no longer pending"):
+                    with self.assertRaisesRegex(
+                        DatabaseMaintenanceError, "no longer pending"
+                    ):
                         prepared.commit()
                 finally:
                     prepared.close()
@@ -337,7 +370,7 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             rows.Close.assert_called_once_with()
         database.Close.assert_called_once_with()
         engine, database, recordsets = engine_for(
-            tables + [table("Broken")], broken=("Broken",)
+            [*tables, table("Broken")], broken=("Broken",)
         )
         with self.assertRaises(ValueError):
             _table_counts(engine, Path("db.mdb"))
@@ -355,9 +388,10 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             for result in (s_ok, s_false, changed_mode)
         ]
         for fails, result in cases:
-            with self.subTest(
-                build_fails=fails, hresult=result
-            ), tempfile.TemporaryDirectory() as folder:
+            with (
+                self.subTest(build_fails=fails, hresult=result),
+                tempfile.TemporaryDirectory() as folder,
+            ):
                 source = Path(folder) / "db.mdb"
                 source.write_bytes(b"original")
                 manager = MdbConnectionManager()
@@ -365,22 +399,25 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
                 events = []
                 com = Mock()
 
-                def initialise(reserved, flags, result=result):
+                def initialise(reserved, flags, result=result, *, events=events):
                     events.append(("init", reserved, flags))
                     return result
 
                 com.CoInitializeEx.side_effect = initialise
-                com.CoUninitialize.side_effect = lambda: events.append("uninit")
+                com.CoUninitialize.side_effect = lambda *, events=events: events.append(
+                    "uninit"
+                )
 
-                def build(_prepared, fails=fails):
+                def build(_prepared, fails=fails, *, events=events):
                     events.append("build")
                     if fails:
                         raise RuntimeError("build failed")
 
                 target = backend.capture_target(str(source))
                 self.assertEqual(len(manager._maintenance_paths), 1)
-                with patch(f"{module}._ole32", return_value=com), patch(
-                    f"{module}._PreparedMdbMaintenance.build", build
+                with (
+                    patch(f"{module}._ole32", return_value=com),
+                    patch(f"{module}._PreparedMdbMaintenance.build", build),
                 ):
                     if fails:
                         with self.assertRaisesRegex(RuntimeError, "build failed"):
@@ -410,11 +447,12 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
             com.CoInitializeEx.return_value = -2147024882  # E_OUTOFMEMORY
             build = Mock()
             target = backend.capture_target(str(source))
-            with patch(f"{module}._ole32", return_value=com), patch(
-                f"{module}._PreparedMdbMaintenance.build", build
+            with (
+                patch(f"{module}._ole32", return_value=com),
+                patch(f"{module}._PreparedMdbMaintenance.build", build),
+                self.assertRaisesRegex(OSError, "0x8007000E"),
             ):
-                with self.assertRaisesRegex(OSError, "0x8007000E"):
-                    backend.prepare(str(source), target)
+                backend.prepare(str(source), target)
             build.assert_not_called()
             com.CoUninitialize.assert_not_called()
             self.assertFalse(target.active)
@@ -423,7 +461,9 @@ class AccessMaintenanceOwnershipTests(unittest.TestCase):
 
     def test_com_initialisation_is_balanced_on_the_thread_that_imported_pythoncom(self):
         import ctypes
+
         import pythoncom  # initialises COM on this thread, as the app's main thread does
+
         from ost_visualizer.infrastructure.mdb.database_maintenance import (
             _com_initialized,
         )
@@ -678,9 +718,11 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
     def test_a_file_replaced_during_capture_reports_the_exact_restart_message(self):
         readings = iter([(1, 10, 8, 1000), (1, 11, 8, 1000)])
-        with patch(f"{_MODULE}._signature", lambda _path: next(readings)):
-            with self.assertRaises(DatabaseMaintenanceError) as raised:
-                self.backend.capture_target(str(self.source))
+        with (
+            patch(f"{_MODULE}._signature", lambda _path: next(readings)),
+            self.assertRaises(DatabaseMaintenanceError) as raised,
+        ):
+            self.backend.capture_target(str(self.source))
         self.assertEqual(
             str(raised.exception),
             DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE,
@@ -857,7 +899,9 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with self.assertRaisesRegex(DatabaseMaintenanceError, "Recovery files are preserved"):
+        with self.assertRaisesRegex(
+            DatabaseMaintenanceError, "Recovery files are preserved"
+        ):
             prepared.commit()
         prepared.close()
         self.assertTrue((work / "rejected.compact").is_file())
@@ -902,9 +946,11 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with patch(f"{_MODULE}.os.rename", side_effect=OSError("rename blocked")):
-            with self.assertRaises(DatabaseMaintenanceError) as raised:
-                prepared.commit()
+        with (
+            patch(f"{_MODULE}.os.rename", side_effect=OSError("rename blocked")),
+            self.assertRaises(DatabaseMaintenanceError) as raised,
+        ):
+            prepared.commit()
         prepared.close()
         self.assertEqual(
             str(raised.exception),
@@ -942,9 +988,11 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
 
     def test_compact_releases_the_lease_and_work_folder_when_the_commit_fails(self):
         self.enterContext(patch(f"{_MODULE}._replace_file", _plain_replace))
-        with patch.object(self.manager, "is_write_blocked", return_value=True):
-            with self.assertRaisesRegex(DatabaseMaintenanceError, "interrupted"):
-                self.backend.compact(str(self.source))
+        with (
+            patch.object(self.manager, "is_write_blocked", return_value=True),
+            self.assertRaisesRegex(DatabaseMaintenanceError, "interrupted"),
+        ):
+            self.backend.compact(str(self.source))
         self.assertEqual(self.source.read_bytes(), b"original")
         self.assertEqual(list(self.folder.iterdir()), [self.source])
         self.assertEqual(self.manager._maintenance_paths, set())
@@ -977,9 +1025,11 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         )
         prepared._work = self.folder / ".ost-compact-manual"
         prepared._work.mkdir()
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=OSError("locked")):
-            with self.assertRaisesRegex(OSError, "locked"):
-                prepared.close()
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=OSError("locked")),
+            self.assertRaisesRegex(OSError, "locked"),
+        ):
+            prepared.close()
         lease.close.assert_called_once_with()
         self.assertTrue(prepared._work.is_dir())
 
@@ -1078,7 +1128,7 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         def interrupted_second_reading(path):
             readings.append(path)
             if len(readings) == 2:
-                raise KeyboardInterrupt()
+                raise KeyboardInterrupt
             return (1, 2, 3, 4)
 
         reserved = None
@@ -1103,9 +1153,11 @@ class AccessMaintenanceFailureTests(unittest.TestCase):
         target = self.backend.capture_target(str(self.source))
         com = Mock()
         com.CoInitializeEx.return_value = 0
-        with patch(f"{_MODULE}._ole32", return_value=com):
-            with self.assertRaises(KeyboardInterrupt):
-                self.backend.prepare(str(self.source), target)
+        with (
+            patch(f"{_MODULE}._ole32", return_value=com),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.backend.prepare(str(self.source), target)
         com.CoInitializeEx.assert_called_once_with(None, 2)
         com.CoUninitialize.assert_called_once_with()
         self.assertFalse(target.active)
@@ -1191,9 +1243,11 @@ class AccessMaintenanceLocatorAndShareModeTests(unittest.TestCase):
         engine.CompactDatabase.side_effect = lambda _src, dst: Path(dst).write_bytes(
             b"compacted"
         )
-        with patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine), patch(
-            f"{_MODULE}._table_counts", return_value={"Data": 1}
-        ), patch(f"{_MODULE}._replace_file", _plain_replace):
+        with (
+            patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine),
+            patch(f"{_MODULE}._table_counts", return_value={"Data": 1}),
+            patch(f"{_MODULE}._replace_file", _plain_replace),
+        ):
             prepared = self.backend.prepare(
                 str(self.source), self.backend.capture_target(str(self.source))
             )
@@ -1215,9 +1269,11 @@ class AccessMaintenanceLocatorAndShareModeTests(unittest.TestCase):
         engine.CompactDatabase.side_effect = lambda _src, dst: Path(dst).write_bytes(
             b"compacted"
         )
-        with patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine), patch(
-            f"{_MODULE}._table_counts", return_value={"Data": 1}
-        ), patch(f"{_MODULE}._replace_file", _plain_replace):
+        with (
+            patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine),
+            patch(f"{_MODULE}._table_counts", return_value={"Data": 1}),
+            patch(f"{_MODULE}._replace_file", _plain_replace),
+        ):
             prepared = self.backend.prepare(
                 str(self.source), self.backend.capture_target(str(self.source))
             )
@@ -1308,6 +1364,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
         # CoInitialize()/CoUninitialize() pair here used to drop that reference and
         # tear COM down under the open engine (access violation on its next call).
         import ctypes
+
         import pythoncom
         import win32com.client
 
@@ -1346,7 +1403,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
     def _run_real_dao_child(self, function_name):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1360,6 +1417,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
 
     def test_compact_on_the_main_thread_keeps_an_open_dao_engine_usable(self):
@@ -1370,7 +1428,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
     def test_table_counts_and_compact_run_on_a_real_access_database(self):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1384,6 +1442,7 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1403,8 +1462,9 @@ class AccessMaintenanceCommitEdgeTests(unittest.TestCase):
         engine.CompactDatabase.side_effect = lambda _src, dst: Path(dst).write_bytes(
             b"compacted"
         )
-        with patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine), patch(
-            f"{_MODULE}._table_counts", return_value={"Data": 1}
+        with (
+            patch(f"{_MODULE}.win32com.client.Dispatch", return_value=engine),
+            patch(f"{_MODULE}._table_counts", return_value={"Data": 1}),
         ):
             return self.backend.prepare(
                 str(self.source), self.backend.capture_target(str(self.source))
@@ -1416,9 +1476,11 @@ class AccessMaintenanceCommitEdgeTests(unittest.TestCase):
         prepared = self._stage()
         self.addCleanup(prepared.close)
         self.source.unlink()
-        with patch(f"{_MODULE}._replace_file", _plain_replace):
-            with self.assertRaises(pywintypes.error) as raised:
-                prepared.commit()
+        with (
+            patch(f"{_MODULE}._replace_file", _plain_replace),
+            self.assertRaises(pywintypes.error) as raised,
+        ):
+            prepared.commit()
         self.assertEqual(raised.exception.winerror, 2)
         self.assertFalse(self.source.exists())
         self.assertEqual(list(self.folder.iterdir()), [prepared._work])
@@ -1505,7 +1567,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
             with self.subTest(kind=kind.__name__):
                 interrupt = kind()
 
-                def replace(src, _dst, backup):
+                def replace(src, _dst, backup, *, interrupt=interrupt):
                     os.rename(src, backup)
                     raise interrupt
 
@@ -1520,7 +1582,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
     ):
         def replace(src, _dst, backup):
             os.rename(src, backup)
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
 
         self.enterContext(patch(f"{_MODULE}._replace_file", replace))
         with self.assertRaises(KeyboardInterrupt):
@@ -1546,7 +1608,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                 self.source.write_bytes(b"original")
                 interrupt = kind()
 
-                def replace(src, dst, backup):
+                def replace(src, dst, backup, *, interrupt=interrupt):
                     _plain_replace(src, dst, backup)
                     raise interrupt
 
@@ -1632,9 +1694,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with patch(f"{_MODULE}.os.rename", side_effect=OSError("rename blocked")):
-            with self.assertLogs(_MODULE, level="ERROR") as logged:
-                self.commit_interrupted(prepared, interrupt)
+        with (
+            patch(f"{_MODULE}.os.rename", side_effect=OSError("rename blocked")),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+        ):
+            self.commit_interrupted(prepared, interrupt)
         self.assertEqual(len(logged.records), 1)
         message = logged.records[0].getMessage()
         self.assertEqual(
@@ -1659,9 +1723,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with patch(f"{_MODULE}.os.rename", side_effect=ValueError("odd")):
-            with self.assertLogs(_MODULE, level="ERROR") as logged:
-                self.commit_interrupted(prepared, interrupt)
+        with (
+            patch(f"{_MODULE}.os.rename", side_effect=ValueError("odd")),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+        ):
+            self.commit_interrupted(prepared, interrupt)
         self.assertIn("SystemExit", logged.records[0].getMessage())
         self.assertEqual((work / "original.backup").read_bytes(), b"original")
 
@@ -1675,9 +1741,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
         second = SystemExit("second")
-        with patch(f"{_MODULE}.os.rename", side_effect=second):
-            with self.assertRaises(BaseException) as raised:
-                prepared.commit()
+        with (
+            patch(f"{_MODULE}.os.rename", side_effect=second),
+            self.assertRaises(BaseException) as raised,
+        ):
+            prepared.commit()
         self.assertIs(raised.exception, second)
         prepared.close()
         self.assertEqual((work / "original.backup").read_bytes(), b"original")
@@ -1689,11 +1757,12 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
             raise interrupt
 
         self.enterContext(patch(f"{_MODULE}._replace_file", replace))
-        with patch(
-            f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")
-        ), self.assertLogs(_MODULE, level="ERROR") as logged:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                self.backend.compact(str(self.source))
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            self.backend.compact(str(self.source))
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(len(logged.records), 1)
         self.assertEqual(
@@ -1714,9 +1783,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
             raise OSError("swap refused")
 
         self.enterContext(patch(f"{_MODULE}._replace_file", replace))
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")):
-            with self.assertRaises(PermissionError):
-                self.backend.compact(str(self.source))
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertRaises(PermissionError),
+        ):
+            self.backend.compact(str(self.source))
         self.assertEqual(self.manager._maintenance_paths, set())
         for work in self.work_dirs():
             shutil.rmtree(work)
@@ -1724,9 +1795,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
     def test_an_interrupt_while_removing_the_work_folder_still_releases_the_lease(self):
         prepared = self.stage(_plain_replace)
         interrupt = KeyboardInterrupt()
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=interrupt):
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                prepared.close()
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=interrupt),
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            prepared.close()
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(self.manager._maintenance_paths, set())
         self.assertIsNone(prepared._lease)
@@ -1739,10 +1812,12 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         lease.close.side_effect = RuntimeError("lease exit failed")
         prepared = _PreparedMdbMaintenance(self.source, (0, 0, 0, 0), lease, None)
         prepared._work = self.folder
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=interrupt):
-            with self.assertLogs(_MODULE, level="ERROR") as logged:
-                with self.assertRaises(SystemExit) as raised:
-                    prepared.close()
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=interrupt),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            prepared.close()
         self.assertIs(raised.exception, interrupt)
         lease.close.assert_called_once_with()
         self.assertEqual(len(logged.records), 1)
@@ -1756,9 +1831,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         lease.close.side_effect = RuntimeError("lease exit failed")
         prepared = _PreparedMdbMaintenance(self.source, (0, 0, 0, 0), lease, None)
         prepared._work = self.folder
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")):
-            with self.assertRaisesRegex(RuntimeError, "lease exit failed"):
-                prepared.close()
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertRaisesRegex(RuntimeError, "lease exit failed"),
+        ):
+            prepared.close()
         lease.close.assert_called_once_with()
 
     def test_a_failing_lease_exit_after_a_capture_interrupt_is_logged_and_ignored(
@@ -1767,12 +1844,13 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         interrupt = KeyboardInterrupt()
         lease = MagicMock()
         lease.__exit__.side_effect = RuntimeError("lease exit failed")
-        with patch.object(self.manager, "maintenance", return_value=lease):
-            with patch(
-                f"{_MODULE}._signature", side_effect=[(1, 2, 3, 4), interrupt]
-            ), self.assertLogs(_MODULE, level="ERROR") as logged:
-                with self.assertRaises(KeyboardInterrupt) as raised:
-                    self.backend.capture_target(str(self.source))
+        with (
+            patch.object(self.manager, "maintenance", return_value=lease),
+            patch(f"{_MODULE}._signature", side_effect=[(1, 2, 3, 4), interrupt]),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            self.backend.capture_target(str(self.source))
         self.assertIs(raised.exception, interrupt)
         lease.__exit__.assert_called_once_with(None, None, None)
         self.assertEqual(len(logged.records), 1)
@@ -1781,23 +1859,24 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
     def test_a_failing_lease_exit_after_an_ordinary_capture_error_replaces_it(self):
         lease = MagicMock()
         lease.__exit__.side_effect = RuntimeError("lease exit failed")
-        with patch.object(self.manager, "maintenance", return_value=lease):
-            with patch(
-                f"{_MODULE}._signature", side_effect=[(1, 2, 3, 4), (9, 9, 3, 4)]
-            ):
-                with self.assertRaisesRegex(RuntimeError, "lease exit failed"):
-                    self.backend.capture_target(str(self.source))
+        with (
+            patch.object(self.manager, "maintenance", return_value=lease),
+            patch(f"{_MODULE}._signature", side_effect=[(1, 2, 3, 4), (9, 9, 3, 4)]),
+            self.assertRaisesRegex(RuntimeError, "lease exit failed"),
+        ):
+            self.backend.capture_target(str(self.source))
 
     def test_a_failing_cleanup_after_a_prepare_interrupt_is_logged_not_raised(self):
         interrupt = SystemExit(4)
         self.counts.side_effect = [{"Data": 1}, interrupt]
         target = self.backend.capture_target(str(self.source))
         self.addCleanup(target.close)
-        with patch(
-            f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")
-        ), self.assertLogs(_MODULE, level="ERROR") as logged:
-            with self.assertRaises(SystemExit) as raised:
-                self.backend.prepare(str(self.source), target)
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            self.backend.prepare(str(self.source), target)
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(len(logged.records), 1)
         self.assertIn("SystemExit", logged.records[0].getMessage())
@@ -1809,9 +1888,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         self.counts.side_effect = [{"Data": 1}, RuntimeError("count failed")]
         target = self.backend.capture_target(str(self.source))
         self.addCleanup(target.close)
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")):
-            with self.assertRaises(PermissionError):
-                self.backend.prepare(str(self.source), target)
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertRaises(PermissionError),
+        ):
+            self.backend.prepare(str(self.source), target)
         self.assertFalse(target.active)
         for work in self.work_dirs():
             shutil.rmtree(work)
@@ -1827,9 +1908,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
-        with patch(f"{_MODULE}.os.rename", side_effect=ValueError("odd")):
-            with self.assertRaisesRegex(ValueError, "odd"):
-                prepared.commit()
+        with (
+            patch(f"{_MODULE}.os.rename", side_effect=ValueError("odd")),
+            self.assertRaisesRegex(ValueError, "odd"),
+        ):
+            prepared.commit()
         prepared.close()
         self.assertEqual((work / "original.backup").read_bytes(), b"original")
         self.assertFalse(self.source.exists())
@@ -1840,9 +1923,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
         lease.close.side_effect = second
         prepared = _PreparedMdbMaintenance(self.source, (0, 0, 0, 0), lease, None)
         prepared._work = self.folder
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=KeyboardInterrupt("first")):
-            with self.assertRaises(BaseException) as raised:
-                prepared.close()
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=KeyboardInterrupt("first")),
+            self.assertRaises(BaseException) as raised,
+        ):
+            prepared.close()
         self.assertIs(raised.exception, second)
 
     def _swap_then_first_interrupt(self, mode):
@@ -1880,10 +1965,17 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                         probes = []
                         second = kind("second")
 
-                        def exists(path, *args, **kwargs):
-                            probes.append(path.name)
-                            if len(probes) == hit:
-                                raise second
+                        def exists(
+                            path,
+                            *args,
+                            _hit=hit,
+                            _probes=probes,
+                            _second=second,
+                            **kwargs,
+                        ):
+                            _probes.append(path.name)
+                            if len(_probes) == _hit:
+                                raise _second
                             return real_exists(path, *args, **kwargs)
 
                         with patch(
@@ -1893,12 +1985,14 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                             prepared = self.backend.prepare(
                                 str(source), self.backend.capture_target(str(source))
                             )
-                            with patch.object(Path, "exists", exists):
-                                with self.assertRaises(BaseException) as raised:
-                                    try:
-                                        prepared.commit()
-                                    finally:
-                                        prepared.close()
+                            with (
+                                patch.object(Path, "exists", exists),
+                                self.assertRaises(BaseException) as raised,
+                            ):
+                                try:
+                                    prepared.commit()
+                                finally:
+                                    prepared.close()
                         self.assertIs(raised.exception, second)
                         self.assertGreaterEqual(len(probes), hit)
                         self.assert_original_survives(run)
@@ -1915,7 +2009,7 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                 source.write_bytes(b"original")
                 second = SystemExit("second")
 
-                def recover(_prepared, _backup, _failure):
+                def recover(_prepared, _backup, _failure, *, second=second):
                     raise second
 
                 with patch(
@@ -1924,14 +2018,14 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                     prepared = self.backend.prepare(
                         str(source), self.backend.capture_target(str(source))
                     )
-                    with patch.object(
-                        _PreparedMdbMaintenance, "_recover_swap", recover
+                    with (
+                        patch.object(_PreparedMdbMaintenance, "_recover_swap", recover),
+                        self.assertRaises(BaseException) as raised,
                     ):
-                        with self.assertRaises(BaseException) as raised:
-                            try:
-                                prepared.commit()
-                            finally:
-                                prepared.close()
+                        try:
+                            prepared.commit()
+                        finally:
+                            prepared.close()
                 self.assertIs(raised.exception, second)
                 self.assert_original_survives(run)
 
@@ -2083,9 +2177,11 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
             raise interrupt
 
         self.enterContext(patch(f"{_MODULE}._replace_file", _plain_replace))
-        with patch.object(_PreparedMdbMaintenance, "commit", commit_then_interrupt):
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                self.backend.compact(str(self.source))
+        with (
+            patch.object(_PreparedMdbMaintenance, "commit", commit_then_interrupt),
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            self.backend.compact(str(self.source))
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(self.source.read_bytes(), b"compacted")
         self.assertEqual(list(self.folder.iterdir()), [self.source])
@@ -2093,11 +2189,13 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
     def test_a_cleanup_failure_after_a_successful_compact_is_raised_not_logged(self):
         self.enterContext(patch(f"{_MODULE}._replace_file", _plain_replace))
-        with patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")):
-            with self.assertLogs(_MODULE, level="ERROR") as logged:
-                with self.assertRaises(PermissionError):
-                    self.backend.compact(str(self.source))
-                logging.getLogger(_MODULE).error("sentinel")
+        with (
+            patch(f"{_MODULE}.shutil.rmtree", side_effect=PermissionError("locked")),
+            self.assertLogs(_MODULE, level="ERROR") as logged,
+        ):
+            with self.assertRaises(PermissionError):
+                self.backend.compact(str(self.source))
+            logging.getLogger(_MODULE).error("sentinel")
         self.assertEqual([r.getMessage() for r in logged.records], ["sentinel"])
         self.assertEqual(self.source.read_bytes(), b"compacted")
         self.assertEqual(self.manager._maintenance_paths, set())
@@ -2127,13 +2225,15 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
             return real_exists(path, *args, **kwargs)
 
         prepared = self.stage(_plain_replace)
-        with patch(f"{_MODULE}._signature", signature):
-            with patch.object(Path, "exists", exists):
-                with self.assertRaises(BaseException) as raised:
-                    try:
-                        prepared.commit()
-                    finally:
-                        prepared.close()
+        with (
+            patch(f"{_MODULE}._signature", signature),
+            patch.object(Path, "exists", exists),
+            self.assertRaises(BaseException) as raised,
+        ):
+            try:
+                prepared.commit()
+            finally:
+                prepared.close()
         self.assertIs(raised.exception, second)
         self.assertEqual(len(probes), 1)
         survivors = [

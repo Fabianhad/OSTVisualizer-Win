@@ -1,4 +1,7 @@
 import unittest
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.presentation.components.viewer_cursors import (
     _make_outlined_cursor,
     make_move_overlay_cursor,
@@ -6,7 +9,6 @@ from ost_visualizer.presentation.components.viewer_cursors import (
     make_zoom_cursor,
     recolor_pixmap,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def _app():

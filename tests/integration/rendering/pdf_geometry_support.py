@@ -1,36 +1,8 @@
-import math
 import re
-import tempfile
-import unittest
 import zlib
-from itertools import product
 from pathlib import Path
-from ost_visualizer.application.dtos.annotation_caption_dto import (
-    AnnotationCaptionSettingsDto,
-)
+
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
-from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.coordinate_transformation_service import (
-    OSTCoordinateSystem,
-)
-from ost_visualizer.presentation.utils.page_info_builder import build_page_info
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    calculate_annotation_geometry,
-    canonical_highlight_quads,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
-    PageRenderer,
-)
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QTransform
 
 
 def _write_pdf(
@@ -55,9 +27,7 @@ def _write_pdf(
     rotate = f"/Rotate {rotation} " if rotation else ""
     unit = f"/UserUnit {user_unit} " if user_unit != 1.0 else ""
     inherited_geometry = ""
-    page_geometry = (
-        f"/MediaBox [{min_x} {min_y} {max_x} {max_y}] " f"{crop}{rotate}{unit}"
-    )
+    page_geometry = f"/MediaBox [{min_x} {min_y} {max_x} {max_y}] {crop}{rotate}{unit}"
     if inherited:
         inherited_geometry = page_geometry
         page_geometry = ""
@@ -82,9 +52,11 @@ def _write_pdf(
         appearance = b"q\n1 0 1 RG 8 w 70 80 m 220 170 l S\nQ"
         objects.extend(
             (
-                b"5 0 obj\n<< /Type /Annot /Subtype /Line /P 3 0 R "
-                b"/Rect [64 74 226 176] /L [70 80 220 170] /C [1 0 1] "
-                b"/Border [0 0 8] /AP << /N 6 0 R >> >>\nendobj\n",
+                (
+                    b"5 0 obj\n<< /Type /Annot /Subtype /Line /P 3 0 R "
+                    b"/Rect [64 74 226 176] /L [70 80 220 170] /C [1 0 1] "
+                    b"/Border [0 0 8] /AP << /N 6 0 R >> >>\nendobj\n"
+                ),
                 (
                     b"6 0 obj\n<< /Type /XObject /Subtype /Form "
                     b"/BBox [64 74 226 176] /Matrix [1 0 0 1 -64 -74] "

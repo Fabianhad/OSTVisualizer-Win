@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.presentation.utils.annotation_delete import (
     order_annotations_for_delete,
@@ -91,7 +92,9 @@ class PlanNamedViewHotlinkDeleteTests(unittest.TestCase):
                 blank_target = hotlink("h", target)
                 confirm = Mock()
                 result = plan_named_view_hotlink_delete(
-                    [view], lambda _uids: [blank_target], confirm
+                    [view],
+                    lambda _uids, *, blank_target=blank_target: [blank_target],
+                    confirm,
                 )
                 self.assertEqual(result.annotations_to_delete, [view])
                 self.assertEqual(result.skipped_named_view_uids, set())

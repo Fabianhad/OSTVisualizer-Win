@@ -5,7 +5,9 @@ import re
 import types
 import unittest
 from dataclasses import replace
+from typing import ClassVar
 from unittest import mock
+
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AiTakeoffRequestError,
@@ -17,15 +19,11 @@ from ost_visualizer.application.dtos.pdf_metadata_dtos import (
     PdfTextRunDto,
     PdfVectorSegmentDto,
 )
+from ost_visualizer.application.services import ai_takeoff_proposal_service as module
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
 )
-from ost_visualizer.application.services import ai_takeoff_proposal_service as module
-from ost_visualizer.domain.services import ai_planar_regions as planar_module
-from ost_visualizer.domain.services.ai_dashed_outline import DashedAnalysisTimeout
-from ost_visualizer.domain.services.ai_linework import LineSegment
-from ost_visualizer.domain.services.ai_planar_regions import RegionSearchTimeout
 from ost_visualizer.application.services.ai_takeoff_proposal_service import (
     DASHED_MATCH_SHARE,
     LEAK_GAP_MAX_IN,
@@ -38,13 +36,16 @@ from ost_visualizer.application.services.ai_takeoff_proposal_service import (
     _sealed_openings,
 )
 from ost_visualizer.domain.entities.ai_changeset import (
-    ERROR_ASSUMPTION_UNRESOLVED,
-    STATUS_APPLYING,
-    ChangesetError,
     ASSUMPTION_ACCEPTED,
+    DATABASE_UNRESOLVED_MESSAGE,
+    ERROR_ASSUMPTION_UNRESOLVED,
     IMPACT_HIGH,
     IMPACT_NORMAL,
+    STATUS_APPLYING,
     STATUS_PENDING_APPROVAL,
+    ChangesetError,
+    apply_block_for,
+    apply_blocked_reason,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -52,18 +53,13 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.ai_changeset import (
-    DATABASE_UNRESOLVED_MESSAGE,
-    apply_block_for,
-    apply_blocked_reason,
+from ost_visualizer.domain.services import ai_planar_regions as planar_module
+from ost_visualizer.domain.services.ai_dashed_outline import DashedAnalysisTimeout
+from ost_visualizer.domain.services.ai_linework import LineSegment
+from ost_visualizer.domain.services.ai_planar_regions import (
+    RegionSearchTimeout,
+    RegionTooComplex,
 )
-from ost_visualizer.domain.services.ai_planar_regions import RegionTooComplex
-from tests.application.services.test_ai_takeoff_read_service import (
-    ACCESS_PATH,
-    ServiceTestCase,
-)
-from tests.helpers import ai_mat_outline as mat
-from tests.helpers.ai_wall_width_page import THIN_WIDTH, WALL_WIDTH, wall_width_page
 from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_DASHED_OUTLINE_IGNORED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN,
@@ -86,7 +82,12 @@ from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
 )
-from tests.helpers import skips
+from tests.application.services.test_ai_takeoff_read_service import (
+    ACCESS_PATH,
+    ServiceTestCase,
+)
+from tests.helpers import ai_mat_outline as mat, skips
+from tests.helpers.ai_wall_width_page import THIN_WIDTH, WALL_WIDTH, wall_width_page
 
 PRESETS = [
     (0.125, 12.0, '1/8" = 1\' 0"'),
@@ -237,7 +238,7 @@ class RegionHelperTests(unittest.TestCase):
                     0.0,
                     float(index) + 1.0,
                     0.0,
-                    group="g%d" % index,
+                    group=f"g{index:d}",
                     **extra,
                 )
             )
@@ -569,10 +570,9 @@ class ScaleProposalTests(ProposalTestCase):
     ):
         self.setUp()
         self.dimension_text(text, x=x, y=y)
-        data = self.service_m1b.propose_scale(
+        return self.service_m1b.propose_scale(
             "p1", list(first), list(second), preset='1/4" = 1\' 0"', **options
         )["data"]
-        return data
 
     def test_a_dimension_is_measured_from_the_actual_first_point_not_a_mirrored_one(
         self,
@@ -845,7 +845,7 @@ class FindRegionTests(ProposalTestCase):
     def test_a_seed_selects_the_containing_region_and_raster_runs_only_as_fallback(
         self,
     ):
-        self.pdf.segments = _rect(100, 100, 460, 370) + [_raw(280, 100, 280, 370)]
+        self.pdf.segments = [*_rect(100, 100, 460, 370), _raw(280, 100, 280, 370)]
         result = self.service_m1b.find_regions(
             self.snapshot(), [50, 50, 500, 400], seed_pts=[150, 200]
         )
@@ -871,7 +871,7 @@ class FindRegionTests(ProposalTestCase):
 
 
 class ElementProposalTests(ProposalTestCase):
-    SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+    SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def test_a_complete_slab_needs_no_assumptions(self):
         data = self.service_m1b.propose_element(
@@ -982,7 +982,7 @@ class ElementProposalTests(ProposalTestCase):
             with self.subTest(label):
                 self.assert_error(
                     "invalid_argument",
-                    lambda: call(
+                    lambda *, arguments=arguments: call(
                         "slab",
                         "p1",
                         polygon_ost=self.SQUARE,
@@ -1016,7 +1016,7 @@ class ElementProposalTests(ProposalTestCase):
 
 
 class ChangesetLifecycleTests(ProposalTestCase):
-    SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+    SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def test_update_assumption_adds_and_revises_but_never_accepts(self):
         uid = self.service_m1b.propose_element("slab", "p1", polygon_ost=self.SQUARE)[
@@ -1213,7 +1213,9 @@ class SqlApplyTests(ProposalTestCase):
                 for proposed in (scale["data"], element["data"]):
                     error = self.assert_error(
                         "sql_apply_unavailable",
-                        lambda: service.apply_changeset(proposed["changeset_id"]),
+                        lambda *, proposed=proposed, service=service: (
+                            service.apply_changeset(proposed["changeset_id"])
+                        ),
                     )
                     self.assertEqual(error.message, DATABASE_UNRESOLVED_MESSAGE)
                     self.assertEqual(
@@ -1260,7 +1262,9 @@ class ScaleArgumentTests(ProposalTestCase):
                 self.assertEqual(
                     self.error_message(
                         "invalid_argument",
-                        lambda: self.propose("p1", first, second, real_in=10.0),
+                        lambda *, first=first, second=second: self.propose(
+                            "p1", first, second, real_in=10.0
+                        ),
                     ),
                     message,
                 )
@@ -1281,7 +1285,9 @@ class ScaleArgumentTests(ProposalTestCase):
                 self.assertEqual(
                     self.error_message(
                         "invalid_argument",
-                        lambda: self.propose("p1", [0, 0], [100, 0], real_in=real),
+                        lambda *, real=real: self.propose(
+                            "p1", [0, 0], [100, 0], real_in=real
+                        ),
                     ),
                     "real_in must be positive",
                 )
@@ -1335,7 +1341,9 @@ class ScaleArgumentTests(ProposalTestCase):
                 self.assertEqual(
                     self.error_message(
                         "invalid_argument",
-                        lambda: self.propose("p1", [0, 0], [100, 0], preset=preset),
+                        lambda *, preset=preset: self.propose(
+                            "p1", [0, 0], [100, 0], preset=preset
+                        ),
                     ),
                     "Unknown preset; use a listed scale or sf1:sf2",
                 )
@@ -1344,7 +1352,9 @@ class ScaleArgumentTests(ProposalTestCase):
                 self.assertEqual(
                     self.error_message(
                         "invalid_argument",
-                        lambda: self.propose("p1", [0, 0], [100, 0], preset=preset),
+                        lambda *, preset=preset: self.propose(
+                            "p1", [0, 0], [100, 0], preset=preset
+                        ),
                     ),
                     "preset must be text",
                 )
@@ -1475,7 +1485,7 @@ class RegionLimitTests(ProposalTestCase):
         for gap in (-0.001, 48.0001, 48.5, 49, float("nan"), True, "6"):
             with self.subTest(gap=gap):
                 self.assert_error(
-                    "invalid_argument", lambda: self.find(gap_close_in=gap)
+                    "invalid_argument", lambda *, gap=gap: self.find(gap_close_in=gap)
                 )
 
     def test_small_gaps_stay_open_unless_asked_to_close(self):
@@ -1502,7 +1512,9 @@ class RegionLimitTests(ProposalTestCase):
             [0, 0, 10],
         ):
             with self.subTest(box=box):
-                self.assert_error("invalid_argument", lambda: self.find(bbox=box))
+                self.assert_error(
+                    "invalid_argument", lambda *, box=box: self.find(bbox=box)
+                )
 
     def test_a_zero_or_negative_scale_is_unset(self):
         for k in (0.0, -1.0, None):
@@ -1512,7 +1524,9 @@ class RegionLimitTests(ProposalTestCase):
                 )
                 self.assert_error(
                     "scale_unset",
-                    lambda: self.service_m1b.find_regions(snapshot, [0, 0, 10, 10]),
+                    lambda *, snapshot=snapshot: self.service_m1b.find_regions(
+                        snapshot, [0, 0, 10, 10]
+                    ),
                 )
 
     def test_unreadable_pages_report_their_status(self):
@@ -1547,7 +1561,7 @@ class RegionLimitTests(ProposalTestCase):
         self.assertEqual(outer["area_sf"], 289.7222)
         (hole,) = outer["holes_ost"]
         self.assertEqual(
-            sorted(set(round(value, 6) for value in hole)),
+            sorted({round(value, 6) for value in hole}),
             sorted({round(200 * K, 6), round(260 * K, 6)}),
         )
         self.pdf.segments = _rect(100, 100, 461, 370)
@@ -1585,7 +1599,7 @@ def _swing(hinge_x, hinge_y, radius, style=THIN_STYLE, pieces=12):
     leaf = [_styled(hinge_x, hinge_y, hinge_x, hinge_y - radius, style=style)]
     return leaf + [
         _styled(*a, *b, style=style, group="77:0", curve=True)
-        for a, b in zip(points, points[1:])
+        for a, b in itertools.pairwise(points)
     ]
 
 
@@ -1593,7 +1607,7 @@ def _styled_rect(x1, y1, x2, y2, style=WALL_STYLE, group=""):
     corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
     return [
         _styled(*a, *b, style=style, group=group, closed=bool(group))
-        for a, b in zip(corners, corners[1:] + corners[:1])
+        for a, b in zip(corners, corners[1:] + corners[:1], strict=False)
     ]
 
 
@@ -1648,8 +1662,9 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(rest["data"]["total_count"], 3)
 
     def test_dashed_lines_are_left_out_unless_asked_for(self):
-        self.pdf.segments = _styled_rect(100, 100, 300, 300) + [
-            _styled(90, 200, 310, 200, style=DASH_STYLE)
+        self.pdf.segments = [
+            *_styled_rect(100, 100, 300, 300),
+            _styled(90, 200, 310, 200, style=DASH_STYLE),
         ]
         result = self.find()
         (region,) = result["data"]["regions"]
@@ -1677,11 +1692,11 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(result["excluded"]["dashed"], 10)
 
     def test_min_width_leaves_out_thin_lines_but_keeps_fills(self):
-        self.pdf.segments = (
-            _styled_rect(100, 100, 300, 300)
-            + [_styled(100, 200, 300, 200, style=THIN_STYLE)]
-            + _styled_rect(400, 100, 450, 150, style=POCHE_STYLE)
-        )
+        self.pdf.segments = [
+            *_styled_rect(100, 100, 300, 300),
+            _styled(100, 200, 300, 200, style=THIN_STYLE),
+            *_styled_rect(400, 100, 450, 150, style=POCHE_STYLE),
+        ]
         self.assertEqual(len(self.find()["data"]["regions"]), 4)
         result = self.find(min_width=1.0)["data"]
         self.assertEqual(len(result["regions"]), 2)
@@ -1690,8 +1705,9 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(self.find(min_width=0.2501)["data"]["excluded"]["thin"], 1)
 
     def test_colors_keep_only_the_listed_colors(self):
-        self.pdf.segments = _styled_rect(100, 100, 300, 300) + [
-            _styled(100, 200, 300, 200, style=RED_STYLE)
+        self.pdf.segments = [
+            *_styled_rect(100, 100, 300, 300),
+            _styled(100, 200, 300, 200, style=RED_STYLE),
         ]
         result = self.find(colors=["#000000"])["data"]
         self.assertEqual(len(result["regions"]), 1)
@@ -1758,7 +1774,9 @@ class FindRegionFilterTests(ProposalTestCase):
         )
         for gap in (-1, 48.5, "6", True):
             with self.subTest(gap=gap):
-                self.assert_error("invalid_argument", lambda: self.find(max_gap_in=gap))
+                self.assert_error(
+                    "invalid_argument", lambda *, gap=gap: self.find(max_gap_in=gap)
+                )
 
     def test_filters_are_echoed_with_their_defaults(self):
         self.pdf.segments = _rect(100, 100, 300, 300)
@@ -1813,7 +1831,8 @@ class FindRegionFilterTests(ProposalTestCase):
             for value in values:
                 with self.subTest(name=name, value=value):
                     self.assert_error(
-                        "invalid_argument", lambda: self.find(**{name: value})
+                        "invalid_argument",
+                        lambda *, name=name, value=value: self.find(**{name: value}),
                     )
 
     def test_a_door_opening_found_from_a_seed_is_closed_and_recorded(self):
@@ -1970,9 +1989,9 @@ class FindRegionFilterTests(ProposalTestCase):
             with self.subTest(max_gap_in=max_gap_in):
                 gaps = []
 
-                def counted(segments, snap, gap_close, *args, **kwargs):
+                def counted(segments, snap, gap_close, *args, _gaps=gaps, **kwargs):
                     # One entry per planar pass; a gap of 0 or less bridges nothing.
-                    gaps.append(max(gap_close, 0.0))
+                    _gaps.append(max(gap_close, 0.0))
                     return real(segments, snap, gap_close, *args, **kwargs)
 
                 options = {} if max_gap_in is None else {"max_gap_in": max_gap_in}
@@ -2008,18 +2027,20 @@ class FindRegionFilterTests(ProposalTestCase):
             (400.0, 100.0, 400.0, 300.0),
             (100.0, 300.0, 100.0, 100.0),
         ]
-        both = frame + [(100.0, 300.0, 200.0, 300.0), (254.0, 300.0, 400.0, 300.0)]
+        both = [*frame, (100.0, 300.0, 200.0, 300.0), (254.0, 300.0, 400.0, 300.0)]
         self.assertEqual(
             _sealed_openings(raster, both, 60.0, (250.0, 200.0)),
             [(254.0, 300.0, 200.0, 300.0)],
         )
-        left_stub = frame + [
+        left_stub = [
+            *frame,
             (100.0, 300.9, 199.0, 300.9),
             (200.0, 300.0, 200.0, 330.0),
             (254.0, 300.0, 400.0, 300.0),
         ]
         self.assertEqual(_sealed_openings(raster, left_stub, 60.0, (250.0, 200.0)), [])
-        right_stub = frame + [
+        right_stub = [
+            *frame,
             (100.0, 300.0, 200.0, 300.0),
             (254.0, 300.0, 254.0, 330.0),
             (255.0, 300.9, 400.0, 300.9),
@@ -2077,8 +2098,9 @@ class FindRegionFilterTests(ProposalTestCase):
         )
 
     def test_a_raster_region_without_openings_keeps_no_gaps(self):
-        self.pdf.segments = _styled_rect(100, 100, 400, 300)[:3] + [
-            _styled(100, 300, 400, 300, style=THIN_STYLE)
+        self.pdf.segments = [
+            *_styled_rect(100, 100, 400, 300)[:3],
+            _styled(100, 300, 400, 300, style=THIN_STYLE),
         ]
         self.raster_result = RasterResult(
             ((100.0, 100.0), (400.0, 100.0), (400.0, 300.0), (100.0, 300.0)), False, 4.0
@@ -2122,6 +2144,7 @@ class FindRegionFilterTests(ProposalTestCase):
                     )
                     for a in range(-80, 101, 10)
                 ],
+                strict=False,
             )
         ][:-1]
         self.pdf.segments = (
@@ -2249,7 +2272,7 @@ class FindRegionFilterTests(ProposalTestCase):
         )
 
     def test_no_suggestion_without_two_width_classes(self):
-        self.pdf.segments = _rect(100, 100, 300, 300) + [_raw(100, 200, 300, 200)]
+        self.pdf.segments = [*_rect(100, 100, 300, 300), _raw(100, 200, 300, 200)]
         data = self.find()["data"]
         self.assertEqual(data["total_count"], 3)
         self.assertEqual(
@@ -2262,7 +2285,8 @@ class FindRegionFilterTests(ProposalTestCase):
         for value in ("no", 0, 1):
             with self.subTest(value=value):
                 self.assert_error(
-                    "invalid_argument", lambda: self.find(exclude_thin_curves=value)
+                    "invalid_argument",
+                    lambda *, value=value: self.find(exclude_thin_curves=value),
                 )
 
     def test_too_many_segments_after_filtering_are_refused_but_filtered_ones_are_not(
@@ -2356,7 +2380,7 @@ class RegionSimplificationTests(ProposalTestCase):
             for i in range(count)
         ]
         self.pdf.segments = [
-            _raw(*a, *b) for a, b in zip(points, points[1:] + points[:1])
+            _raw(*a, *b) for a, b in zip(points, points[1:] + points[:1], strict=False)
         ]
         (region,) = self.service_m1b.find_regions(
             self.snapshot(), [50, 50, 600, 700], seed_pts=[320, 370], min_width=0
@@ -2511,7 +2535,8 @@ class ElementArgumentTests(ProposalTestCase):
         for thickness in (0, 0.0, -0.5, 120.0001, float("nan"), True, "8"):
             with self.subTest(thickness=thickness):
                 self.assert_error(
-                    "invalid_argument", lambda: self.propose(thickness_in=thickness)
+                    "invalid_argument",
+                    lambda *, thickness=thickness: self.propose(thickness_in=thickness),
                 )
 
     def test_top_elevation_bounds(self):
@@ -2523,7 +2548,7 @@ class ElementArgumentTests(ProposalTestCase):
         for top in (100000.5, -100001.0, float("nan"), float("inf"), False):
             with self.subTest(top=top):
                 self.assert_error(
-                    "invalid_argument", lambda: self.propose(top_elev_in=top)
+                    "invalid_argument", lambda *, top=top: self.propose(top_elev_in=top)
                 )
 
     def test_polygons_must_be_lists_of_numbers(self):
@@ -2534,7 +2559,8 @@ class ElementArgumentTests(ProposalTestCase):
         ):
             with self.subTest(polygon=polygon):
                 error = self.assert_error(
-                    "invalid_argument", lambda: self.propose(polygon_ost=polygon)
+                    "invalid_argument",
+                    lambda *, polygon=polygon: self.propose(polygon_ost=polygon),
                 )
                 self.assertEqual(error.message, message)
 
@@ -2583,7 +2609,9 @@ class ChangesetToolArgumentTests(ProposalTestCase):
         for name, call in calls.items():
             for uid in ("", "   ", None, 5):
                 with self.subTest(call=name, uid=uid):
-                    self.assert_error("invalid_argument", lambda: call(uid))
+                    self.assert_error(
+                        "invalid_argument", lambda *, call=call, uid=uid: call(uid)
+                    )
 
     def test_unknown_changesets_are_not_found(self):
         service = self.service_m1b
@@ -2706,10 +2734,10 @@ def _two_rooms(gap=GAP_PTS):
 
 
 def _diagonal_edges(polygon):
-    points = list(zip(polygon[0::2], polygon[1::2]))
+    points = list(zip(polygon[0::2], polygon[1::2], strict=False))
     return [
         (a, b)
-        for a, b in zip(points, points[1:] + points[:1])
+        for a, b in zip(points, points[1:] + points[:1], strict=False)
         if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6
     ]
 
@@ -3041,7 +3069,8 @@ class LeakGuardTests(ProposalTestCase):
         self.assertAlmostEqual(opening["length_in"], LEAK_GAP_MAX_IN - K, places=6)
 
     def test_only_the_opening_to_a_second_area_is_reported(self):
-        self.pdf.segments = _two_rooms() + [
+        self.pdf.segments = [
+            *_two_rooms(),
             _styled(120, 100, 120, 115),
             _styled(120, 115, 108, 115),
         ]
@@ -3268,8 +3297,9 @@ class DashedAnalysisBudgetTests(ProposalTestCase):
             deadlines["components"].append(deadline)
             return real_components(lines, dashed, deadline)
 
-        with mock.patch.object(module, "dashed_boundary", boundary), mock.patch.object(
-            module, "dashed_components", components
+        with (
+            mock.patch.object(module, "dashed_boundary", boundary),
+            mock.patch.object(module, "dashed_components", components),
         ):
             self.find(boundary_kinds=["dashed"], seed_pts=[300, 300])
         self.assertEqual(len(deadlines["boundary"]), 1)
@@ -3625,7 +3655,7 @@ class SegmentCapTests(ProposalTestCase):
 class SeededSegmentCapTests(ProposalTestCase):
     find = FindRegionFilterTests.find
     sealed_page = RegionSearchBudgetTests.sealed_page
-    BOX = [0, 0, 2000, 2000]
+    BOX: ClassVar[list] = [0, 0, 2000, 2000]
     # The real cap is 20000 segments and each find over it takes 15 to 230 s of
     # planar-region work, so the normal suite lowers the cap through the two
     # module globals that carry it (the domain check and the service's hint) and
@@ -3761,7 +3791,7 @@ class FullSizeSeededSegmentCapTests(SeededSegmentCapTests):
 class ArgumentNameInErrorTests(ProposalTestCase):
     """A rejected argument is named in its message, so a client can fix it."""
 
-    SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+    SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def message(self, call, code="invalid_argument"):
         return self.assert_error(code, call).message
@@ -4024,13 +4054,15 @@ class ArgumentNameInErrorTests(ProposalTestCase):
             for value in (5, "", "  ", None):
                 with self.subTest(method=method.__name__, value=value):
                     self.assertEqual(
-                        self.message(lambda: method(value)),
+                        self.message(
+                            lambda *, method=method, value=value: method(value)
+                        ),
                         "changeset_id must be text",
                     )
 
 
 class ProposalContractTests(ProposalTestCase):
-    SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+    SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def test_the_search_and_leak_limits_match_the_plan(self):
         self.assertEqual(module.MAX_SUPPRESSED_BOXES, 20)
@@ -4064,7 +4096,10 @@ class ProposalContractTests(ProposalTestCase):
             summary="S",
         )["data"]
         data.pop("changeset_id")
-        text = lambda value: {"value": value, "untrusted": True, "truncated": False}
+
+        def text(value):
+            return {"value": value, "untrusted": True, "truncated": False}
+
         self.assertEqual(
             data,
             {
@@ -4310,7 +4345,9 @@ class FindResultShapeTests(ProposalTestCase):
             with self.subTest(box=box):
                 error = self.assert_error(
                     "invalid_argument",
-                    lambda: self.service_m1b.find_regions(self.snapshot(), box),
+                    lambda *, box=box: self.service_m1b.find_regions(
+                        self.snapshot(), box
+                    ),
                 )
                 self.assertEqual(
                     error.message, "bbox_pts must be [left, top, right, bottom]"
@@ -4406,7 +4443,7 @@ class GapBridgingTests(ProposalTestCase):
 
 
 class DashedLoopTests(unittest.TestCase):
-    RECTANGLE = [
+    RECTANGLE: ClassVar[list] = [
         (100.0, 100.0, 200.0, 100.0),
         (200.0, 100.0, 200.0, 400.0),
         (200.0, 400.0, 100.0, 400.0),
@@ -4463,7 +4500,10 @@ class DashedLoopTests(unittest.TestCase):
         seed = (5068.0, 30.0)
         edges = [(a, b), (b, c), (c, a)]
         for flips in itertools.product((False, True), repeat=3):
-            loop = [(q + p) if flip else (p + q) for (p, q), flip in zip(edges, flips)]
+            loop = [
+                (q + p) if flip else (p + q)
+                for (p, q), flip in zip(edges, flips, strict=False)
+            ]
             with self.subTest(flips=flips):
                 region = self.outline([loop], seed)
                 self.assertIsNotNone(region)
@@ -4563,7 +4603,7 @@ class OpeningGeometryTests(unittest.TestCase):
             (0.0, 100.0),
         )
         stub = (45.0, 35.0, 45.0, 80.0)
-        segments = self.square_with_bottom_gap(40, 60) + [stub]
+        segments = [*self.square_with_bottom_gap(40, 60), stub]
         self.assertEqual(
             module._sealed_openings(
                 RasterResult(ring, False, 0.0), segments, 40.0, (50.0, 50.0)
@@ -4695,7 +4735,7 @@ class SegmentCapHintTests(unittest.TestCase):
         symbol = LineSegment(0.0, 0.0, 4.0, 0.0, width=2.0, group="tag")
         self.assertEqual(
             self.hint(
-                self.walls(0.5, 6) + [symbol],
+                [*self.walls(0.5, 6), symbol],
                 symbols={"tag": (0.0, 0.0, 4.0, 4.0)},
                 kinds=[module.KIND_WALL] * 6 + [module.KIND_SYMBOL],
             ),
@@ -5179,7 +5219,8 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         for colors in (("#000000",), ["#000000", "black"], ["#000000", 5], [5]):
             with self.subTest(colors=colors):
                 error = self.assert_error(
-                    "invalid_argument", lambda: self.find(colors=colors)
+                    "invalid_argument",
+                    lambda *, colors=colors: self.find(colors=colors),
                 )
                 self.assertEqual(
                     error.message, "colors must be a list of #rrggbb values"
@@ -5349,14 +5390,14 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
 class WaveSevenElementTests(ProposalTestCase):
     """Wave 7 second pass: element proposals."""
 
-    SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+    SQUARE: ClassVar[list] = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
 
     def test_the_thickness_limit_message_names_the_limit(self):
         for thickness in (0, 120.5):
             with self.subTest(thickness=thickness):
                 error = self.assert_error(
                     "invalid_argument",
-                    lambda: self.service_m1b.propose_element(
+                    lambda *, thickness=thickness: self.service_m1b.propose_element(
                         "slab", "p1", polygon_ost=self.SQUARE, thickness_in=thickness
                     ),
                 )
@@ -5439,7 +5480,7 @@ class WaveSevenElementTests(ProposalTestCase):
 class WaveSevenSegmentCountTests(unittest.TestCase):
     """Wave 7 second pass: only segments with four finite coordinates are counted."""
 
-    SEGMENTS = [
+    SEGMENTS: ClassVar[list] = [
         (0.0, 0.0, 1.0, 1.0),
         (0.0, 0.0, math.inf, 1.0),
         (math.nan, 0.0, 1.0, 1.0),
@@ -5458,13 +5499,15 @@ class WaveSevenSegmentCountTests(unittest.TestCase):
         self.assertEqual(counted, [2])
 
     def test_a_cap_refusal_from_the_planar_search_is_an_invalid_argument(self):
-        with mock.patch.object(
-            module,
-            "find_planar_regions_report",
-            side_effect=RegionTooComplex("too many segments"),
+        with (
+            mock.patch.object(
+                module,
+                "find_planar_regions_report",
+                side_effect=RegionTooComplex("too many segments"),
+            ),
+            self.assertRaises(AiTakeoffRequestError) as raised,
         ):
-            with self.assertRaises(AiTakeoffRequestError) as raised:
-                module._planar([], 0.0, 48.0)
+            module._planar([], 0.0, 48.0)
         self.assertEqual(raised.exception.code, "invalid_argument")
         self.assertEqual(raised.exception.message, "too many segments")
         with mock.patch.object(
@@ -5586,7 +5629,7 @@ class WaveSevenLeakAndWordingTests(ProposalTestCase):
             return module._open_gaps(drawn, choice, (200.0, 200.0), ring, K, 48.0)
 
         self.assertEqual(open_gaps(segments), ((), "complete"))
-        (opening,), leak_guard = open_gaps(segments + [(100.0, 100.0, 100.0, 300.0)])
+        (opening,), leak_guard = open_gaps([*segments, (100.0, 100.0, 100.0, 300.0)])
         self.assertEqual(leak_guard, "complete")
         self.assertEqual(
             sorted([opening.p1, opening.p2]), [(300.0, 150.0), (300.0, 150.0 + GAP_PTS)]
@@ -5602,7 +5645,7 @@ class WaveSevenRoundTwoCappedSearchTests(ProposalTestCase):
     find = FindRegionFilterTests.find
     sealed_page = RegionSearchBudgetTests.sealed_page
     fill_to = SeededSegmentCapTests.fill_to
-    BOX = [0, 0, 2000, 2000]
+    BOX: ClassVar[list] = [0, 0, 2000, 2000]
     CAP = 300
 
     def setUp(self):
@@ -5867,10 +5910,12 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
             "discard": lambda: self.service_m1b.discard_changeset(uid),
         }
         for method, call in calls.items():
-            with self.subTest(method):
-                with mock.patch.object(self.proposals, method, side_effect=boom):
-                    with self.assertRaisesRegex(RuntimeError, "store broke"):
-                        call()
+            with (
+                self.subTest(method),
+                mock.patch.object(self.proposals, method, side_effect=boom),
+                self.assertRaisesRegex(RuntimeError, "store broke"),
+            ):
+                call()
 
 
 class WaveSevenRoundTwoSegmentCapHintTests(unittest.TestCase):

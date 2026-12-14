@@ -1,4 +1,5 @@
-from typing import Dict, Iterable, Optional, Set
+from collections.abc import Iterable
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 FOLDER_KIND = "folder"
@@ -6,16 +7,16 @@ FOLDER_KIND = "folder"
 
 class PageTreeExpansionMemory:
     def __init__(self) -> None:
-        self._expanded: Dict[str, bool] = {}
-        self._collapsed_on_path: Set[str] = set()
-        self._selection_uid: Optional[str] = None
+        self._expanded: dict[str, bool] = {}
+        self._collapsed_on_path: set[str] = set()
+        self._selection_uid: str | None = None
 
     def reset(self) -> None:
         self._expanded.clear()
         self._collapsed_on_path.clear()
         self._selection_uid = None
 
-    def observe_selection(self, page_uid: Optional[str]) -> None:
+    def observe_selection(self, page_uid: str | None) -> None:
         if page_uid != self._selection_uid:
             self._selection_uid = page_uid
             self._collapsed_on_path.clear()
@@ -27,12 +28,12 @@ class PageTreeExpansionMemory:
                 del self._expanded[node_id]
         self._collapsed_on_path &= present
 
-    def is_expanded(self, node_id: str, path: Set[str]) -> bool:
+    def is_expanded(self, node_id: str, path: set[str]) -> bool:
         if node_id in path and node_id not in self._collapsed_on_path:
             return True
         return self._expanded.get(node_id, False)
 
-    def record(self, node_id: str, expanded: bool, path: Set[str]) -> None:
+    def record(self, node_id: str, expanded: bool, path: set[str]) -> None:
         self._expanded[node_id] = expanded
         if node_id not in path:
             return
@@ -41,7 +42,7 @@ class PageTreeExpansionMemory:
         else:
             self._collapsed_on_path.add(node_id)
 
-    def remembered(self) -> Dict[str, bool]:
+    def remembered(self) -> dict[str, bool]:
         return dict(self._expanded)
 
 
@@ -57,13 +58,13 @@ class PageTreeExpansionMixin:
         self._tree.expanded.connect(self._on_tree_node_expanded)
         self._tree.collapsed.connect(self._on_tree_node_collapsed)
 
-    def _expansion_selected_page_uid(self) -> Optional[str]:
+    def _expansion_selected_page_uid(self) -> str | None:
         raise NotImplementedError
 
     def reset_expansion_memory(self) -> None:
         self._expansion.reset()
 
-    def remembered_expansion(self) -> Dict[str, bool]:
+    def remembered_expansion(self) -> dict[str, bool]:
         return self._expansion.remembered()
 
     def _folder_items(self) -> list:
@@ -81,7 +82,7 @@ class PageTreeExpansionMixin:
     def _folder_node_id(self, item: QtGui.QStandardItem) -> str:
         return str(item.data(self._uid_role))
 
-    def _selection_path(self) -> Set[str]:
+    def _selection_path(self) -> set[str]:
         item = self._page_items.get(self._expansion_selected_page_uid() or "")
         path = set()
         parent = item.parent() if item is not None else None

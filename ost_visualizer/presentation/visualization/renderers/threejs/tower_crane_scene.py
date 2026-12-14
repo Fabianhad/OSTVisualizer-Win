@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import base64
 import logging
-from typing import Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+
 from .....application.dtos.scene_data_dto import (
     SceneTowerCraneKit,
     SceneTowerCraneLayout,
@@ -14,25 +16,25 @@ from .....domain.dtos.tower_crane_placement_dto import (
     TowerCranePlacement,
 )
 from .....domain.entities.tower_crane_spec import TowerCraneSpec
+from ....texts import (
+    TOWER_CRANE_SCENE_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
+    TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR,
+)
 from ...assets.tower_crane_asset import native_instance_corners
 from ...assets.tower_crane_models import tower_crane_kit, tower_crane_layout
 from ...core.mesh_generator import MeshData
 from ...services.color_service import parse_hex_color
 from .hover_text import hover_name
-from ....texts import (
-    TOWER_CRANE_SCENE_LOG_TOWER_CRANE_COULD_NOT_BE_LAID,
-    TOWER_CRANE_SCENE_LOG_TOWER_CRANE_KIT_IS_MISSING_OR,
-)
 
 logger = logging.getLogger(__name__)
 
 
-def _to_export(point: Tuple[float, float, float]) -> List[float]:
+def _to_export(point: tuple[float, float, float]) -> list[float]:
     x, y, z = point
     return [float(x), float(z), float(-y)]
 
 
-def _embed_kit(model_id: str, kits: List[SceneTowerCraneKit]) -> Optional[int]:
+def _embed_kit(model_id: str, kits: list[SceneTowerCraneKit]) -> int | None:
     kit = tower_crane_kit(model_id)
     try:
         if kit is None:
@@ -58,20 +60,20 @@ def _embed_kit(model_id: str, kits: List[SceneTowerCraneKit]) -> Optional[int]:
 
 
 def build_tower_crane_scene_data(
-    processed_meshes: Iterable[Tuple[MeshData, MeshMetadata]],
-) -> Optional[SceneTowerCranes]:
-    cranes: List[Tuple[TowerCranePlacement, MeshMetadata]] = []
+    processed_meshes: Iterable[tuple[MeshData, MeshMetadata]],
+) -> SceneTowerCranes | None:
+    cranes: list[tuple[TowerCranePlacement, MeshMetadata]] = []
     for _mesh, metadata in processed_meshes:
         crane = metadata.get("tower_crane")
         if isinstance(crane, TowerCranePlacement):
             cranes.append((crane, metadata))
     if not cranes:
         return None
-    kits: List[SceneTowerCraneKit] = []
-    kit_index: Dict[str, Optional[int]] = {}
-    placements: List[SceneTowerCranePlacement] = []
-    layouts: List[SceneTowerCraneLayout] = []
-    layout_index: Dict[TowerCraneSpec, int] = {}
+    kits: list[SceneTowerCraneKit] = []
+    kit_index: dict[str, int | None] = {}
+    placements: list[SceneTowerCranePlacement] = []
+    layouts: list[SceneTowerCraneLayout] = []
+    layout_index: dict[TowerCraneSpec, int] = {}
     lo = [float("inf")] * 3
     hi = [float("-inf")] * 3
     for crane, metadata in cranes:
@@ -99,7 +101,7 @@ def build_tower_crane_scene_data(
                     "matrices": list(layout.flat_matrices),
                 }
             )
-        tint: List[float] = []
+        tint: list[float] = []
         if crane.inactive:
             tint = [float(c) for c in parse_hex_color(str(metadata.get("color", "")))]
         placements.append(

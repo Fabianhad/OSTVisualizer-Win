@@ -1,9 +1,11 @@
 import logging
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+
 from PySide6 import QtWidgets
 from PySide6.QtCore import QByteArray, Qt
+
 from ...application.condition_change_impact import (
     condition_changes_require_plan_refresh,
 )
@@ -14,6 +16,9 @@ from ...application.dtos.collaboration_dtos import (
 from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
     resource_families_affect_page,
+)
+from ...application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
 )
 from ...application.dtos.page_view_dto import PageViewDto
 from ...application.dtos.remote_projection_dtos import (
@@ -42,10 +47,6 @@ from ...domain.services.project_data_service import ProjectDataService
 from ..coordinators.remote_plan_update_pipeline import RemotePlanUpdatePipeline
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.undo_redo_service import UndoRedoService
-from ..utils.dialog import delete_later_if_valid
-from ..utils.qt_callback_bridge import QtVoidCallback
-from ..visualization.utils.source_signature import invalidate_source_files
-from .ui_access_manager import PlanSurfaceAccessContext, PlanSurfaceAccessState
 from ..texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
@@ -53,25 +54,24 @@ from ..texts import (
 from ..utils.messagebox import (
     show_warning,
 )
-from ...application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
+from ..utils.qt_callback_bridge import QtVoidCallback
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..visualization.utils.source_signature import invalidate_source_files
+from .ui_access_manager import PlanSurfaceAccessContext, PlanSurfaceAccessState
 
 
-def _collect_pages_from_bid(bid) -> List[Tuple[str, str]]:
-    result: List[Tuple[str, str]] = []
+def _collect_pages_from_bid(bid) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
     for folder in bid.folders.values():
         _collect_pages_from_folder(folder, result)
-    for page in bid.pages_without_folder:
-        result.append((page.uid, page.name))
+    result.extend((page.uid, page.name) for page in bid.pages_without_folder)
     return result
 
 
-def _collect_pages_from_folder(folder, result: List[Tuple[str, str]]) -> None:
+def _collect_pages_from_folder(folder, result: list[tuple[str, str]]) -> None:
     for subfolder in folder.subfolders.values():
         _collect_pages_from_folder(subfolder, result)
-    for page in folder.pages:
-        result.append((page.uid, page.name))
+    result.extend((page.uid, page.name) for page in folder.pages)
 
 
 @dataclass(frozen=True)
@@ -93,13 +93,13 @@ class _DetachedPlanSnapshot:
     annotations: tuple
     bid_ref: object
     ordered_pages: tuple
-    target_named_view_uid: Optional[str]
+    target_named_view_uid: str | None
     page_area_selections: tuple
     hidden_layer_uids: frozenset[str]
-    annotation_layer_uid: Optional[str]
+    annotation_layer_uid: str | None
     display_mode: str
     grayscale_enabled: bool
-    identity: Optional[_DetachedPlanIdentity] = None
+    identity: _DetachedPlanIdentity | None = None
 
 
 class DetachedPageViewManager(IShutdownAware):
@@ -117,9 +117,9 @@ class DetachedPageViewManager(IShutdownAware):
         window_factory: Callable[..., QtWidgets.QMainWindow],
         write_service=None,
         annotation_write_service=None,
-        saved_window_state_provider: Optional[Callable[[], DetachedWindowState]] = None,
-        parent_window: Optional[QtWidgets.QWidget] = None,
-        logger: Optional[logging.Logger] = None,
+        saved_window_state_provider: Callable[[], DetachedWindowState] | None = None,
+        parent_window: QtWidgets.QWidget | None = None,
+        logger: logging.Logger | None = None,
     ):
         self.event_bus = event_bus
         self.icon_provider = icon_provider
@@ -137,8 +137,8 @@ class DetachedPageViewManager(IShutdownAware):
         self._saved_window_state_provider = saved_window_state_provider
         self._ui_access_manager = ui_access_manager
         self._access_listener_registered = False
-        self._window: Optional[QtWidgets.QMainWindow] = None
-        self._window_undo_service: Optional[UndoRedoService] = None
+        self._window: QtWidgets.QMainWindow | None = None
+        self._window_undo_service: UndoRedoService | None = None
         self._opening = False
         self._lifecycle_generation = 0
         self._visibility_changed_callback = None
@@ -207,7 +207,7 @@ class DetachedPageViewManager(IShutdownAware):
                 raise ExceptionGroup(
                     "Detached-view manager initialization cleanup failed",
                     [initialization_error, *cleanup_errors],
-                )
+                ) from initialization_error
             raise
 
     def shutdown(self) -> None:
@@ -254,8 +254,8 @@ class DetachedPageViewManager(IShutdownAware):
             for event_name, callback in subscriptions:
                 cleanup_step(
                     f"unsubscribe {event_name}",
-                    lambda event_name=event_name, callback=callback: event_bus.unsubscribe(
-                        event_name, callback
+                    lambda event_name=event_name, callback=callback: (
+                        event_bus.unsubscribe(event_name, callback)
                     ),
                 )
         self._remote_update_generation += 1
@@ -310,9 +310,9 @@ class DetachedPageViewManager(IShutdownAware):
     def _on_takeoffs_changed(
         self,
         page_uid: str = "",
-        page_uids: Optional[list] = None,
-        takeoff_uids: Optional[list] = None,
-        condition_uids: Optional[list] = None,
+        page_uids: list | None = None,
+        takeoff_uids: list | None = None,
+        condition_uids: list | None = None,
     ) -> None:
         del takeoff_uids, condition_uids
         if not self.is_view_open():
@@ -451,7 +451,7 @@ class DetachedPageViewManager(IShutdownAware):
     def _on_annotations_changed(
         self,
         page_uid: str = "",
-        page_uids: Optional[list] = None,
+        page_uids: list | None = None,
         annotation_uids: list | None = None,
         annotation_types: list | None = None,
     ) -> None:
@@ -471,8 +471,8 @@ class DetachedPageViewManager(IShutdownAware):
         self,
         database_id: str = "",
         bid_uid: str = "",
-        families: Optional[List[str]] = None,
-        affected_page_uids_by_family: Optional[dict[str, tuple[str, ...]]] = None,
+        families: list[str] | None = None,
+        affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None,
         defer_plan_projection: bool = False,
         local_completion: bool = False,
         image_sources_unchanged: bool = False,
@@ -541,8 +541,8 @@ class DetachedPageViewManager(IShutdownAware):
         self,
         database_id: str = "",
         bid_uid: str = "",
-        changed_fields: Optional[List[str]] = None,
-        change_operations: Optional[List[str]] = None,
+        changed_fields: list[str] | None = None,
+        change_operations: list[str] | None = None,
         defer_plan_projection: bool = False,
         invalidates_undo: bool = False,
         **_event_data,
@@ -643,7 +643,7 @@ class DetachedPageViewManager(IShutdownAware):
         areas_changed: bool,
         resource_uids_by_family: dict[str, tuple[str, ...]],
         barrier: RemoteProjectionBarrier,
-        affected_page_uids_by_family: Optional[dict[str, tuple[str, ...]]] = None,
+        affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None,
         mesh_scene_unchanged: bool = False,
         page_texture_only: bool = False,
     ) -> None:
@@ -887,15 +887,15 @@ class DetachedPageViewManager(IShutdownAware):
         self.repository.update_view(view)
         return True
 
-    def get_active_view(self) -> Optional[AnnotationView]:
+    def get_active_view(self) -> AnnotationView | None:
         return self.repository.get_active_view()
 
     def open_view(
         self,
         bid_ref,
         target_page_uid: str,
-        target_named_view_uid: Optional[str] = None,
-        initial_geometry: Optional[QByteArray] = None,
+        target_named_view_uid: str | None = None,
+        initial_geometry: QByteArray | None = None,
         initial_is_maximized: bool = False,
         initial_is_fullscreen: bool = False,
         *,
@@ -969,10 +969,10 @@ class DetachedPageViewManager(IShutdownAware):
 
     def _resolve_initial_window_state(
         self,
-        initial_geometry: Optional[QByteArray],
+        initial_geometry: QByteArray | None,
         initial_is_maximized: bool,
         initial_is_fullscreen: bool,
-    ) -> Tuple[Optional[QByteArray], bool, bool]:
+    ) -> tuple[QByteArray | None, bool, bool]:
         if (
             initial_geometry is not None
             or initial_is_maximized
@@ -988,7 +988,7 @@ class DetachedPageViewManager(IShutdownAware):
         )
 
     @staticmethod
-    def _decode_window_geometry(value: Optional[str]) -> Optional[QByteArray]:
+    def _decode_window_geometry(value: str | None) -> QByteArray | None:
         if value is None:
             return None
         if not isinstance(value, str):
@@ -1136,8 +1136,8 @@ class DetachedPageViewManager(IShutdownAware):
             navigation_source=DetachedViewNavigationSource.NAMED_VIEW_COMBO,
         )
 
-    def _collect_named_views(self, bid) -> List[Tuple[str, str, str, str]]:
-        result: List[Tuple[str, str, str, str]] = []
+    def _collect_named_views(self, bid) -> list[tuple[str, str, str, str]]:
+        result: list[tuple[str, str, str, str]] = []
         page_entries = _collect_pages_from_bid(bid)
         for page_uid, page_name in page_entries:
             for ann in self.project_data.get_page_annotations(page_uid):
@@ -1160,7 +1160,7 @@ class DetachedPageViewManager(IShutdownAware):
         self,
         view: AnnotationView,
         lifecycle_generation: int,
-        initial_geometry: Optional[QByteArray] = None,
+        initial_geometry: QByteArray | None = None,
         initial_is_maximized: bool = False,
         initial_is_fullscreen: bool = False,
         *,
@@ -1284,8 +1284,8 @@ class DetachedPageViewManager(IShutdownAware):
     def _capture_page_data(
         self,
         view: AnnotationView,
-        identity: Optional[_DetachedPlanIdentity] = None,
-    ) -> Optional[_DetachedPlanSnapshot]:
+        identity: _DetachedPlanIdentity | None = None,
+    ) -> _DetachedPlanSnapshot | None:
         page_uid = view.target_page_uid
         bid_ref = view.bid_ref
         current_bid_ref = self.project_data.get_current_bid_ref()

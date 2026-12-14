@@ -1,4 +1,5 @@
 from typing import Protocol
+
 from ...domain.entities.ai_takeoff import AiTakeoffSidecar, SidecarLoad
 
 

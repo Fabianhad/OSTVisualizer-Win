@@ -3,19 +3,14 @@ import math
 import os
 import uuid
 import weakref
-from dataclasses import replace
+from collections.abc import Callable, Collection
 from copy import deepcopy
+from dataclasses import replace
 from typing import (
-    Callable,
-    Collection,
-    Dict,
-    List,
     NamedTuple,
-    Optional,
-    Set,
-    Tuple,
     cast,
 )
+
 from PySide6 import QtCore, QtSvg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import (
@@ -50,6 +45,7 @@ from PySide6.QtWidgets import (
     QRubberBand,
 )
 from shiboken6 import isValid
+
 from ....application.dtos.hotlink_dto import HotlinkDto
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_linear_geometry import ILinearGeometry
@@ -78,8 +74,8 @@ from ...interfaces.i_annotation_item_renderer import IAnnotationItemRenderer
 from ...interfaces.i_takeoff_renderer import ITakeoffRenderer
 from ...managers.icon_manager import IconId, IconManager
 from ...modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_ALIGN_OVERLAY,
+    CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_MOVE_OVERLAY,
     CURSOR_MODE_MOVE_OVERLAY_HANDLE,
     CURSOR_MODE_PASTE_BACKOUT,
@@ -103,6 +99,31 @@ from ...scene.plan_view_z_order import (
     overlay_visual_z,
 )
 from ...scene.scene_builder import SceneBuilder
+from ...texts import (
+    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_CANNOT_BE_ACCESSED,
+    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_CANNOT_BE_ACCESSED_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_NOT_FOUND,
+    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_NOT_FOUND_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_CANNOT_BE_ACCESSED,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_CANNOT_BE_ACCESSED_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_NOT_FOUND,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_NOT_FOUND_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_CANNOT_BE_ACCESSED,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_CANNOT_BE_ACCESSED_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND,
+    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND_FILE,
+    PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_COULD_NOT_BE,
+    PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_WAS_QUEUED_FOR,
+    PLAN_VIEW_VIEW_TITLE_MOVE_OVERLAY_IMAGE,
+    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_CENTER,
+    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_LEFT,
+    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_RIGHT,
+    PLAN_VIEW_VIEW_TOOLTIP_BOLD,
+    PLAN_VIEW_VIEW_TOOLTIP_ITALIC,
+    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR,
+    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2,
+    PLAN_VIEW_VIEW_TOOLTIP_UNDERLINE,
+)
 from ...utils.annotation_defaults import (
     annotation_default_style,
     text_annotation_properties,
@@ -162,31 +183,6 @@ from .components.placement_mode import (
 )
 from .components.selection_manager import SelectionManagerMixin
 from .components.zoom_handler import ZoomHandlerMixin
-from ...texts import (
-    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_CANNOT_BE_ACCESSED,
-    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_CANNOT_BE_ACCESSED_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_NOT_FOUND,
-    PLAN_VIEW_VIEW_MESSAGE_OVERLAY_IMAGE_NOT_FOUND_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_CANNOT_BE_ACCESSED,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_CANNOT_BE_ACCESSED_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_NOT_FOUND,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_NOT_FOUND_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_CANNOT_BE_ACCESSED,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_CANNOT_BE_ACCESSED_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND,
-    PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_OR_OVERLAY_NOT_FOUND_FILE,
-    PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_COULD_NOT_BE,
-    PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_WAS_QUEUED_FOR,
-    PLAN_VIEW_VIEW_TITLE_MOVE_OVERLAY_IMAGE,
-    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_CENTER,
-    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_LEFT,
-    PLAN_VIEW_VIEW_TOOLTIP_ALIGN_RIGHT,
-    PLAN_VIEW_VIEW_TOOLTIP_BOLD,
-    PLAN_VIEW_VIEW_TOOLTIP_ITALIC,
-    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR,
-    PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2,
-    PLAN_VIEW_VIEW_TOOLTIP_UNDERLINE,
-)
 
 
 class _MissingFileTexts(NamedTuple):
@@ -232,11 +228,11 @@ _MOVE_OVERLAY_ICON = "recenter_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
 
 
 def _build_annotation_dict(
-    annotations: List[BidAnnotation],
-    takeoff_uids: Optional[set] = None,
-) -> Tuple[Dict[str, BidAnnotation], Dict[str, str]]:
-    result: Dict[str, BidAnnotation] = {}
-    db_uid_map: Dict[str, str] = {}
+    annotations: list[BidAnnotation],
+    takeoff_uids: set | None = None,
+) -> tuple[dict[str, BidAnnotation], dict[str, str]]:
+    result: dict[str, BidAnnotation] = {}
+    db_uid_map: dict[str, str] = {}
     reserved = set(takeoff_uids) if takeoff_uids else set()
     for a in annotations:
         if a.uid not in result and a.uid not in reserved:
@@ -329,17 +325,17 @@ class TakeoffPlanView(
     paste_requested = Signal()
     clipboard_changed = Signal()
     paste_backouts_placed = Signal(list, object)
-    _preserved_view_state: Optional[Tuple[float, float, float]] = None
-    _pending_load_view_state: Optional[Tuple[float, float, float]] = None
+    _preserved_view_state: tuple[float, float, float] | None = None
+    _pending_load_view_state: tuple[float, float, float] | None = None
     _owns_page_view_state: bool = True
     MIN_ZOOM = 0.05
     MAX_ZOOM = 16.0
     ZOOM_FACTOR = 1.15
     _FRAME_ACTIVATE_RATIO: float = 1.1
-    _render_loading_bar: Optional[PageRenderLoadingBar] = None
-    _missing_file_bar: Optional[PageMissingFileBar] = None
-    _current_page_loading_token: Optional[str] = None
-    _visible_frame_loading_token: Optional[str] = None
+    _render_loading_bar: PageRenderLoadingBar | None = None
+    _missing_file_bar: PageMissingFileBar | None = None
+    _current_page_loading_token: str | None = None
+    _visible_frame_loading_token: str | None = None
 
     def __init__(
         self,
@@ -349,7 +345,7 @@ class TakeoffPlanView(
         takeoff_renderer: ITakeoffRenderer,
         annotation_renderer: IAnnotationItemRenderer,
         linear_geometry: ILinearGeometry,
-        prefetch_coordinator: Optional[PageRenderPrefetchCoordinator] = None,
+        prefetch_coordinator: PageRenderPrefetchCoordinator | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -366,46 +362,46 @@ class TakeoffPlanView(
         )
         self._rendering_service = rendering_service
         self._prefetch_coordinator = prefetch_coordinator
-        self._current_render_requests: List[str] = []
-        self._pending_page_data: Optional[Dict] = None
+        self._current_render_requests: list[str] = []
+        self._pending_page_data: dict | None = None
         self._defer_page_visual_reveal: bool = False
-        self._deferred_page_visual_result: Optional[Tuple[str, Dict, object]] = None
+        self._deferred_page_visual_result: tuple[str, dict, object] | None = None
         self._render_loading_bar = PageRenderLoadingBar(self)
         self._missing_file_bar = PageMissingFileBar(self)
         self.viewport().installEventFilter(self)
-        self._current_page_loading_token: Optional[str] = None
-        self._visible_frame_loading_token: Optional[str] = None
-        self._background_item: Optional[ImageBackgroundItem] = None
-        self._overlay_items: List[QGraphicsPixmapItem] = []
+        self._current_page_loading_token: str | None = None
+        self._visible_frame_loading_token: str | None = None
+        self._background_item: ImageBackgroundItem | None = None
+        self._overlay_items: list[QGraphicsPixmapItem] = []
         self._zoom_debouncer = ZoomDebouncer(parent=self)
         self._zoom_debouncer.zoom_settled.connect(self._update_tile_coverage)
         self._scene_scale: float = INTERACTIVE_PDF_RENDER_SCALE
         self._can_zoom_rerender: bool = False
         self._is_composite_mode: bool = False
-        self._loaded_visual_kind: Optional[str] = None
+        self._loaded_visual_kind: str | None = None
         self._pdf_width_pts: float = 0.0
         self._pdf_height_pts: float = 0.0
         self._overlay_pdf_width_pts: float = 0.0
         self._overlay_pdf_height_pts: float = 0.0
-        self._visible_frame_item: Optional[TileGraphicsItem] = None
-        self._visible_frame_request_id: Optional[str] = None
-        self._visible_frame_key: Optional[tuple] = None
-        self._visible_frame_metadata: Optional[Dict] = None
-        self._pending_visible_frame_metadata: Optional[Dict] = None
-        self._visible_frame_kind: Optional[str] = None
+        self._visible_frame_item: TileGraphicsItem | None = None
+        self._visible_frame_request_id: str | None = None
+        self._visible_frame_key: tuple | None = None
+        self._visible_frame_metadata: dict | None = None
+        self._pending_visible_frame_metadata: dict | None = None
+        self._visible_frame_kind: str | None = None
         self._visible_frame_scale: float = 0.0
         self._base_raster_scale: float = 0.0
-        self._base_raster_request_id: Optional[str] = None
+        self._base_raster_request_id: str | None = None
         self._base_raster_request_scale: float = 0.0
         self._base_correction_request_generation_id: int = 0
         self._page_render_generation_id: int = 0
-        self._white_canvas_item: Optional[QGraphicsRectItem] = None
-        self._takeoff_items: List = []
-        self._hotlink_items: List[Tuple[QGraphicsItem, HotlinkDto]] = []
-        self._current_bid_ref: Optional[BidRef] = None
-        self._current_bid_page_uid: Optional[str] = None
-        self._current_page: Optional[Page] = None
-        self._current_render_identity: Optional[Dict] = None
+        self._white_canvas_item: QGraphicsRectItem | None = None
+        self._takeoff_items: list = []
+        self._hotlink_items: list[tuple[QGraphicsItem, HotlinkDto]] = []
+        self._current_bid_ref: BidRef | None = None
+        self._current_bid_page_uid: str | None = None
+        self._current_page: Page | None = None
+        self._current_render_identity: dict | None = None
         self._current_load_token: str = ""
         self._current_rotation: int = 0
         self._current_flip_x: bool = False
@@ -415,61 +411,59 @@ class TakeoffPlanView(
         self._pan_view_changed = False
         self._cursor_mode: str = CURSOR_MODE_SELECT
         self._right_pan_active: bool = False
-        self._right_pan_press_pos: Optional[QtCore.QPoint] = None
+        self._right_pan_press_pos: QtCore.QPoint | None = None
         self._right_pan_press_timer = QtCore.QElapsedTimer()
         self._right_pan_dragged: bool = False
         self._suppress_next_context_menu: bool = False
         self._point_annotation_release_pending: bool = False
         self._ctrl_held: bool = False
         self._persistent_cursor_mode: str = CURSOR_MODE_SELECT
-        self._pre_zoom_persistent_mode: Optional[str] = None
-        self._pre_pan_persistent_mode: Optional[str] = None
+        self._pre_zoom_persistent_mode: str | None = None
+        self._pre_pan_persistent_mode: str | None = None
         self._zoom_cursor: QCursor = QCursor(Qt.CursorShape.CrossCursor)
         self._rotate_cursor: QCursor = QCursor(Qt.CursorShape.CrossCursor)
         self._move_overlay_cursor: QCursor = QCursor(Qt.CursorShape.SizeAllCursor)
-        self._overlay_rect_save_handler: Optional[
-            Callable[[Tuple[float, float, float, float]], bool]
-        ] = None
-        self._overlay_move_handle_item: Optional[QGraphicsPixmapItem] = None
-        self._overlay_move_original_rect: Optional[
-            Tuple[float, float, float, float]
-        ] = None
-        self._overlay_move_preview_rect: Optional[Tuple[float, float, float, float]] = (
+        self._overlay_rect_save_handler: (
+            Callable[[tuple[float, float, float, float]], bool] | None
+        ) = None
+        self._overlay_move_handle_item: QGraphicsPixmapItem | None = None
+        self._overlay_move_original_rect: tuple[float, float, float, float] | None = (
             None
         )
-        self._overlay_move_anchor_scene: Optional[QtCore.QPointF] = None
-        self._overlay_move_drag_start_rect: Optional[
-            Tuple[float, float, float, float]
-        ] = None
+        self._overlay_move_preview_rect: tuple[float, float, float, float] | None = None
+        self._overlay_move_anchor_scene: QtCore.QPointF | None = None
+        self._overlay_move_drag_start_rect: tuple[float, float, float, float] | None = (
+            None
+        )
         self._overlay_move_dragging: bool = False
-        self._overlay_move_preview_base_item: Optional[ImageBackgroundItem] = None
-        self._overlay_move_preview_overlay_item: Optional[QGraphicsPixmapItem] = None
-        self._overlay_move_preview_base_request_id: Optional[str] = None
-        self._overlay_move_preview_overlay_request_id: Optional[str] = None
+        self._overlay_move_preview_base_item: ImageBackgroundItem | None = None
+        self._overlay_move_preview_overlay_item: QGraphicsPixmapItem | None = None
+        self._overlay_move_preview_base_request_id: str | None = None
+        self._overlay_move_preview_overlay_request_id: str | None = None
         self._overlay_move_preview_generation_id: int = 0
-        self._overlay_move_hidden_visual_visibility: Dict[QGraphicsItem, bool] = {}
+        self._overlay_move_hidden_visual_visibility: dict[QGraphicsItem, bool] = {}
         self._overlay_move_normal_visuals_hidden: bool = False
         self._init_overlay_align_state()
-        self._rotate_handle_item: Optional[QGraphicsPixmapItem] = None
-        self._rotate_line_item: Optional[QGraphicsLineItem] = None
-        self._rotate_line_outline_item: Optional[QGraphicsLineItem] = None
-        self._rotate_handle_uid: Optional[str] = None
+        self._rotate_handle_item: QGraphicsPixmapItem | None = None
+        self._rotate_line_item: QGraphicsLineItem | None = None
+        self._rotate_line_outline_item: QGraphicsLineItem | None = None
+        self._rotate_handle_uid: str | None = None
         self._rotate_center_scene: QtCore.QPointF = QtCore.QPointF()
         self._rotate_handle_radius: float = 0.0
         self._rotate_handle_start_angle_deg: float = -90.0
-        self._rotation_drag_uid: Optional[str] = None
+        self._rotation_drag_uid: str | None = None
         self._rotation_drag_active: bool = False
         self._rotation_drag_last_angle: float = 0.0
         self._rotation_drag_accumulated_deg: float = 0.0
         self._rotation_drag_snapped_deg: float = 0.0
         self._rotation_drag_preview_items: list = []
         self._rotation_drag_handle_origins: list = []
-        self._rotation_drag_orig_positions: Dict[str, List[float]] = {}
-        self._rotation_drag_orig_rotations: Dict[str, float] = {}
-        self._rotate_ost_center: Tuple[float, float] = (0.0, 0.0)
-        self._dirty_rotations: Dict[str, float] = {}
-        self._rotation_before_edit: Dict[str, float] = {}
-        self._rubber_band: Optional[QRubberBand] = None
+        self._rotation_drag_orig_positions: dict[str, list[float]] = {}
+        self._rotation_drag_orig_rotations: dict[str, float] = {}
+        self._rotate_ost_center: tuple[float, float] = (0.0, 0.0)
+        self._dirty_rotations: dict[str, float] = {}
+        self._rotation_before_edit: dict[str, float] = {}
+        self._rubber_band: QRubberBand | None = None
         self._rubber_band_origin = None
         self._load_initial_view_mode: str = "fit"
         self._last_visible_viewport_size: QtCore.QSize = QtCore.QSize()
@@ -480,27 +474,27 @@ class TakeoffPlanView(
         self._load_waiting_for_visibility: bool = False
         self._load_geometry_notified: bool = False
         self._applying_pending_visible_view_state: bool = False
-        self._saved_scroll_state: Optional[Tuple[int, int]] = None
+        self._saved_scroll_state: tuple[int, int] | None = None
         self._zoom_press_ctrl: bool = False
         self._selection_enabled: bool = False
         self._editing_enabled: bool = False
         self._annotation_only_selection: bool = False
         self._paste_allowed_fn = None
-        self._selected_uids: Set[str] = set()
-        self._pending_mutation_uids: Set[str] = set()
+        self._selected_uids: set[str] = set()
+        self._pending_mutation_uids: set[str] = set()
         self._geometry_edit_lease_required = False
-        self._geometry_edit_lease_uids: Set[str] = set()
-        self._selection_items: List = []
-        self._handle_infos: List[HandleInfo] = []
-        self._current_takeoffs: Dict[str, Takeoff] = {}
-        self._current_conditions: Dict[str, Condition] = {}
-        self._current_color_map: Dict[str, str] = {}
-        self._current_page_area_selections: Optional[Dict[str, Optional[str]]] = None
+        self._geometry_edit_lease_uids: set[str] = set()
+        self._selection_items: list = []
+        self._handle_infos: list[HandleInfo] = []
+        self._current_takeoffs: dict[str, Takeoff] = {}
+        self._current_conditions: dict[str, Condition] = {}
+        self._current_color_map: dict[str, str] = {}
+        self._current_page_area_selections: dict[str, str | None] | None = None
         self._inactive_object_color: str = Config.DEFAULT_INACTIVE_OBJECT_COLOR
-        self._current_annotations: Dict[str, BidAnnotation] = {}
-        self._uid_to_items: Dict[str, List] = {}
-        self._hidden_layer_uids: Set[str] = set()
-        self._select_band_origin: Optional[QtCore.QPointF] = None
+        self._current_annotations: dict[str, BidAnnotation] = {}
+        self._uid_to_items: dict[str, list] = {}
+        self._hidden_layer_uids: set[str] = set()
+        self._select_band_origin: QtCore.QPointF | None = None
         self._select_band_active: bool = False
         self._select_band_dragged: bool = False
         self._roping_selection_method: str = Config.DEFAULT_ROPING_SELECTION_METHOD
@@ -522,54 +516,52 @@ class TakeoffPlanView(
         self._snap_to_takeoffs_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX
         self._snap_to_right_angle_enabled: bool = False
         self._snap_to_right_angle_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX
-        self._intelligent_paste_pending_uids: List[str] = []
-        self._intelligent_paste_pending_source_anchor_ost: Optional[
-            Tuple[float, float]
-        ] = None
-        self._intelligent_paste_pending_pasted_anchor_ost: Optional[
-            Tuple[float, float]
-        ] = None
+        self._intelligent_paste_pending_uids: list[str] = []
+        self._intelligent_paste_pending_source_anchor_ost: (
+            tuple[float, float] | None
+        ) = None
+        self._intelligent_paste_pending_pasted_anchor_ost: (
+            tuple[float, float] | None
+        ) = None
         self._intelligent_paste_active: bool = False
-        self._intelligent_paste_source_anchor_ost: Optional[Tuple[float, float]] = None
-        self._intelligent_paste_anchor_start_ost: Optional[Tuple[float, float]] = None
-        self._intelligent_paste_drag_positions_start_ost: Dict[str, List[float]] = {}
-        self._intelligent_paste_guided_ost_axes: Tuple[bool, bool] = (False, False)
-        self._intelligent_paste_guide_items: List[QGraphicsItem] = []
+        self._intelligent_paste_source_anchor_ost: tuple[float, float] | None = None
+        self._intelligent_paste_anchor_start_ost: tuple[float, float] | None = None
+        self._intelligent_paste_drag_positions_start_ost: dict[str, list[float]] = {}
+        self._intelligent_paste_guided_ost_axes: tuple[bool, bool] = (False, False)
+        self._intelligent_paste_guide_items: list[QGraphicsItem] = []
         self._advanced_mouse_controls_enabled: bool = True
         self._press_changed_selection: bool = False
         self._snap_increments: float = 0.0
-        self._dirty_positions: Dict[str, List[float]] = {}
-        self._dirty_ann_positions: Dict[str, Tuple[str, List[float]]] = {}
+        self._dirty_positions: dict[str, list[float]] = {}
+        self._dirty_ann_positions: dict[str, tuple[str, list[float]]] = {}
         self._refreshing_overlays: bool = False
-        self._position_before_edit: Dict[str, List[float]] = {}
+        self._position_before_edit: dict[str, list[float]] = {}
         self._keyboard_move_dirty: bool = False
-        self._ann_db_uid_map: Dict[str, str] = {}
-        self._drag_plan_item_uid: Optional[str] = None
+        self._ann_db_uid_map: dict[str, str] = {}
+        self._drag_plan_item_uid: str | None = None
         self._drag_handle_index: int = -2
         self._drag_handle_corner_count: int = 0
-        self._drag_orig_position: List[float] = []
-        self._drag_item_orig_positions: Dict[int, QtCore.QPointF] = {}
-        self._drag_item_orig_paths: Dict[int, QPainterPath] = {}
-        self._drag_item_orig_text_states: Dict[int, tuple] = {}
-        self._drag_uid_orig_items: Dict[str, List] = {}
-        self._drag_multi_orig_positions: Dict[str, List[float]] = {}
-        self._drag_last_valid_new_pos: List[float] = []
-        self._drag_model_orig_position: Optional[List[float]] = None
+        self._drag_orig_position: list[float] = []
+        self._drag_item_orig_positions: dict[int, QtCore.QPointF] = {}
+        self._drag_item_orig_paths: dict[int, QPainterPath] = {}
+        self._drag_item_orig_text_states: dict[int, tuple] = {}
+        self._drag_uid_orig_items: dict[str, list] = {}
+        self._drag_multi_orig_positions: dict[str, list[float]] = {}
+        self._drag_last_valid_new_pos: list[float] = []
+        self._drag_model_orig_position: list[float] | None = None
         self._drag_position_before_edit_existed: bool = False
-        self._last_mouse_vp_pos: Optional[QtCore.QPoint] = None
-        self._place_session_uid: Optional[str] = None
-        self._place_all_condition_uids: List[str] = []
-        self._place_points: List[Tuple[float, float]] = []
-        self._annotation_place_type: Optional[str] = None
-        self._annotation_place_points: List[Tuple[float, float]] = []
+        self._last_mouse_vp_pos: QtCore.QPoint | None = None
+        self._place_session_uid: str | None = None
+        self._place_all_condition_uids: list[str] = []
+        self._place_points: list[tuple[float, float]] = []
+        self._annotation_place_type: str | None = None
+        self._annotation_place_points: list[tuple[float, float]] = []
         self._annotation_place_dragging: bool = False
         self._annotation_area_rect_dragging: bool = False
-        self._draft_text_annotation_uid: Optional[str] = None
-        self._draft_named_view_uid: Optional[str] = None
-        self._named_view_name_validator: Optional[
-            Callable[[str, Optional[str]], bool]
-        ] = None
-        self._place_preview_items: List[QGraphicsItem] = []
+        self._draft_text_annotation_uid: str | None = None
+        self._draft_named_view_uid: str | None = None
+        self._named_view_name_validator: Callable[[str, str | None], bool] | None = None
+        self._place_preview_items: list[QGraphicsItem] = []
         self._takeoff_snap_index = None
         self._pdf_snap_index = None
         self._takeoff_snap_index_dirty: bool = True
@@ -577,41 +569,41 @@ class TakeoffPlanView(
         self._pdf_snap_index_key = None
         self._pdf_snap_index_complete: bool = False
         self._pdf_snap_request_key = None
-        self._pdf_snap_request_id: Optional[str] = None
-        self._pdf_text_runs: List[PdfTextRun] = []
+        self._pdf_snap_request_id: str | None = None
+        self._pdf_text_runs: list[PdfTextRun] = []
         self._pdf_text_cache_key = None
-        self._pdf_text_request_id: Optional[str] = None
+        self._pdf_text_request_id: str | None = None
         self._pdf_text_request_source = None
-        self._pdf_text_highlight_items: List[QGraphicsRectItem] = []
-        self._ai_preview_items: List[QGraphicsPathItem] = []
-        self._selected_pdf_text_selection: Optional[PdfTextSelection] = None
-        self._pdf_text_drag_anchor: Optional[Tuple[int, int]] = None
-        self._pdf_text_drag_focus: Optional[Tuple[int, int]] = None
-        self._backout_parent_uid: Optional[str] = None
-        self._backout_active_uid: Optional[str] = None
+        self._pdf_text_highlight_items: list[QGraphicsRectItem] = []
+        self._ai_preview_items: list[QGraphicsPathItem] = []
+        self._selected_pdf_text_selection: PdfTextSelection | None = None
+        self._pdf_text_drag_anchor: tuple[int, int] | None = None
+        self._pdf_text_drag_focus: tuple[int, int] | None = None
+        self._backout_parent_uid: str | None = None
+        self._backout_active_uid: str | None = None
         self._backout_mode_active: bool = False
         self._backout_orig_parent_path = None
-        self._backout_last_valid_ost: Optional[Tuple[float, float]] = None
+        self._backout_last_valid_ost: tuple[float, float] | None = None
         self._area_in_progress: bool = False
         self._place_linear_dragging: bool = False
         self._place_area_rect_dragging: bool = False
         self._place_flashing: bool = False
         self._paste_backout_active: bool = False
-        self._paste_backout_sources: List[Dict] = []
-        self._paste_backout_source_bid_uid: Optional[str] = None
-        self._paste_backout_group_centroid: Tuple[float, float] = (0.0, 0.0)
-        self._paste_backout_preview_items: List[QGraphicsItem] = []
+        self._paste_backout_sources: list[dict] = []
+        self._paste_backout_source_bid_uid: str | None = None
+        self._paste_backout_group_centroid: tuple[float, float] = (0.0, 0.0)
+        self._paste_backout_preview_items: list[QGraphicsItem] = []
         self._context_menu_command_trigger = None
         self._context_menu_action_state = None
-        self._selected_text_item: Optional[QGraphicsTextItem] = None
-        self._selected_text_annotation_uid: Optional[str] = None
-        self._selected_text_model_font_size: Optional[int] = None
+        self._selected_text_item: QGraphicsTextItem | None = None
+        self._selected_text_annotation_uid: str | None = None
+        self._selected_text_model_font_size: int | None = None
         self._selected_text_annotation_font_scale: float = 1.0
-        self._editing_text_annotation_uid: Optional[str] = None
-        self._editing_named_view_uid: Optional[str] = None
-        self._editing_named_view_item: Optional[QGraphicsTextItem] = None
+        self._editing_text_annotation_uid: str | None = None
+        self._editing_named_view_uid: str | None = None
+        self._editing_named_view_item: QGraphicsTextItem | None = None
         self._editing_text_document = None
-        self._inline_text_lifetime_item: Optional[QGraphicsTextItem] = None
+        self._inline_text_lifetime_item: QGraphicsTextItem | None = None
         self._editing_text_original: str = ""
         self._finishing_text_annotation_edit: bool = False
         self._finishing_named_view_rename: bool = False
@@ -785,7 +777,7 @@ class TakeoffPlanView(
             bar.show_message(message, tooltip)
         self._position_viewport_overlay_bars()
 
-    def _page_render_failure_paths(self, data: dict, render_type: str) -> List[str]:
+    def _page_render_failure_paths(self, data: dict, render_type: str) -> list[str]:
         page = data.get("page")
         if not isinstance(page, Page):
             return []
@@ -799,7 +791,7 @@ class TakeoffPlanView(
 
     def _missing_page_file_status_text(
         self, data: dict, render_type: str, error: object
-    ) -> Tuple[str, str]:
+    ) -> tuple[str, str]:
         paths = [
             path for path in self._page_render_failure_paths(data, render_type) if path
         ]
@@ -861,7 +853,7 @@ class TakeoffPlanView(
         self._position_viewport_overlay_bars()
         return token
 
-    def _complete_visible_frame_render_loading(self, token: Optional[str]) -> None:
+    def _complete_visible_frame_render_loading(self, token: str | None) -> None:
         if token is None:
             return
         if self._visible_frame_loading_token == token:
@@ -908,7 +900,7 @@ class TakeoffPlanView(
 
     def _condition_text_label_at(
         self, viewport_pos: QtCore.QPoint
-    ) -> Optional[QGraphicsTextItem]:
+    ) -> QGraphicsTextItem | None:
         item = self.itemAt(viewport_pos)
         if isinstance(item, QGraphicsTextItem) and item.data(2) == "condition_label":
             return item
@@ -916,7 +908,7 @@ class TakeoffPlanView(
 
     def _dimension_text_label_at(
         self, viewport_pos: QtCore.QPoint
-    ) -> Optional[QGraphicsTextItem]:
+    ) -> QGraphicsTextItem | None:
         item = self.itemAt(viewport_pos)
         if self._is_dimension_text_label_item(item):
             return item
@@ -930,7 +922,7 @@ class TakeoffPlanView(
 
     def _named_view_label_at(
         self, viewport_pos: QtCore.QPoint
-    ) -> Optional[QGraphicsTextItem]:
+    ) -> QGraphicsTextItem | None:
         item = self.itemAt(viewport_pos)
         if (
             isinstance(item, QGraphicsTextItem)
@@ -955,7 +947,7 @@ class TakeoffPlanView(
         return True
 
     def _show_text_toolbar_for_item(
-        self, item: QGraphicsTextItem, annotation_uid: Optional[str]
+        self, item: QGraphicsTextItem, annotation_uid: str | None
     ) -> None:
         if (
             self._selected_text_item is not None
@@ -1074,7 +1066,7 @@ class TakeoffPlanView(
             PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR_2.format(name=color.name())
         )
 
-    def _active_text_toolbar_item(self) -> Optional[QGraphicsTextItem]:
+    def _active_text_toolbar_item(self) -> QGraphicsTextItem | None:
         item = self._selected_text_item
         if item is None:
             return None
@@ -1192,7 +1184,7 @@ class TakeoffPlanView(
             item.set_clip_rect(QtCore.QRectF(0.0, 0.0, scene_width, scene_height))
 
     def _model_font_size_for_text_item(
-        self, item: QGraphicsTextItem, annotation_uid: Optional[str]
+        self, item: QGraphicsTextItem, annotation_uid: str | None
     ) -> int:
         if annotation_uid is not None:
             ann = self._current_annotations.get(annotation_uid)
@@ -1201,7 +1193,7 @@ class TakeoffPlanView(
         return max(item.font().pointSize(), 1)
 
     def _rendered_to_model_font_scale(
-        self, item: QGraphicsTextItem, model_font_size: Optional[int]
+        self, item: QGraphicsTextItem, model_font_size: int | None
     ) -> float:
         rendered_size = item.font().pointSize()
         if rendered_size <= 0 or model_font_size is None or model_font_size <= 0:
@@ -1239,15 +1231,15 @@ class TakeoffPlanView(
         self,
         uid: str,
         predicate: Callable[[QGraphicsItem], bool],
-    ) -> Optional[QGraphicsItem]:
+    ) -> QGraphicsItem | None:
         for item in self._uid_to_items.get(uid, []):
             if predicate(item):
                 return item
         return None
 
-    def _text_annotation_item(self, uid: str) -> Optional[QGraphicsTextItem]:
+    def _text_annotation_item(self, uid: str) -> QGraphicsTextItem | None:
         return cast(
-            Optional[QGraphicsTextItem],
+            "QGraphicsTextItem | None",
             self._first_uid_item(
                 uid,
                 lambda item: (
@@ -1258,9 +1250,9 @@ class TakeoffPlanView(
             ),
         )
 
-    def _named_view_label_item(self, uid: str) -> Optional[QGraphicsTextItem]:
+    def _named_view_label_item(self, uid: str) -> QGraphicsTextItem | None:
         return cast(
-            Optional[QGraphicsTextItem],
+            "QGraphicsTextItem | None",
             self._first_uid_item(
                 uid,
                 lambda item: (
@@ -1270,11 +1262,9 @@ class TakeoffPlanView(
             ),
         )
 
-    def _named_view_label_background_item(
-        self, uid: str
-    ) -> Optional[QGraphicsRectItem]:
+    def _named_view_label_background_item(self, uid: str) -> QGraphicsRectItem | None:
         return cast(
-            Optional[QGraphicsRectItem],
+            "QGraphicsRectItem | None",
             self._first_uid_item(
                 uid,
                 lambda item: (
@@ -1300,7 +1290,7 @@ class TakeoffPlanView(
         self._show_text_toolbar_for_item(item, annotation_uid=uid)
         return True
 
-    def _restore_selected_text_annotation_toolbar(self, uid: Optional[str]) -> None:
+    def _restore_selected_text_annotation_toolbar(self, uid: str | None) -> None:
         if uid is None or uid not in self._selected_uids:
             return
         ann = self._current_annotations.get(uid)
@@ -1308,7 +1298,7 @@ class TakeoffPlanView(
             return
         self._select_text_annotation_label(uid)
 
-    def _selected_dimension_text_label_target(self) -> Optional[str]:
+    def _selected_dimension_text_label_target(self) -> str | None:
         item = self._selected_text_item
         uid = self._selected_text_annotation_uid
         if item is None or uid is None or not self._is_dimension_text_label_item(item):
@@ -1318,9 +1308,7 @@ class TakeoffPlanView(
             return None
         return uid
 
-    def _restore_selected_dimension_text_label_toolbar(
-        self, uid: Optional[str]
-    ) -> None:
+    def _restore_selected_dimension_text_label_toolbar(self, uid: str | None) -> None:
         if uid is None:
             return
         item = self._dimension_label_text_item(uid)
@@ -1330,7 +1318,7 @@ class TakeoffPlanView(
 
     def _selected_condition_text_label_target(
         self,
-    ) -> Optional[Tuple[str, str]]:
+    ) -> tuple[str, str] | None:
         item = self._selected_text_item
         if (
             self._selected_text_annotation_uid is not None
@@ -1345,7 +1333,7 @@ class TakeoffPlanView(
         return str(takeoff_uid), str(label_kind)
 
     def _restore_selected_condition_text_label_toolbar(
-        self, target: Optional[Tuple[str, str]]
+        self, target: tuple[str, str] | None
     ) -> None:
         if target is None:
             return
@@ -1355,9 +1343,9 @@ class TakeoffPlanView(
             return
         self._show_text_toolbar_for_item(item, annotation_uid=None)
 
-    def _dimension_label_text_item(self, uid: str) -> Optional[QGraphicsTextItem]:
+    def _dimension_label_text_item(self, uid: str) -> QGraphicsTextItem | None:
         return cast(
-            Optional[QGraphicsTextItem],
+            "QGraphicsTextItem | None",
             self._first_uid_item(uid, self._is_dimension_text_label_item),
         )
 
@@ -1366,7 +1354,7 @@ class TakeoffPlanView(
         item: QGraphicsTextItem,
         text: str,
         *,
-        cursor_pos: Optional[QtCore.QPoint] = None,
+        cursor_pos: QtCore.QPoint | None = None,
         emit_mode_changed: bool,
     ) -> None:
         self._editing_text_original = text
@@ -1387,9 +1375,9 @@ class TakeoffPlanView(
     def _set_inline_text_edit_target(
         self,
         *,
-        text_annotation_uid: Optional[str] = None,
-        named_view_uid: Optional[str] = None,
-        named_view_item: Optional[QGraphicsTextItem] = None,
+        text_annotation_uid: str | None = None,
+        named_view_uid: str | None = None,
+        named_view_item: QGraphicsTextItem | None = None,
     ) -> None:
         self._editing_text_annotation_uid = text_annotation_uid
         self._editing_named_view_uid = named_view_uid
@@ -1508,8 +1496,8 @@ class TakeoffPlanView(
     def _clear_inline_text_edit_state(
         self,
         *,
-        item: Optional[QGraphicsTextItem] = None,
-        text_annotation_uid: Optional[str] = None,
+        item: QGraphicsTextItem | None = None,
+        text_annotation_uid: str | None = None,
         owner_destroyed: bool = False,
     ) -> None:
         was_active = self.is_text_annotation_inline_edit_active()
@@ -1551,9 +1539,7 @@ class TakeoffPlanView(
         self._editing_text_document = None
         self._on_inline_text_owner_destroyed(self._inline_text_lifetime_item)
 
-    def _on_inline_text_owner_destroyed(
-        self, item: Optional[QGraphicsTextItem]
-    ) -> None:
+    def _on_inline_text_owner_destroyed(self, item: QGraphicsTextItem | None) -> None:
         if self._selected_text_item is item:
             self._selected_text_item = None
             self._selected_text_annotation_uid = None
@@ -1612,7 +1598,7 @@ class TakeoffPlanView(
         self._begin_named_view_rename(uid)
         return True
 
-    def _named_view_draft_items(self, ann: BidAnnotation) -> List[QGraphicsItem]:
+    def _named_view_draft_items(self, ann: BidAnnotation) -> list[QGraphicsItem]:
         cs = self._scene_builder.get_coordinate_system()
         tx = cs.transform_vertices_to_2d(ann.position[:8])
         points = [(tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)]
@@ -1752,16 +1738,14 @@ class TakeoffPlanView(
             )
         return False
 
-    def _active_inline_text_item(self) -> Optional[QGraphicsTextItem]:
+    def _active_inline_text_item(self) -> QGraphicsTextItem | None:
         if self._editing_text_annotation_uid is not None:
             return self._text_annotation_item(self._editing_text_annotation_uid)
         if self._editing_named_view_uid is not None:
             return self._editing_named_view_item
         return None
 
-    def _clear_inline_text_item_selection(
-        self, item: Optional[QGraphicsTextItem]
-    ) -> None:
+    def _clear_inline_text_item_selection(self, item: QGraphicsTextItem | None) -> None:
         if item is None:
             return
         cursor = item.textCursor()
@@ -1785,8 +1769,8 @@ class TakeoffPlanView(
         uid = self._editing_text_annotation_uid
         item = self._text_annotation_item(uid)
         ann = self._current_annotations.get(uid)
-        error: Optional[Exception] = None
-        draft_payload: Optional[Tuple[List[float], str, Dict[str, object]]] = None
+        error: Exception | None = None
+        draft_payload: tuple[list[float], str, dict[str, object]] | None = None
         self._finishing_text_annotation_edit = True
         try:
             if item is not None:
@@ -1872,7 +1856,7 @@ class TakeoffPlanView(
             if not is_valid_name:
                 self._refresh_named_view_label_background(uid)
                 return
-        draft_payload: Optional[Tuple[List[float], str, Dict[str, object]]] = None
+        draft_payload: tuple[list[float], str, dict[str, object]] | None = None
         self._finishing_named_view_rename = True
         try:
             if item is not None and not commit:
@@ -1880,17 +1864,16 @@ class TakeoffPlanView(
             self._clear_inline_text_edit_state(item=item)
             if self._current_annotations.get(uid) is not ann:
                 return
-            if item is not None:
-                if commit and ann is not None:
-                    if self._is_named_view_draft_uid(uid):
-                        if pending_text_stripped:
-                            draft_payload = (
-                                list(ann.position),
-                                ann.page_uid,
-                                {"Text": pending_text_stripped, "Color": ann.color},
-                            )
-                    else:
-                        self._persist_named_view_name(uid, pending_text_stripped)
+            if item is not None and commit and ann is not None:
+                if self._is_named_view_draft_uid(uid):
+                    if pending_text_stripped:
+                        draft_payload = (
+                            list(ann.position),
+                            ann.page_uid,
+                            {"Text": pending_text_stripped, "Color": ann.color},
+                        )
+                else:
+                    self._persist_named_view_name(uid, pending_text_stripped)
         finally:
             self._finishing_named_view_rename = False
         if self._is_named_view_draft_uid(uid):
@@ -2027,8 +2010,8 @@ class TakeoffPlanView(
         self,
         uid: str,
         item: QGraphicsTextItem,
-        text_override: Optional[str] = None,
-    ) -> Optional[Dict[str, object]]:
+        text_override: str | None = None,
+    ) -> dict[str, object] | None:
         ann = self._current_annotations.get(uid)
         if ann is None:
             return None
@@ -2068,7 +2051,7 @@ class TakeoffPlanView(
 
     def _persist_selected_text_annotation(
         self,
-        text_override: Optional[str] = None,
+        text_override: str | None = None,
     ) -> None:
         uid = self._selected_text_annotation_uid
         item = self._selected_text_item
@@ -2145,7 +2128,7 @@ class TakeoffPlanView(
         self,
         item: QGraphicsTextItem,
         path: QPainterPath,
-        condition: Optional[Condition],
+        condition: Condition | None,
     ) -> None:
         label_kind = item.data(3)
         text_bounds = item.boundingRect()
@@ -2187,7 +2170,7 @@ class TakeoffPlanView(
                 bounds.bottom() + 4.0,
             )
 
-    def _condition_label_condition(self, takeoff_uid: str) -> Optional[Condition]:
+    def _condition_label_condition(self, takeoff_uid: str) -> Condition | None:
         takeoff = self._current_takeoffs.get(takeoff_uid)
         if takeoff is None:
             return None
@@ -2197,10 +2180,10 @@ class TakeoffPlanView(
         self,
         takeoff_uid: str,
         label_kind: str,
-        exclude: Optional[QGraphicsTextItem] = None,
-    ) -> Optional[QGraphicsTextItem]:
+        exclude: QGraphicsTextItem | None = None,
+    ) -> QGraphicsTextItem | None:
         return cast(
-            Optional[QGraphicsTextItem],
+            "QGraphicsTextItem | None",
             self._first_uid_item(
                 takeoff_uid,
                 lambda candidate: (
@@ -2223,7 +2206,7 @@ class TakeoffPlanView(
 
     def _condition_label_path_centroid(
         self, path: QPainterPath
-    ) -> Optional[Tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         points = []
         for i in range(path.elementCount()):
             elem = path.elementAt(i)
@@ -2327,7 +2310,7 @@ class TakeoffPlanView(
         raise KeyError(key)
 
     def _apply_takeoff_text_style_values(
-        self, takeoff: Takeoff, values: Dict[str, object]
+        self, takeoff: Takeoff, values: dict[str, object]
     ) -> None:
         if "dimension_font_name" in values:
             takeoff.dimension_font_name = str(values["dimension_font_name"])
@@ -2358,7 +2341,7 @@ class TakeoffPlanView(
         self,
         uid: str,
         item: QGraphicsTextItem,
-        text_override: Optional[str] = None,
+        text_override: str | None = None,
     ) -> None:
         ann = self._current_annotations.get(uid)
         new_props = self._text_annotation_properties(uid, item, text_override)
@@ -2398,7 +2381,7 @@ class TakeoffPlanView(
         return hex_color_to_int(color.name())
 
     def apply_annotation_style_to_selection(
-        self, *, color: Optional[str] = None, width: Optional[float] = None
+        self, *, color: str | None = None, width: float | None = None
     ) -> None:
         if not self._editing_enabled:
             return
@@ -2408,8 +2391,8 @@ class TakeoffPlanView(
             ann = self._current_annotations.get(uid)
             if ann is None:
                 continue
-            old_style: Dict[str, object] = {}
-            new_style: Dict[str, object] = {}
+            old_style: dict[str, object] = {}
+            new_style: dict[str, object] = {}
             if color_value is not None and ann.color.lower() != color_value.lower():
                 old_style["Color"] = ann.color
                 new_style["Color"] = color_value
@@ -2448,7 +2431,7 @@ class TakeoffPlanView(
         self._context_menu_action_state = action_state_fn
 
     @property
-    def current_page_uid(self) -> Optional[str]:
+    def current_page_uid(self) -> str | None:
         return self._current_bid_page_uid
 
     def set_ai_preview(self, page_uid: str, rings) -> None:
@@ -2464,7 +2447,7 @@ class TakeoffPlanView(
             path = QPainterPath()
             points = [
                 self._ost_to_scene_pos(float(x), float(y))
-                for x, y in zip(ring[0::2], ring[1::2])
+                for x, y in zip(ring[0::2], ring[1::2], strict=False)
             ]
             if len(points) < 3:
                 continue
@@ -2523,7 +2506,7 @@ class TakeoffPlanView(
         for item in self._uid_to_items.get(uid, []):
             item.setVisible(visible)
 
-    def _register_uid_items(self, uid: str, items: List[QGraphicsItem]) -> None:
+    def _register_uid_items(self, uid: str, items: list[QGraphicsItem]) -> None:
         uid_key = str(uid)
         self._uid_to_items[uid_key] = list(items)
         self._apply_uid_items_visibility(uid_key)
@@ -2533,7 +2516,7 @@ class TakeoffPlanView(
         self,
         layer_uid: str,
         show: bool,
-        conditions: Optional[Dict[str, Condition]] = None,
+        conditions: dict[str, Condition] | None = None,
     ) -> bool:
         if self._current_bid_page_uid is None:
             return False
@@ -2565,7 +2548,7 @@ class TakeoffPlanView(
     def apply_all_layer_visibility(
         self,
         show: bool,
-        conditions: Optional[Dict[str, Condition]] = None,
+        conditions: dict[str, Condition] | None = None,
     ) -> bool:
         if self._current_bid_page_uid is None:
             return False
@@ -2601,8 +2584,8 @@ class TakeoffPlanView(
         return True
 
     def _build_render_identity(
-        self, page: Page, bid_ref: Optional[BidRef]
-    ) -> Dict[str, object]:
+        self, page: Page, bid_ref: BidRef | None
+    ) -> dict[str, object]:
         return {
             "bid_ref": bid_ref,
             "page_uid": page.uid,
@@ -2625,7 +2608,7 @@ class TakeoffPlanView(
             "overlay_deskew": page.deskew_rotation_overlay,
         }
 
-    def _identity_change_keeps_view(self, next_identity: Dict[str, object]) -> bool:
+    def _identity_change_keeps_view(self, next_identity: dict[str, object]) -> bool:
         current = self._current_render_identity
         if not current or current.keys() != next_identity.keys():
             return False
@@ -2715,7 +2698,7 @@ class TakeoffPlanView(
         )
 
     def _capture_view_state_to_page(
-        self, page: Optional[Page], *, allow_pending_load: bool = False
+        self, page: Page | None, *, allow_pending_load: bool = False
     ) -> None:
         if (
             page is None
@@ -2757,7 +2740,7 @@ class TakeoffPlanView(
         self._owns_page_view_state = bool(owns)
 
     def set_view_state_for_next_load(
-        self, state: Optional[Tuple[float, float, float]]
+        self, state: tuple[float, float, float] | None
     ) -> None:
         self._pending_load_view_state = state
 
@@ -2821,7 +2804,7 @@ class TakeoffPlanView(
             self.page_geometry_ready.emit()
         self._finalize_page_load_if_ready()
 
-    def _view_state_to_restore(self) -> Tuple[float, float, float]:
+    def _view_state_to_restore(self) -> tuple[float, float, float]:
         if self._preserved_view_state is not None:
             return self._preserved_view_state
         page = self._current_page
@@ -3014,7 +2997,7 @@ class TakeoffPlanView(
         page_info: dict,
         source=None,
         visible_origin: tuple = (0.0, 0.0),
-    ) -> List[PdfTextRun]:
+    ) -> list[PdfTextRun]:
         page = self._current_page
         if page is None:
             return []
@@ -3042,7 +3025,7 @@ class TakeoffPlanView(
             raw_height_pts = float(page_info["media_height_pts"])
         view_scale = self._scene_scale
         origin_x, origin_y = visible_origin
-        mapped_runs: List[PdfTextRun] = []
+        mapped_runs: list[PdfTextRun] = []
         for run in raw_runs:
             rect = self._pdf_text_raw_box_to_page_rect(
                 float(run.left) - origin_x,
@@ -3060,7 +3043,7 @@ class TakeoffPlanView(
             if rect is None or not run.text:
                 continue
             left, top, right, bottom = rect
-            chars: List[PdfTextChar] = []
+            chars: list[PdfTextChar] = []
             for raw_char in run.chars:
                 char_rect = self._pdf_text_raw_box_to_page_rect(
                     float(raw_char.left) - origin_x,
@@ -3114,7 +3097,7 @@ class TakeoffPlanView(
         source_layer: str = PDF_INTELLIGENCE_SOURCE_MAIN,
         source_width_pts: float = 0.0,
         source_height_pts: float = 0.0,
-    ) -> Optional[Tuple[float, float, float, float]]:
+    ) -> tuple[float, float, float, float] | None:
         if right <= left or top <= bottom:
             return None
         corners = (
@@ -3153,7 +3136,7 @@ class TakeoffPlanView(
         inverse, ok = page_transform.inverted()
         return inverse.map(scene_pos) if ok else scene_pos
 
-    def _pdf_text_run_at(self, scene_pos: QtCore.QPointF) -> Optional[PdfTextRun]:
+    def _pdf_text_run_at(self, scene_pos: QtCore.QPointF) -> PdfTextRun | None:
         if (
             not self._selection_enabled
             or not self._pdf_text_runs
@@ -3166,7 +3149,7 @@ class TakeoffPlanView(
                 return run
         return None
 
-    def _pdf_text_char_at(self, scene_pos: QtCore.QPointF) -> Optional[Tuple[int, int]]:
+    def _pdf_text_char_at(self, scene_pos: QtCore.QPointF) -> tuple[int, int] | None:
         if (
             not self._selection_enabled
             or not self._pdf_text_runs
@@ -3191,8 +3174,8 @@ class TakeoffPlanView(
         return self._show_pdf_text_char_selection(char_ref)
 
     def _pdf_text_selection_between(
-        self, anchor: Tuple[int, int], focus: Tuple[int, int]
-    ) -> Optional[PdfTextSelection]:
+        self, anchor: tuple[int, int], focus: tuple[int, int]
+    ) -> PdfTextSelection | None:
         start_run, start_char = anchor
         end_run, end_char = focus
         if (end_run, end_char) < (start_run, start_char):
@@ -3204,8 +3187,8 @@ class TakeoffPlanView(
             )
         if start_run < 0 or end_run >= len(self._pdf_text_runs):
             return None
-        text_parts: List[str] = []
-        rects: List[PdfTextRect] = []
+        text_parts: list[str] = []
+        rects: list[PdfTextRect] = []
         for run_index in range(start_run, end_run + 1):
             run = self._pdf_text_runs[run_index]
             first_char = start_char if run_index == start_run else 0
@@ -3229,7 +3212,7 @@ class TakeoffPlanView(
             return None
         return PdfTextSelection(selected_text, tuple(rects))
 
-    def _show_pdf_text_char_selection(self, char_ref: Tuple[int, int]) -> bool:
+    def _show_pdf_text_char_selection(self, char_ref: tuple[int, int]) -> bool:
         selection = self._pdf_text_selection_between(char_ref, char_ref)
         if selection is None:
             self._clear_pdf_text_selection()
@@ -3299,7 +3282,7 @@ class TakeoffPlanView(
         return True
 
     @property
-    def place_condition_uid(self) -> Optional[str]:
+    def place_condition_uid(self) -> str | None:
         return self._place_session_uid
 
     @property
@@ -3313,7 +3296,7 @@ class TakeoffPlanView(
     def get_takeoff(self, uid: str):
         return self._current_takeoffs.get(uid)
 
-    def backout_parent_candidate_uid(self) -> Optional[str]:
+    def backout_parent_candidate_uid(self) -> str | None:
         if len(self._selected_uids) != 1:
             return None
         uid = next(iter(self._selected_uids))
@@ -3332,7 +3315,7 @@ class TakeoffPlanView(
         parent = self._current_takeoffs.get(parent_uid)
         return bool(parent and parent.condition_uid == self._backout_active_uid)
 
-    def _valid_backout_parent_uid(self, parent_uid: Optional[str]) -> Optional[str]:
+    def _valid_backout_parent_uid(self, parent_uid: str | None) -> str | None:
         if not parent_uid:
             return None
         takeoff = self._current_takeoffs.get(parent_uid)
@@ -3507,7 +3490,7 @@ class TakeoffPlanView(
 
     def set_overlay_rect_save_handler(
         self,
-        handler: Callable[[Tuple[float, float, float, float]], bool],
+        handler: Callable[[tuple[float, float, float, float]], bool],
     ) -> None:
         self._overlay_rect_save_handler = handler
 
@@ -3673,12 +3656,12 @@ class TakeoffPlanView(
         self._selection_revision += 1
         return self._selection_revision
 
-    def _current_mouse_scene_position(self) -> Optional[QtCore.QPointF]:
+    def _current_mouse_scene_position(self) -> QtCore.QPointF | None:
         if self._last_mouse_vp_pos is not None:
             return self.mapToScene(self._last_mouse_vp_pos)
         return self._viewport_center_pixel_scene_pos()
 
-    def current_mouse_ost_position(self) -> Optional[Tuple[float, float]]:
+    def current_mouse_ost_position(self) -> tuple[float, float] | None:
         scene_pos = self._current_mouse_scene_position()
         if scene_pos is None:
             return None
@@ -3688,8 +3671,8 @@ class TakeoffPlanView(
     def mark_intelligent_paste_drag_pending(
         self,
         pasted_uids: list,
-        source_anchor_ost: Tuple[float, float],
-        pasted_anchor_ost: Optional[Tuple[float, float]] = None,
+        source_anchor_ost: tuple[float, float],
+        pasted_anchor_ost: tuple[float, float] | None = None,
     ) -> bool:
         if (
             not self._editing_enabled
@@ -3711,8 +3694,8 @@ class TakeoffPlanView(
         return True
 
     def _guessed_intelligent_paste_anchor(
-        self, drag_positions: Dict[str, List[float]]
-    ) -> Optional[Tuple[float, float]]:
+        self, drag_positions: dict[str, list[float]]
+    ) -> tuple[float, float] | None:
         for uid in self._intelligent_paste_pending_uids:
             pos = drag_positions.get(uid)
             if not pos:
@@ -3726,7 +3709,7 @@ class TakeoffPlanView(
         return None
 
     def begin_intelligent_paste_drag_if_pending(
-        self, drag_positions: Dict[str, List[float]]
+        self, drag_positions: dict[str, list[float]]
     ) -> bool:
         if (
             not self._intelligent_paste_enabled
@@ -3847,7 +3830,7 @@ class TakeoffPlanView(
 
     def _intelligent_paste_preview_bounds_scene(
         self, ost_dx: float, ost_dy: float
-    ) -> Optional[QtCore.QRectF]:
+    ) -> QtCore.QRectF | None:
         min_x = min_y = max_x = max_y = None
         preview_positions = self._compute_group_translation_positions(
             self._intelligent_paste_drag_positions_start_ost,
@@ -3876,7 +3859,7 @@ class TakeoffPlanView(
 
     def _snapped_intelligent_paste_delta(
         self, ost_dx: float, ost_dy: float, snap_x_axis: bool, snap_y_axis: bool
-    ) -> Tuple[float, float]:
+    ) -> tuple[float, float]:
         if self._page_transform_swaps_axes():
             snap_x_axis, snap_y_axis = snap_y_axis, snap_x_axis
         source_x, source_y = self._intelligent_paste_source_anchor_ost
@@ -3890,7 +3873,7 @@ class TakeoffPlanView(
         self._intelligent_paste_guided_ost_axes = (snap_y_axis, snap_x_axis)
         return ost_dx, ost_dy
 
-    def intelligent_paste_guided_axes(self) -> Tuple[bool, bool]:
+    def intelligent_paste_guided_axes(self) -> tuple[bool, bool]:
         if not self._intelligent_paste_active:
             return False, False
         return self._intelligent_paste_guided_ost_axes
@@ -3901,7 +3884,7 @@ class TakeoffPlanView(
 
     def apply_intelligent_paste_axis_snap(
         self, ost_dx: float, ost_dy: float
-    ) -> Tuple[float, float]:
+    ) -> tuple[float, float]:
         if (
             not self._intelligent_paste_active
             or self._intelligent_paste_source_anchor_ost is None
@@ -4013,7 +3996,7 @@ class TakeoffPlanView(
         )
         painter.restore()
 
-    def selected_takeoff_condition_uid(self) -> Optional[str]:
+    def selected_takeoff_condition_uid(self) -> str | None:
         if len(self._selected_uids) != 1:
             return None
         uid = next(iter(self._selected_uids))
@@ -4238,7 +4221,7 @@ class TakeoffPlanView(
 
     def _overlay_rect_tuple(
         self, page: Page
-    ) -> Optional[Tuple[float, float, float, float]]:
+    ) -> tuple[float, float, float, float] | None:
         try:
             rect_x, rect_y, rect_w, rect_h = page.overlay_rect
             return (float(rect_x), float(rect_y), float(rect_w), float(rect_h))
@@ -4249,8 +4232,8 @@ class TakeoffPlanView(
         return self._overlay_move_original_rect is not None
 
     def _overlay_move_page_for_rect(
-        self, overlay_rect: Tuple[float, float, float, float]
-    ) -> Optional[Page]:
+        self, overlay_rect: tuple[float, float, float, float]
+    ) -> Page | None:
         if self._current_page is None:
             return None
         return self._overlay_preview_page(overlay_rect)
@@ -4267,11 +4250,9 @@ class TakeoffPlanView(
         self._apply_page_transform_to_items()
         self._update_scene_rect()
 
-    def _overlay_move_normal_visual_items(self) -> List[QGraphicsItem]:
-        items: List[QGraphicsItem] = []
-        for item in (self._background_item,):
-            if item is not None:
-                items.append(item)
+    def _overlay_move_normal_visual_items(self) -> list[QGraphicsItem]:
+        items: list[QGraphicsItem] = []
+        items.extend(item for item in (self._background_item,) if item is not None)
         if self._visible_frame_item is not None:
             items.append(self._visible_frame_item)
         items.extend(self._overlay_items)
@@ -4380,7 +4361,7 @@ class TakeoffPlanView(
         self.viewport().update()
 
     def _start_overlay_move_preview_setup(
-        self, overlay_rect: Tuple[float, float, float, float]
+        self, overlay_rect: tuple[float, float, float, float]
     ) -> None:
         page = self._current_page
         if page is None:
@@ -4480,7 +4461,7 @@ class TakeoffPlanView(
     def _request_overlay_move_overlay_preview(
         self,
         generation_id: int,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
     ) -> None:
         page = self._overlay_move_page_for_rect(overlay_rect)
         if page is None or not page.overlay_image_path:
@@ -4587,7 +4568,7 @@ class TakeoffPlanView(
         self.viewport().update()
 
     def _accept_overlay_move_preview_rect(
-        self, overlay_rect: Tuple[float, float, float, float]
+        self, overlay_rect: tuple[float, float, float, float]
     ) -> None:
         if self._current_page is None:
             return
@@ -4608,7 +4589,7 @@ class TakeoffPlanView(
     def project_overlay_rect(
         self,
         page_uid: str,
-        overlay_rect: Optional[Tuple[float, float, float, float]],
+        overlay_rect: tuple[float, float, float, float] | None,
     ) -> bool:
         if self._current_page is None or self._current_page.uid != page_uid:
             return False
@@ -4663,7 +4644,7 @@ class TakeoffPlanView(
         self._overlay_move_handle_item.setPos(scene_pos)
         return True
 
-    def _viewport_center_pixel_scene_pos(self) -> Optional[QtCore.QPointF]:
+    def _viewport_center_pixel_scene_pos(self) -> QtCore.QPointF | None:
         viewport = self.viewport()
         if viewport is None or not viewport.size().isValid():
             return None
@@ -4816,7 +4797,7 @@ class TakeoffPlanView(
         self,
         uids=None,
         *,
-        start_angle_degrees: Optional[float] = None,
+        start_angle_degrees: float | None = None,
         slope_mode: bool = False,
     ) -> bool:
         self._remove_rotate_handle()
@@ -4993,12 +4974,12 @@ class TakeoffPlanView(
 
     def _build_current_overlay_items(
         self,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
         page_info,
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        annotations: Optional[List[BidAnnotation]],
+        page_area_selections: dict[str, str | None] | None,
+        annotations: list[BidAnnotation] | None,
     ) -> None:
         self._takeoff_items, takeoff_uid_to_items = (
             self._scene_builder.add_takeoff_overlays(
@@ -5039,20 +5020,20 @@ class TakeoffPlanView(
 
     @staticmethod
     def _snapshot_page_area_selections(
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-    ) -> Optional[Dict[str, Optional[str]]]:
+        page_area_selections: dict[str, str | None] | None,
+    ) -> dict[str, str | None] | None:
         return dict(page_area_selections) if page_area_selections is not None else None
 
     def load_page(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        bid_ref: Optional[BidRef] = None,
-        annotations: Optional[List[BidAnnotation]] = None,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
-        hidden_layer_uids: Optional[Set[str]] = None,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        bid_ref: BidRef | None = None,
+        annotations: list[BidAnnotation] | None = None,
+        page_area_selections: dict[str, str | None] | None = None,
+        hidden_layer_uids: set[str] | None = None,
     ) -> bool:
         return self._load_page_impl(
             page,
@@ -5068,8 +5049,8 @@ class TakeoffPlanView(
     def prefetch_nearby_pages(
         self,
         current_page: Page,
-        ordered_pages: List[Page],
-        bid_ref: Optional[BidRef] = None,
+        ordered_pages: list[Page],
+        bid_ref: BidRef | None = None,
     ) -> None:
         if self._prefetch_coordinator is None:
             return
@@ -5082,13 +5063,13 @@ class TakeoffPlanView(
     def _load_page_impl(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        bid_ref: Optional[BidRef] = None,
-        annotations: Optional[List[BidAnnotation]] = None,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
-        hidden_layer_uids: Optional[Set[str]] = None,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        bid_ref: BidRef | None = None,
+        annotations: list[BidAnnotation] | None = None,
+        page_area_selections: dict[str, str | None] | None = None,
+        hidden_layer_uids: set[str] | None = None,
         force_visual_reload: bool = False,
     ) -> bool:
         page_area_selections = self._snapshot_page_area_selections(page_area_selections)
@@ -5150,10 +5131,10 @@ class TakeoffPlanView(
         self._cancel_pending_renders()
         saved_selection = set() if project_changed else set(self._selected_uids)
         if project_changed:
-            saved_takeoff_selection: Set[str] = set()
-            saved_annotation_selection: Set[Tuple[str, str]] = set()
-            saved_pending_takeoffs: Set[str] = set()
-            saved_pending_annotations: Set[Tuple[str, str]] = set()
+            saved_takeoff_selection: set[str] = set()
+            saved_annotation_selection: set[tuple[str, str]] = set()
+            saved_pending_takeoffs: set[str] = set()
+            saved_pending_annotations: set[tuple[str, str]] = set()
         else:
             saved_takeoff_selection, saved_annotation_selection = (
                 self._selected_overlay_identities()
@@ -5320,12 +5301,12 @@ class TakeoffPlanView(
     def _refresh_overlays(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
     ) -> None:
         self._refresh_overlays_impl(
             page,
@@ -5340,12 +5321,12 @@ class TakeoffPlanView(
     def _refresh_overlays_impl(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
     ) -> None:
         self._refreshing_overlays = True
         try:
@@ -5361,10 +5342,10 @@ class TakeoffPlanView(
         finally:
             self._refreshing_overlays = False
 
-    def _takeoffs_with_dirty_positions(self, takeoffs: List[Takeoff]) -> List[Takeoff]:
+    def _takeoffs_with_dirty_positions(self, takeoffs: list[Takeoff]) -> list[Takeoff]:
         if not self._dirty_positions:
             return takeoffs
-        result: List[Takeoff] = []
+        result: list[Takeoff] = []
         for takeoff in takeoffs:
             dirty = self._dirty_positions.get(takeoff.uid)
             if dirty is None:
@@ -5374,15 +5355,15 @@ class TakeoffPlanView(
         return result
 
     def _annotations_with_dirty_positions(
-        self, annotations: Optional[List[BidAnnotation]]
-    ) -> Optional[List[BidAnnotation]]:
+        self, annotations: list[BidAnnotation] | None
+    ) -> list[BidAnnotation] | None:
         if not annotations or not self._dirty_ann_positions:
             return annotations
         dirty_by_db_uid = {
             (self._ann_db_uid_map.get(key, key), ann_type): list(position)
             for key, (ann_type, position) in self._dirty_ann_positions.items()
         }
-        result: List[BidAnnotation] = []
+        result: list[BidAnnotation] = []
         for annotation in annotations:
             dirty = dirty_by_db_uid.get((annotation.uid, annotation.annotation_type))
             if dirty is None:
@@ -5394,12 +5375,12 @@ class TakeoffPlanView(
     def _refresh_overlays_impl_unflushed(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
     ) -> None:
         saved_text_annotation_identity = self._annotation_identity_for_key(
             self._selected_text_annotation_uid
@@ -5502,25 +5483,27 @@ class TakeoffPlanView(
             ):
                 self._apply_cursor_mode(CURSOR_MODE_SELECT)
                 self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
-        elif self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
-            if not self._create_slope_rotate_handle():
-                self._apply_cursor_mode(CURSOR_MODE_SELECT)
-                self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+        elif (
+            self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE
+            and not self._create_slope_rotate_handle()
+        ):
+            self._apply_cursor_mode(CURSOR_MODE_SELECT)
+            self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
         self._update_cursor()
 
     def refresh_current_page_overlays(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        bid_ref: Optional[BidRef] = None,
-        annotations: Optional[List[BidAnnotation]] = None,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
-        hidden_layer_uids: Optional[Set[str]] = None,
-        changed_takeoff_uids: Optional[List[str]] = None,
-        changed_annotation_uids: Optional[List[str]] = None,
-        changed_annotation_types: Optional[List[str]] = None,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        bid_ref: BidRef | None = None,
+        annotations: list[BidAnnotation] | None = None,
+        page_area_selections: dict[str, str | None] | None = None,
+        hidden_layer_uids: set[str] | None = None,
+        changed_takeoff_uids: list[str] | None = None,
+        changed_annotation_uids: list[str] | None = None,
+        changed_annotation_types: list[str] | None = None,
         force_overlay_refresh: bool = False,
     ) -> bool:
         page_area_selections = self._snapshot_page_area_selections(page_area_selections)
@@ -5609,7 +5592,7 @@ class TakeoffPlanView(
         return True
 
     def refresh_page_area_selection(
-        self, page_area_selections: Dict[str, Optional[str]]
+        self, page_area_selections: dict[str, str | None]
     ) -> bool:
         page = self._current_page
         if page is None:
@@ -5647,16 +5630,16 @@ class TakeoffPlanView(
     def _can_skip_unchanged_overlay_refresh(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
-        hidden_layer_uids: Optional[Set[str]],
-        changed_takeoff_uids: Optional[List[str]],
-        changed_annotation_uids: Optional[List[str]],
-        changed_annotation_types: Optional[List[str]],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
+        hidden_layer_uids: set[str] | None,
+        changed_takeoff_uids: list[str] | None,
+        changed_annotation_uids: list[str] | None,
+        changed_annotation_types: list[str] | None,
     ) -> bool:
         if changed_takeoff_uids or changed_annotation_uids or changed_annotation_types:
             return False
@@ -5696,34 +5679,36 @@ class TakeoffPlanView(
             is None
         ):
             return False
-        if self._annotation_keys_by_identity(annotation_dict, db_uid_map) is None:
-            return False
-        return True
+        return (
+            self._annotation_keys_by_identity(annotation_dict, db_uid_map) is not None
+        )
 
     def _annotation_event_identities(
         self,
-        annotation_uids: Optional[List[str]],
-        annotation_types: Optional[List[str]],
-    ) -> Optional[Set[Tuple[str, str]]]:
+        annotation_uids: list[str] | None,
+        annotation_types: list[str] | None,
+    ) -> set[tuple[str, str]] | None:
         if not annotation_uids or not annotation_types:
             return None
         if len(annotation_uids) != len(annotation_types):
             return None
-        identities: Set[Tuple[str, str]] = set()
-        for uid, annotation_type in zip(annotation_uids, annotation_types):
+        identities: set[tuple[str, str]] = set()
+        for uid, annotation_type in zip(
+            annotation_uids, annotation_types, strict=False
+        ):
             uid_key = str(uid or "")
             type_key = str(annotation_type or "")
             if not uid_key or not type_key:
                 return None
             identities.add((uid_key, type_key))
-        return identities if identities else None
+        return identities or None
 
     def _annotation_identity(
         self,
         key: str,
         annotation: BidAnnotation,
-        db_uid_map: Dict[str, str],
-    ) -> Tuple[str, str]:
+        db_uid_map: dict[str, str],
+    ) -> tuple[str, str]:
         return (
             str(db_uid_map.get(key, annotation.uid)),
             str(annotation.annotation_type),
@@ -5731,10 +5716,10 @@ class TakeoffPlanView(
 
     def _annotation_keys_by_identity(
         self,
-        annotations: Dict[str, BidAnnotation],
-        db_uid_map: Dict[str, str],
-    ) -> Optional[Dict[Tuple[str, str], str]]:
-        result: Dict[Tuple[str, str], str] = {}
+        annotations: dict[str, BidAnnotation],
+        db_uid_map: dict[str, str],
+    ) -> dict[tuple[str, str], str] | None:
+        result: dict[tuple[str, str], str] = {}
         for key, annotation in annotations.items():
             identity = self._annotation_identity(key, annotation, db_uid_map)
             if identity in result:
@@ -5743,8 +5728,8 @@ class TakeoffPlanView(
         return result
 
     def _overlay_identities_for_keys(
-        self, keys: Set[str]
-    ) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+        self, keys: set[str]
+    ) -> tuple[set[str], set[tuple[str, str]]]:
         takeoffs = keys.intersection(self._current_takeoffs)
         annotations = {
             self._annotation_identity(key, annotation, self._ann_db_uid_map)
@@ -5755,9 +5740,9 @@ class TakeoffPlanView(
 
     def _overlay_keys_for_identities(
         self,
-        takeoff_uids: Set[str],
-        annotation_identities: Set[Tuple[str, str]],
-    ) -> Set[str]:
+        takeoff_uids: set[str],
+        annotation_identities: set[tuple[str, str]],
+    ) -> set[str]:
         annotation_keys = self._annotation_keys_by_identity(
             self._current_annotations,
             self._ann_db_uid_map,
@@ -5775,13 +5760,13 @@ class TakeoffPlanView(
 
     def _selected_overlay_identities(
         self,
-    ) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+    ) -> tuple[set[str], set[tuple[str, str]]]:
         return self._overlay_identities_for_keys(self._selected_uids)
 
     def _restore_selected_overlay_identities(
         self,
-        takeoff_uids: Set[str],
-        annotation_identities: Set[Tuple[str, str]],
+        takeoff_uids: set[str],
+        annotation_identities: set[tuple[str, str]],
     ) -> None:
         self._selected_uids = self._overlay_keys_for_identities(
             takeoff_uids,
@@ -5790,8 +5775,8 @@ class TakeoffPlanView(
 
     def _restore_pending_overlay_identities(
         self,
-        takeoff_uids: Set[str],
-        annotation_identities: Set[Tuple[str, str]],
+        takeoff_uids: set[str],
+        annotation_identities: set[tuple[str, str]],
     ) -> None:
         previous = set(self._pending_mutation_uids)
         self._pending_mutation_uids = self._overlay_keys_for_identities(
@@ -5801,9 +5786,7 @@ class TakeoffPlanView(
         for key in previous.symmetric_difference(self._pending_mutation_uids):
             self._apply_pending_mutation_visual(key)
 
-    def _annotation_identity_for_key(
-        self, key: Optional[str]
-    ) -> Optional[Tuple[str, str]]:
+    def _annotation_identity_for_key(self, key: str | None) -> tuple[str, str] | None:
         if key is None:
             return None
         annotation = self._current_annotations.get(key)
@@ -5812,8 +5795,8 @@ class TakeoffPlanView(
         return self._annotation_identity(key, annotation, self._ann_db_uid_map)
 
     def _annotation_key_for_identity(
-        self, identity: Optional[Tuple[str, str]]
-    ) -> Optional[str]:
+        self, identity: tuple[str, str] | None
+    ) -> str | None:
         if identity is None:
             return None
         annotation_keys = self._annotation_keys_by_identity(
@@ -5824,7 +5807,7 @@ class TakeoffPlanView(
             return None
         return annotation_keys.get(identity)
 
-    def _editing_annotation_uids(self) -> Set[str]:
+    def _editing_annotation_uids(self) -> set[str]:
         return {
             uid
             for uid in (
@@ -5836,7 +5819,7 @@ class TakeoffPlanView(
             if uid
         }
 
-    def _remove_annotation_overlay_items(self, keys: Set[str]) -> None:
+    def _remove_annotation_overlay_items(self, keys: set[str]) -> None:
         if (
             self._editing_named_view_uid in keys
             or self._editing_text_annotation_uid in keys
@@ -5863,15 +5846,15 @@ class TakeoffPlanView(
     def _try_refresh_changed_annotation_overlays(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
-        changed_takeoff_uids: Optional[List[str]],
-        changed_annotation_uids: Optional[List[str]],
-        changed_annotation_types: Optional[List[str]],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
+        changed_takeoff_uids: list[str] | None,
+        changed_annotation_uids: list[str] | None,
+        changed_annotation_types: list[str] | None,
     ) -> bool:
         if changed_takeoff_uids:
             return False
@@ -5961,9 +5944,9 @@ class TakeoffPlanView(
             for key, annotation in annotation_dict.items()
             if key in affected_incoming_keys
         ]
-        new_items: List[QGraphicsItem] = []
-        hotlinks: List[Tuple[QGraphicsItem, HotlinkDto]] = []
-        ann_uid_to_items: Dict[str, List[QGraphicsItem]] = {}
+        new_items: list[QGraphicsItem] = []
+        hotlinks: list[tuple[QGraphicsItem, HotlinkDto]] = []
+        ann_uid_to_items: dict[str, list[QGraphicsItem]] = {}
         if annotations_to_render:
             new_items, hotlinks, ann_uid_to_items = (
                 self._scene_builder.add_annotation_overlays(
@@ -6019,13 +6002,13 @@ class TakeoffPlanView(
     def _try_refresh_changed_takeoff_overlays(
         self,
         page: Page,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, str],
-        annotations: Optional[List[BidAnnotation]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
-        bid_ref: Optional[BidRef],
-        changed_takeoff_uids: Optional[List[str]],
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, str],
+        annotations: list[BidAnnotation] | None,
+        page_area_selections: dict[str, str | None] | None,
+        bid_ref: BidRef | None,
+        changed_takeoff_uids: list[str] | None,
         allow_page_area_change: bool = False,
     ) -> bool:
         if not changed_takeoff_uids:
@@ -6092,8 +6075,8 @@ class TakeoffPlanView(
         affected_takeoffs = [
             incoming_by_uid[uid] for uid in sorted(affected_incoming_uids)
         ]
-        new_items: List[QGraphicsItem] = []
-        uid_to_items: Dict[str, List[QGraphicsItem]] = {}
+        new_items: list[QGraphicsItem] = []
+        uid_to_items: dict[str, list[QGraphicsItem]] = {}
         try:
             page_info = self._scene_builder.build_page_info(
                 page,
@@ -6349,11 +6332,11 @@ class TakeoffPlanView(
         self._apply_cursor_mode(mode)
         self.cursor_mode_change_requested.emit(mode)
 
-    def update_color_map(self, color_map: Dict[str, str]) -> None:
+    def update_color_map(self, color_map: dict[str, str]) -> None:
         self._current_color_map = color_map
 
     def activate_place_for_condition(
-        self, condition_uid: str, all_condition_uids: list = None
+        self, condition_uid: str, all_condition_uids: list | None = None
     ) -> bool:
         if not self._editing_enabled:
             return False
@@ -6390,7 +6373,7 @@ class TakeoffPlanView(
         return True
 
     @property
-    def annotation_place_type(self) -> Optional[str]:
+    def annotation_place_type(self) -> str | None:
         return self._annotation_place_type
 
     def _secondary_place_condition_uids(self, active_uid: str, uids: list) -> list:
@@ -6456,8 +6439,8 @@ class TakeoffPlanView(
     def begin_paste_backout(
         self,
         takeoffs: list,
-        extras_by_uid: Dict[str, Dict],
-        source_bid_uid: Optional[str],
+        extras_by_uid: dict[str, dict],
+        source_bid_uid: str | None,
         *,
         conditions=None,
     ) -> bool:
@@ -6502,9 +6485,9 @@ class TakeoffPlanView(
         self._exit_place_mode()
         self._exit_annotation_place_mode()
         self._clear_backout_state()
-        sources: List[Dict] = []
-        all_vertex_xs: List[float] = []
-        all_vertex_ys: List[float] = []
+        sources: list[dict] = []
+        all_vertex_xs: list[float] = []
+        all_vertex_ys: list[float] = []
         for t in valid_takeoffs:
             pos = list(t.position)
             n = len(pos) // 2

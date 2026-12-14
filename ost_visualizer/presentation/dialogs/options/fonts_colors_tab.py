@@ -1,18 +1,13 @@
 from __future__ import annotations
+
 from dataclasses import replace
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ....domain.entities.config import Config
 from ....domain.entities.font_definition import FontDefinition
 from ...config import COMPACT_SPACING, DIALOG_BUTTON_WIDTH, RELAXED_SPACING
-from ...utils.color_swatch import rounded_color_swatch
-from ...utils.font_catalog import (
-    qfont_from_resolved_definition,
-    resolve_font_definition,
-)
-from ...utils.qt_lifecycle import delete_later_if_valid
-from ...utils.windows import remove_minimize_maximize
-from .font_dialog import FontDialog
 from ...texts import (
     FONTS_COLORS_TAB_BUTTON_CHANGE_COLOR,
     FONTS_COLORS_TAB_BUTTON_CHANGE_FONT,
@@ -28,6 +23,14 @@ from ...texts import (
     FONTS_COLORS_TAB_LABEL_AABBYYZZ_PT,
     FONTS_COLORS_TAB_TITLE_COLOR,
 )
+from ...utils.color_swatch import rounded_color_swatch
+from ...utils.font_catalog import (
+    qfont_from_resolved_definition,
+    resolve_font_definition,
+)
+from ...utils.qt_lifecycle import delete_later_if_valid
+from ...utils.windows import remove_minimize_maximize
+from .font_dialog import FontDialog
 
 FONT_CATEGORY_TEXT = "text"
 FONT_CATEGORY_AREA_LABEL = "area_label"

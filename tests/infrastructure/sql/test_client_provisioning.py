@@ -1,27 +1,11 @@
-from tests.helpers.sql.strict_sql_fakes import (
-    StrictLeaseProxy,
-    strict_cursor,
-    strict_manager,
-)
 import traceback
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+
 import pyodbc
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    SqlDatabaseCreationResult,
-    SqlDatabaseRuntimeCredentials,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
-)
+
 from ost_visualizer.infrastructure.sql.client_provisioning import (
-    SqlAuthenticatedClient,
     authenticate_runtime_client,
     provision_runtime_client,
     verify_runtime_client,
@@ -32,18 +16,23 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
 )
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
-    SqlErrorDetails,
     SqlInfrastructureError,
 )
 from tests.helpers.sql.creation_handoff_support import (
     _CLIENT as _creation_handoff_support__CLIENT,
     _CREATOR as _creation_handoff_support__CREATOR,
-    _Connections as _creation_handoff_support__Connections,
     _GUID as _creation_handoff_support__GUID,
-    _Lease as _creation_handoff_support__Lease,
     _RUNTIME as _creation_handoff_support__RUNTIME,
+    _Connections as _creation_handoff_support__Connections,
     _error as _creation_handoff_support__error,
     _snapshot as _creation_handoff_support__snapshot,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    Reply,
+    StrictSqlServer,
+    applock_rules,
+    sql_server_error,
+    strict_manager,
 )
 
 
@@ -56,10 +45,13 @@ class ClientProvisioningRuntimeProvisioningTests(unittest.TestCase):
             database_override="master",
         )
         secret = _creation_handoff_support__RUNTIME.password
-        with patch(
-            "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
-            side_effect=pyodbc.Error("28000", f"Login failed: PWD={secret}"),
-        ) as connect, self.assertRaises(SqlInfrastructureError) as raised:
+        with (
+            patch(
+                "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
+                side_effect=pyodbc.Error("28000", f"Login failed: PWD={secret}"),
+            ) as connect,
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
             authenticate_runtime_client(strict_manager(connections), request)
         error = raised.exception
         self.assertEqual(connect.call_count, 1)
@@ -302,14 +294,6 @@ class ClientProvisioningRuntimeProvisioningTests(unittest.TestCase):
                     raised.exception.details.code, SqlErrorCode.PERMISSION_DENIED
                 )
                 self.assertEqual(len(connections.leases[0].statements), 1)
-
-
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    Reply,
-    StrictSqlServer,
-    applock_rules,
-    sql_server_error,
-)
 
 
 def _provisioning_server(*, sid=None, identity_found=True):

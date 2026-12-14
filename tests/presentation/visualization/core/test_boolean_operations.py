@@ -1,13 +1,14 @@
 import unittest
 from unittest.mock import patch
+
+from ost_visualizer.domain.entities import shape as shapes
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.boolean_operations import (
     apply_boolean_operations,
     boolean_union,
 )
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import Takeoff
 
 
 class BooleanMeshMetadataTests(unittest.TestCase):
@@ -56,15 +57,17 @@ class BooleanMeshMetadataTests(unittest.TestCase):
     def test_boolean_union_logs_and_returns_none_when_native_raises(self):
         first = MeshData(vertices=[(0.0, 0.0, 0.0)], faces=[(0, 0, 0)])
         second = MeshData(vertices=[(1.0, 1.0, 1.0)], faces=[(0, 0, 0)])
-        with patch(
-            "ost_visualizer.presentation.visualization.core.boolean_operations.ost_geometry.boolean_union",
-            side_effect=RuntimeError("manifold failed"),
-        ):
-            with self.assertLogs(
+        with (
+            patch(
+                "ost_visualizer.presentation.visualization.core.boolean_operations.ost_geometry.boolean_union",
+                side_effect=RuntimeError("manifold failed"),
+            ),
+            self.assertLogs(
                 "ost_visualizer.presentation.visualization.core.boolean_operations",
                 level="ERROR",
-            ) as logs:
-                result = boolean_union(first, second)
+            ) as logs,
+        ):
+            result = boolean_union(first, second)
         self.assertIsNone(result)
         self.assertIn("manifold failed", logs.output[0])
 
@@ -85,11 +88,13 @@ class BooleanRuleContractTests(unittest.TestCase):
             ([(mesh, untyped_positive)], "c"),
         ):
             with self.subTest(missing=missing):
-                with patch(self.native) as native:
-                    with self.assertRaisesRegex(
+                with (
+                    patch(self.native) as native,
+                    self.assertRaisesRegex(
                         ValueError, f"condition_type.*takeoff {missing}$"
-                    ):
-                        apply_boolean_operations(batch)
+                    ),
+                ):
+                    apply_boolean_operations(batch)
                 native.assert_not_called()
 
     def test_typed_meshes_reach_the_native_rule(self):
@@ -252,9 +257,12 @@ class UncutPositiveWindingTests(unittest.TestCase):
                     self._touching_negative(mesh, condition.condition_type),
                 ),
             ):
-                with self.subTest(mesh=name, negative=label), self.assertNoLogs(
-                    "ost_visualizer.presentation.visualization.core.boolean_operations",
-                    level="ERROR",
+                with (
+                    self.subTest(mesh=name, negative=label),
+                    self.assertNoLogs(
+                        "ost_visualizer.presentation.visualization.core.boolean_operations",
+                        level="ERROR",
+                    ),
                 ):
                     ((uncut, _),) = apply_boolean_operations(
                         [(mesh, dict(meta)), negative]

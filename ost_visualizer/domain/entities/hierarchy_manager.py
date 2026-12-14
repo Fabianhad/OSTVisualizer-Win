@@ -1,4 +1,3 @@
-from typing import Optional
 from .hierarchy import Hierarchy
 from .hierarchy_data import HierarchyBidInfo, HierarchyData
 from .identity_refs import BidRef
@@ -18,7 +17,7 @@ class HierarchyManager:
     def clear(self) -> None:
         self.hierarchy.set(HierarchyData())
 
-    def find_bid_info(self, bid_ref: BidRef) -> Optional[HierarchyBidInfo]:
+    def find_bid_info(self, bid_ref: BidRef) -> HierarchyBidInfo | None:
         return self.hierarchy.find_bid_info(bid_ref)
 
     def bid_exists(self, bid_ref: BidRef) -> bool:

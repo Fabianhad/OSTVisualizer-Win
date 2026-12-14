@@ -1,15 +1,32 @@
-from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from unittest.mock import Mock, patch
-from types import SimpleNamespace
-import unittest
 import os
+import unittest
+from types import SimpleNamespace
+from typing import ClassVar
 from unittest import mock
+from unittest.mock import patch
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    EditLeaseLoss,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
+from ost_visualizer.presentation.texts import (
+    COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
+    COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
+    COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
+)
+from ost_visualizer.shared.texts import (
+    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
+from tests.helpers.raised import Raised
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
-    DatabaseMutationResult,
     EditLeaseHandle,
     EditLeaseResult,
     MutationOutcomeStatus,
@@ -17,23 +34,19 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ost_visualizer.domain.entities.cover_sheet import (
-    CoverSheetData,
     CoverSheetFolder,
     CoverSheetPage,
-    JobStatus,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
 from tests.presentation.dialogs.cover_sheet.path_support import (
-    _FakeCoverSheetDialog as _path_support__FakeCoverSheetDialog,
-    _FakeIconProvider as _path_support__FakeIconProvider,
     _app as _path_support__app,
     _cover_sheet_data as _path_support__cover_sheet_data,
+    _FakeCoverSheetDialog as _path_support__FakeCoverSheetDialog,
+    _FakeIconProvider as _path_support__FakeIconProvider,
 )
 
 
@@ -262,7 +275,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
 
                 class WriteService:
                     @staticmethod
-                    def queue_cover_sheet_save(database_id, bid_uid, updates, callback):
+                    def queue_cover_sheet_save(
+                        database_id, bid_uid, updates, callback, *, queued=queued
+                    ):
                         queued["callback"] = callback
                         return 1
 
@@ -270,7 +285,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 handler.window = None
                 handler._write_service = WriteService()
                 handler._ui_event_coordinator = SimpleNamespace(
-                    present_queued_mutation_error=lambda database_id, title, result: (
+                    present_queued_mutation_error=lambda database_id, title, result, *, errors=errors: (
                         errors.append((database_id, title, result.outcome_status))
                     )
                 )
@@ -1223,7 +1238,7 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
                     started = handler._save_bid_areas_async(
                         bid_ref,
                         object(),
-                        lambda *args: completed.append(args),
+                        lambda *args, completed=completed: completed.append(args),
                         **options,
                     )
                 self.assertIs(started, False)
@@ -1234,7 +1249,7 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
                 self.assertEqual(log.call_count, 1)
 
     def test_other_queue_rejections_still_open_the_critical_dialog(self):
-        handler, saves, errors = self._handler(RuntimeError("The queue is full."))
+        handler, _saves, errors = self._handler(RuntimeError("The queue is full."))
         with patch(f"{self.MODULE}.show_error") as critical:
             started = handler._save_bid_areas_async(
                 BidRef("sql-database", "7"), object(), lambda *_args, **_options: None
@@ -1308,7 +1323,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
                     started = handler._save_cover_sheet_async(
                         self.BID_REF,
                         updates,
-                        lambda *args: completed.append(args),
+                        lambda *args, completed=completed: completed.append(args),
                         **options,
                     )
                 self.assertIs(started, False)
@@ -1326,7 +1341,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
                 )
 
     def test_other_queue_rejections_still_open_the_critical_dialog(self):
-        handler, saves, errors = self._handler(RuntimeError("The queue is full."))
+        handler, _saves, errors = self._handler(RuntimeError("The queue is full."))
         with patch(f"{self.MODULE}.show_error") as critical:
             started = handler._save_cover_sheet_async(
                 self.BID_REF, {}, lambda *_args, **_options: None
@@ -1350,7 +1365,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
 
         def queue(database_id, bid_uid, updates, callback):
             queued.append((database_id, bid_uid, updates))
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
         handler = CoverSheetHandler(
             window="window",
@@ -1418,7 +1433,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
 
         def queue(database_id, bid_uid, updates, callback, *, edit_lease_handle):
             queued.append((database_id, bid_uid, updates, edit_lease_handle))
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
         handler = CoverSheetHandler(
             window="window",
@@ -1870,31 +1885,11 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(ended, [second])
 
 
-from ost_visualizer.application.dtos.active_bid_locked_error import (
-    ActiveBidLockedError as _SecondPassActiveBidLockedError,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    EditLeaseLoss,
-    MutationRejectionReason,
-)
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.presentation.texts import (
-    COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
-    COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
-    COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
-)
-from tests.helpers.raised import Raised
-from ost_visualizer.shared.texts import (
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
-)
-
-
 class _SecondPassRecordingCoverSheetDialog:
     """Records every constructor argument of the dialog the handler builds."""
 
     instance = None
-    updates = {}
+    updates: ClassVar[dict] = {}
 
     def __init__(self, *args, **kwargs):
         self.args = args
@@ -2361,8 +2356,10 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         for key, family, title in cases:
             with self.subTest(family=family):
                 harness = _SecondPassCoverSheetHarness(self, sql=True)
-                harness.on_exec = lambda dialog, key=key, family=family, title=title, harness=harness: (
-                    self._drive_master_save(harness, dialog, key, family, title)
+                harness.on_exec = (
+                    lambda dialog, key=key, family=family, title=title, harness=harness: (
+                        self._drive_master_save(harness, dialog, key, family, title)
+                    )
                 )
                 harness.open()
                 self.assertEqual(len(harness.requested), 3)
@@ -2430,8 +2427,8 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 harness = _SecondPassCoverSheetHarness(self, sql=True)
                 results = []
 
-                def refuse(*_args, **_kwargs):
-                    raise error
+                def refuse(*_args, _error=error, **_kwargs):
+                    raise _error
 
                 with mock.patch(
                     "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -2442,7 +2439,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                         "Employees",
                         refuse,
                         {},
-                        lambda *args: results.append(args),
+                        lambda *args, results=results: results.append(args),
                         "employees",
                         edit_lease_handle=object(),
                     )
@@ -2687,10 +2684,21 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                 outcomes = []
                 dialog_updates = {"job_status_uid": "status-2", "notes": "Updated"}
 
-                def drive(dialog):
+                def drive(
+                    dialog,
+                    *,
+                    dialog_updates=dialog_updates,
+                    harness=harness,
+                    outcomes=outcomes,
+                ):
                     save = dialog.kwargs["save_cover_sheet_async_fn"]
                     outcomes.append(
-                        save(dialog_updates, lambda success: outcomes.append(success))
+                        save(
+                            dialog_updates,
+                            lambda success, *, outcomes=outcomes: outcomes.append(
+                                success
+                            ),
+                        )
                     )
                     name, args, callback, kwargs = harness.queued[-1]
                     outcomes.append((name, args))

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any
+
 from ...application.interfaces.i_page_load_strategy_service import ILoadStrategy
 from ...application.interfaces.i_page_size_provider import IPageSizeProvider
 from ...application.render_quality import baseline_render_scale
@@ -107,8 +108,8 @@ class PageLoadStrategyService:
         return baseline_render_scale(is_pdf=True)
 
     def _resolve_pdf_page_size(self, page: Page, is_pdf: bool) -> tuple[float, float]:
-        fallback_width = page.width_pts if page.width_pts else 612.0
-        fallback_height = page.height_pts if page.height_pts else 792.0
+        fallback_width = page.width_pts or 612.0
+        fallback_height = page.height_pts or 792.0
         if not (is_pdf and page.image_path):
             return fallback_width, fallback_height
         actual_width, actual_height = self._page_size_provider.get_page_size(
@@ -156,7 +157,7 @@ class PageLoadStrategyService:
         strategy: ILoadStrategy,
         pdf_width_pts: float,
         pdf_height_pts: float,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return {
             "page": page,
             "rotation": page.rotation,

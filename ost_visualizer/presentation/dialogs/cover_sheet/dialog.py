@@ -1,24 +1,30 @@
+import contextlib
 import datetime
 import itertools
 import logging
 import os
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QDate
 from shiboken6 import isValid
+
 from ....application.events.app_events import AppEvents
 from ....application.utils.path_probe import (
     PathProbeResult,
     PathProbeState,
     probe_path,
 )
+from ....domain.entities.config import Config
 from ....domain.entities.cover_sheet import CoverSheetData
 from ....domain.entities.employee import Employee
-from ....domain.entities.config import Config
 from ....domain.entities.file_extensions import is_pdf_suffix
-from ....domain.services.imported_page_names import imported_page_name
 from ....domain.entities.identity_refs import BidRef
+from ....domain.services.imported_page_names import imported_page_name
+from ....shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+)
 from ...components.progress_dialog import ProgressDialog, ProgressReporter
 from ...config import (
     COMPACT_SPACING,
@@ -31,44 +37,6 @@ from ...config import (
 )
 from ...managers.icon_manager import IconId, IconManager
 from ...managers.shortcut_registry import KEY_CANCEL_PATH_EDIT
-from ...utils.button_policy import apply_no_highlight_button_policy
-from ...utils.combo_identity import (
-    AmbiguousComboIdentityError,
-    resolve_editable_combo_uid,
-)
-from ...utils.dialog import delete_later_if_valid, save_result_refresh_failed
-from ...utils.image_show_mode import SHOW_BOTH, SHOW_LABELS, SHOW_ORIGINAL, SHOW_OVERLAY
-from ...utils.messagebox import (
-    confirm_delete_page_with_contents,
-    confirm_not_found,
-    show_error,
-    show_warning,
-)
-from ...utils.overlay_context_menu import IMAGE_FILE_FILTER
-from ...utils.persistent_header import PersistentHeaderController
-from ...utils.scales import ALL_SCALES, ARCH_SCALES, SCALES_BY_STYLE
-from ...utils.theme import get_app_error_text_color
-from ...utils.windows import PersistentDialogWindowState
-from ..areas_dialog import BidAreasDialog
-from ..employees_dialog import EmployeesDialog
-from ..job_statuses_dialog import JobStatusesDialog
-from .components import (
-    PAGE_SIZES,
-    PREF_PAGE_SIZES,
-    TIME_OPTIONS,
-    PlanTreeWidget,
-    format_scale,
-)
-from .context import CoverSheetContext
-from .delegates import ComboOption, CoverSheetComboDelegate
-from .pdf_metadata_loader import (
-    IRunnablePool,
-    PdfMetadataLoader,
-    PdfMetadataRequest,
-    PdfMetadataResult,
-    PdfMetadataSnapshot,
-)
-from .row_model import CoverSheetPageRow, PdfPageSize
 from ...texts import (
     COVER_SHEET_DIALOG_BUTTON_AREAS,
     COVER_SHEET_DIALOG_BUTTON_CANCEL,
@@ -108,8 +76,8 @@ from ...texts import (
     COVER_SHEET_DIALOG_LABEL_SCALE_STYLE,
     COVER_SHEET_DIALOG_LABEL_TAKEOFF_IN_INCREMENTS_OF,
     COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT,
-    COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
+    COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE,
     COVER_SHEET_DIALOG_NAME_FILES,
     COVER_SHEET_DIALOG_OPTION_INCHES,
@@ -132,12 +100,48 @@ from ...texts import (
     COVER_SHEET_DIALOG_TOOLTIP_NEW_FOLDER,
     COVER_SHEET_DIALOG_TOOLTIP_OVERLAY_IMAGE_WAS_NOT_FOUND,
 )
-from ....shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+from ...utils.button_policy import apply_no_highlight_button_policy
+from ...utils.combo_identity import (
+    AmbiguousComboIdentityError,
+    resolve_editable_combo_uid,
 )
+from ...utils.dialog import save_result_refresh_failed
+from ...utils.image_show_mode import SHOW_BOTH, SHOW_LABELS, SHOW_ORIGINAL, SHOW_OVERLAY
+from ...utils.messagebox import (
+    confirm_delete_page_with_contents,
+    confirm_not_found,
+    show_error,
+    show_warning,
+)
+from ...utils.overlay_context_menu import IMAGE_FILE_FILTER
+from ...utils.persistent_header import PersistentHeaderController
+from ...utils.qt_lifecycle import delete_later_if_valid
+from ...utils.scales import ALL_SCALES, ARCH_SCALES, SCALES_BY_STYLE
+from ...utils.theme import get_app_error_text_color
+from ...utils.windows import PersistentDialogWindowState
+from ..areas_dialog import BidAreasDialog
+from ..employees_dialog import EmployeesDialog
+from ..job_statuses_dialog import JobStatusesDialog
+from .components import (
+    PAGE_SIZES,
+    PREF_PAGE_SIZES,
+    TIME_OPTIONS,
+    PlanTreeWidget,
+    format_scale,
+)
+from .context import CoverSheetContext
+from .delegates import ComboOption, CoverSheetComboDelegate
+from .pdf_metadata_loader import (
+    IRunnablePool,
+    PdfMetadataLoader,
+    PdfMetadataRequest,
+    PdfMetadataResult,
+    PdfMetadataSnapshot,
+)
+from .row_model import CoverSheetPageRow, PdfPageSize
 
 logger = logging.getLogger(__name__)
-PdfPageIndexData = Tuple[int, Optional[float], Optional[float]]
+PdfPageIndexData = tuple[int, float | None, float | None]
 _DIALOG_GENERATIONS = itertools.count(1)
 _DIALOG_WINDOW_STATE_KEY = "cover_sheet"
 
@@ -220,9 +224,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget,
         cover_sheet_data: CoverSheetData,
         workspace_state_model,
-        used_employee_uids: Optional[set] = None,
+        used_employee_uids: set | None = None,
         has_license: bool = True,
-        context: Optional[CoverSheetContext] = None,
+        context: CoverSheetContext | None = None,
         save_job_statuses_fn=None,
         save_job_statuses_async_fn=None,
         reload_job_statuses_fn=None,
@@ -237,13 +241,13 @@ class CoverSheetDialog(QtWidgets.QDialog):
         refresh_fn=None,
         save_cover_sheet_async_fn=None,
         get_used_area_uids_fn=None,
-        pdf_page_sizes_fn: Optional[Callable[[str], List[PdfPageSize]]] = None,
-        pdf_page_naming_fn: Optional[Callable[[], str]] = None,
-        bid_ref: Optional[BidRef] = None,
+        pdf_page_sizes_fn: Callable[[str], list[PdfPageSize]] | None = None,
+        pdf_page_naming_fn: Callable[[], str] | None = None,
+        bid_ref: BidRef | None = None,
         create_mode: bool = False,
-        pages_with_takeoffs: Optional[set] = None,
-        pages_requiring_delete_confirmation: Optional[set] = None,
-        pdf_metadata_pool: Optional[IRunnablePool] = None,
+        pages_with_takeoffs: set | None = None,
+        pages_requiring_delete_confirmation: set | None = None,
+        pdf_metadata_pool: IRunnablePool | None = None,
         employee_usage_fn=None,
         pay_class_usage_fn=None,
         job_status_usage_fn=None,
@@ -306,15 +310,15 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._employee_usage_fn = employee_usage_fn
         self._pay_class_usage_fn = pay_class_usage_fn
         self._job_status_usage_fn = job_status_usage_fn
-        self._page_rows: Dict[str, CoverSheetPageRow] = {}
-        self._page_items: Dict[str, QtWidgets.QTreeWidgetItem] = {}
-        self._folder_items: Dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self._page_rows: dict[str, CoverSheetPageRow] = {}
+        self._page_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self._folder_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._new_page_counter: int = 0
         self._new_folder_counter: int = 0
-        self._new_folder_items: Dict[str, Tuple[QtWidgets.QTreeWidgetItem, object]] = {}
+        self._new_folder_items: dict[str, tuple[QtWidgets.QTreeWidgetItem, object]] = {}
         self._deleted_page_uids: list = []
         self._deleted_folder_uids: list = []
-        self._all_employees: List[Employee] = list(self.data.employees)
+        self._all_employees: list[Employee] = list(self.data.employees)
         self._locked: bool = False
         self._closed = False
         self._operation_pending = False
@@ -670,7 +674,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return not bool(row.image_path or row.overlay_path)
         return True
 
-    def _page_size_options(self, page_uid: str) -> List[ComboOption]:
+    def _page_size_options(self, page_uid: str) -> list[ComboOption]:
         row = self._page_rows[page_uid]
         options = [
             (self._page_size_label(name, width, height), (width, height), None)
@@ -691,7 +695,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
         return options
 
-    def _current_page_size(self, page_uid: str) -> Tuple[float, float]:
+    def _current_page_size(self, page_uid: str) -> tuple[float, float]:
         row = self._page_rows[page_uid]
         matched = self._matching_page_size(row)
         if matched is not None:
@@ -701,7 +705,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _matching_page_size(
         self, row: CoverSheetPageRow
-    ) -> Optional[Tuple[str, float, float]]:
+    ) -> tuple[str, float, float] | None:
         return next(
             (
                 (name, width, height)
@@ -731,9 +735,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
         row.width, row.height = float(value[0]), float(value[1])
         self._refresh_page_row(page_uid)
 
-    def _scale_options(self, page_uid: str) -> List[ComboOption]:
+    def _scale_options(self, page_uid: str) -> list[ComboOption]:
         row = self._page_rows[page_uid]
-        options: List[ComboOption] = [
+        options: list[ComboOption] = [
             (label, (sf1, sf2), None) for sf1, sf2, label in ALL_SCALES
         ]
         if self._matching_scale(row) is None:
@@ -746,7 +750,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
         return options
 
-    def _current_scale(self, page_uid: str) -> Tuple[float, float]:
+    def _current_scale(self, page_uid: str) -> tuple[float, float]:
         row = self._page_rows[page_uid]
         matched = self._matching_scale(row)
         if matched is not None:
@@ -756,7 +760,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _matching_scale(
         self, row: CoverSheetPageRow
-    ) -> Optional[Tuple[float, float, str]]:
+    ) -> tuple[float, float, str] | None:
         return next(
             (
                 (sf1, sf2, label)
@@ -787,7 +791,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         row.scale_factor1, row.scale_factor2 = float(value[0]), float(value[1])
         self._refresh_page_row(page_uid)
 
-    def _show_options(self, page_uid: str) -> List[ComboOption]:
+    def _show_options(self, page_uid: str) -> list[ComboOption]:
         row = self._page_rows[page_uid]
         if row.image_path and row.overlay_path:
             modes = (SHOW_ORIGINAL, SHOW_OVERLAY, SHOW_BOTH)
@@ -804,7 +808,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._page_rows[page_uid].show_mode = int(value)
         self._refresh_page_row(page_uid)
 
-    def _page_index_options(self, page_uid: str) -> Optional[List[ComboOption]]:
+    def _page_index_options(self, page_uid: str) -> list[ComboOption] | None:
         row = self._page_rows[page_uid]
         path = self._clean_image_path_text(row.image_path)
         if not path or not self._is_existing_file_path(path):
@@ -843,9 +847,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
     @staticmethod
     def _index_options_for_sizes(
         row: CoverSheetPageRow,
-        page_sizes: Tuple[PdfPageSize, ...],
-    ) -> List[ComboOption]:
-        options: List[ComboOption] = [
+        page_sizes: tuple[PdfPageSize, ...],
+    ) -> list[ComboOption]:
+        options: list[ComboOption] = [
             (
                 str(page_index),
                 (page_index, width, height),
@@ -1270,7 +1274,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return
         self.accept()
 
-    def _open_job_statuses_dialog(self, initial_name: Optional[str] = None) -> None:
+    def _open_job_statuses_dialog(self, initial_name: str | None = None) -> None:
         current_uid = self.combo_job_status.currentData() or ""
         draft_text = self._combo_draft_text(self.combo_job_status)
         dialog = JobStatusesDialog(
@@ -1327,7 +1331,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _open_job_statuses_picker(self, *_args) -> None:
         self._open_job_statuses_dialog()
 
-    def _open_employees_dialog(self, initial_first_name: Optional[str] = None) -> None:
+    def _open_employees_dialog(self, initial_first_name: str | None = None) -> None:
         current_uid = self.combo_estimator.currentData() or ""
         draft_text = self._combo_draft_text(self.combo_estimator)
         dialog = EmployeesDialog(
@@ -1388,7 +1392,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._open_employees_dialog()
 
     @staticmethod
-    def _combo_draft_text(combo: QtWidgets.QComboBox) -> Optional[str]:
+    def _combo_draft_text(combo: QtWidgets.QComboBox) -> str | None:
         text = combo.currentText()
         return text if text != combo.itemText(combo.currentIndex()) else None
 
@@ -1509,7 +1513,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     @staticmethod
     def _replace_combo_items(
-        combo: QtWidgets.QComboBox, items: Iterable[Tuple[str, object]]
+        combo: QtWidgets.QComboBox, items: Iterable[tuple[str, object]]
     ) -> None:
         blocker = QtCore.QSignalBlocker(combo)
         combo.clear()
@@ -1528,7 +1532,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         style = self.combo_pref_scale_style.currentData() or 1
         self._populate_pref_scale_combo(style)
 
-    def _read_pdf_page_sizes(self, path: str) -> List[PdfPageSize]:
+    def _read_pdf_page_sizes(self, path: str) -> list[PdfPageSize]:
         return list(self._read_pdf_metadata(path).page_sizes)
 
     def _read_pdf_metadata(self, path: str) -> PdfMetadataSnapshot:
@@ -1536,7 +1540,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         cache_key = self._path_identity(path)
         return self._metadata_loader.load(path, cache_key)
 
-    def _read_raster_dimensions(self, path: str) -> Optional[Tuple[float, float]]:
+    def _read_raster_dimensions(self, path: str) -> tuple[float, float] | None:
         if not self._is_existing_file_path(path):
             return None
         try:
@@ -1626,7 +1630,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _page_sizes_for_image(
         self, path: str
-    ) -> Tuple[Optional[Tuple[int, int]], List[PdfPageSize]]:
+    ) -> tuple[tuple[int, int] | None, list[PdfPageSize]]:
         if is_pdf_suffix(path):
             metadata = self._read_pdf_metadata(path)
             return metadata.signature, list(metadata.page_sizes)
@@ -1637,7 +1641,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self,
         item: QtWidgets.QTreeWidgetItem,
         path: str,
-        page_sizes: List[PdfPageSize],
+        page_sizes: list[PdfPageSize],
     ) -> None:
         if len(page_sizes) <= 1:
             return
@@ -1698,11 +1702,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _page_items_by_index_for_image_path(
         self,
-        parent_item: Optional[QtWidgets.QTreeWidgetItem],
+        parent_item: QtWidgets.QTreeWidgetItem | None,
         image_path: str,
-    ) -> Dict[int, QtWidgets.QTreeWidgetItem]:
+    ) -> dict[int, QtWidgets.QTreeWidgetItem]:
         path_identity = self._path_identity(image_path)
-        items_by_index: Dict[int, QtWidgets.QTreeWidgetItem] = {}
+        items_by_index: dict[int, QtWidgets.QTreeWidgetItem] = {}
         for page_uid, row in self._page_rows.items():
             if self._path_identity(row.image_path) != path_identity:
                 continue
@@ -1748,10 +1752,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 child = parent.child(i)
                 data = child.data(0, self._ITEM_ROLE) or ()
                 if data and data[0] in ("page", "new_page"):
-                    try:
+                    with contextlib.suppress(ValueError, TypeError):
                         nums.append(int(child.text(0)))
-                    except (ValueError, TypeError):
-                        pass
                 _scan_tree(child)
 
         _scan_tree(self.plan_tree.invisibleRootItem())
@@ -1980,7 +1982,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return
         self._populate_imported_pages(file_sizes)
 
-    def _read_import_page_sizes(self, path: str) -> List[PdfPageSize]:
+    def _read_import_page_sizes(self, path: str) -> list[PdfPageSize]:
         if is_pdf_suffix(path):
             sizes = self._read_pdf_page_sizes(path)
         else:
@@ -1996,7 +1998,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         return self._pdf_page_naming_fn()
 
     def _populate_imported_pages(
-        self, file_sizes: List[Tuple[str, List[PdfPageSize]]]
+        self, file_sizes: list[tuple[str, list[PdfPageSize]]]
     ) -> None:
         parent_item, folder_uid, insertion_index = self._resolve_insertion_point()
         def_scale = self.combo_pref_scale.currentData() or (0.125, 12.0)
@@ -2086,7 +2088,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _folder_insert_index(
         self,
-        parent_item: Optional[QtWidgets.QTreeWidgetItem],
+        parent_item: QtWidgets.QTreeWidgetItem | None,
         folder_item: QtWidgets.QTreeWidgetItem,
     ) -> int:
         target_key = self._folder_sort_key(folder_item)
@@ -2111,7 +2113,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _insert_folder_item(
         self,
-        parent_item: Optional[QtWidgets.QTreeWidgetItem],
+        parent_item: QtWidgets.QTreeWidgetItem | None,
         folder_item: QtWidgets.QTreeWidgetItem,
     ) -> None:
         insert_index = self._folder_insert_index(parent_item, folder_item)
@@ -2224,10 +2226,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
 
     def _resolve_insertion_point(
         self,
-    ) -> Tuple[
-        Optional[QtWidgets.QTreeWidgetItem],
-        Optional[str],
-        Optional[int],
+    ) -> tuple[
+        QtWidgets.QTreeWidgetItem | None,
+        str | None,
+        int | None,
     ]:
         selected = self.plan_tree.selectedItems()
         if not selected:
@@ -2242,10 +2244,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _insertion_point_for_item(
         self,
         item: QtWidgets.QTreeWidgetItem,
-    ) -> Tuple[
-        Optional[QtWidgets.QTreeWidgetItem],
-        Optional[str],
-        Optional[int],
+    ) -> tuple[
+        QtWidgets.QTreeWidgetItem | None,
+        str | None,
+        int | None,
     ]:
         if item.treeWidget() is not self.plan_tree:
             return None, None, None
@@ -2276,12 +2278,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _create_new_page_item(
         self,
         uid: str,
-        folder_uid: Optional[str],
+        folder_uid: str | None,
         sheet_no: str,
         name: str,
-        parent_item: Optional[QtWidgets.QTreeWidgetItem],
+        parent_item: QtWidgets.QTreeWidgetItem | None,
         *,
-        insertion_index: Optional[int] = None,
+        insertion_index: int | None = None,
     ) -> QtWidgets.QTreeWidgetItem:
         item = QtWidgets.QTreeWidgetItem([sheet_no, name, "", "", "", "", "", ""])
         item.setData(0, self._ITEM_ROLE, ("new_page", uid, folder_uid))
@@ -2312,7 +2314,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         overlay_path: str,
         *,
         page_index: int = 1,
-        pdf_page_sizes: Optional[List[PdfPageSize]] = None,
+        pdf_page_sizes: list[PdfPageSize] | None = None,
         multi_page_count: int = 0,
     ) -> None:
         page_sizes = tuple(pdf_page_sizes) if pdf_page_sizes is not None else None
@@ -2353,10 +2355,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
     def _set_page_index_metadata(
         self,
         uid: str,
-        page_sizes: List[PdfPageSize],
+        page_sizes: list[PdfPageSize],
         page_index: int,
         *,
-        signature: Optional[Tuple[int, int]],
+        signature: tuple[int, int] | None,
         apply_dimensions: bool = True,
     ) -> None:
         row = self._page_rows[uid]
@@ -2438,7 +2440,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
     @staticmethod
     def _parse_bid_date(
         bid_date_str: str,
-    ) -> Tuple[QDate, Optional[Tuple[int, int]]]:
+    ) -> tuple[QDate, tuple[int, int] | None]:
         try:
             parts = bid_date_str.split()
             if len(parts) == 6:
@@ -2457,8 +2459,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         est_uid = resolve_editable_combo_uid(self.combo_estimator)
         qdate = self.date_edit.date()
         time_data = self.combo_time.currentData()
-        h, m = time_data if time_data else (8, 0)
-        bid_date: Optional[datetime.datetime] = None
+        h, m = time_data or (8, 0)
+        bid_date: datetime.datetime | None = None
         if qdate.isValid() and qdate.year() >= 1900:
             bid_date = datetime.datetime(
                 qdate.year(), qdate.month(), qdate.day(), h, m, 0

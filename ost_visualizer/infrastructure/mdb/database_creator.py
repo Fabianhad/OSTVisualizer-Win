@@ -1,19 +1,14 @@
+import contextlib
 import logging
 import subprocess
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+
 import pyodbc
 import win32com.client
-from ..database.schema_model import DatabaseSchemaModel, schema_model_from_access_ddl
-from .reference_schema_metadata import (
-    EXPLICIT_INDEXES,
-    FIELD_DEFAULTS,
-    REFERENCE_RELATIONSHIPS,
-    UID_REQUIRED_TABLES,
-)
-from .schema_contract import DEFAULT_LAYER_ROWS
+
 from ...shared.texts import (
     ACCESS_DATABASE_CREATOR_LABEL_ADDING_DEFAULT_DATA,
     ACCESS_DATABASE_CREATOR_LABEL_CREATING_DATABASE_FILE,
@@ -23,6 +18,14 @@ from ...shared.texts import (
     ACCESS_DATABASE_CREATOR_LABEL_FINALIZING_DATABASE,
     ACCESS_DATABASE_CREATOR_LABEL_WRITING_SCHEMA_FIELD_METADATA,
 )
+from ..database.schema_model import DatabaseSchemaModel, schema_model_from_access_ddl
+from .reference_schema_metadata import (
+    EXPLICIT_INDEXES,
+    FIELD_DEFAULTS,
+    REFERENCE_RELATIONSHIPS,
+    UID_REQUIRED_TABLES,
+)
+from .schema_contract import DEFAULT_LAYER_ROWS
 
 _TABLE_DDL = [
     """CREATE TABLE [AccessLevels] (
@@ -874,14 +877,14 @@ class _NotCreatedHere(Exception):
 
 
 class DatabaseCreator:
-    def __init__(self, logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, logger: logging.Logger | None = None) -> None:
         self._logger = logger or logging.getLogger(__name__)
 
     def create_database(
         self,
         db_path: Path,
         name: str,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> bool:
         db_path = Path(db_path)
         if db_path.exists():
@@ -917,14 +920,12 @@ class DatabaseCreator:
 
     def _discard_partial_database(self, db_path: Path) -> None:
         if db_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 db_path.unlink()
-            except OSError:
-                pass
 
     def _report_progress(
         self,
-        progress_callback: Optional[Callable[[str], None]],
+        progress_callback: Callable[[str], None] | None,
         description: str,
     ) -> None:
         if progress_callback is not None:
@@ -954,6 +955,7 @@ class DatabaseCreator:
                 capture_output=True,
                 text=True,
                 timeout=15,
+                check=False,
             )
             if result.returncode != 0:
                 raise RuntimeError(
@@ -980,7 +982,7 @@ class DatabaseCreator:
     def _create_schema_tables(
         self,
         cursor,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> None:
         self._report_progress(
             progress_callback, ACCESS_DATABASE_CREATOR_LABEL_CREATING_SCHEMA_TABLES
@@ -991,13 +993,11 @@ class DatabaseCreator:
     def _create_schema(
         self,
         db_path: Path,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
         *,
-        seed_name: Optional[str] = None,
+        seed_name: str | None = None,
     ) -> None:
-        conn_str = (
-            "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};" f"DBQ={db_path};"
-        )
+        conn_str = f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={db_path};"
         conn = pyodbc.connect(conn_str, autocommit=False)
         cursor = None
         operation_failed = False
@@ -1031,7 +1031,7 @@ class DatabaseCreator:
     def _apply_reference_schema_metadata(
         self,
         db_path: Path,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> None:
         engine = win32com.client.Dispatch("DAO.DBEngine.120")
         db = engine.OpenDatabase(str(db_path))
@@ -1094,11 +1094,9 @@ class DatabaseCreator:
         self,
         db_path: Path,
         name: str,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> None:
-        conn_str = (
-            "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};" f"DBQ={db_path};"
-        )
+        conn_str = f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={db_path};"
         conn = pyodbc.connect(conn_str, autocommit=False)
         cursor = None
         operation_failed = False
@@ -1127,7 +1125,7 @@ class DatabaseCreator:
         self,
         cursor,
         name: str,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> None:
         self._report_progress(
             progress_callback, ACCESS_DATABASE_CREATOR_LABEL_ADDING_DEFAULT_DATA
@@ -1166,7 +1164,7 @@ class DatabaseCreator:
             )
         for version in _SCHEMA_VERSIONS:
             cursor.execute(
-                "INSERT INTO [SchemaRegistry] ([Version], [Product]) " "VALUES (?, 2)",
+                "INSERT INTO [SchemaRegistry] ([Version], [Product]) VALUES (?, 2)",
                 version,
             )
 
@@ -1183,7 +1181,7 @@ class DatabaseCreator:
         operation: str,
         *,
         suppress_errors: bool,
-        interrupt: Optional[BaseException] = None,
+        interrupt: BaseException | None = None,
     ) -> None:
         first_error = None
         for resource_name, resource in (
@@ -1218,7 +1216,7 @@ class DatabaseCreator:
         database,
         *,
         suppress_errors: bool,
-        interrupt: Optional[BaseException] = None,
+        interrupt: BaseException | None = None,
     ) -> None:
         try:
             database.Close()

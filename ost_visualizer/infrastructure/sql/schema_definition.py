@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import hashlib
 from dataclasses import dataclass
+
 from ...application.dtos.collaboration_resource_catalog import (
     COLLABORATION_RESOURCE_CATALOG,
     CollaborationResourceType,
@@ -95,7 +97,8 @@ class SqlSchemaDefinition:
 
     @property
     def collaboration_initialization_statements(self) -> tuple[str, ...]:
-        return _entity_version_seed_statements() + (
+        return (
+            *_entity_version_seed_statements(),
             "INSERT INTO [ostv].[ChangeFeedState] ([SingletonId]) VALUES (1)",
             "INSERT INTO [ostv].[ExternalAdapterState] ([SingletonId]) VALUES (1)",
         )
@@ -156,8 +159,10 @@ SQL_SCHEMA_V1 = SqlSchemaDefinition(
             check_constraints=(
                 (
                     "CK_ostv_DatabaseMetadata_WriterMode",
-                    "[WriterMode]=N'mixed_application' OR "
-                    "[WriterMode]=N'ost_visualizer_only'",
+                    (
+                        "[WriterMode]=N'mixed_application' OR "
+                        "[WriterMode]=N'ost_visualizer_only'"
+                    ),
                 ),
             ),
         ),
@@ -473,9 +478,11 @@ SQL_SCHEMA_V1 = SqlSchemaDefinition(
             check_constraints=(
                 (
                     "CK_ostv_ChangeLog_Operation",
-                    "[Operation]=N'bulk_refresh' OR [Operation]=N'reorder' OR "
-                    "[Operation]=N'move' OR [Operation]=N'delete' OR "
-                    "[Operation]=N'update' OR [Operation]=N'create'",
+                    (
+                        "[Operation]=N'bulk_refresh' OR [Operation]=N'reorder' OR "
+                        "[Operation]=N'move' OR [Operation]=N'delete' OR "
+                        "[Operation]=N'update' OR [Operation]=N'create'"
+                    ),
                 ),
                 (
                     "CK_ostv_ChangeLog_ChangedFieldsJson",
@@ -526,10 +533,12 @@ SQL_SCHEMA_V1 = SqlSchemaDefinition(
                 ),
                 (
                     "CK_ostv_ExternalAdapterState_State",
-                    "[AdapterState]=N'invalid' OR "
-                    "[AdapterState]=N'validated' OR "
-                    "[AdapterState]=N'validating' OR "
-                    "[AdapterState]=N'disabled'",
+                    (
+                        "[AdapterState]=N'invalid' OR "
+                        "[AdapterState]=N'validated' OR "
+                        "[AdapterState]=N'validating' OR "
+                        "[AdapterState]=N'disabled'"
+                    ),
                 ),
             ),
         ),
@@ -628,10 +637,12 @@ def _entity_version_seed_statements() -> tuple[str, ...]:
                 for definition in COLLABORATION_RESOURCE_CATALOG.values()
                 if definition.collection and definition.bid_scoped
             ),
-            "INSERT INTO [ostv].[EntityVersions] "
-            "([ResourceType], [ResourceId], [BidUID]) "
-            "SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), NULL "
-            "FROM [dbo].[BidProjects]",
+            (
+                "INSERT INTO [ostv].[EntityVersions] "
+                "([ResourceType], [ResourceId], [BidUID]) "
+                "SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), NULL "
+                "FROM [dbo].[BidProjects]"
+            ),
         )
     )
     return tuple(statements)

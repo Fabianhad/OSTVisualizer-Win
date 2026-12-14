@@ -2,7 +2,6 @@ import os
 import tempfile
 import time
 import unittest
-from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,20 +10,21 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
+
+import tests.presentation.components.test_project_tree_view as project_fixture
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.project_tree_view import ProjectView
-from tests.presentation.dialogs.cover_sheet.path_support import (
-    CoverSheetDialog,
-    _FakeIconProvider,
-    _ManualRunnablePool,
-    _cover_sheet_data,
-)
-import tests.presentation.components.test_project_tree_view as project_fixture
+from tests.helpers import skips
 from tests.integration.cursor.cursor_trace_support import (
     NativeCursor,
     _CursorTrace as _cursor_trace_support__CursorTrace,
 )
-from tests.helpers import skips
+from tests.presentation.dialogs.cover_sheet.path_support import (
+    CoverSheetDialog,
+    _cover_sheet_data,
+    _FakeIconProvider,
+    _ManualRunnablePool,
+)
 
 
 class DialogCursorOwnershipTests(unittest.TestCase):
@@ -93,10 +93,13 @@ class DialogCursorOwnershipTests(unittest.TestCase):
 
     def test_failed_cover_sheet_initialization_does_not_change_cursor_ownership(self):
         window, tabs, projects, text, button = self._host()
-        with patch(
-            "ost_visualizer.presentation.utils.windows.PersistentDialogWindowState._bounded_size",
-            side_effect=RuntimeError("injected initialization failure"),
-        ), self.assertRaisesRegex(RuntimeError, "injected initialization failure"):
+        with (
+            patch(
+                "ost_visualizer.presentation.utils.windows.PersistentDialogWindowState._bounded_size",
+                side_effect=RuntimeError("injected initialization failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "injected initialization failure"),
+        ):
             CoverSheetDialog(_FakeIconProvider(), window, _cover_sheet_data())
         self._assert_no_promotion((window, tabs, projects, text, button))
 
@@ -104,15 +107,16 @@ class DialogCursorOwnershipTests(unittest.TestCase):
         self,
     ):
         for ending in ("close", "destroy", "failure"):
-            with self.subTest(
-                ending=ending
-            ), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(ending=ending),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 path = Path(directory) / "delayed.pdf"
                 path.touch()
                 window, tabs, projects, text, button = self._host()
                 pool = _ManualRunnablePool()
 
-                def metadata(_path):
+                def metadata(_path, *, ending=ending):
                     if ending == "failure":
                         raise OSError("injected metadata failure")
                     return [(42.0, 30.0)]
@@ -173,7 +177,8 @@ class DialogCursorOwnershipTests(unittest.TestCase):
             )
             self.assertIsNone(self.app.overrideCursor())
 
-        available = {name.lower(): name for name in QtWidgets.QStyleFactory.keys()}
+        style_names = QtWidgets.QStyleFactory.keys()
+        available = {name.lower(): name for name in style_names}
         for style in ("fusion", "windowsvista", "windows11"):
             if style not in available:
                 continue
@@ -195,10 +200,13 @@ class DialogCursorOwnershipTests(unittest.TestCase):
                 with self.subTest(style=style, cycle=cycle):
                     projects.schedule_rename("project-1", "C:/jobs/test.mdb")
                     deadline = time.perf_counter() + 2.0
-                    while not isinstance(
-                        projects.top_tree.viewport().focusWidget(),
-                        QtWidgets.QLineEdit,
-                    ) and time.perf_counter() < deadline:
+                    while (
+                        not isinstance(
+                            projects.top_tree.viewport().focusWidget(),
+                            QtWidgets.QLineEdit,
+                        )
+                        and time.perf_counter() < deadline
+                    ):
                         QTest.qWait(10)
                     editor = projects.top_tree.viewport().focusWidget()
                     self.assertIsInstance(editor, QtWidgets.QLineEdit)

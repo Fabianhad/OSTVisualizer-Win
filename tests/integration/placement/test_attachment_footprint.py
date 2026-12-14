@@ -1,15 +1,17 @@
 import math
 import unittest
 from types import SimpleNamespace
+
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.components import placement_mode
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from tests.presentation.components.plan_view.components.snap_support import (
     PreviewHarness,
 )
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 
 
 class TakeoffLifecyclePlacementTests(unittest.TestCase):

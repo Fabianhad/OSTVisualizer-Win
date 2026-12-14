@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ...domain.aggregates.file_state_aggregate import FileStateAggregate
 from ...domain.aggregates.license_aggregate import LicenseAggregate
@@ -18,7 +18,7 @@ class ModelBuilder:
         container: ServiceContainer,
         logger: logging.Logger,
         repository_provider: IRepositoryProvider,
-        conn_manager: Optional[IMdbConnectionManager] = None,
+        conn_manager: IMdbConnectionManager | None = None,
     ) -> None:
         self.container = container
         self.logger = logger

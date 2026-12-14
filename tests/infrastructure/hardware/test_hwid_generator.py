@@ -8,6 +8,8 @@ import uuid
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
+
+from ost_visualizer.domain.services import hardware_identity
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
     HardwareIdentityError,
@@ -16,7 +18,6 @@ from ost_visualizer.domain.services.hardware_identity import (
     build_hwid,
     is_canonical_hwid,
 )
-from ost_visualizer.domain.services import hardware_identity
 from ost_visualizer.infrastructure.hardware import hwid_generator, smbios_system_uuid
 from ost_visualizer.infrastructure.hardware.hwid_generator import HWIDGenerator
 from ost_visualizer.infrastructure.persistence.repositories import (
@@ -84,10 +85,13 @@ class HwidV1Tests(unittest.TestCase):
         )
 
     def test_default_identity_path_uses_canonical_v1_filename(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch(
-            "ost_visualizer.infrastructure.hardware.hwid_generator."
-            "get_machine_app_data_dir",
-            return_value=Path(temp_dir),
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch(
+                "ost_visualizer.infrastructure.hardware.hwid_generator."
+                "get_machine_app_data_dir",
+                return_value=Path(temp_dir),
+            ),
         ):
             hwid = HWIDGenerator(
                 system_uuid_reader=FixedSystemUuidReader(SYSTEM_UUID)
@@ -130,17 +134,21 @@ class HwidV1Tests(unittest.TestCase):
             ).get_hwid()
             self.assertEqual(baseline, SMBIOS_HWID)
             for scenario in scenarios:
-                with self.subTest(scenario=scenario), patch.dict(
-                    os.environ,
-                    {
-                        "USERNAME": f"user-for-{scenario}",
-                        "USERPROFILE": f"C:\\Users\\{scenario}",
-                        "OST_TEST_MACHINE_CHANGE": scenario,
-                    },
-                ), patch.object(
-                    subprocess,
-                    "run",
-                    side_effect=AssertionError("WMIC must not be called"),
+                with (
+                    self.subTest(scenario=scenario),
+                    patch.dict(
+                        os.environ,
+                        {
+                            "USERNAME": f"user-for-{scenario}",
+                            "USERPROFILE": f"C:\\Users\\{scenario}",
+                            "OST_TEST_MACHINE_CHANGE": scenario,
+                        },
+                    ),
+                    patch.object(
+                        subprocess,
+                        "run",
+                        side_effect=AssertionError("WMIC must not be called"),
+                    ),
                 ):
                     observed = HWIDGenerator(
                         identity_path=identity_path,
@@ -181,8 +189,9 @@ class HwidV1Tests(unittest.TestCase):
                 system_uuid_reader=FixedSystemUuidReader(
                     HardwareIdentityError("temporary firmware failure")
                 ),
-                identity_factory=lambda: factory_calls.append(True)
-                or INSTALLATION_UUID,
+                identity_factory=lambda: (
+                    factory_calls.append(True) or INSTALLATION_UUID
+                ),
             )
             with self.assertRaisesRegex(
                 HardwareIdentityError, "temporary firmware failure"
@@ -231,8 +240,9 @@ class HwidV1Tests(unittest.TestCase):
                 HWIDGenerator(
                     identity_path=identity_path,
                     system_uuid_reader=FixedSystemUuidReader(None),
-                    identity_factory=lambda: factory_calls.append(True)
-                    or INSTALLATION_UUID,
+                    identity_factory=lambda: (
+                        factory_calls.append(True) or INSTALLATION_UUID
+                    ),
                 ).get_hwid()
             self.assertEqual(identity_path.read_bytes(), persisted_before)
         self.assertEqual(factory_calls, [])
@@ -311,8 +321,9 @@ class HwidV1Tests(unittest.TestCase):
                 HWIDGenerator(
                     identity_path=identity_path,
                     system_uuid_reader=FixedSystemUuidReader(None),
-                    identity_factory=lambda: factory_calls.append(True)
-                    or OTHER_SYSTEM_UUID,
+                    identity_factory=lambda: (
+                        factory_calls.append(True) or OTHER_SYSTEM_UUID
+                    ),
                 ).get_hwid()
             self.assertFalse(identity_path.exists())
         self.assertEqual(factory_calls, [])
@@ -476,9 +487,12 @@ class HwidV1Tests(unittest.TestCase):
             unsupported_install_id.parent.mkdir(parents=True)
             unsupported_install_id.write_text("IGNORED-A", encoding="utf-8")
             identity_path = root / "machine" / "hardware_identity_v1.json"
-            with patch.object(Path, "home", return_value=root / "user"), patch.dict(
-                os.environ,
-                {"USERPROFILE": str(root / "user"), "HOME": str(root / "user")},
+            with (
+                patch.object(Path, "home", return_value=root / "user"),
+                patch.dict(
+                    os.environ,
+                    {"USERPROFILE": str(root / "user"), "HOME": str(root / "user")},
+                ),
             ):
                 first = HWIDGenerator(
                     identity_path=identity_path,

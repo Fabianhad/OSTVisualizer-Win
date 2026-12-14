@@ -10,13 +10,14 @@ quantized kit with its ``asset.extras.kit`` metadata.
 """
 
 from __future__ import annotations
+
 import bisect
 import json
 import math
 import struct
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 MODELS_DIR = REPO / "ost_visualizer" / "resources" / "models"
@@ -33,10 +34,10 @@ GLASS_ALPHA = 0.5
 CRANE_YELLOW = (0.9294, 0.8118, 0.0471)  # #edcf0c
 GLASS_COLOUR = (0.4078, 0.4078, 0.4078)
 CONCRETE_COLOUR = (0.1765, 0.1765, 0.1725)
-Matrix = List[List[float]]
-Vec3 = Tuple[float, float, float]
-Vertex = Tuple[Vec3, Vec3]
-Triangle = Tuple[Vertex, Vertex, Vertex, int]
+Matrix = list[list[float]]
+Vec3 = tuple[float, float, float]
+Vertex = tuple[Vec3, Vec3]
+Triangle = tuple[Vertex, Vertex, Vertex, int]
 _COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 _FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
 
@@ -48,7 +49,7 @@ def kit_target(model_id: str) -> Path:
 # ---------------------------------------------------------------------------
 # Reading the source GLB
 # ---------------------------------------------------------------------------
-def read_glb(path: Path) -> Tuple[dict, bytes]:
+def read_glb(path: Path) -> tuple[dict, bytes]:
     data = path.read_bytes()
     magic, version, _length = struct.unpack_from("<4sII", data, 0)
     if magic != b"glTF" or version != 2:
@@ -64,7 +65,7 @@ def read_glb(path: Path) -> Tuple[dict, bytes]:
     return document, data[offset + 8 : offset + 8 + bin_length]
 
 
-def accessor(document: dict, binary: bytes, index: int) -> List[Tuple[float, ...]]:
+def accessor(document: dict, binary: bytes, index: int) -> list[tuple[float, ...]]:
     item_accessor = document["accessors"][index]
     view = document["bufferViews"][item_accessor["bufferView"]]
     fmt = _FORMATS[item_accessor["componentType"]]
@@ -203,14 +204,14 @@ class MaterialSamples:
     def __init__(self, name: str) -> None:
         self.name = name
         # (u, v, area) at each triangle centroid, for the texture colour.
-        self.samples: List[Tuple[float, float, float]] = []
+        self.samples: list[tuple[float, float, float]] = []
 
 
 def collect_material_samples(
     document: dict, binary: bytes, skip: Callable[[str], bool] = lambda chain: False
-) -> Dict[int, MaterialSamples]:
+) -> dict[int, MaterialSamples]:
     """UV samples per material over every node whose path ``skip`` refuses."""
-    parts: Dict[int, MaterialSamples] = {}
+    parts: dict[int, MaterialSamples] = {}
 
     def visit(chain: str, _name: str, world: Matrix, primitive: dict) -> None:
         if skip(chain):
@@ -247,9 +248,9 @@ def collect_material_samples(
 
 def collect_points(
     document: dict, binary: bytes, match: Callable[[str], bool]
-) -> List[Vec3]:
+) -> list[Vec3]:
     """World positions of every node whose path ``match`` accepts."""
-    points: List[Vec3] = []
+    points: list[Vec3] = []
 
     def visit(chain: str, _name: str, world: Matrix, primitive: dict) -> None:
         if match(chain):
@@ -262,7 +263,7 @@ def collect_points(
     return points
 
 
-def weighted_median(values: List[Tuple[float, float]]) -> float:
+def weighted_median(values: list[tuple[float, float]]) -> float:
     values.sort()
     half = sum(weight for _, weight in values) / 2.0
     running = 0.0
@@ -274,12 +275,12 @@ def weighted_median(values: List[Tuple[float, float]]) -> float:
 
 
 def texture_colours(
-    document: dict, binary: bytes, parts: Dict[int, MaterialSamples]
-) -> Dict[int, Tuple[float, float, float]]:
+    document: dict, binary: bytes, parts: dict[int, MaterialSamples]
+) -> dict[int, tuple[float, float, float]]:
     """Each material's area-weighted median texel times its base colour factor."""
     from PySide6.QtGui import QImage
 
-    colours: Dict[int, Tuple[float, float, float]] = {}
+    colours: dict[int, tuple[float, float, float]] = {}
     for index, part in parts.items():
         material = document["materials"][index]
         pbr = material.get("pbrMetallicRoughness", {})
@@ -296,7 +297,7 @@ def texture_colours(
             if image.isNull():
                 raise ValueError(f"cannot decode the texture of material {index}")
             width, height = image.width(), image.height()
-            channels: List[List[Tuple[float, float]]] = [[], [], []]
+            channels: list[list[tuple[float, float]]] = [[], [], []]
             for u, v, area in part.samples:
                 pixel = image.pixelColor(
                     int((u % 1.0) * width) % width, int((v % 1.0) * height) % height
@@ -315,9 +316,9 @@ def node_key(name: str) -> str:
     return name.rsplit("_", 2)[0]
 
 
-def collect_nodes(document: dict, binary: bytes) -> Dict[str, List[Triangle]]:
+def collect_nodes(document: dict, binary: bytes) -> dict[str, list[Triangle]]:
     """World-space triangles ``(vertex, vertex, vertex, material)`` per mesh node."""
-    nodes: Dict[str, List[Triangle]] = {}
+    nodes: dict[str, list[Triangle]] = {}
 
     def visit(_chain: str, name: str, world: Matrix, primitive: dict) -> None:
         normals_matrix = normal_matrix(world)
@@ -354,14 +355,14 @@ def collect_nodes(document: dict, binary: bytes) -> Dict[str, List[Triangle]]:
 
 def collect_node_texels(
     document: dict, binary: bytes, wanted: Callable[[str], bool]
-) -> Dict[str, List[Optional[Tuple[float, float, float]]]]:
+) -> dict[str, list[tuple[float, float, float] | None]]:
     """The base texture's colour at each triangle's centroid, per mesh node, in
     the order ``collect_nodes`` lists that node's triangles (``None`` where the
     primitive has no texture). Only nodes whose key ``wanted`` accepts are read."""
     from PySide6.QtGui import QImage
 
-    images: Dict[int, Optional[QImage]] = {}
-    texels: Dict[str, List[Optional[Tuple[float, float, float]]]] = {}
+    images: dict[int, QImage | None] = {}
+    texels: dict[str, list[tuple[float, float, float] | None]] = {}
 
     def image_for(material: int):
         if material not in images:
@@ -440,9 +441,9 @@ def check_measured(
 # ---------------------------------------------------------------------------
 def components(
     triangles: Sequence[Triangle], tolerance: float = 1e-3
-) -> List[List[Triangle]]:
+) -> list[list[Triangle]]:
     """Triangles grouped into pieces that share vertex positions."""
-    parent: Dict[Tuple[int, int, int], Tuple[int, int, int]] = {}
+    parent: dict[tuple[int, int, int], tuple[int, int, int]] = {}
 
     def find(key):
         while parent[key] != key:
@@ -460,18 +461,18 @@ def components(
         parent[find(keys[0])] = find(keys[1])
         parent[find(keys[1])] = find(keys[2])
         first_keys.append(keys[0])
-    groups: Dict[Tuple[int, int, int], List[Triangle]] = {}
-    for triangle, key in zip(triangles, first_keys):
+    groups: dict[tuple[int, int, int], list[Triangle]] = {}
+    for triangle, key in zip(triangles, first_keys, strict=False):
         groups.setdefault(find(key), []).append(triangle)
     return list(groups.values())
 
 
-def extent(triangles: Sequence[Triangle], axis: int) -> Tuple[float, float]:
+def extent(triangles: Sequence[Triangle], axis: int) -> tuple[float, float]:
     values = [vertex[0][axis] for triangle in triangles for vertex in triangle[:3]]
     return min(values), max(values)
 
 
-def bounds(triangles: Sequence[Triangle]) -> Tuple[List[float], List[float]]:
+def bounds(triangles: Sequence[Triangle]) -> tuple[list[float], list[float]]:
     return (
         [extent(triangles, k)[0] for k in range(3)],
         [extent(triangles, k)[1] for k in range(3)],
@@ -484,10 +485,10 @@ def centre(triangles: Sequence[Triangle], axis: int) -> float:
 
 
 def clip_polygon(
-    polygon: List[Vertex], axis: int, value: float, keep_above: bool
-) -> List[Vertex]:
+    polygon: list[Vertex], axis: int, value: float, keep_above: bool
+) -> list[Vertex]:
     """Sutherland-Hodgman clip of a convex polygon against an axis plane."""
-    clipped: List[Vertex] = []
+    clipped: list[Vertex] = []
     for index, current in enumerate(polygon):
         following = polygon[(index + 1) % len(polygon)]
         current_inside = (
@@ -514,9 +515,9 @@ def clip_polygon(
 
 def clip_triangles(
     triangles: Sequence[Triangle], axis: int, low: float | None, high: float | None
-) -> List[Triangle]:
+) -> list[Triangle]:
     """The part of each triangle between two axis planes (either may be open)."""
-    result: List[Triangle] = []
+    result: list[Triangle] = []
     for triangle in triangles:
         polygon = list(triangle[:3])
         if low is not None:
@@ -535,14 +536,14 @@ def split_along(
     axis: int,
     planes: Sequence[float],
     whole_limit: float,
-) -> List[List[Triangle]]:
+) -> list[list[Triangle]]:
     """Split triangles into ``len(planes) + 1`` slabs along ``axis``.
     A connected piece no longer than ``whole_limit`` (a rung, a gusset, one
     diagonal) goes whole to the slab that holds its centre, so it is never cut.
     Longer pieces (legs, chords, rails) are clipped at the planes.
     """
     planes = list(planes)
-    slabs: List[List[Triangle]] = [[] for _ in range(len(planes) + 1)]
+    slabs: list[list[Triangle]] = [[] for _ in range(len(planes) + 1)]
     for component in components(triangles):
         low, high = extent(component, axis)
         if high - low <= whole_limit:
@@ -557,13 +558,15 @@ def split_along(
     return slabs
 
 
-def shift(triangles: Sequence[Triangle], origin: Vec3) -> List[Triangle]:
+def shift(triangles: Sequence[Triangle], origin: Vec3) -> list[Triangle]:
     return [
-        tuple(
-            (tuple(vertex[0][k] - origin[k] for k in range(3)), vertex[1])
-            for vertex in triangle[:3]
+        (
+            *tuple(
+                (tuple(vertex[0][k] - origin[k] for k in range(3)), vertex[1])
+                for vertex in triangle[:3]
+            ),
+            triangle[3],
         )
-        + (triangle[3],)
         for triangle in triangles
     ]
 
@@ -585,28 +588,33 @@ def rotate(triangles: Sequence[Triangle], rotation: Sequence[Sequence[float]]):
         return tuple(sum(rotation[r][k] * v[k] for k in range(3)) for r in range(3))
 
     return [
-        tuple((turn(vertex[0]), turn(vertex[1])) for vertex in triangle[:3])
-        + (triangle[3],)
+        (
+            *tuple((turn(vertex[0]), turn(vertex[1])) for vertex in triangle[:3]),
+            triangle[3],
+        )
         for triangle in triangles
     ]
 
 
-def scale(triangles: Sequence[Triangle], factor: float) -> List[Triangle]:
+def scale(triangles: Sequence[Triangle], factor: float) -> list[Triangle]:
     """Triangles scaled uniformly about the origin (normals are unchanged)."""
     if factor <= 0.0:
         raise ValueError("the scale factor must be positive")
     return [
-        tuple(
-            (tuple(c * factor for c in vertex[0]), vertex[1]) for vertex in triangle[:3]
+        (
+            *tuple(
+                (tuple(c * factor for c in vertex[0]), vertex[1])
+                for vertex in triangle[:3]
+            ),
+            triangle[3],
         )
-        + (triangle[3],)
         for triangle in triangles
     ]
 
 
 def stretch_along(
     triangles: Sequence[Triangle], axis: int, origin: float, factor: float
-) -> List[Triangle]:
+) -> list[Triangle]:
     """Scale triangles along one axis about ``origin`` (normals follow)."""
     if factor <= 0.0:
         raise ValueError("the stretch factor must be positive")
@@ -623,13 +631,15 @@ def stretch_along(
         return tuple(c / length for c in bent)
 
     return [
-        tuple((move(vertex[0]), normal(vertex[1])) for vertex in triangle[:3])
-        + (triangle[3],)
+        (
+            *tuple((move(vertex[0]), normal(vertex[1])) for vertex in triangle[:3]),
+            triangle[3],
+        )
         for triangle in triangles
     ]
 
 
-def box_triangles(low: Vec3, high: Vec3, material: int) -> List[Triangle]:
+def box_triangles(low: Vec3, high: Vec3, material: int) -> list[Triangle]:
     corners = [
         (x, y, z)
         for x in (low[0], high[0])
@@ -644,7 +654,7 @@ def box_triangles(low: Vec3, high: Vec3, material: int) -> List[Triangle]:
         ((0, 2, 6, 4), (0.0, 0.0, -1.0)),
         ((1, 5, 7, 3), (0.0, 0.0, 1.0)),
     )
-    triangles: List[Triangle] = []
+    triangles: list[Triangle] = []
     for (a, b, c, d), normal in faces:
         for i, j, k in ((a, b, c), (a, c, d)):
             triangles.append(
@@ -658,7 +668,7 @@ def box_triangles(low: Vec3, high: Vec3, material: int) -> List[Triangle]:
     return triangles
 
 
-def plate_node(triangles: Sequence[Triangle], thin_axis: int = 1) -> List[Triangle]:
+def plate_node(triangles: Sequence[Triangle], thin_axis: int = 1) -> list[Triangle]:
     """A flat, dense node (a walkway grating) as the thin box that bounds it."""
     low = [extent(triangles, k)[0] for k in range(3)]
     high = [extent(triangles, k)[1] for k in range(3)]
@@ -669,7 +679,7 @@ def plate_node(triangles: Sequence[Triangle], thin_axis: int = 1) -> List[Triang
     return box_triangles(tuple(low), tuple(high), triangles[0][3])
 
 
-def rope_triangles(material: int, radius: float = ROPE_RADIUS) -> List[Triangle]:
+def rope_triangles(material: int, radius: float = ROPE_RADIUS) -> list[Triangle]:
     """A unit rope: a prism along +Y from 0 to 1 m with smooth sides."""
     ring = [
         (
@@ -678,7 +688,7 @@ def rope_triangles(material: int, radius: float = ROPE_RADIUS) -> List[Triangle]
         )
         for i in range(ROPE_SIDES)
     ]
-    triangles: List[Triangle] = []
+    triangles: list[Triangle] = []
     for i in range(ROPE_SIDES):
         (x0, z0), (x1, z1) = ring[i], ring[(i + 1) % ROPE_SIDES]
         a = ((x0 * radius, 0.0, z0 * radius), (x0, 0.0, z0))
@@ -708,7 +718,7 @@ def drum_triangles(
     high: float,
     material: int,
     sides: int = 16,
-) -> List[Triangle]:
+) -> list[Triangle]:
     """A closed cylinder along ``axis`` from ``low`` to ``high`` (a winch drum).
     ``middle`` holds the coordinates of its axis on the other two axes, in
     axis order."""
@@ -738,7 +748,7 @@ def drum_triangles(
     # left-handed (axis y); for x or z that frame is right-handed, so flip the
     # winding there to keep every face pointing outward.
     flip = axis != 1
-    triangles: List[Triangle] = []
+    triangles: list[Triangle] = []
 
     def add(a: Vertex, b: Vertex, c: Vertex) -> None:
         triangles.append((a, c, b, material) if flip else (a, b, c, material))
@@ -770,7 +780,7 @@ def _covers(first: Sequence[Vec3], second: Sequence[Vec3], tolerance: float) -> 
     ``tolerance``; a grid of ``tolerance`` cells keeps the search to the
     neighbouring cells, which hold every point close enough."""
     cell = max(tolerance, 1e-9)
-    grid: Dict[Tuple[int, int, int], List[Vec3]] = {}
+    grid: dict[tuple[int, int, int], list[Vec3]] = {}
     for point in second:
         grid.setdefault(tuple(math.floor(c / cell) for c in point), []).append(point)
     limit = tolerance * tolerance
@@ -812,7 +822,7 @@ def assert_periodic(
     ``canonical`` lists one slab per bay of the cycle: two for a lattice whose
     diagonals zigzag over two bays, one when every bay is the same."""
 
-    def points(index: int) -> List[Vec3]:
+    def points(index: int) -> list[Vec3]:
         seen = {}
         for triangle in slabs[index]:
             for vertex in triangle[:3]:
@@ -833,7 +843,7 @@ def assert_periodic(
 
 def short_pieces(
     triangles: Sequence[Triangle], axis: int, whole_limit: float
-) -> List[Triangle]:
+) -> list[Triangle]:
     """The pieces that ``split_along`` keeps whole (no longer than the limit)."""
     return [
         triangle
@@ -846,7 +856,7 @@ def short_pieces(
 def assert_prismatic(
     triangles: Sequence[Triangle],
     axis: int,
-    span: Tuple[float, float],
+    span: tuple[float, float],
     whole_limit: float,
     tolerance: float,
     label: str,
@@ -876,28 +886,31 @@ def assert_prismatic(
             section = [v for k in others for v in extent(cut, k)]
             if reference is None:
                 reference = section
-            elif max(abs(a - b) for a, b in zip(section, reference)) > tolerance:
+            elif (
+                max(abs(a - b) for a, b in zip(section, reference, strict=False))
+                > tolerance
+            ):
                 raise ValueError(
                     f"{label}: a long member changes its cross-section at {plane:.3f} m"
                 )
 
 
 def feature_edges(
-    positions: Sequence[Vec3], indices: Sequence[int], cuts: Sequence[Tuple[int, float]]
-) -> List[int]:
+    positions: Sequence[Vec3], indices: Sequence[int], cuts: Sequence[tuple[int, float]]
+) -> list[int]:
     """Boundary and crease edges as vertex index pairs (the renderer's rule).
     Boundary edges that lie on a slicing plane are left out: they are seams
     between repeated parts, not real edges.
     """
-    canonical: List[int] = []
-    by_position: Dict[Tuple[int, int, int], int] = {}
+    canonical: list[int] = []
+    by_position: dict[tuple[int, int, int], int] = {}
     for index, position in enumerate(positions):
         key = tuple(round(c * 1.0e4) for c in position)
         canonical.append(by_position.setdefault(key, index))
     crease = math.cos(math.radians(EDGE_CREASE_DEGREES))
-    face_normals: List[Vec3] = []
-    open_edges: Dict[Tuple[int, int], Tuple[int, int, int]] = {}
-    lines: List[int] = []
+    face_normals: list[Vec3] = []
+    open_edges: dict[tuple[int, int], tuple[int, int, int]] = {}
+    lines: list[int] = []
     for face in range(len(indices) // 3):
         corners = indices[face * 3 : face * 3 + 3]
         face_normals.append(face_normal(*(positions[i] for i in corners)))
@@ -932,8 +945,8 @@ class KitPart:
     def __init__(
         self,
         name: str,
-        triangles: List[Triangle],
-        cuts: Sequence[Tuple[int, float]] = (),
+        triangles: list[Triangle],
+        cuts: Sequence[tuple[int, float]] = (),
         edges: bool = True,
     ):
         self.name = name
@@ -941,7 +954,7 @@ class KitPart:
         self.cuts = tuple(cuts)
         self.edges = edges
 
-    def bounds(self) -> Tuple[List[float], List[float]]:
+    def bounds(self) -> tuple[list[float], list[float]]:
         return bounds(self.triangles)
 
 
@@ -949,15 +962,15 @@ class KitPart:
 class KitBuild:
     """What a profile hands the writer: parts, metadata and materials."""
 
-    parts: Dict[str, KitPart]
-    part_order: Tuple[str, ...]
-    kit: Dict
-    colours: Dict[int, Tuple[float, float, float]]
-    material_names: List[str]
-    source_extras: Dict
+    parts: dict[str, KitPart]
+    part_order: tuple[str, ...]
+    kit: dict
+    colours: dict[int, tuple[float, float, float]]
+    material_names: list[str]
+    source_extras: dict
     modified: str
-    measured: Dict[str, float] = field(default_factory=dict)
-    glass_material: Optional[str] = None
+    measured: dict[str, float] = field(default_factory=dict)
+    glass_material: str | None = None
 
 
 COVER_PLANE_TOLERANCE = 0.0005
@@ -999,7 +1012,7 @@ def _on_triangle(triangle: Triangle, plane, point: Sequence[float]) -> bool:
     return True
 
 
-def _cover_samples(triangle: Triangle) -> List[Vec3]:
+def _cover_samples(triangle: Triangle) -> list[Vec3]:
     corners = [vertex[0] for vertex in triangle[:3]]
     centre = [sum(c[k] for c in corners) / 3.0 for k in range(3)]
     samples = []
@@ -1016,13 +1029,13 @@ def _cover_samples(triangle: Triangle) -> List[Vec3]:
     return samples
 
 
-def drop_covered_triangles(triangles: Sequence[Triangle]) -> List[Triangle]:
+def drop_covered_triangles(triangles: Sequence[Triangle]) -> list[Triangle]:
     """The triangles without those lying wholly on other coplanar triangles of
     the same material that face the same way (duplicate surfaces, which only
     z-fight). Each is checked against the triangles still kept, so one of two
     identical triangles stays; back faces and partial overlaps stay."""
     planes = [_plane_of(t) for t in triangles]
-    grid: Dict[Tuple[int, int, int], List[int]] = {}
+    grid: dict[tuple[int, int, int], list[int]] = {}
     for index, triangle in enumerate(triangles):
         if planes[index] is None:
             continue
@@ -1086,10 +1099,10 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
         / 32767.0
     )
     buffer = bytearray()
-    views: List[dict] = []
-    accessors: List[dict] = []
-    meshes: List[dict] = []
-    gltf_nodes: List[dict] = []
+    views: list[dict] = []
+    accessors: list[dict] = []
+    meshes: list[dict] = []
+    gltf_nodes: list[dict] = []
     used_materials = sorted({t[3] for part in parts.values() for t in part.triangles})
     material_slot = {material: slot for slot, material in enumerate(used_materials)}
     report_parts = []
@@ -1107,10 +1120,10 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
         primitives = []
         triangle_count = line_count = vertex_count = 0
         for material in used_materials:
-            lookup: Dict[Tuple[int, ...], int] = {}
-            positions: List[Vec3] = []
-            normals: List[Tuple[int, int, int]] = []
-            indices: List[int] = []
+            lookup: dict[tuple[int, ...], int] = {}
+            positions: list[Vec3] = []
+            normals: list[tuple[int, int, int]] = []
+            indices: list[int] = []
             for triangle in part.triangles:
                 if triangle[3] != material:
                     continue
@@ -1172,7 +1185,9 @@ def write_kit(build: KitBuild, target: Path, max_bytes: int = MAX_BYTES) -> dict
                 }
             )
 
-            def index_accessor(values: Sequence[int]) -> int:
+            def index_accessor(
+                values: Sequence[int], *, buffer=buffer, positions=positions
+            ) -> int:
                 wide = len(positions) > 65535
                 _pad4(buffer)
                 begin = len(buffer)

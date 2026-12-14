@@ -1,7 +1,6 @@
 import json
 import sys
 from pathlib import Path
-from typing import Optional
 
 MCP_SERVER_NAME = "ost-visualizer"
 MCP_HELPER_EXE_NAME = "ostv-mcp.exe"
@@ -9,12 +8,12 @@ TAKEOFF_MCP_SERVER_NAME = "ost-takeoff"
 TAKEOFF_MCP_HELPER_EXE_NAME = "ostv-takeoff-mcp.exe"
 
 
-def default_mcp_helper_path(executable_path: Optional[str] = None) -> Path:
+def default_mcp_helper_path(executable_path: str | None = None) -> Path:
     app_executable = Path(executable_path or sys.executable).resolve()
     return app_executable.with_name(MCP_HELPER_EXE_NAME)
 
 
-def default_takeoff_helper_path(executable_path: Optional[str] = None) -> Path:
+def default_takeoff_helper_path(executable_path: str | None = None) -> Path:
     app_executable = Path(executable_path or sys.executable).resolve()
     return app_executable.with_name(TAKEOFF_MCP_HELPER_EXE_NAME)
 
@@ -55,7 +54,7 @@ def build_codex_config_toml(
     helper_path: Path, server_name: str = MCP_SERVER_NAME
 ) -> str:
     command = _toml_basic_string(str(Path(helper_path)))
-    return f'[mcp_servers."{server_name}"]\n' f"command = {command}\n" "args = []"
+    return f'[mcp_servers."{server_name}"]\ncommand = {command}\nargs = []'
 
 
 def quote_powershell_arg(value: str) -> str:

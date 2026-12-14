@@ -2,6 +2,8 @@ import threading
 import unittest
 from copy import deepcopy
 from unittest.mock import create_autospec
+
+import tests.integration.navigation.test_remote_batch_handoff as test_remote_batch_navigation_handoff
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseMutationResult,
@@ -27,10 +29,6 @@ from ost_visualizer.application.services.active_bid_write_guard import (
 from ost_visualizer.application.services.database_capability_service import (
     DatabaseCapabilityService,
 )
-from ost_visualizer.application.services.sql_workspace_state_service import (
-    SqlWorkspaceStateService,
-)
-from ost_visualizer.domain.services.file_manager_service import FileManager
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
 )
@@ -40,6 +38,9 @@ from ost_visualizer.application.services.navigation_load_service import (
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
+from ost_visualizer.application.services.sql_workspace_state_service import (
+    SqlWorkspaceStateService,
+)
 from ost_visualizer.application.use_cases.project.load_bid_use_case import (
     LoadBidUseCase,
 )
@@ -47,7 +48,7 @@ from ost_visualizer.application.use_cases.project.update_condition_use_case impo
     UpdateConditionUseCase,
 )
 from ost_visualizer.domain.entities.condition import Condition
-import tests.integration.navigation.test_remote_batch_handoff as test_remote_batch_navigation_handoff
+from ost_visualizer.domain.services.file_manager_service import FileManager
 from tests.helpers.sql.collaboration import _batch, _change
 
 
@@ -188,7 +189,10 @@ class NavigationTokenOverlapTests(unittest.TestCase):
         self.assertIs(self.context.data.get_bid_conditions()["42"], condition)
         self.assertEqual(condition.name, "Remote New")
         self.assertTrue(
-            all(a is b for a, b in zip(pages, self.context.data.get_all_pages()))
+            all(
+                a is b
+                for a, b in zip(pages, self.context.data.get_all_pages(), strict=False)
+            )
         )
         self.files.apply_bid_load.assert_not_called()
         self.assertTrue(self.edit().success)

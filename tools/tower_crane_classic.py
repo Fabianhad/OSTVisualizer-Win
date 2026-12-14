@@ -14,10 +14,16 @@ Source ``assets/models/tower_crane.source.glb``; kit
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+
 from tools.tower_crane_kit import (
+    CONCRETE_COLOUR,
+    CRANE_YELLOW,
+    GLASS_COLOUR,
     REPO,
+    ROPE_RADIUS,
     KitBuild,
     KitPart,
     Triangle,
@@ -38,10 +44,6 @@ from tools.tower_crane_kit import (
     shift,
     split_along,
     texture_colours,
-    ROPE_RADIUS,
-    CONCRETE_COLOUR,
-    CRANE_YELLOW,
-    GLASS_COLOUR,
 )
 
 MODEL_ID = "classic"
@@ -116,14 +118,14 @@ EXPECTED = {
 }
 
 
-def _numbered(prefix: str, first: int, last: int) -> Tuple[str, ...]:
+def _numbered(prefix: str, first: int, last: int) -> tuple[str, ...]:
     return tuple(f"{prefix}.{number:03d}" for number in range(first, last + 1))
 
 
 MAST_LATTICE_NODES = _numbered("Cube", 74, 85)
-MAST_NODES = ("Cube.052",) + MAST_LATTICE_NODES + ("Cylinder.016", "Plane.029")
+MAST_NODES = ("Cube.052", *MAST_LATTICE_NODES, "Cylinder.016", "Plane.029")
 JIB_LATTICE_NODES = ("Cube.102", "Cube.103")
-JIB_NODES = ("Cube.055", "Plane.023") + JIB_LATTICE_NODES
+JIB_NODES = ("Cube.055", "Plane.023", *JIB_LATTICE_NODES)
 JIB_LUG_NODES = ("Cube.070", "Plane.027")
 COUNTERJIB_POST_NODES = ("Cube.057", "Cube.058")
 COUNTERJIB_PLATE_NODE = "Cube.056"
@@ -131,20 +133,38 @@ COUNTERJIB_NODES = (
     "Cube.054",
     "Plane.024",
     COUNTERJIB_PLATE_NODE,
-) + COUNTERJIB_POST_NODES
+    *COUNTERJIB_POST_NODES,
+)
 SHEAVE_NODES = ("Cylinder.010", "Cylinder.011")
 HOIST_ROPE_NODES = ("Plane.005_Curve.002", "Plane.005_Curve.003")
 JIB_TIE_NODES = ("Plane.026", "Plane.028", "Plane.030", "Plane.032")
 COUNTERJIB_TIE_NODES = ("Plane.034", "Plane.035")
-RIGID_PART_NODES: Dict[str, Tuple[str, ...]] = {
-    "slewing": ("Cube.086", "Cube.087", "Cylinder.017", "Cube.100", "Cube.101")
-    + ("Cylinder.018", "Cylinder.019", "Plane.043", "Plane.044", "Plane.045")
-    + ("Cube.072",)
-    + _numbered("Slice", 5, 9),
-    "head": ("Cube.053", "Cube.059", "Cube.069")
-    + _numbered("Cube", 88, 99)
-    + ("Plane.040", "Plane.041", "Plane.038", "Plane.039")
-    + _numbered("Cylinder", 12, 15),
+RIGID_PART_NODES: dict[str, tuple[str, ...]] = {
+    "slewing": (
+        "Cube.086",
+        "Cube.087",
+        "Cylinder.017",
+        "Cube.100",
+        "Cube.101",
+        "Cylinder.018",
+        "Cylinder.019",
+        "Plane.043",
+        "Plane.044",
+        "Plane.045",
+        "Cube.072",
+        *_numbered("Slice", 5, 9),
+    ),
+    "head": (
+        "Cube.053",
+        "Cube.059",
+        "Cube.069",
+        *_numbered("Cube", 88, 99),
+        "Plane.040",
+        "Plane.041",
+        "Plane.038",
+        "Plane.039",
+        *_numbered("Cylinder", 12, 15),
+    ),
     "counterweight": ("Cube.060", "Cube.061"),
     "cjib_lug": ("Cube.071", "Plane.036", "Plane.037"),
     "trolley": _numbered("Cube", 62, 67) + SHEAVE_NODES,
@@ -154,10 +174,12 @@ RIGID_PART_NODES: Dict[str, Tuple[str, ...]] = {
 # takeoff is the footing and every rope is generated from the layout), and the
 # outer jib lug pieces are replaced by a second instance of the inner lug.
 DROPPED_NODES = (
-    (FOOTING_NODE_PREFIX, "Plane.031", "Plane.033")
-    + JIB_TIE_NODES
-    + COUNTERJIB_TIE_NODES
-    + HOIST_ROPE_NODES
+    FOOTING_NODE_PREFIX,
+    "Plane.031",
+    "Plane.033",
+    *JIB_TIE_NODES,
+    *COUNTERJIB_TIE_NODES,
+    *HOIST_ROPE_NODES,
 )
 PART_ORDER = (
     "base",
@@ -182,7 +204,7 @@ PART_ORDER = (
 )
 
 
-def flip_side_braces(triangles: Sequence[Triangle]) -> List[Triangle]:
+def flip_side_braces(triangles: Sequence[Triangle]) -> list[Triangle]:
     """The jib tip with its two side braces climbing the other way: each brace
     (a long flat bar across the jib's side) is mirrored along the jib within
     its own length, so it starts where the other one ended."""
@@ -207,7 +229,7 @@ def flip_side_braces(triangles: Sequence[Triangle]) -> List[Triangle]:
     return [flipped.get(id(t), t) for t in triangles]
 
 
-def base_origin(mast_legs: List[Vec3], footing: List[Vec3]) -> Vec3:
+def base_origin(mast_legs: list[Vec3], footing: list[Vec3]) -> Vec3:
     """The mast axis (centre of the four mast legs) on top of the footing."""
     if not footing:
         raise ValueError(f"footing node {FOOTING_NODE_PREFIX!r} not found")
@@ -219,7 +241,7 @@ def base_origin(mast_legs: List[Vec3], footing: List[Vec3]) -> Vec3:
     return (cx, slab_top, cz)
 
 
-def measure_layout(nodes: Dict[str, List[Triangle]]) -> dict:
+def measure_layout(nodes: dict[str, list[Triangle]]) -> dict:
     """The model's own bay pitches and first-bay positions (crane frame)."""
     frames = sorted(extent(c, 1)[0] for c in components(nodes[MAST_LATTICE_NODES[0]]))
     diagonals = sorted(
@@ -247,8 +269,9 @@ def build(source: Path = SOURCE) -> KitBuild:
     mast_legs = collect_points(
         document,
         binary,
-        lambda chain: MAST_LEGS_NODE_PREFIX in chain
-        and FOOTING_NODE_PREFIX not in chain,
+        lambda chain: (
+            MAST_LEGS_NODE_PREFIX in chain and FOOTING_NODE_PREFIX not in chain
+        ),
     )
     origin = base_origin(mast_legs, footing)
     samples = collect_material_samples(
@@ -277,9 +300,9 @@ def build(source: Path = SOURCE) -> KitBuild:
     cjib_pitch = EXPECTED["counterjib_pitch"]
     c0 = EXPECTED["counterjib_first"] - COUNTERJIB_ROOT_SECTIONS * cjib_pitch
     y_top = y0 + DEFAULT_MAST_BAYS * mast_pitch
-    parts: Dict[str, KitPart] = {}
+    parts: dict[str, KitPart] = {}
 
-    def gather(names: Sequence[str]) -> List[Triangle]:
+    def gather(names: Sequence[str]) -> list[Triangle]:
         return [triangle for name in names for triangle in nodes[name]]
 
     # Mast: base stub, two alternating bays, and what is left above the last bay.
@@ -298,7 +321,7 @@ def build(source: Path = SOURCE) -> KitBuild:
         "mast bay",
     )
     parts["base"] = KitPart("base", mast_slabs[0], [(1, y0)])
-    for name, bay in zip(("mast_a", "mast_b"), MAST_CANONICAL_BAYS):
+    for name, bay in zip(("mast_a", "mast_b"), MAST_CANONICAL_BAYS, strict=False):
         parts[name] = KitPart(
             name,
             shift(mast_slabs[bay + 1], (0.0, mast_planes[bay], 0.0)),
@@ -327,7 +350,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     parts["jib_root"] = KitPart(
         "jib_root", shift(jib_slabs[0], upper), [(0, x0 + jib_pitch)]
     )
-    for name, bay in zip(("jib_a", "jib_b"), JIB_CANONICAL_BAYS):
+    for name, bay in zip(("jib_a", "jib_b"), JIB_CANONICAL_BAYS, strict=False):
         parts[name] = KitPart(
             name,
             shift(jib_slabs[bay], (x0 + bay * jib_pitch, y_top, 0.0)),
@@ -342,7 +365,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     )
     mid_jib = (x0 + tip_start) / 2.0
 
-    def lug_side(names: Sequence[str], inner: bool) -> List[Triangle]:
+    def lug_side(names: Sequence[str], inner: bool) -> list[Triangle]:
         return [
             triangle
             for component in components(gather(names))

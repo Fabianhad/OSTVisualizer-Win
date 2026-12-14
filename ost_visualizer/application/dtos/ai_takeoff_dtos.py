@@ -1,6 +1,6 @@
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 AI_TAKEOFF_BRIDGE_SERVER_NAME = "OSTVisualizerTakeoffBridge.v1"
 APP_DATA_DIR_NAME = ".ost_visualizer"
@@ -215,7 +215,7 @@ class PageSnapshot:
     page_index: int
     width_pts: float
     height_pts: float
-    ost_per_page_point: Optional[float]
+    ost_per_page_point: float | None
     is_pdf: bool
 
 
@@ -229,7 +229,7 @@ class CropPlan:
     width_px: int
     height_px: int
     px_to_page_pts: tuple
-    page_pts_to_ost: Optional[tuple]
+    page_pts_to_ost: tuple | None
 
 
 _WHITESPACE_CONTROLS = frozenset("\t\n\r\x0b\x0c")
@@ -274,7 +274,7 @@ class ResultMeta:
     limit: int
     returned_count: int
     total_count: int
-    next_cursor: Optional[str] = None
+    next_cursor: str | None = None
 
     def to_dict(self) -> dict:
         has_more = self.next_cursor is not None
@@ -289,7 +289,7 @@ class ResultMeta:
 
 
 def ok_result(
-    data: Any, status: str = STATUS_OK, meta: Optional[ResultMeta] = None
+    data: Any, status: str = STATUS_OK, meta: ResultMeta | None = None
 ) -> dict:
     result = {"success": True, "status": status, "data": data}
     if meta is not None:

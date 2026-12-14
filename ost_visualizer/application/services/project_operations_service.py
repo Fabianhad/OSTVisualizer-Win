@@ -1,15 +1,17 @@
 import logging
-from typing import Callable, Optional, Protocol
+from collections.abc import Callable
+from typing import Protocol
+
 from ...domain.entities.identity_refs import BidRef
 from ...domain.services.file_error_reasons import describe_failure
 from ...domain.services.project_data_service import ProjectDataService
-from ..use_cases.project.load_bid_use_case import PreparedBidLoad
-from .navigation_load_service import NavigationLoadService, NavigationLoadState
 from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_SQL_BID_COULD_NOT_BE,
 )
+from ..use_cases.project.load_bid_use_case import PreparedBidLoad
+from .navigation_load_service import NavigationLoadService, NavigationLoadState
 
 
 def bid_open_failure_message(error: BaseException) -> str:
@@ -21,35 +23,39 @@ def bid_open_failure_message(error: BaseException) -> str:
 
 
 class ILoadFileUseCase(Protocol):
-    last_error: Optional[str]
+    last_error: str | None
 
     def execute(self, file_path: str) -> bool: ...
+
+
 class ILoadBidUseCase(Protocol):
     def execute(self, bid_ref: BidRef) -> bool: ...
     def prepare(self, bid_ref: BidRef) -> PreparedBidLoad: ...
     def apply_prepared(self, bid_ref: BidRef, result: PreparedBidLoad) -> bool: ...
+
+
 class ProjectOperationsService:
     def __init__(
         self,
         data_service: ProjectDataService,
         navigation_loader: NavigationLoadService,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.data_service = data_service
         self._navigation_loader = navigation_loader
         self.logger = logger or logging.getLogger(__name__)
-        self._load_file_use_case: Optional[ILoadFileUseCase] = None
-        self._unload_file_handler: Optional[Callable[[Optional[str]], bool]] = None
-        self._load_bid_use_case: Optional[ILoadBidUseCase] = None
-        self._reload_database_handler: Optional[Callable[[Optional[str]], bool]] = None
+        self._load_file_use_case: ILoadFileUseCase | None = None
+        self._unload_file_handler: Callable[[str | None], bool] | None = None
+        self._load_bid_use_case: ILoadBidUseCase | None = None
+        self._reload_database_handler: Callable[[str | None], bool] | None = None
         self.last_error: str = ""
 
     def configure_use_cases(
         self,
         load_file_use_case: ILoadFileUseCase,
-        unload_file_handler: Callable[[Optional[str]], bool],
+        unload_file_handler: Callable[[str | None], bool],
         load_bid_use_case: ILoadBidUseCase,
-        reload_database_handler: Callable[[Optional[str]], bool],
+        reload_database_handler: Callable[[str | None], bool],
     ) -> None:
         self._load_file_use_case = load_file_use_case
         self._unload_file_handler = unload_file_handler
@@ -65,7 +71,7 @@ class ProjectOperationsService:
         self.last_error = use_case.last_error or ""
         return success
 
-    def unload_file(self, file_path: Optional[str] = None) -> bool:
+    def unload_file(self, file_path: str | None = None) -> bool:
         handler = self._require_handler(
             self._unload_file_handler, "UnloadFileUseCase is not configured"
         )
@@ -126,7 +132,7 @@ class ProjectOperationsService:
     def navigation_load_in_progress(self) -> bool:
         return self._navigation_loader.state().state == NavigationLoadState.LOADING
 
-    def reload_database(self, file_path: Optional[str] = None) -> bool:
+    def reload_database(self, file_path: str | None = None) -> bool:
         handler = self._require_handler(
             self._reload_database_handler,
             "ReloadDatabaseUseCase is not configured",
@@ -134,7 +140,7 @@ class ProjectOperationsService:
         return handler(file_path)
 
     @staticmethod
-    def _require_handler(handler: Optional[Callable], message: str) -> Callable:
+    def _require_handler(handler: Callable | None, message: str) -> Callable:
         if handler is None:
             raise RuntimeError(message)
         return handler

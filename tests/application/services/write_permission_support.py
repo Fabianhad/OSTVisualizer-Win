@@ -1,6 +1,7 @@
 import logging
 from contextlib import nullcontext
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
     MutationOutcomeStatus,

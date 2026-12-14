@@ -10,30 +10,48 @@ FILE_NAME = Config.PDF_PAGE_NAMING_FILE_NAME
 
 class ImportedPageNameTests(unittest.TestCase):
     def test_extracted_mode_keeps_todays_names(self):
-        self.assertEqual(imported_page_name("C:/P/A.pdf", "S-101", 1, 2, EXTRACTED), "S-101")
+        self.assertEqual(
+            imported_page_name("C:/P/A.pdf", "S-101", 1, 2, EXTRACTED), "S-101"
+        )
         self.assertEqual(imported_page_name("C:/P/A.pdf", "", 1, 1, EXTRACTED), "A.pdf")
-        self.assertEqual(imported_page_name("C:/P/A.pdf", "", 2, 3, EXTRACTED), "A.pdf (2)")
+        self.assertEqual(
+            imported_page_name("C:/P/A.pdf", "", 2, 3, EXTRACTED), "A.pdf (2)"
+        )
         self.assertEqual(imported_page_name("C:/P/B.png", "", 1, 1, EXTRACTED), "B.png")
 
     def test_file_name_mode_uses_the_name_without_extension(self):
-        self.assertEqual(imported_page_name("C:/P/A101.pdf", "S-101", 1, 1, FILE_NAME), "A101")
-        self.assertEqual(imported_page_name("C:/P/A101.pdf", "S-101", 1, 2, FILE_NAME), "A101 (1)")
-        self.assertEqual(imported_page_name("C:/P/A101.pdf", "", 2, 2, FILE_NAME), "A101 (2)")
-        self.assertEqual(imported_page_name("C:/P/v1.2 plan.pdf", "", 1, 1, FILE_NAME), "v1.2 plan")
+        self.assertEqual(
+            imported_page_name("C:/P/A101.pdf", "S-101", 1, 1, FILE_NAME), "A101"
+        )
+        self.assertEqual(
+            imported_page_name("C:/P/A101.pdf", "S-101", 1, 2, FILE_NAME), "A101 (1)"
+        )
+        self.assertEqual(
+            imported_page_name("C:/P/A101.pdf", "", 2, 2, FILE_NAME), "A101 (2)"
+        )
+        self.assertEqual(
+            imported_page_name("C:/P/v1.2 plan.pdf", "", 1, 1, FILE_NAME), "v1.2 plan"
+        )
 
     def test_an_unknown_mode_is_the_extracted_mode(self):
         self.assertEqual(imported_page_name("C:/P/A.pdf", "S-1", 1, 1, "other"), "S-1")
 
     def test_a_blank_label_falls_back_to_the_file_name(self):
-        self.assertEqual(imported_page_name("C:/P/A.pdf", "   ", 1, 1, EXTRACTED), "A.pdf")
-        self.assertEqual(imported_page_name("C:/P/A.pdf", "  S-1 \t", 1, 1, EXTRACTED), "S-1")
+        self.assertEqual(
+            imported_page_name("C:/P/A.pdf", "   ", 1, 1, EXTRACTED), "A.pdf"
+        )
+        self.assertEqual(
+            imported_page_name("C:/P/A.pdf", "  S-1 \t", 1, 1, EXTRACTED), "S-1"
+        )
 
     def test_unicode_names_are_kept(self):
         self.assertEqual(
             imported_page_name("C:/P/Ébauche – niveau 2.pdf", "", 1, 1, FILE_NAME),
             "Ébauche – niveau 2",
         )
-        self.assertEqual(imported_page_name("C:/P/x.pdf", "平面図 1", 1, 1, EXTRACTED), "平面図 1")
+        self.assertEqual(
+            imported_page_name("C:/P/x.pdf", "平面図 1", 1, 1, EXTRACTED), "平面図 1"
+        )
 
     def test_a_name_never_exceeds_the_page_name_limit_and_keeps_its_number(self):
         long_label = "L" * 300

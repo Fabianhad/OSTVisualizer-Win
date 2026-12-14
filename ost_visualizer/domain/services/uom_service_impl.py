@@ -1,21 +1,20 @@
-from typing import List, Optional, Tuple
-from .uom_service import calculate_bounding_box_inches as _calculate_bounding_box_inches
 from .uom_service import (
+    calculate_bounding_box_inches as _calculate_bounding_box_inches,
     calculate_condition_quantities as _calculate_condition_quantities,
+    calculate_net_area_sf as _calculate_net_area_sf,
 )
-from .uom_service import calculate_net_area_sf as _calculate_net_area_sf
 
 
 class UOMDomainService:
     def calculate_bounding_box_inches(
-        self, position: List[float]
-    ) -> Tuple[float, float]:
+        self, position: list[float]
+    ) -> tuple[float, float]:
         return _calculate_bounding_box_inches(position)
 
     def calculate_net_area_sf(
         self,
-        position: List[float],
-        hole_positions: Optional[List[List[float]]] = None,
+        position: list[float],
+        hole_positions: list[list[float]] | None = None,
     ) -> float:
         return _calculate_net_area_sf(position, hole_positions)
 
@@ -32,8 +31,8 @@ class UOMDomainService:
         height: float,
         depth: float,
         thickness: float,
-        position: Optional[List[float]] = None,
-        hole_positions: Optional[List[List[float]]] = None,
+        position: list[float] | None = None,
+        hole_positions: list[list[float]] | None = None,
         attachment_footprint: float = 0.0,
         attachment_perimeter: float = 0.0,
         rise: float = 0.0,
@@ -44,7 +43,7 @@ class UOMDomainService:
         curve: int = -1,
         round_quantity: bool = False,
         round_up: float = 0.0,
-    ) -> Tuple[float, float, float]:
+    ) -> tuple[float, float, float]:
         return _calculate_condition_quantities(
             condition_type,
             calc_type1,

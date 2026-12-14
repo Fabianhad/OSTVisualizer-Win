@@ -2,6 +2,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 from unittest.mock import create_autospec
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     DatabaseChangePollResult,
@@ -22,20 +23,20 @@ from ost_visualizer.application.interfaces.i_database_session_registry import (
 from ost_visualizer.application.interfaces.i_remote_change_reader import (
     IRemoteChangeReader,
 )
-from ost_visualizer.application.services.database_capability_service import (
-    DatabaseCapabilityService,
-)
 from ost_visualizer.application.services.conflict_resolution_service import (
     ConflictResolutionService,
+)
+from ost_visualizer.application.services.database_capability_service import (
+    DatabaseCapabilityService,
 )
 from ost_visualizer.application.services.remote_change_reconciliation_service import (
     RemoteChangeReconciliationService,
 )
-from ost_visualizer.application.services.sql_workspace_state_service import (
-    SqlWorkspaceStateService,
-)
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     _DatabaseRuntime,
+)
+from ost_visualizer.application.services.sql_workspace_state_service import (
+    SqlWorkspaceStateService,
 )
 from ost_visualizer.application.use_cases.project.load_bid_use_case import (
     LoadBidUseCase,
@@ -50,7 +51,6 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.file_manager_service import FileManager
 from ost_visualizer.domain.services.uom_service import UOM_LINEAR_FEET, UOM_M
-import tests.integration.navigation.test_page_folder_ownership as test_page_folder_ownership
 from tests.helpers.sql.collaboration import (
     _batch,
     _change,
@@ -60,6 +60,7 @@ from tests.helpers.sql.collaboration import (
     _shutdown_coordinator,
     _token_service,
 )
+from tests.integration.navigation import test_page_folder_ownership
 
 
 class RemoteBatchNavigationHandoffTests(unittest.TestCase):
@@ -228,7 +229,7 @@ class RemoteBatchNavigationHandoffTests(unittest.TestCase):
 
         def dispatch(callback, payload):
             pending.append((callback, payload))
-            raise StartupQueued()
+            raise StartupQueued
 
         batch = _batch(
             "database",
@@ -267,17 +268,21 @@ class RemoteBatchNavigationHandoffTests(unittest.TestCase):
                 used_employee_uids=frozenset(),
             )
         )
-        self.store.start_session.side_effect = lambda database_id, session_id, *_args, stop_requested=None: DatabaseSession(
-            database_id, session_id
+        self.store.start_session.side_effect = (
+            lambda database_id, session_id, *_args, stop_requested=None: (
+                DatabaseSession(database_id, session_id)
+            )
         )
         if not self.runtime.recovery_requested:
             self.runtime.session = None
         self.runtime.ready_event.clear()
-        with unittest.mock.patch.object(
-            self.coordinator._dispatcher, "dispatch", dispatch
+        with (
+            unittest.mock.patch.object(
+                self.coordinator._dispatcher, "dispatch", dispatch
+            ),
+            self.assertRaises(StartupQueued),
         ):
-            with self.assertRaises(StartupQueued):
-                self.coordinator._run_worker(self.runtime)
+            self.coordinator._run_worker(self.runtime)
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0][0].__name__, "_on_session_started")
         return pending[0]

@@ -1,22 +1,23 @@
 from __future__ import annotations
+
 import logging
-from typing import Optional
+
+from ....shared.texts import (
+    UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_FAILED_TO_SAVE_CONDITION_TO_DATABASE,
+)
 from ...dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
 from ...interfaces.i_mdb_writer import IMdbWriter
-from ....shared.texts import (
-    UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
-    UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
-    UPDATE_CONDITION_USE_CASE_MESSAGE_FAILED_TO_SAVE_CONDITION_TO_DATABASE,
-)
 
 
 class UpdateConditionUseCase:
     def __init__(
-        self, mdb_writer: IMdbWriter, logger: Optional[logging.Logger] = None
+        self, mdb_writer: IMdbWriter, logger: logging.Logger | None = None
     ) -> None:
         self._writer = mdb_writer
         self.logger = logger or logging.getLogger(__name__)

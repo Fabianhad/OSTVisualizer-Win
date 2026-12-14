@@ -1,8 +1,10 @@
+import contextlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.mcp_takeoff import pipe_client
 from ost_visualizer.mcp_takeoff.pipe_client import (
     BUSY_RETRY_SECONDS,
@@ -142,6 +144,7 @@ class HungAppTests(unittest.TestCase):
     def serve(self, reply=None, reply_after_s=0.0):
         import threading
         import time
+
         import win32file
         import win32pipe
 
@@ -241,6 +244,7 @@ class RealPipeTests(unittest.TestCase):
 
     def serve(self, script, read_request=True, in_buffer=65536):
         import threading
+
         import win32file
         import win32pipe
 
@@ -361,6 +365,7 @@ class RealPipeTests(unittest.TestCase):
 
     def hold_the_only_instance(self):
         import threading
+
         import win32file
         import win32pipe
 
@@ -412,6 +417,7 @@ class RealPipeTests(unittest.TestCase):
 
     def test_a_busy_pipe_that_frees_up_during_the_retry_is_answered(self):
         import threading
+
         import win32file
         import win32pipe
 
@@ -449,6 +455,7 @@ class RealPipeTests(unittest.TestCase):
 
     def test_an_instance_taken_between_wait_and_open_is_retried(self):
         import ctypes
+
         import win32pipe
 
         server = self.create_pipe()
@@ -467,6 +474,7 @@ class RealPipeTests(unittest.TestCase):
                 return real.CreateFileW(*arguments)
 
         import threading
+
         import pywintypes
         import win32file
 
@@ -488,7 +496,7 @@ class RealPipeTests(unittest.TestCase):
         def release_a_pending_accept():
             if finished.is_set():
                 return
-            try:
+            with contextlib.suppress(pywintypes.error):
                 win32file.CreateFile(
                     "\\\\.\\pipe\\" + self.server_name,
                     win32file.GENERIC_READ | win32file.GENERIC_WRITE,
@@ -498,8 +506,6 @@ class RealPipeTests(unittest.TestCase):
                     0,
                     None,
                 ).Close()
-            except pywintypes.error:
-                pass
             finished.wait(5)
 
         self.addCleanup(release_a_pending_accept)
@@ -641,6 +647,7 @@ class Win32WrapperTests(unittest.TestCase):
 
     def test_win32_constants_match_the_platform_definitions(self):
         import ctypes
+
         import win32con
         import winerror
 
@@ -684,9 +691,11 @@ class Win32WrapperTests(unittest.TestCase):
     def test_the_busy_window_ends_exactly_at_the_deadline(self):
         kernel32 = ScriptedKernel32(waits=[(False, 121), (False, 121)])
         clock = FakeClock(readings=[0.0, 0.5, 0.6])
-        with patch.object(pipe_client, "time", clock):
-            with self.assertRaises(pipe_client.PipeBusy):
-                self.client(0.5)._open(kernel32, self.PIPE)
+        with (
+            patch.object(pipe_client, "time", clock),
+            self.assertRaises(pipe_client.PipeBusy),
+        ):
+            self.client(0.5)._open(kernel32, self.PIPE)
         self.assertEqual(len(kernel32.wait_calls), 1)
 
     def test_a_busy_pipe_is_waited_for_again_before_the_deadline(self):
@@ -747,18 +756,22 @@ class Win32WrapperTests(unittest.TestCase):
     def test_waiting_for_data_checks_the_pipe_only_a_few_times_per_second(self):
         kernel32 = ScriptedKernel32()
         clock = FakeClock(step=0.001)
-        with patch.object(pipe_client, "time", clock):
-            with self.assertRaises(pipe_client.PipeReadTimeout):
-                pipe_client._wait_for_data(kernel32, 1, deadline=0.1)
+        with (
+            patch.object(pipe_client, "time", clock),
+            self.assertRaises(pipe_client.PipeReadTimeout),
+        ):
+            pipe_client._wait_for_data(kernel32, 1, deadline=0.1)
         self.assertLessEqual(kernel32.peek_calls, 12)
         self.assertGreaterEqual(kernel32.peek_calls, 5)
 
     def test_the_read_deadline_is_inclusive_and_checked_before_sleeping(self):
         kernel32 = ScriptedKernel32()
         clock = FakeClock(readings=[5.0, 5.2])
-        with patch.object(pipe_client, "time", clock):
-            with self.assertRaises(pipe_client.PipeReadTimeout):
-                pipe_client._wait_for_data(kernel32, 1, deadline=5.0)
+        with (
+            patch.object(pipe_client, "time", clock),
+            self.assertRaises(pipe_client.PipeReadTimeout),
+        ):
+            pipe_client._wait_for_data(kernel32, 1, deadline=5.0)
         self.assertEqual((kernel32.peek_calls, clock.sleeps), (1, []))
 
     def test_the_default_wait_for_a_pipe_instance_is_half_a_second(self):

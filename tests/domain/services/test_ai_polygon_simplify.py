@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.domain.entities.ai_changeset import polygon_area
 from ost_visualizer.domain.services.ai_polygon_simplify import (
     AREA_TOLERANCE,
@@ -194,7 +195,7 @@ class SimplifySlabTests(unittest.TestCase):
 
     def test_the_net_area_stays_within_the_limit(self):
         wiggles = [(i * 0.125, -0.045 if i % 2 else 0.045) for i in range(800)]
-        outline = flat(wiggles + [(100, 0), (100, 100), (0, 100)])
+        outline = flat([*wiggles, (100, 0), (100, 100), (0, 100)])
         hole = flat([(0.5, 0.5), (99.5, 0.5), (99.5, 99.5), (0.5, 99.5)])
         result = simplify_slab(outline, (hole,))
         before = abs(polygon_area(outline)) - abs(polygon_area(hole))

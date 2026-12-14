@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import ClassVar
+
 from .annotation_caption import DEFAULT_ANNOTATION_CAPTION_IDS
 from .elevation_callout import ElevationCalloutSettings
 from .font_definition import FontDefinition

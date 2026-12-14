@@ -1,16 +1,16 @@
 import logging
-from typing import List, Optional, Tuple
+
 from ....domain.dtos.mesh_metadata_dto import MeshMetadata
-from . import ost_geometry
-from .mesh_generator import MeshData
 from ...texts import (
     BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES,
 )
+from . import ost_geometry
+from .mesh_generator import MeshData
 
 logger = logging.getLogger(__name__)
 
 
-def _dict_to_meshdata(args: dict, original_metadata: Optional[dict] = None) -> MeshData:
+def _dict_to_meshdata(args: dict, original_metadata: dict | None = None) -> MeshData:
     metadata = original_metadata.copy() if original_metadata else {}
     metadata.update(args.get("metadata", {}))
     return MeshData(
@@ -22,7 +22,7 @@ def _dict_to_meshdata(args: dict, original_metadata: Optional[dict] = None) -> M
 
 
 def _require_condition_types(
-    meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]],
+    meshes_with_metadata: list[tuple[MeshData, MeshMetadata]],
 ) -> None:
     for _, meta in meshes_with_metadata:
         if "condition_type" not in meta:
@@ -32,7 +32,7 @@ def _require_condition_types(
             )
 
 
-def _bounds(mesh: MeshData) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+def _bounds(mesh: MeshData) -> tuple[tuple[float, ...], tuple[float, ...]]:
     return (
         tuple(min(vertex[axis] for vertex in mesh.vertices) for axis in range(3)),
         tuple(max(vertex[axis] for vertex in mesh.vertices) for axis in range(3)),
@@ -47,8 +47,8 @@ def _bounds_overlap(first, second) -> bool:
 
 
 def _positives_with_cut_flags(
-    meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]],
-) -> List[Tuple[MeshData, MeshMetadata, bool]]:
+    meshes_with_metadata: list[tuple[MeshData, MeshMetadata]],
+) -> list[tuple[MeshData, MeshMetadata, bool]]:
     negative_bounds: dict = {}
     for mesh, meta in meshes_with_metadata:
         if meta.get("IsNegativeQuantity", False) and mesh.vertices:
@@ -66,8 +66,8 @@ def _positives_with_cut_flags(
 
 
 def apply_boolean_operations(
-    meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]],
-) -> List[Tuple[MeshData, MeshMetadata]]:
+    meshes_with_metadata: list[tuple[MeshData, MeshMetadata]],
+) -> list[tuple[MeshData, MeshMetadata]]:
     if not meshes_with_metadata:
         return []
     _require_condition_types(meshes_with_metadata)
@@ -111,8 +111,8 @@ def apply_boolean_operations(
 
 
 def boolean_union(
-    mesh1: MeshData, mesh2: MeshData, original_metadata: Optional[dict] = None
-) -> Optional[MeshData]:
+    mesh1: MeshData, mesh2: MeshData, original_metadata: dict | None = None
+) -> MeshData | None:
     try:
         result = ost_geometry.boolean_union(mesh1, mesh2)
         if result is None:

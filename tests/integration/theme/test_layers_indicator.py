@@ -2,16 +2,17 @@ import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
-from tests.paths import REPO_ROOT
+
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 def _check_native_layers(style, dark):
+    from PySide6 import QtCore, QtWidgets
+    from shiboken6 import delete
+
     from ost_visualizer.domain.entities.layer import BidLayer
     from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
-    from PySide6 import QtCore, QtGui, QtWidgets
-    from shiboken6 import delete
 
     app = QtWidgets.QApplication(
         ["layers-theme", "-platform", "windows", "-style", style]
@@ -163,14 +164,17 @@ class LayersSidebarThemeTests(unittest.TestCase):
                 "-X",
                 "faulthandler",
                 "-c",
-                "from tests.integration.theme.test_layers_indicator import _check_native_layers; "
-                f"_check_native_layers({style!r}, {dark!r})",
+                (
+                    "from tests.integration.theme.test_layers_indicator import _check_native_layers; "
+                    f"_check_native_layers({style!r}, {dark!r})"
+                ),
             ],
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -41,6 +42,7 @@ class SummarizeTakeoffsByPageTests(unittest.TestCase):
 class PageTakeoffSummaryContractTests(unittest.TestCase):
     def test_summary_defaults_are_zero_counts_and_it_is_frozen(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.domain.services.takeoff_summary_service import (
             PageTakeoffSummary,
         )

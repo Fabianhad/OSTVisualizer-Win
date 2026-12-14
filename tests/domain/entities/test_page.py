@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
 from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.shared.texts import (
@@ -10,15 +11,15 @@ CALIBRATED_96_RECT = (0.0, 0.0, 4031.370174, 2879.550124)
 
 
 def _page(overlay_rect, **changes):
-    values = dict(
-        uid="page",
-        name="Sheet",
-        width_pts=3024.0,
-        height_pts=2160.0,
-        scale_factor1=0.1875,
-        scale_factor2=12.0,
-        overlay_rect=overlay_rect,
-    )
+    values = {
+        "uid": "page",
+        "name": "Sheet",
+        "width_pts": 3024.0,
+        "height_pts": 2160.0,
+        "scale_factor1": 0.1875,
+        "scale_factor2": 12.0,
+        "overlay_rect": overlay_rect,
+    }
     values.update(changes)
     return Page(**values)
 
@@ -277,14 +278,14 @@ class PageEntityDefaultsTests(unittest.TestCase):
 
 class PageCoordinateConversionTests(unittest.TestCase):
     def page(self, **changes):
-        values = dict(
-            uid="p",
-            name="N",
-            width_pts=72.0,
-            height_pts=144.0,
-            scale_factor1=1.0,
-            scale_factor2=96.0,
-        )
+        values = {
+            "uid": "p",
+            "name": "N",
+            "width_pts": 72.0,
+            "height_pts": 144.0,
+            "scale_factor1": 1.0,
+            "scale_factor2": 96.0,
+        }
         values.update(changes)
         return Page(**values)
 
@@ -377,22 +378,22 @@ class PageCoordinateConversionTests(unittest.TestCase):
     def test_degenerate_pages_and_calibrations_produce_no_point(self):
         nan, inf = float("nan"), float("inf")
         for changes in (
-            dict(width_pts=0.0),
-            dict(height_pts=0.0),
-            dict(width_pts=-1.0),
-            dict(height_pts=-1.0),
-            dict(width_pts=nan),
-            dict(height_pts=inf),
+            {"width_pts": 0.0},
+            {"height_pts": 0.0},
+            {"width_pts": -1.0},
+            {"height_pts": -1.0},
+            {"width_pts": nan},
+            {"height_pts": inf},
         ):
             page = self.page(**changes)
             for method in self.METHODS:
                 with self.subTest(changes=changes, method=method):
                     self.assertIsNone(getattr(page, method)(1.0, 1.0, 10.0, 10.0))
         for changes in (
-            dict(scale_factor1=0.0),
-            dict(scale_factor1=-1.0),
-            dict(scale_factor2=0.0),
-            dict(scale_factor2=-5.0),
+            {"scale_factor1": 0.0},
+            {"scale_factor1": -1.0},
+            {"scale_factor2": 0.0},
+            {"scale_factor2": -5.0},
         ):
             page = self.page(**changes)
             self.assertIsNone(
@@ -594,15 +595,15 @@ class PageConversionErrorHandlingTests(unittest.TestCase):
             raise RuntimeError("not a number")
 
     def page(self, **changes):
-        values = dict(
-            uid="p",
-            name="N",
-            width_pts=72.0,
-            height_pts=144.0,
-            scale_factor1=1.0,
-            scale_factor2=96.0,
-            overlay_rect=(1.0, 2.0, 3.0, 4.0),
-        )
+        values = {
+            "uid": "p",
+            "name": "N",
+            "width_pts": 72.0,
+            "height_pts": 144.0,
+            "scale_factor1": 1.0,
+            "scale_factor2": 96.0,
+            "overlay_rect": (1.0, 2.0, 3.0, 4.0),
+        }
         values.update(changes)
         return Page(**values)
 
@@ -611,19 +612,27 @@ class PageConversionErrorHandlingTests(unittest.TestCase):
     ):
         boom = self.Exploding()
         page = self.page()
-        with self.subTest(where="units_per_inch"):
-            with self.assertRaisesRegex(RuntimeError, "not a number"):
-                page._page_coordinate_size(boom)
+        with (
+            self.subTest(where="units_per_inch"),
+            self.assertRaisesRegex(RuntimeError, "not a number"),
+        ):
+            page._page_coordinate_size(boom)
         for method in PageCoordinateConversionTests.METHODS:
-            with self.subTest(where="canvas_width", method=method):
-                with self.assertRaisesRegex(RuntimeError, "not a number"):
-                    getattr(page, method)(1.0, 1.0, boom, 10.0)
-            with self.subTest(where="point_x", method=method):
-                with self.assertRaisesRegex(RuntimeError, "not a number"):
-                    getattr(page, method)(boom, 1.0, 10.0, 10.0)
-            with self.subTest(where="point_y", method=method):
-                with self.assertRaisesRegex(RuntimeError, "not a number"):
-                    getattr(page, method)(1.0, boom, 10.0, 10.0)
+            with (
+                self.subTest(where="canvas_width", method=method),
+                self.assertRaisesRegex(RuntimeError, "not a number"),
+            ):
+                getattr(page, method)(1.0, 1.0, boom, 10.0)
+            with (
+                self.subTest(where="point_x", method=method),
+                self.assertRaisesRegex(RuntimeError, "not a number"),
+            ):
+                getattr(page, method)(boom, 1.0, 10.0, 10.0)
+            with (
+                self.subTest(where="point_y", method=method),
+                self.assertRaisesRegex(RuntimeError, "not a number"),
+            ):
+                getattr(page, method)(1.0, boom, 10.0, 10.0)
         with self.subTest(where="overlay_rect"):
             page.overlay_rect = (boom, 2.0, 3.0, 4.0)
             with self.assertRaisesRegex(RuntimeError, "not a number"):

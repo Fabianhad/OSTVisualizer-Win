@@ -1,35 +1,29 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import make_workspace_state_model
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.components.page_settings_bar import (
-    PageSettingsBar as MasterPageSettingsBar,
-)
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
-    _app as _master_data_support__app,
-)
 from ost_visualizer.application.events.app_events import AppEvents
-from unittest.mock import patch
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.texts import (
     PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
     PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     PAGE_SETTINGS_BAR_TITLE_BID_AREAS,
     PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
+    _app as _master_data_support__app,
 )
 
 
@@ -61,7 +55,7 @@ class PageAreaContinuationTests(unittest.TestCase):
                         BidArea("b", "bid", "", "B", 1),
                     ]
                     pages = {"page": SimpleNamespace(uid="page")}
-                    load = Mock(side_effect=lambda *_args: list(areas))
+                    load = Mock(side_effect=lambda *_args, areas=areas: list(areas))
                     bar = PageSettingsBar(
                         Mock(),
                         Mock(),
@@ -78,7 +72,18 @@ class PageAreaContinuationTests(unittest.TestCase):
                     changes = Mock()
                     bar.area_change_requested.connect(changes)
 
-                    def execute(child, bus):
+                    def execute(
+                        child,
+                        bus,
+                        *,
+                        accepted=accepted,
+                        access=access,
+                        areas=areas,
+                        bar=bar,
+                        load=load,
+                        pages=pages,
+                        transition=transition,
+                    ):
                         if transition == "close":
                             bar.close()
                         elif transition == "unprojected_replacement":
@@ -410,7 +415,7 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
                     event_bus=EventBus(),
                     refresh_areas_fn=lambda _file_path: None,
                     ui_access_manager=SimpleNamespace(
-                        is_allowed=lambda _feature: allowed["value"]
+                        is_allowed=lambda _feature, *, allowed=allowed: allowed["value"]
                     ),
                     get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
                 )
@@ -418,13 +423,19 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
                 custom_requests = []
                 area_requests = []
                 bar.scale_change_requested.connect(
-                    lambda *args: scale_requests.append(tuple(args))
+                    lambda *args, scale_requests=scale_requests: scale_requests.append(
+                        tuple(args)
+                    )
                 )
                 bar.custom_scale_requested.connect(
-                    lambda *args: custom_requests.append(tuple(args))
+                    lambda *args, custom_requests=custom_requests: (
+                        custom_requests.append(tuple(args))
+                    )
                 )
                 bar.area_change_requested.connect(
-                    lambda *args: area_requests.append(tuple(args))
+                    lambda *args, area_requests=area_requests: area_requests.append(
+                        tuple(args)
+                    )
                 )
                 try:
                     if blocker != "no_bid":

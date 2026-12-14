@@ -3,6 +3,7 @@ import struct
 import unittest
 import uuid
 from ctypes import wintypes
+
 from ost_visualizer.domain.services.hardware_identity import (
     HardwareIdentityError,
     HardwareIdentitySource,
@@ -318,9 +319,11 @@ class HwidV1Tests(unittest.TestCase):
             ),
         )
         for raw, message in malformed_tables:
-            with self.subTest(raw=raw):
-                with self.assertRaisesRegex(HardwareIdentityError, message):
-                    parse_smbios_system_uuid(raw)
+            with (
+                self.subTest(raw=raw),
+                self.assertRaisesRegex(HardwareIdentityError, message),
+            ):
+                parse_smbios_system_uuid(raw)
 
     def test_conflicting_system_information_records_are_rejected(self):
         raw = _build_raw_smbios(SYSTEM_UUID, extra_system_uuid=OTHER_SYSTEM_UUID)

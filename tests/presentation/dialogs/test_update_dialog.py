@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtGui, QtWidgets
 from shiboken6 import delete
+
 from ost_visualizer.domain.entities.version_info import VersionInfo
 from ost_visualizer.presentation.dialogs.update_dialog import UpdateDialog
 
@@ -83,10 +84,13 @@ class UpdateDialogTests(unittest.TestCase):
         dialog = UpdateDialog(Mock(), None, VersionInfo("2", "1", True))
         self.addCleanup(delete, dialog)
         box = dialog.findChild(QtWidgets.QDialogButtonBox)
-        with patch(
-            "ost_visualizer.presentation.dialogs.update_dialog.webbrowser.open"
-        ) as browser, self.assertLogs(
-            "ost_visualizer.presentation.dialogs.update_dialog", level="WARNING"
+        with (
+            patch(
+                "ost_visualizer.presentation.dialogs.update_dialog.webbrowser.open"
+            ) as browser,
+            self.assertLogs(
+                "ost_visualizer.presentation.dialogs.update_dialog", level="WARNING"
+            ),
         ):
             next(
                 button for button in box.buttons() if button.text() == "Yes, Download"

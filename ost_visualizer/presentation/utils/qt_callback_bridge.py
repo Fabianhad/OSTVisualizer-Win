@@ -1,5 +1,7 @@
 import logging
-from typing import Callable, TypeVar
+from collections.abc import Callable
+from typing import TypeVar
+
 from PySide6.QtCore import QObject, Signal, Slot
 
 logger = logging.getLogger(__name__)

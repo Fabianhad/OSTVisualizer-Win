@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -17,10 +18,10 @@ class NativeDestinationTests(unittest.TestCase):
         modules = set(check_architecture._NB_MODULE_RE.findall(self.text))
         self.assertEqual(modules, set(check_architecture.PYD_ALLOWED_DIRS))
         self.assertEqual(len(modules), 13)
-        installs = dict(
-            (target, check_architecture._DESTINATION_RE.findall(body))
+        installs = {
+            target: check_architecture._DESTINATION_RE.findall(body)
             for target, body in check_architecture._INSTALL_RE.findall(self.text)
-        )
+        }
         self.assertEqual(installs["ost_pdf"], ["presentation/visualization/pdf"] * 2)
         self.assertEqual(
             installs["ost_snap"],
@@ -50,8 +51,10 @@ class NativeDestinationTests(unittest.TestCase):
         self.assertEqual(
             check_architecture.cmake_destination_problems(wrong_install),
             [
-                "ost_snap installs to presentation/components, expected "
-                "presentation/components/plan_view/components"
+                (
+                    "ost_snap installs to presentation/components, expected "
+                    "presentation/components/plan_view/components"
+                )
             ],
         )
         wrong_copy = self.text.replace(
@@ -61,8 +64,10 @@ class NativeDestinationTests(unittest.TestCase):
         self.assertEqual(
             check_architecture.cmake_destination_problems(wrong_copy),
             [
-                "ost_pdf is copied to presentation/visualization, expected "
-                "presentation/visualization/pdf"
+                (
+                    "ost_pdf is copied to presentation/visualization, expected "
+                    "presentation/visualization/pdf"
+                )
             ],
         )
 
@@ -97,9 +102,10 @@ class NativeDestinationTests(unittest.TestCase):
             ):
                 with self.subTest(path=path.name):
                     found = []
-                    with mock.patch.object(
-                        check_architecture, "CMAKE_LISTS", path
-                    ), mock.patch.object(check_architecture, "violations", found):
+                    with (
+                        mock.patch.object(check_architecture, "CMAKE_LISTS", path),
+                        mock.patch.object(check_architecture, "violations", found),
+                    ):
                         check_architecture.check_cpp_extensions()
                     self.assertEqual(
                         [v.message for v in found if v.filepath == path], expected

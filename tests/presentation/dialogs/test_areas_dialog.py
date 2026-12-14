@@ -1,34 +1,21 @@
 import os
 import unittest
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
-from PySide6 import QtWidgets
 from tests.helpers.workspace_state import make_workspace_state_model
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
+
 from ost_visualizer.application.services.project_write_service import (
-    BatchWriteResult,
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.area import BidArea
-from ost_visualizer.presentation.dialogs.areas_dialog import (
-    BidAreaPickerDialog as MasterBidAreaPickerDialog,
-    BidAreasDialog as MasterBidAreasDialog,
-)
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterBidAreaPickerDialog as _master_data_support_MasterBidAreaPickerDialog,
-    MasterBidAreasDialog as _master_data_support_MasterBidAreasDialog,
-    _app as _master_data_support__app,
-)
 from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_BUTTON_CANCEL,
     AREAS_DIALOG_BUTTON_DELETE,
@@ -41,6 +28,12 @@ from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_BUTTON_SELECT,
     AREAS_DIALOG_TITLE_DELETE_BID_AREA,
     AREAS_DIALOG_TITLE_DUPLICATE_AREA,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterBidAreaPickerDialog as _master_data_support_MasterBidAreaPickerDialog,
+    MasterBidAreasDialog as _master_data_support_MasterBidAreasDialog,
+    _app as _master_data_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1104,7 +1097,7 @@ class BidAreasDialogMultiSelectDeleteTests(unittest.TestCase):
         self.assertEqual(saves[0].deleted_uids, ["area-2"])
 
     def test_a_no_answer_deletes_nothing(self):
-        dialog, saves = self._dialog()
+        dialog, _saves = self._dialog()
         dialog.tree.selectAll()
         self._delete(dialog, reply=QtWidgets.QMessageBox.StandardButton.No)
         self.assertEqual(len(self._names(dialog)), 4)

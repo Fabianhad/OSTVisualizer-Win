@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
@@ -26,7 +28,6 @@ from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy
 from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.services.ai_takeoff_bridge import TakeoffCommandBridge
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
 PAGE_HEIGHT = 792.0
@@ -268,7 +269,7 @@ class M1aEndToEndTests(unittest.TestCase):
                 (png.width(), png.height()),
                 (data["image"]["width_px"], data["image"]["height_px"]),
             )
-            a, b, c, d, e, f = data["px_to_page_pts"]
+            a, _b, _c, d, e, f = data["px_to_page_pts"]
             px_x = (left - e) / a
             px_y = ((top + bottom) / 2.0 - f) / d
             self.assertLessEqual(abs(px_x - 10.0), 0.5)

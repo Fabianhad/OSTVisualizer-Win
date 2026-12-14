@@ -5,6 +5,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
@@ -176,9 +177,10 @@ class BackendGraphParityRelationshipTests(unittest.TestCase):
                 ("access", _import_through_access_writer),
                 ("sql", _import_through_sql_writer),
             ):
-                with self.subTest(backend=label), self.assertLogs(
-                    _IMPORTER_LOGGER, level="WARNING"
-                ) as logs:
+                with (
+                    self.subTest(backend=label),
+                    self.assertLogs(_IMPORTER_LOGGER, level="WARNING") as logs,
+                ):
                     imported, rows = importer(ost_path)
                     self.assertTrue(imported)
                     results[label] = rows

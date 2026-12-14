@@ -1,11 +1,14 @@
 import logging
 import uuid
 import weakref
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Callable, List, Optional, Tuple, cast
+from typing import cast
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ....application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
     locked_bid_refusal_result,
@@ -19,6 +22,11 @@ from ....application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ....application.dtos.collaboration_resource_catalog import annotation_resource_id
+from ....application.dtos.detached_view_navigation import (
+    NAMED_VIEW_FOCUS_SOURCES,
+    USER_NAVIGATION_SOURCES,
+    DetachedViewNavigationSource,
+)
 from ....application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ....application.dtos.page_view_dto import PageViewDto
 from ....application.dtos.plan_view_renderers_dto import PlanViewRenderers
@@ -54,6 +62,22 @@ from ...config import (
     NO_SPACING,
     VIEWER_SCALE_COMBO_WIDTH,
 )
+from ...dialogs.select_named_view_dialog import SelectNamedViewDialog
+from ...managers.icon_manager import IconId, IconManager
+from ...managers.ui_access_manager import PlanSurfaceAccessState
+from ...modes.cursor import (
+    CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_PAN,
+    CURSOR_MODE_SELECT,
+    CURSOR_MODE_ZOOM,
+)
+from ...services.annotation_history import AnnotationHistoryDependencyError
+from ...services.selection_clipboard_service import SelectionClipboardService
+from ...services.selection_commands import (
+    DeleteAnnotationsCommand,
+    InsertAnnotationsCommand,
+    PasteAnnotationsCommand,
+)
 from ...texts import (
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PAN_TOOLTIP,
@@ -74,22 +98,6 @@ from ...texts import (
     SCALE_TOOLTIP,
     VIEW_LABEL,
 )
-from ...dialogs.select_named_view_dialog import SelectNamedViewDialog
-from ...managers.icon_manager import IconId, IconManager
-from ...managers.ui_access_manager import PlanSurfaceAccessState
-from ...modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_PAN,
-    CURSOR_MODE_SELECT,
-    CURSOR_MODE_ZOOM,
-)
-from ...services.annotation_history import AnnotationHistoryDependencyError
-from ...services.selection_clipboard_service import SelectionClipboardService
-from ...services.selection_commands import (
-    DeleteAnnotationsCommand,
-    InsertAnnotationsCommand,
-    PasteAnnotationsCommand,
-)
 from ...utils.annotation_defaults import (
     build_placed_annotation_spec,
     get_annotation_style_for_tool,
@@ -109,7 +117,6 @@ from ...utils.annotation_style_controls import (
     apply_annotation_tool_icon_color,
     create_annotation_tool_split_button,
 )
-from ...utils.dialog import delete_later_if_valid
 from ...utils.messagebox import confirm, show_error, show_warning
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -117,14 +124,10 @@ from ...utils.named_view_validation import (
     show_duplicate_named_view_name,
 )
 from ...utils.plan_tool_registry import PlanToolSpec
+from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, format_custom_scale
-from ....application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-    NAMED_VIEW_FOCUS_SOURCES,
-    USER_NAVIGATION_SOURCES,
-)
 
-NamedViewEntry = Tuple[str, str, str, str]
+NamedViewEntry = tuple[str, str, str, str]
 _PAGE_LOAD_TIMEOUT_MS = 5000
 
 
@@ -136,7 +139,7 @@ class DetachedPageViewWindowConfig:
     default_cursor_mode: str
     allow_annotation_editing: bool
     dropdown_state_key: str
-    annotation_tool_specs: Tuple[PlanToolSpec, ...] = ()
+    annotation_tool_specs: tuple[PlanToolSpec, ...] = ()
 
 
 class DetachedPageViewWindow(QtWidgets.QMainWindow):
@@ -154,20 +157,20 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         color_service: IColorService,
         renderers: PlanViewRenderers,
         config: DetachedPageViewWindowConfig,
-        bid: Optional[Bid] = None,
-        pages_with_takeoffs: Optional[set[str]] = None,
-        on_page_selected: Optional[Callable[[str], None]] = None,
-        named_views: Optional[List[NamedViewEntry]] = None,
-        on_named_view_selected: Optional[Callable[[str, str], None]] = None,
-        on_scale_changed: Optional[Callable[[str, float, float], None]] = None,
+        bid: Bid | None = None,
+        pages_with_takeoffs: set[str] | None = None,
+        on_page_selected: Callable[[str], None] | None = None,
+        named_views: list[NamedViewEntry] | None = None,
+        on_named_view_selected: Callable[[str, str], None] | None = None,
+        on_scale_changed: Callable[[str, float, float], None] | None = None,
         annotation_write_service=None,
         project_write_service=None,
-        file_path: Optional[str] = None,
+        file_path: str | None = None,
         undo_service=None,
-        initial_geometry: Optional[QtCore.QByteArray] = None,
+        initial_geometry: QtCore.QByteArray | None = None,
         initial_is_maximized: bool = False,
         initial_is_fullscreen: bool = False,
-        navigation_source: Optional[DetachedViewNavigationSource] = None,
+        navigation_source: DetachedViewNavigationSource | None = None,
         show_page_index: bool = False,
         show_sheet_number: bool = False,
         roping_selection_method: str = Config.DEFAULT_ROPING_SELECTION_METHOD,
@@ -188,28 +191,28 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         snap_to_takeoffs_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
         snap_to_right_angle_enabled: bool = False,
         snap_to_right_angle_threshold_px: int = Config.DEFAULT_SNAP_THRESHOLD_PX,
-        annotation_style_getter: Optional[Callable[[str], AnnotationStyle]] = None,
-        annotation_style_setter: Optional[Callable[..., AnnotationStyle]] = None,
-        linked_hotlink_resolver: Optional[Callable[[set[str]], List]] = None,
+        annotation_style_getter: Callable[[str], AnnotationStyle] | None = None,
+        annotation_style_setter: Callable[..., AnnotationStyle] | None = None,
+        linked_hotlink_resolver: Callable[[set[str]], list] | None = None,
         annotation_write_coordinator=None,
-        parent: Optional[QtWidgets.QWidget] = None,
+        parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
         self.logger = logging.getLogger(__name__)
         self.icon_provider = icon_provider
-        self.view: Optional[AnnotationView] = view
+        self.view: AnnotationView | None = view
         self.event_bus = event_bus
-        self.page_data: Optional[PageViewDto] = page_data
+        self.page_data: PageViewDto | None = page_data
         self._color_service = color_service
         self._renderers = renderers
         self._config = config
         self._pages_with_takeoffs: set[str] = set(pages_with_takeoffs or ())
-        self._on_page_selected: Optional[Callable[[str], None]] = on_page_selected
-        self._named_views: List[NamedViewEntry] = list(named_views or [])
-        self._on_named_view_selected: Optional[Callable[[str, str], None]] = (
+        self._on_page_selected: Callable[[str], None] | None = on_page_selected
+        self._named_views: list[NamedViewEntry] = list(named_views or [])
+        self._on_named_view_selected: Callable[[str, str], None] | None = (
             on_named_view_selected
         )
-        self._on_scale_changed: Optional[Callable[[str, float, float], None]] = (
+        self._on_scale_changed: Callable[[str, float, float], None] | None = (
             on_scale_changed
         )
         self._ann_write_svc = annotation_write_service
@@ -219,31 +222,31 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             raise ValueError(
                 "Editable detached views require an annotation write coordinator"
             )
-        self._file_path: Optional[str] = file_path
+        self._file_path: str | None = file_path
         self._undo_svc = undo_service
         self._pending_annotation_mutations_by_context: dict[
             tuple[str, str], set[tuple[str, str]]
         ] = {}
         self._completed_sql_mutation_ids: set[str] = set()
-        self._geometry_edit_lease_handle: Optional[EditLeaseHandle] = None
+        self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
-        self._annotation_clipboard_svc: Optional[SelectionClipboardService] = (
+        self._annotation_clipboard_svc: SelectionClipboardService | None = (
             SelectionClipboardService() if config.allow_annotation_editing else None
         )
-        self.plan_view: Optional[TakeoffPlanView] = None
+        self.plan_view: TakeoffPlanView | None = None
         self._access_state = PlanSurfaceAccessState()
         if self._undo_svc is not None:
             self._undo_svc.set_write_guard(self._editing_enabled)
         self._is_closing: bool = False
-        self._show_timer: Optional[QtCore.QTimer] = None
+        self._show_timer: QtCore.QTimer | None = None
         self._initial_show_requested: bool = False
         self._initial_page_geometry_ready: bool = False
-        self._named_view_resize_focus_timer: Optional[QtCore.QTimer] = None
+        self._named_view_resize_focus_timer: QtCore.QTimer | None = None
         self._pending_named_view_resize_focus: bool = False
         self._named_view_blank_canvas_active: bool = False
         self._page_view_states: dict[str, tuple[float, float, float]] = {}
-        self._hotlink_adapter: Optional[HotlinkEventAdapter] = None
+        self._hotlink_adapter: HotlinkEventAdapter | None = None
         self._initial_geometry = QtCore.QByteArray()
         self._initial_show_maximized = False
         self._initial_show_fullscreen = False
@@ -268,8 +271,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._snap_to_takeoffs_threshold_px = int(snap_to_takeoffs_threshold_px)
         self._snap_to_right_angle_enabled = bool(snap_to_right_angle_enabled)
         self._snap_to_right_angle_threshold_px = int(snap_to_right_angle_threshold_px)
-        self._scale_combo: Optional[ResizableComboBox] = None
-        self._btn_select: Optional[QtWidgets.QToolButton] = None
+        self._scale_combo: ResizableComboBox | None = None
+        self._btn_select: QtWidgets.QToolButton | None = None
         self._annotation_tool_buttons: dict[str, QtWidgets.QToolButton] = {}
         self._annotation_style_getter = (
             annotation_style_getter or get_annotation_style_for_tool
@@ -669,7 +672,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         return bool(self.plan_view.activate_annotation_placement(annotation_type))
 
     def _validate_named_view_name(
-        self, name: str, exclude_uid: Optional[str] = None
+        self, name: str, exclude_uid: str | None = None
     ) -> bool:
         if named_view_name_exists(self._named_views, name, exclude_uid=exclude_uid):
             show_duplicate_named_view_name(self)
@@ -703,16 +706,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 continue
             _page_name, entries = by_page[page_uid]
             for nv_uid, view_name in entries:
-                name = view_name if view_name else nv_uid
+                name = view_name or nv_uid
                 self._named_view_combo.addItem(name, userData=(page_uid, nv_uid))
         self._named_view_combo.setCurrentIndex(-1)
         self._named_view_combo.blockSignals(False)
 
     def update_navigation(
         self,
-        bid: Optional[Bid],
-        named_views: Optional[List[NamedViewEntry]] = None,
-        pages_with_takeoffs: Optional[set[str]] = None,
+        bid: Bid | None,
+        named_views: list[NamedViewEntry] | None = None,
+        pages_with_takeoffs: set[str] | None = None,
     ) -> None:
         if self._is_closing:
             return
@@ -805,7 +808,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     def load_view(
         self,
         view: AnnotationView,
-        page_data: Optional[PageViewDto] = None,
+        page_data: PageViewDto | None = None,
         *,
         navigation_source: DetachedViewNavigationSource,
     ) -> None:
@@ -884,8 +887,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def current_area_selection_target(
         self,
-    ) -> Optional[tuple[QtWidgets.QWidget, Optional[str]]]:
-        plan_view = cast(TakeoffPlanView, self.plan_view)
+    ) -> tuple[QtWidgets.QWidget, str | None] | None:
+        plan_view = cast("TakeoffPlanView", self.plan_view)
         if (
             self._is_closing
             or not isValid(plan_view)
@@ -1299,7 +1302,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if self._scale_combo is not None:
             self._scale_combo.set_popup_size(sizes.get(f"{prefix}_scale", []))
 
-    def _get_db_path(self) -> Optional[str]:
+    def _get_db_path(self) -> str | None:
         return self._file_path
 
     def _uses_sql_mutation_queue(self) -> bool:
@@ -1499,7 +1502,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         error: Exception,
         *,
         history_token=None,
-        lease_handle: Optional[EditLeaseHandle] = None,
+        lease_handle: EditLeaseHandle | None = None,
     ) -> None:
         def finish_token() -> None:
             if self._undo_svc.is_forward_mutation_current(history_token):
@@ -1613,7 +1616,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self,
         bid_ref,
         page_uids: tuple[str, ...],
-        page_identities: Optional[tuple[tuple[str, object], ...]] = None,
+        page_identities: tuple[tuple[str, object], ...] | None = None,
     ) -> bool:
         return bool(
             self.view is not None
@@ -1973,10 +1976,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         bid_ref,
         specs: list[InsertAnnotationSpec],
         *,
-        source_uids: Optional[list[str]] = None,
+        source_uids: list[str] | None = None,
         source_anchor=None,
         pasted_anchor=None,
-        reactivate_annotation_type: Optional[str] = None,
+        reactivate_annotation_type: str | None = None,
     ) -> None:
         if not specs:
             return
@@ -2033,7 +2036,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             uid_map = window._created_annotation_uid_map(result)
             annotation_type_by_source = {
                 source_uid: spec.annotation_type
-                for source_uid, spec in zip(sources, specs)
+                for source_uid, spec in zip(sources, specs, strict=False)
             }
             identities = {
                 (uid, annotation_type_by_source[source_uid])
@@ -2131,7 +2134,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
 
         def delete_submit(done):
-            keys = history.keys()
+            keys = history.target_keys()
 
             def completed(result):
                 if result.outcome_status == MutationOutcomeStatus.COMMITTED:
@@ -2520,15 +2523,15 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     def _insert_annotations(
         self,
         bid_ref,
-        specs: List[InsertAnnotationSpec],
+        specs: list[InsertAnnotationSpec],
         ref_remap=None,
-    ) -> List[str]:
+    ) -> list[str]:
         return self._annotation_write_coordinator.insert_annotations(
             bid_ref, specs, ref_remap=ref_remap
         )
 
     def _delete_annotations(
-        self, db_path: str, uids: List[str], specs: List[InsertAnnotationSpec]
+        self, db_path: str, uids: list[str], specs: list[InsertAnnotationSpec]
     ) -> bool:
         return self._annotation_write_coordinator.delete_annotations(
             db_path, uids, specs
@@ -2710,7 +2713,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         history = self._annotation_write_coordinator.capture_history(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, specs)],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, specs, strict=False)
+            ],
             self._undo_svc,
             specs=specs,
         )
@@ -2767,7 +2773,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         history = self._annotation_write_coordinator.capture_history(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, [spec])],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, [spec], strict=False)
+            ],
             self._undo_svc,
         )
         cmd = InsertAnnotationsCommand(
@@ -2834,7 +2843,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         history = self._annotation_write_coordinator.capture_history(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, [spec])],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, [spec], strict=False)
+            ],
             self._undo_svc,
         )
         cmd = InsertAnnotationsCommand(
@@ -2903,7 +2915,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         history = self._annotation_write_coordinator.capture_history(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, [spec])],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, [spec], strict=False)
+            ],
             self._undo_svc,
         )
         cmd = InsertAnnotationsCommand(
@@ -2990,7 +3005,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         history = self._annotation_write_coordinator.capture_history(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, [spec])],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, [spec], strict=False)
+            ],
             self._undo_svc,
             specs=[spec],
         )

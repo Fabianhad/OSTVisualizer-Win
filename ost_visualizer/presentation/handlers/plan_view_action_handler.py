@@ -1,21 +1,14 @@
-from ...application.dtos.plan_items_paste import prepare_plan_items_paste_payload
-from ..services.annotation_history import (
-    AnnotationHistoryDependencyError,
-    capture_annotation_targets,
-    capture_hotlink_view_dependencies,
-    resolve_annotation_updates,
-    resolve_hotlink_view_targets,
-    retained_hotlink_view_targets,
-)
 import logging
 import uuid
 import weakref
+from collections.abc import Callable
 from copy import deepcopy
-from ...domain.entities.identity_refs import BidRef
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Callable, List, Optional
+from typing import TYPE_CHECKING
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
     locked_bid_refusal_result,
@@ -39,6 +32,7 @@ from ...application.dtos.collaboration_resource_catalog import (
 from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ...application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ...application.dtos.plan_items_paste import prepare_plan_items_paste_payload
 from ...application.dtos.queue_submission_failure import (
     queue_submission_failure_result,
 )
@@ -51,6 +45,7 @@ from ...domain.entities.annotation import (
     int_color_to_hex,
 )
 from ...domain.entities.area import normalize_area_uid
+from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.named_view import build_named_view_from_annotation
 from ...domain.entities.takeoff import Takeoff
 from ...domain.services.annotation_text_storage import (
@@ -69,9 +64,19 @@ from ...domain.services.takeoff_domain_service import (
     expand_takeoff_uids_with_descendants,
     takeoffs_can_reassign_to_condition,
 )
+from ...shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
 from ..dialogs.select_named_view_dialog import SelectNamedViewDialog
 from ..managers.ui_access_manager import Feature
-from ..texts import ACTION_ALIGN_OVERLAY_IMAGE_LABEL, ACTION_RESET_OVERLAY_IMAGE_LABEL
+from ..services.annotation_history import (
+    AnnotationHistoryDependencyError,
+    capture_annotation_targets,
+    capture_hotlink_view_dependencies,
+    resolve_annotation_updates,
+    resolve_hotlink_view_targets,
+    retained_hotlink_view_targets,
+)
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.selection_clipboard_service import SelectionClipboardService
 from ..services.undo_redo_service import (
@@ -79,28 +84,9 @@ from ..services.undo_redo_service import (
     HistoryTargetUnavailableError,
     TakeoffHistoryTarget,
 )
-from ..utils.annotation_defaults import build_placed_annotation_spec
-from ..utils.annotation_delete import (
-    NAMED_VIEW_HOTLINK_DELETE_MESSAGE,
-    plan_named_view_hotlink_delete,
-    skipped_named_view_selection_keys,
-)
-from ..utils.annotation_paste import (
-    annotation_paste_anchor,
-    offset_paste_anchor,
-    translate_annotation_position,
-)
-from ..utils.dialog import delete_later_if_valid
-from ..utils.font_catalog import resolve_font_definition
-from ..utils.messagebox import confirm, show_warning
-from ..utils.named_view_validation import (
-    named_view_name_exists,
-    show_duplicate_named_view_name,
-)
-from ...shared.texts import (
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-)
 from ..texts import (
+    ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
+    ACTION_RESET_OVERLAY_IMAGE_LABEL,
     PLAN_VIEW_ACTION_HANDLER_LOG_SQL_TAKEOFF_PLACEMENT_RETURNED_IDENTITIES_FOR,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED,
@@ -113,6 +99,24 @@ from ..texts import (
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT,
 )
+from ..utils.annotation_defaults import build_placed_annotation_spec
+from ..utils.annotation_delete import (
+    NAMED_VIEW_HOTLINK_DELETE_MESSAGE,
+    plan_named_view_hotlink_delete,
+    skipped_named_view_selection_keys,
+)
+from ..utils.annotation_paste import (
+    annotation_paste_anchor,
+    offset_paste_anchor,
+    translate_annotation_position,
+)
+from ..utils.font_catalog import resolve_font_definition
+from ..utils.messagebox import confirm, show_warning
+from ..utils.named_view_validation import (
+    named_view_name_exists,
+    show_duplicate_named_view_name,
+)
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 if TYPE_CHECKING:
     from ..components.plan_view.view import TakeoffPlanView
@@ -161,7 +165,7 @@ class _PendingTakeoffPlacement:
     page_scales: dict[str, PageScale]
     selection_revision: int
     tool_revision: int
-    runtime_generation: Optional[int]
+    runtime_generation: int | None
     history_token: object = None
     deleted_pending_uids: frozenset[str] = frozenset()
 
@@ -197,7 +201,7 @@ class PlanViewActionHandler:
         self._pending_plan_takeoff_uids_by_bid: dict[BidRef, set[str]] = {}
         self._pending_plan_annotations_by_bid: dict[BidRef, set[tuple[str, str]]] = {}
         self._completed_sql_mutation_ids: set[str] = set()
-        self._geometry_edit_lease_handle: Optional[EditLeaseHandle] = None
+        self._geometry_edit_lease_handle: EditLeaseHandle | None = None
         self._geometry_edit_lease_request_id = ""
         self._geometry_edit_lease_selection: set[str] = set()
 
@@ -224,7 +228,7 @@ class PlanViewActionHandler:
         error: Exception,
         *,
         history_token=None,
-        lease_handle: Optional[EditLeaseHandle] = None,
+        lease_handle: EditLeaseHandle | None = None,
     ) -> None:
         def finish_token() -> None:
             if self._undo_svc.is_forward_mutation_current(history_token):
@@ -316,9 +320,9 @@ class PlanViewActionHandler:
         bid_ref,
         page_uids: tuple[str, ...],
         plan_uids: set[str],
-        page_identities: Optional[tuple[tuple[str, object], ...]] = None,
+        page_identities: tuple[tuple[str, object], ...] | None = None,
         *,
-        selection_revision: Optional[int] = None,
+        selection_revision: int | None = None,
     ) -> None:
         if (
             selection_revision is not None
@@ -387,7 +391,7 @@ class PlanViewActionHandler:
         self,
         bid_ref,
         page_uids: tuple[str, ...],
-        page_identities: Optional[tuple[tuple[str, object], ...]] = None,
+        page_identities: tuple[tuple[str, object], ...] | None = None,
     ) -> bool:
         if not isValid(self._plan_view) or self._plan_view._is_cleaning_up:
             return False
@@ -689,7 +693,7 @@ class PlanViewActionHandler:
         overlay_rect: tuple[float, float, float, float],
         overlay_rotation: float,
         overlay_resized: bool,
-        deskew_rotation: Optional[float] = None,
+        deskew_rotation: float | None = None,
         *,
         label: str = ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
     ) -> bool:
@@ -974,9 +978,9 @@ class PlanViewActionHandler:
 
     def _publish_takeoffs_changed_for_pages(
         self,
-        page_uids: List[str],
-        takeoff_uids: List[str],
-        condition_uids: Optional[List[str]] = None,
+        page_uids: list[str],
+        takeoff_uids: list[str],
+        condition_uids: list[str] | None = None,
     ) -> None:
         affected_condition_uids = condition_uids
         if affected_condition_uids is None:
@@ -996,7 +1000,7 @@ class PlanViewActionHandler:
         self._event_bus.publish(AppEvents.TAKEOFFS_CHANGED, **payload)
 
     def _save_takeoff_positions_fast(
-        self, db_path: str, positions: List[tuple]
+        self, db_path: str, positions: list[tuple]
     ) -> bool:
         if not positions:
             return True
@@ -1011,7 +1015,7 @@ class PlanViewActionHandler:
         return True
 
     def _save_takeoff_rotations_fast(
-        self, db_path: str, rotations: List[tuple]
+        self, db_path: str, rotations: list[tuple]
     ) -> bool:
         if not rotations:
             return True
@@ -1026,7 +1030,7 @@ class PlanViewActionHandler:
         return True
 
     def _publish_saved_takeoff_position_rotation_changes(
-        self, positions: List[tuple], rotations: List[tuple]
+        self, positions: list[tuple], rotations: list[tuple]
     ) -> None:
         page_uids = []
         if positions:
@@ -1038,7 +1042,7 @@ class PlanViewActionHandler:
         self._publish_takeoffs_changed_for_pages(page_uids, changed_uids)
 
     def _save_annotation_positions_fast(
-        self, db_path: str, positions: List[tuple]
+        self, db_path: str, positions: list[tuple]
     ) -> bool:
         return self._annotation_writes.save_positions(db_path, positions)
 
@@ -1056,20 +1060,20 @@ class PlanViewActionHandler:
         return True
 
     def _save_annotation_text_properties_fast(
-        self, db_path: str, updates: List[tuple]
+        self, db_path: str, updates: list[tuple]
     ) -> bool:
         return self._annotation_writes.save_text_properties(db_path, updates)
 
-    def _save_annotation_styles_fast(self, db_path: str, updates: List[tuple]) -> bool:
+    def _save_annotation_styles_fast(self, db_path: str, updates: list[tuple]) -> bool:
         return self._annotation_writes.save_styles(db_path, updates)
 
     def _execute_local_plan_geometry(
         self,
         bid_ref,
         *,
-        takeoff_positions: List[tuple] = (),
-        takeoff_rotations: List[tuple] = (),
-        annotation_positions: List[tuple] = (),
+        takeoff_positions: list[tuple] = (),
+        takeoff_rotations: list[tuple] = (),
+        annotation_positions: list[tuple] = (),
     ) -> bool:
         if takeoff_positions and not takeoff_rotations and not annotation_positions:
             return self._save_takeoff_positions_fast(
@@ -1146,7 +1150,7 @@ class PlanViewActionHandler:
         self,
         bid_ref,
         property_kind: str,
-        updates: List[tuple],
+        updates: list[tuple],
         *,
         dependency_resources: tuple[ResourceRef, ...] = (),
     ) -> bool:
@@ -1184,7 +1188,7 @@ class PlanViewActionHandler:
         )
         if result.outcome_status != MutationOutcomeStatus.COMMITTED:
             return False
-        affected_pages: List[str] = []
+        affected_pages: list[str] = []
         if property_kind == "takeoff_text":
             affected_pages.extend(
                 self._data_svc.update_takeoff_text_properties(updates)
@@ -1756,7 +1760,7 @@ class PlanViewActionHandler:
                 bid_ref, str(spec.page_uid), spec.annotation_type, uid_map[source]
             )
             for source, spec in zip(
-                payload.annotation_source_uids, payload.annotation_specs
+                payload.annotation_source_uids, payload.annotation_specs, strict=False
             )
         }
 
@@ -1807,7 +1811,7 @@ class PlanViewActionHandler:
             "takeoff_parent",
             [
                 (str(spec.parent_uid),)
-                for source_uid, spec in zip(sources, specs)
+                for source_uid, spec in zip(sources, specs, strict=False)
                 if str(spec.parent_uid or "0") not in {"", "0", "None"}
                 and (
                     str(spec.parent_uid) not in source_uids
@@ -1867,7 +1871,10 @@ class PlanViewActionHandler:
         self._property_history_updates([(uid,) for uid in parents], parents)
         external = set(payload.takeoff_external_parent_sources)
         specs = []
-        for source_uid, spec in zip(payload.takeoff_source_uids, payload.takeoff_specs):
+        for source_uid, source_spec in zip(
+            payload.takeoff_source_uids, payload.takeoff_specs, strict=False
+        ):
+            spec = source_spec
             parent_uid = str(spec.parent_uid)
             if parent_uid in parents and (
                 parent_uid not in payload.takeoff_source_uids or source_uid in external
@@ -1949,14 +1956,14 @@ class PlanViewActionHandler:
                 return self._page_scale_for_page_uid(annotation.page_uid)
         return (1.0, 1.0)
 
-    def _capture_takeoff_scales(self, positions: List[tuple]) -> dict[str, PageScale]:
+    def _capture_takeoff_scales(self, positions: list[tuple]) -> dict[str, PageScale]:
         return {
             str(uid): self._takeoff_scale_for_uid(str(uid))
             for uid, _position in positions
         }
 
     def _capture_annotation_scales(
-        self, positions: List[tuple]
+        self, positions: list[tuple]
     ) -> dict[tuple[str, str], PageScale]:
         return {
             (str(uid), str(annotation_type)): self._annotation_scale_for_key(
@@ -1972,12 +1979,12 @@ class PlanViewActionHandler:
         }
 
     def _capture_takeoff_spec_scales(
-        self, specs: List[InsertTakeoffSpec]
+        self, specs: list[InsertTakeoffSpec]
     ) -> dict[str, PageScale]:
         return self._capture_item_page_scales(specs)
 
     def _capture_annotation_spec_scales(
-        self, specs: List[InsertAnnotationSpec]
+        self, specs: list[InsertAnnotationSpec]
     ) -> dict[str, PageScale]:
         return self._capture_item_page_scales(specs)
 
@@ -1987,8 +1994,8 @@ class PlanViewActionHandler:
         return self._capture_item_page_scales(annotations)
 
     def _positions_for_current_takeoff_scales(
-        self, positions: List[tuple], captured_scales: dict[str, PageScale]
-    ) -> List[tuple]:
+        self, positions: list[tuple], captured_scales: dict[str, PageScale]
+    ) -> list[tuple]:
         scaled = []
         for uid, position in positions:
             uid_key = str(uid)
@@ -2016,9 +2023,9 @@ class PlanViewActionHandler:
 
     def _positions_for_current_annotation_scales(
         self,
-        positions: List[tuple],
+        positions: list[tuple],
         captured_scales: dict[tuple[str, str], PageScale],
-    ) -> List[tuple]:
+    ) -> list[tuple]:
         scaled = []
         for uid, annotation_type, position in positions:
             key = (str(uid), str(annotation_type))
@@ -2038,9 +2045,9 @@ class PlanViewActionHandler:
 
     def _takeoff_specs_for_current_scales(
         self,
-        specs: List[InsertTakeoffSpec],
+        specs: list[InsertTakeoffSpec],
         captured_scales: dict[str, PageScale],
-    ) -> List[InsertTakeoffSpec]:
+    ) -> list[InsertTakeoffSpec]:
         return [
             replace(
                 spec,
@@ -2055,9 +2062,9 @@ class PlanViewActionHandler:
 
     def _annotation_specs_for_current_scales(
         self,
-        specs: List[InsertAnnotationSpec],
+        specs: list[InsertAnnotationSpec],
         captured_scales: dict[str, PageScale],
-    ) -> List[InsertAnnotationSpec]:
+    ) -> list[InsertAnnotationSpec]:
         return [
             replace(
                 spec,
@@ -2089,7 +2096,7 @@ class PlanViewActionHandler:
             for annotation in annotations
         ]
 
-    def _delete_takeoffs_fast(self, db_path: str, takeoff_uids: List[str]) -> bool:
+    def _delete_takeoffs_fast(self, db_path: str, takeoff_uids: list[str]) -> bool:
         if not takeoff_uids:
             return True
         condition_uids = self._data_svc.get_condition_uids_for_takeoffs(takeoff_uids)
@@ -2104,8 +2111,8 @@ class PlanViewActionHandler:
         return True
 
     def _insert_takeoffs_fast(
-        self, bid_ref, specs: List[InsertTakeoffSpec]
-    ) -> List[str]:
+        self, bid_ref, specs: list[InsertTakeoffSpec]
+    ) -> list[str]:
         new_uids = self._write_svc.insert_takeoffs(
             bid_ref.file_path,
             bid_ref.bid_uid,
@@ -2125,7 +2132,7 @@ class PlanViewActionHandler:
     def _same_bid_takeoff_extras_allow_fast_refresh(self, extras: dict) -> bool:
         return set(extras).issubset(_SAME_BID_FAST_TAKEOFF_EXTRA_COLUMNS)
 
-    def _takeoff_specs_allow_fast_refresh(self, specs: List[InsertTakeoffSpec]) -> bool:
+    def _takeoff_specs_allow_fast_refresh(self, specs: list[InsertTakeoffSpec]) -> bool:
         return all(
             self._same_bid_takeoff_extras_allow_fast_refresh(spec.raw_extras)
             for spec in specs
@@ -2151,7 +2158,7 @@ class PlanViewActionHandler:
         }
 
     def _takeoffs_allow_fast_delete(
-        self, takeoffs: List[Takeoff], saved_takeoff_extras: dict
+        self, takeoffs: list[Takeoff], saved_takeoff_extras: dict
     ) -> bool:
         deleting_uids = {str(takeoff.uid) for takeoff in takeoffs}
         for takeoff in takeoffs:
@@ -2858,7 +2865,7 @@ class PlanViewActionHandler:
             return
         self._insert_takeoffs_with_undo(bid_ref, specs, fast_refresh=True)
 
-    def _queue_takeoff_placement(self, bid_ref, specs: List[InsertTakeoffSpec]) -> None:
+    def _queue_takeoff_placement(self, bid_ref, specs: list[InsertTakeoffSpec]) -> None:
         specs = deepcopy(specs)
         operation_id = str(uuid.uuid4())
         history_token = self._undo_svc.begin_forward_mutation(bid_ref)
@@ -3035,12 +3042,14 @@ class PlanViewActionHandler:
             return
         deleted_created_uids = [
             uid
-            for uid, pending_uid in zip(new_uids, pending.pending_uids)
+            for uid, pending_uid in zip(new_uids, pending.pending_uids, strict=False)
             if pending_uid in pending.deleted_pending_uids
         ]
         deleted_specs = [
             spec
-            for spec, pending_uid in zip(pending.specs, pending.pending_uids)
+            for spec, pending_uid in zip(
+                pending.specs, pending.pending_uids, strict=False
+            )
             if pending_uid in pending.deleted_pending_uids
         ]
         if deleted_created_uids:
@@ -3059,6 +3068,7 @@ class PlanViewActionHandler:
                 new_uids,
                 pending.specs,
                 pending.pending_uids,
+                strict=False,
             )
             if pending_uid not in pending.deleted_pending_uids
         ]
@@ -3142,7 +3152,9 @@ class PlanViewActionHandler:
             )
             matched_specs = [
                 spec
-                for pending_uid, spec in zip(pending.pending_uids, pending.specs)
+                for pending_uid, spec in zip(
+                    pending.pending_uids, pending.specs, strict=False
+                )
                 if pending_uid in newly_deleted
             ]
             self._publish_takeoffs_changed_for_pages(
@@ -3248,16 +3260,16 @@ class PlanViewActionHandler:
     def _push_sql_takeoff_placement_history(
         self,
         bid_ref,
-        specs: List[InsertTakeoffSpec],
-        created_uids: List[str],
+        specs: list[InsertTakeoffSpec],
+        created_uids: list[str],
         *,
-        captured_scales: Optional[dict[str, PageScale]] = None,
+        captured_scales: dict[str, PageScale] | None = None,
     ) -> None:
         if captured_scales is None:
             captured_scales = self._capture_takeoff_spec_scales(specs)
         targets = tuple(
             TakeoffHistoryTarget(bid_ref, str(spec.page_uid), uid)
-            for uid, spec in zip(created_uids, specs)
+            for uid, spec in zip(created_uids, specs, strict=False)
         )
         parents = self._history_parent_targets(bid_ref, created_uids, specs)
         suspended_targets = ()
@@ -3290,7 +3302,9 @@ class PlanViewActionHandler:
                         bid_ref,
                         {
                             (target.page_uid, target.uid): uid
-                            for target, uid in zip(targets, result.created_resource_ids)
+                            for target, uid in zip(
+                                targets, result.created_resource_ids, strict=False
+                            )
                         },
                         suspended_targets,
                     )
@@ -3381,7 +3395,7 @@ class PlanViewActionHandler:
             )
 
     @staticmethod
-    def _takeoff_spec_page_uids(specs: List[InsertTakeoffSpec]) -> List[str]:
+    def _takeoff_spec_page_uids(specs: list[InsertTakeoffSpec]) -> list[str]:
         return list(dict.fromkeys(str(spec.page_uid) for spec in specs))
 
     def on_annotation_created(
@@ -3518,7 +3532,7 @@ class PlanViewActionHandler:
             self._plan_view.activate_annotation_placement(ANNOTATION_TYPE_HOTLINK)
 
     def _validate_named_view_name(
-        self, name: str, exclude_uid: Optional[str] = None
+        self, name: str, exclude_uid: str | None = None
     ) -> bool:
         if named_view_name_exists(
             self._collect_named_view_choices(),
@@ -3529,8 +3543,8 @@ class PlanViewActionHandler:
             return False
         return True
 
-    def _collect_named_view_choices(self) -> List[tuple[str, str, str, str]]:
-        choices: List[tuple[str, str, str, str]] = []
+    def _collect_named_view_choices(self) -> list[tuple[str, str, str, str]]:
+        choices: list[tuple[str, str, str, str]] = []
         for annotation in self._data_svc.get_all_annotations():
             named_view = build_named_view_from_annotation(annotation)
             if named_view is None:
@@ -3573,7 +3587,7 @@ class PlanViewActionHandler:
     def _queue_sql_annotation_insert(
         self,
         bid_ref,
-        specs: List[InsertAnnotationSpec],
+        specs: list[InsertAnnotationSpec],
         after_success=None,
     ) -> None:
         specs = deepcopy(specs)
@@ -3599,7 +3613,7 @@ class PlanViewActionHandler:
             *(
                 ResourceRef(
                     "annotation",
-                    f"namedview/{str(spec.properties.get('BidPageViewUID'))}",
+                    f"namedview/{spec.properties.get('BidPageViewUID')!s}",
                     int(bid_ref.bid_uid),
                 )
                 for spec in specs
@@ -3631,7 +3645,7 @@ class PlanViewActionHandler:
             _takeoff_map, annotation_map = handler._created_uid_maps(result)
             uid_type_set = {
                 (annotation_map[source_uid], spec.annotation_type)
-                for source_uid, spec in zip(source_uids, specs)
+                for source_uid, spec in zip(source_uids, specs, strict=False)
                 if source_uid in annotation_map
             }
             keys = handler._plan_view.find_annotation_keys_by_uid_type(uid_type_set)
@@ -3685,8 +3699,8 @@ class PlanViewActionHandler:
             raise
 
     def _insert_annotations_with_undo(
-        self, bid_ref, specs: List[InsertAnnotationSpec]
-    ) -> List[str]:
+        self, bid_ref, specs: list[InsertAnnotationSpec]
+    ) -> list[str]:
         new_uids = self._insert_annotations_fast(bid_ref, specs)
         if not new_uids:
             return []
@@ -3699,7 +3713,10 @@ class PlanViewActionHandler:
             self._plan_view.set_selected_uids(keys)
         targets = self._annotation_history_targets(
             bid_ref,
-            [(uid, spec.annotation_type) for uid, spec in zip(new_uids, current_specs)],
+            [
+                (uid, spec.annotation_type)
+                for uid, spec in zip(new_uids, current_specs, strict=False)
+            ],
         )
         suspended = ()
         hotlink_views = self._hotlink_view_dependencies(bid_ref, current_specs)
@@ -3736,7 +3753,7 @@ class PlanViewActionHandler:
                 bid_ref,
                 {
                     target.identity: uid
-                    for target, uid in zip(targets.values(), redone_uids)
+                    for target, uid in zip(targets.values(), redone_uids, strict=False)
                 },
                 suspended,
             )
@@ -3762,9 +3779,9 @@ class PlanViewActionHandler:
     def _insert_annotations_fast(
         self,
         bid_ref,
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
+    ) -> list[str]:
         if not self._uses_sql_mutation_queue(
             bid_ref.file_path
         ) and self._refuse_unstorable_annotation_text(
@@ -3792,7 +3809,7 @@ class PlanViewActionHandler:
         return new_uids
 
     def _delete_annotations_fast(
-        self, db_path: str, uids: List[str], specs: List[InsertAnnotationSpec]
+        self, db_path: str, uids: list[str], specs: list[InsertAnnotationSpec]
     ) -> bool:
         return self._annotation_writes.delete_annotations(db_path, uids, specs)
 
@@ -3811,8 +3828,8 @@ class PlanViewActionHandler:
         )
 
     @staticmethod
-    def _unique_ordered(values) -> List[str]:
-        result: List[str] = []
+    def _unique_ordered(values) -> list[str]:
+        result: list[str] = []
         seen = set()
         for value in values:
             if value and value not in seen:
@@ -3882,7 +3899,7 @@ class PlanViewActionHandler:
         return
 
     def _insert_takeoffs_with_undo(
-        self, bid_ref, specs: List[InsertTakeoffSpec], fast_refresh: bool = False
+        self, bid_ref, specs: list[InsertTakeoffSpec], fast_refresh: bool = False
     ) -> bool:
         use_fast_refresh = fast_refresh and self._takeoff_specs_allow_fast_refresh(
             specs
@@ -3925,8 +3942,8 @@ class PlanViewActionHandler:
     def _push_takeoff_insert_history(
         self,
         bid_ref,
-        new_uids: List[str],
-        specs: List[InsertTakeoffSpec],
+        new_uids: list[str],
+        specs: list[InsertTakeoffSpec],
         selection_owner_is_current: Callable[[], bool],
         *,
         fast_refresh: bool = True,
@@ -3934,7 +3951,7 @@ class PlanViewActionHandler:
         current_specs = specs[: len(new_uids)]
         targets = tuple(
             TakeoffHistoryTarget(bid_ref, str(spec.page_uid), uid)
-            for uid, spec in zip(new_uids, current_specs)
+            for uid, spec in zip(new_uids, current_specs, strict=False)
         )
         parents = self._history_parent_targets(bid_ref, new_uids, current_specs)
         suspended_targets = ()
@@ -3974,7 +3991,7 @@ class PlanViewActionHandler:
                 bid_ref,
                 {
                     (target.page_uid, target.uid): uid
-                    for target, uid in zip(targets, redone_uids)
+                    for target, uid in zip(targets, redone_uids, strict=False)
                 },
                 suspended_targets,
             )
@@ -3988,13 +4005,13 @@ class PlanViewActionHandler:
 
     def _add_inserted_takeoffs_to_model(
         self,
-        new_uids: List[str],
-        specs: List[InsertTakeoffSpec],
+        new_uids: list[str],
+        specs: list[InsertTakeoffSpec],
         *,
         transient: bool = False,
     ) -> None:
         takeoffs = []
-        for uid, spec in zip(new_uids, specs):
+        for uid, spec in zip(new_uids, specs, strict=False):
             takeoff = Takeoff(
                 uid=str(uid),
                 condition_uid=str(spec.condition_uid),
@@ -4068,7 +4085,7 @@ class PlanViewActionHandler:
             if a and a.is_interactive:
                 saved_annotations.append(a)
                 annotation_selection_keys[(str(a.uid), str(a.annotation_type))] = uid
-        takeoff_uids = set(t.uid for t in saved_takeoffs)
+        takeoff_uids = {t.uid for t in saved_takeoffs}
         all_takeoffs = self._data_svc.get_all_takeoffs()
         descendant_uids = expand_takeoff_uids_with_descendants(
             all_takeoffs, takeoff_uids
@@ -4165,7 +4182,7 @@ class PlanViewActionHandler:
                     bid_ref,
                     {
                         (target.page_uid, target.uid): uid
-                        for target, uid in zip(targets, new_uids)
+                        for target, uid in zip(targets, new_uids, strict=False)
                     },
                     suspended_targets,
                 )
@@ -4235,7 +4252,7 @@ class PlanViewActionHandler:
                     bid_ref,
                     {
                         target.identity: item.uid
-                        for target, item in zip(targets, restored)
+                        for target, item in zip(targets, restored, strict=False)
                     },
                     suspended,
                 )
@@ -4690,7 +4707,7 @@ class PlanViewActionHandler:
                 bid_ref, str(spec.page_uid), uid_map[source_uid]
             )
             for source_uid, spec in zip(
-                payload.takeoff_source_uids, payload.takeoff_specs
+                payload.takeoff_source_uids, payload.takeoff_specs, strict=False
             )
         }
 
@@ -4935,7 +4952,7 @@ class PlanViewActionHandler:
         self,
         bid_ref,
         page_uid: str,
-        area_uid: Optional[str],
+        area_uid: str | None,
         regulars: list,
         holes: list,
         annotations: list,
@@ -5181,7 +5198,7 @@ class PlanViewActionHandler:
                         else spec
                     )
                     for source_uid, spec in zip(
-                        payload.takeoff_source_uids, payload.takeoff_specs
+                        payload.takeoff_source_uids, payload.takeoff_specs, strict=False
                     )
                 ],
             )
@@ -5206,6 +5223,7 @@ class PlanViewActionHandler:
                     for source_uid, spec in zip(
                         payload.annotation_source_uids,
                         payload.annotation_specs,
+                        strict=False,
                     )
                     if spec.annotation_type == ANNOTATION_TYPE_NAMED_VIEW
                 },
@@ -5264,7 +5282,7 @@ class PlanViewActionHandler:
         self,
         bid_ref,
         page_uid: str,
-        area_uid: Optional[str],
+        area_uid: str | None,
         regulars: list,
         holes: list,
         annotations: list,
@@ -5404,7 +5422,7 @@ class PlanViewActionHandler:
         self,
         bid_ref,
         page_uid: str,
-        area_uid: Optional[str],
+        area_uid: str | None,
         regulars: list,
         holes: list,
         annotations: list,
@@ -5450,7 +5468,7 @@ class PlanViewActionHandler:
             if not valid:
                 return None
             replacement_parents = dict(
-                zip(external_indexes, (uid for uid, _valid in parents))
+                zip(external_indexes, (uid for uid, _valid in parents), strict=False)
             )
             takeoff_specs = tuple(
                 (
@@ -5536,6 +5554,7 @@ class PlanViewActionHandler:
             for source_uid, spec in zip(
                 payload.annotation_source_uids,
                 payload.annotation_specs,
+                strict=False,
             )
         }
         selected.update(
@@ -5656,7 +5675,7 @@ class PlanViewActionHandler:
 
     def _paste_translation(
         self, regulars: list, annotations: list
-    ) -> tuple[float, float, Optional[tuple]]:
+    ) -> tuple[float, float, tuple | None]:
         step = (
             self._plan_view.snap_increments
             if self._plan_view.snap_increments > 0
@@ -5676,9 +5695,7 @@ class PlanViewActionHandler:
             source_anchor,
         )
 
-    def _paste_source_anchor(
-        self, regulars: list, annotations: list
-    ) -> Optional[tuple]:
+    def _paste_source_anchor(self, regulars: list, annotations: list) -> tuple | None:
         for takeoff in regulars:
             if len(takeoff.position) >= 2:
                 return float(takeoff.position[0]), float(takeoff.position[1])
@@ -5706,7 +5723,7 @@ class PlanViewActionHandler:
             return [active_uid]
         target_uids = []
         seen = set()
-        for uid in list(place_uids or []) + [active_uid]:
+        for uid in [*list(place_uids or []), active_uid]:
             if not uid or uid in seen:
                 continue
             seen.add(uid)

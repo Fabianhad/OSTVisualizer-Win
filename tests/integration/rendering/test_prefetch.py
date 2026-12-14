@@ -1,23 +1,25 @@
 import unittest
+from types import SimpleNamespace
+from typing import ClassVar
+
+from PySide6.QtGui import QImage
+
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
-    RASTER_NATIVE_RENDER_SCALE,
 )
 from ost_visualizer.application.services.page_load_strategy_service import (
     PageLoadStrategyService,
 )
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
+    ViewerSyncCoordinator,
+)
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.services.page_render_prefetch_coordinator import (
     PageRenderPrefetchCoordinator,
-)
-from PySide6.QtGui import QImage
-from types import SimpleNamespace
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
-    ViewerSyncCoordinator,
 )
 
 
@@ -342,7 +344,7 @@ class ViewerSyncPrefetchIntegrationTests(unittest.TestCase):
                 },
             )()
             place_condition_uid = None
-            place_condition_uids = []
+            place_condition_uids: ClassVar[list] = []
 
             def get_selected_bid_ref(self):
                 return BidRef("bid.mdb", "bid")

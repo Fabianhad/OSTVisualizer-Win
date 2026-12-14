@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.scene_data_dto import SceneData, ScenePageEntry
 
 
@@ -58,12 +59,13 @@ class SceneDataDtoTests(unittest.TestCase):
 
 class SceneDataContractTests(unittest.TestCase):
     def test_every_scene_typed_dict_pins_its_exact_keys_and_value_types(self):
-        from typing import Dict, List, get_type_hints
+        from typing import get_type_hints
+
         from ost_visualizer.application.dtos import scene_data_dto as module
 
         expected = {
-            "SceneCameraConfig": {"position": List[float], "target": List[float]},
-            "SceneBoundsConfig": {"min": List[float], "max": List[float]},
+            "SceneCameraConfig": {"position": list[float], "target": list[float]},
+            "SceneBoundsConfig": {"min": list[float], "max": list[float]},
             "SceneDisplayModesConfig": {
                 "synced": bool,
                 "mode_3d": str,
@@ -71,9 +73,9 @@ class SceneDataContractTests(unittest.TestCase):
             },
             "SceneViewOptionsConfig": {"edges": bool, "tower_crane": bool},
             "SceneTowerCranePlacement": {
-                "position": List[float],
+                "position": list[float],
                 "rotation_y": float,
-                "tint": List[float],
+                "tint": list[float],
                 "takeoff_uid": str,
                 "condition_uid": str,
                 "layer_uid": str,
@@ -84,27 +86,27 @@ class SceneDataContractTests(unittest.TestCase):
             },
             "SceneTowerCraneLayout": {
                 "kit": int,
-                "parts": List[str],
-                "matrices": List[float],
+                "parts": list[str],
+                "matrices": list[float],
             },
             "SceneTowerCraneKit": {
                 "model": str,
                 "model_base64": str,
-                "credit": Dict[str, str],
-                "parts_without_edges": List[str],
+                "credit": dict[str, str],
+                "parts_without_edges": list[str],
             },
             "SceneTowerCranes": {
-                "kits": List[module.SceneTowerCraneKit],
+                "kits": list[module.SceneTowerCraneKit],
                 "units_per_metre": float,
-                "layouts": List[module.SceneTowerCraneLayout],
-                "placements": List[module.SceneTowerCranePlacement],
+                "layouts": list[module.SceneTowerCraneLayout],
+                "placements": list[module.SceneTowerCranePlacement],
                 "render_bounds": module.SceneBoundsConfig,
             },
             "SceneGeometryEntry": {
-                "vertices": List[float],
-                "normals": List[float],
-                "indices": List[int],
-                "color": List[float],
+                "vertices": list[float],
+                "normals": list[float],
+                "indices": list[int],
+                "color": list[float],
                 "opacity": float,
                 "name": str,
                 "visible": bool,
@@ -176,7 +178,7 @@ class SceneDataContractTests(unittest.TestCase):
                 "kind": str,
                 "color": str,
                 "opacity": float,
-                "rings": List[List[List[float]]],
+                "rings": list[list[list[float]]],
                 "is_negative": bool,
             },
             "SceneElevationCalloutEntry": {
@@ -186,24 +188,24 @@ class SceneDataContractTests(unittest.TestCase):
                 "layer_uid": str,
                 "x": float,
                 "y": float,
-                "lines": List[str],
+                "lines": list[str],
                 "color": str,
             },
             "SceneData": {
                 "title": str,
-                "geometries": List[module.SceneGeometryEntry],
+                "geometries": list[module.SceneGeometryEntry],
                 "camera": module.SceneCameraConfig,
                 "bounds": module.SceneBoundsConfig,
-                "layers": List[module.SceneLayerEntry],
-                "conditions": List[module.SceneConditionEntry],
-                "areas": List[module.SceneAreaEntry],
+                "layers": list[module.SceneLayerEntry],
+                "conditions": list[module.SceneConditionEntry],
+                "areas": list[module.SceneAreaEntry],
                 "page_image_layer": module.ScenePageImageLayer,
-                "pages": List[module.ScenePageEntry],
+                "pages": list[module.ScenePageEntry],
                 "active_page_uid": str,
-                "selected_page_uids": List[str],
-                "pdf_documents": List[module.ScenePdfDocumentEntry],
-                "takeoffs_2d": List[module.SceneTakeoff2DEntry],
-                "elevation_callouts": List[module.SceneElevationCalloutEntry],
+                "selected_page_uids": list[str],
+                "pdf_documents": list[module.ScenePdfDocumentEntry],
+                "takeoffs_2d": list[module.SceneTakeoff2DEntry],
+                "elevation_callouts": list[module.SceneElevationCalloutEntry],
                 "display_modes": module.SceneDisplayModesConfig,
                 "subtitle": str,
                 "view_options": module.SceneViewOptionsConfig,

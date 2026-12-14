@@ -1,4 +1,5 @@
 from typing import Protocol
+
 from ..dtos.pdf_metadata_dtos import PdfVectorSegmentsDto
 from .i_pdf_metadata_provider import IPdfMetadataProvider
 

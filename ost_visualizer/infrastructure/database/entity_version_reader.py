@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional
+
 from ...application.dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
@@ -17,7 +17,7 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ) -> None:
         self._registry = descriptor_registry
         self._requests = SqlDescriptorConnectionFactory(
@@ -36,7 +36,7 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
         return self._read_versions(database_id, int(bid_uid))
 
     def _read_versions(
-        self, database_id: str, bid_uid: Optional[int]
+        self, database_id: str, bid_uid: int | None
     ) -> dict[ResourceRef, ConcurrencyToken]:
         descriptor = self._registry.resolve(database_id)
         if (
@@ -46,16 +46,18 @@ class DatabaseEntityVersionReader(IEntityVersionReader):
         ):
             return {}
         request = self._requests.request(database_id, read_only=True)
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT [ResourceType], [ResourceId], [BidUID], [Token] "
-                    "FROM [ostv].[EntityVersions] WHERE "
-                    "(? IS NULL AND [BidUID] IS NULL) OR [BidUID]=?",
-                    bid_uid,
-                    bid_uid,
-                )
-                rows = cursor.fetchall()
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT [ResourceType], [ResourceId], [BidUID], [Token] "
+                "FROM [ostv].[EntityVersions] WHERE "
+                "(? IS NULL AND [BidUID] IS NULL) OR [BidUID]=?",
+                bid_uid,
+                bid_uid,
+            )
+            rows = cursor.fetchall()
         return {
             ResourceRef(
                 str(row[0]),

@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Tuple
 
 
 @dataclass(frozen=True)
@@ -21,13 +20,13 @@ class PdfTextChar(PdfTextRect):
 @dataclass(frozen=True)
 class PdfTextRun(PdfTextRect):
     text: str
-    chars: Tuple[PdfTextChar, ...]
+    chars: tuple[PdfTextChar, ...]
 
 
 @dataclass(frozen=True)
 class PdfTextSelection:
     text: str
-    rects: Tuple[PdfTextRect, ...]
+    rects: tuple[PdfTextRect, ...]
 
     @property
     def is_empty(self) -> bool:

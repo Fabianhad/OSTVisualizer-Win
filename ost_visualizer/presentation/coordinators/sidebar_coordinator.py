@@ -1,5 +1,6 @@
 import logging
-from typing import Dict, Mapping
+from collections.abc import Mapping
+
 from ...application.dtos.condition_summary_dtos import ConditionSummaryGrouping
 from ...application.use_cases.project.condition_summary_service import (
     ConditionSummaryService,
@@ -26,7 +27,7 @@ class SidebarCoordinator:
         self._view_stack = view_stack
 
     def load_takeoff_sidebar(
-        self, bid_ref: BidRef, bid_data_cache: Dict[BidRef, Bid]
+        self, bid_ref: BidRef, bid_data_cache: dict[BidRef, Bid]
     ) -> None:
         if not self.takeoff_sidebar:
             return
@@ -114,7 +115,7 @@ class SidebarCoordinator:
         )
 
     def load_takeoff_sidebar_from_memory(
-        self, bid_ref: BidRef, bid_data_cache: Dict[BidRef, Bid]
+        self, bid_ref: BidRef, bid_data_cache: dict[BidRef, Bid]
     ) -> None:
         if not self.takeoff_sidebar:
             return

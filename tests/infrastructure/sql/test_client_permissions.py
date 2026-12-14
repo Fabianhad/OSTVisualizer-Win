@@ -1,10 +1,6 @@
-from tests.helpers.sql.strict_sql_fakes import (
-    StrictLeaseProxy,
-    strict_cursor,
-    strict_manager,
-)
 import os
 import unittest
+
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_DIRECT_WRITE_TABLES,
@@ -23,6 +19,11 @@ from tests.helpers.sql.cleanup_support import (
 from tests.helpers.sql.creation_handoff_support import (
     _Lease as _creation_handoff_support__Lease,
     _snapshot as _creation_handoff_support__snapshot,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    EXPECTED_DATABASE_METADATA_PREDICATE,
+    MAX_PARAMETERS,
+    strict_cursor,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -164,12 +165,6 @@ class ClientPermissionsRuntimeProvisioningTests(unittest.TestCase):
                 self.assertEqual(lease.statements, [])
 
 
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    EXPECTED_DATABASE_METADATA_PREDICATE,
-    MAX_PARAMETERS,
-)
-
-
 class ClientPermissionsStrictStatementTests(unittest.TestCase):
     def test_permission_snapshot_reads_only_the_single_row_identity_of_this_database(
         self,
@@ -291,6 +286,8 @@ class ClientPermissionsWriterModeTests(unittest.TestCase):
         self._editable(i7="read_write")
         self._editable(i7="READ_WRITE")
         for value in ("READ_ONLY", "", None):
-            with self.subTest(value=value):
-                with self.assertRaises(SqlInfrastructureError):
-                    self._editable(i7=value)
+            with (
+                self.subTest(value=value),
+                self.assertRaises(SqlInfrastructureError),
+            ):
+                self._editable(i7=value)

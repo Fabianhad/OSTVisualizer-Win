@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import List
 
 UNASSIGNED_AREA_UID = "0"
 
@@ -30,6 +29,6 @@ class BidArea:
 
 @dataclass
 class BidAreaChangeset:
-    new: List[BidArea]
-    updated: List[BidArea]
-    deleted_uids: List[str]
+    new: list[BidArea]
+    updated: list[BidArea]
+    deleted_uids: list[str]

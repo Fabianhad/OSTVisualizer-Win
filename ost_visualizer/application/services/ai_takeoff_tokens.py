@@ -1,7 +1,7 @@
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict
-from typing import Dict, Iterable
 
 TOKEN_CLOSED = "closed"
 TOKEN_MISSING = "missing"
@@ -28,7 +28,7 @@ class ProjectDataTokenReader:
 
     def __call__(
         self, database_id: str, bid_uid: str, resources: Iterable[str]
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         resources = tuple(resources)
         bid_ref = self._project_data.get_current_bid_ref()
         if (
@@ -36,7 +36,7 @@ class ProjectDataTokenReader:
             or str(bid_ref.file_path) != str(database_id)
             or str(bid_ref.bid_uid) != str(bid_uid)
         ):
-            return {resource: TOKEN_CLOSED for resource in resources}
+            return dict.fromkeys(resources, TOKEN_CLOSED)
         return {resource: self._token(resource) for resource in resources}
 
     def _token(self, resource: str) -> str:

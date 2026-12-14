@@ -1,9 +1,10 @@
 import math
-from typing import Optional, Tuple
+
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QGraphicsView
 from shiboken6 import isValid
+
 from ....modes.cursor import CURSOR_MODE_ANNOTATION_PLACE, CURSOR_MODE_PLACE
 
 _DISPLAY_ZOOM_RATIO = 0.333
@@ -11,7 +12,7 @@ _FIT_IN_VIEW_MARGIN = 2
 
 
 class ZoomHandlerMixin:
-    def get_precise_viewport_scene_center(self) -> Optional[QPointF]:
+    def get_precise_viewport_scene_center(self) -> QPointF | None:
         viewport = self.viewport()
         if viewport is None or not viewport.size().isValid():
             return None
@@ -44,7 +45,7 @@ class ZoomHandlerMixin:
             return QRectF()
         return self._predicted_fit_rect(size)
 
-    def _predicted_restore_rect(self, size: QSize) -> Optional[QRectF]:
+    def _predicted_restore_rect(self, size: QSize) -> QRectF | None:
         if self._load_initial_view_mode != "restore" or self._scene_scale <= 0:
             return None
         zoom_fac, center_x, center_y = self._view_state_to_restore()
@@ -193,7 +194,7 @@ class ZoomHandlerMixin:
 
     def _scene_center_to_persisted_coords(
         self, center_scene: QPointF
-    ) -> Tuple[float, float]:
+    ) -> tuple[float, float]:
         context = self._current_page_scene_context()
         if context is not None:
             page, scene_width, scene_height = context
@@ -209,7 +210,7 @@ class ZoomHandlerMixin:
 
     def _persisted_coords_to_scene_center(
         self, center_x: float, center_y: float
-    ) -> Optional[QPointF]:
+    ) -> QPointF | None:
         context = self._current_page_scene_context()
         if context is not None:
             page, scene_width, scene_height = context
@@ -233,11 +234,9 @@ class ZoomHandlerMixin:
         if viewport is None or not viewport.size().isValid():
             return False
         visible_rect = self.mapToScene(viewport.rect()).boundingRect()
-        if visible_rect.isNull() or not visible_rect.isValid():
-            return False
-        return True
+        return not (visible_rect.isNull() or not visible_rect.isValid())
 
-    def get_view_state(self) -> Tuple[float, float, float]:
+    def get_view_state(self) -> tuple[float, float, float]:
         m11 = self.transform().m11()
         zoom_fac = m11 * self._scene_scale * _DISPLAY_ZOOM_RATIO
         center = self.get_precise_viewport_scene_center()
@@ -351,7 +350,7 @@ class ZoomHandlerMixin:
         transform.translate(-width / 2, -height / 2)
         return transform
 
-    def _get_page_rect_dimensions(self) -> Optional[Tuple[float, float]]:
+    def _get_page_rect_dimensions(self) -> tuple[float, float] | None:
         if self._background_item is not None and isValid(self._background_item):
             rect = self._background_item.boundingRect()
         elif self._white_canvas_item is not None and isValid(self._white_canvas_item):

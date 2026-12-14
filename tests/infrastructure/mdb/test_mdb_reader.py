@@ -1,10 +1,13 @@
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
+import logging
+import os
+import sqlite3
+import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pyodbc
+
 from ost_visualizer.infrastructure.database.master_data_identity import (
     DuplicateMasterDataUidError,
 )
@@ -14,41 +17,10 @@ from ost_visualizer.infrastructure.mdb.schema_compatibility import (
     MdbSchemaInspector,
     UnsupportedMdbSchemaError,
 )
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
+from tests.helpers.mdb.operations import (
+    _SqliteConnectionWrapper,
+    _SqliteMdbOps,
 )
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-import unittest
-import sqlite3
-import logging
-import os
-from contextlib import contextmanager
-from types import SimpleNamespace
-from unittest.mock import patch
-import pyodbc
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
@@ -401,9 +373,11 @@ class MdbReaderCdnTypeAndParseFileTests(unittest.TestCase):
         def failing_hierarchy(_self, _leased, _path):
             raise failure
 
-        with patch.object(MdbReader, "_parse_hierarchy", failing_hierarchy):
-            with self.assertRaises(UnsupportedMdbSchemaError) as raised:
-                reader.parse_file("project.mdb")
+        with (
+            patch.object(MdbReader, "_parse_hierarchy", failing_hierarchy),
+            self.assertRaises(UnsupportedMdbSchemaError) as raised,
+        ):
+            reader.parse_file("project.mdb")
         self.assertIs(raised.exception, failure)
         self.assertEqual(connection.executed, [])
         self.assertEqual(

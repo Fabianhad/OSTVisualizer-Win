@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -27,26 +28,26 @@ from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
 )
-from ost_visualizer.domain.entities.cover_sheet import JobStatus
-from ost_visualizer.domain.entities.employee import Employee, PayClass
-from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
+from ost_visualizer.domain.entities.cover_sheet import JobStatus
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from tests.application.services.reconciliation_support import (
-    _EventBus,
-    _ProjectData,
-    _TokenReader,
     _batch,
     _change,
     _cover_sheet,
+    _EventBus,
+    _ProjectData,
     _token_service,
+    _TokenReader,
 )
 
 
@@ -2456,7 +2457,7 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
         self.assertEqual(len(tokens.expected_versions("database", (resource,))), 1)
 
     def test_inactive_database_settings_and_hierarchy_projection_contracts(self):
-        service, data, events, tokens, _drafts = self._fixture("other-database")
+        service, data, events, _tokens, _drafts = self._fixture("other-database")
         hierarchy = HierarchyFileEntry(file_path="database", display_name="SQL")
         hydrated = self._hydrated(
             [self._chg("default_layers_collection", "database", bid=None)],

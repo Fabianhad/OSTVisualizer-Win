@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from typing import Optional
+
 from ....domain.entities.license import License
 from ....domain.repositories.i_license_repository import ILicenseRepository
 from ...app_paths import get_app_data_dir
@@ -10,8 +10,8 @@ from .json_repository_base import JsonRepositoryBase
 class JsonLicenseRepository(JsonRepositoryBase, ILicenseRepository):
     def __init__(
         self,
-        license_path: Optional[Path] = None,
-        logger: Optional[logging.Logger] = None,
+        license_path: Path | None = None,
+        logger: logging.Logger | None = None,
     ):
         path = license_path or (get_app_data_dir() / "license_cache.json")
         super().__init__(path, "license cache", logger)

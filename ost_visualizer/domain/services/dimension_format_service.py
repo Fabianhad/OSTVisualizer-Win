@@ -1,6 +1,5 @@
 import re
 from math import isfinite
-from typing import Optional
 
 _EIGHTHS_FRACTIONS = {
     0: "",
@@ -85,11 +84,11 @@ _FRAC_ONLY_RE = re.compile(r"^\s*(-?)\s*(\d/\d)\s*\"?\s*$")
 _INCHES_ONLY_RE = re.compile(r"^\s*(-?)\s*(\d+(?:\.\d+)?)\s*\"?\s*$")
 
 
-def _parse_frac(frac_str: str) -> Optional[float]:
+def _parse_frac(frac_str: str) -> float | None:
     return _FRACTION_MAP.get(frac_str)
 
 
-def _finite_float(value) -> Optional[float]:
+def _finite_float(value) -> float | None:
     try:
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -97,7 +96,7 @@ def _finite_float(value) -> Optional[float]:
     return parsed if isfinite(parsed) else None
 
 
-def display_to_mm(text: str) -> Optional[float]:
+def display_to_mm(text: str) -> float | None:
     text = text.strip()
     if not text:
         return 0.0
@@ -105,7 +104,7 @@ def display_to_mm(text: str) -> Optional[float]:
     return _finite_float(cleaned)
 
 
-def display_to_inches(text: str, metric: bool = False) -> Optional[float]:
+def display_to_inches(text: str, metric: bool = False) -> float | None:
     if metric:
         mm = display_to_mm(text)
         return mm_to_inches(mm) if mm is not None else None

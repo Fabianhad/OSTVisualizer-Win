@@ -1,6 +1,10 @@
 from __future__ import annotations
-from typing import Iterable, Optional
+
+import itertools
+from collections.abc import Iterable
+
 from PySide6 import QtCore, QtWidgets
+
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
 from ..managers.shortcut_registry import KEY_CLEAR_FILTER_BOX
@@ -69,7 +73,7 @@ class ProjectFilterBar(QtWidgets.QWidget):
         )
         layout.setColumnStretch(4, 1)
         order = self.tab_order()
-        for first, second in zip(order, order[1:]):
+        for first, second in itertools.pairwise(order):
             QtWidgets.QWidget.setTabOrder(first, second)
 
     def _add_text_filter(self, layout, column, label_text, tooltip, clear_name):
@@ -173,7 +177,7 @@ class ProjectFilterBar(QtWidgets.QWidget):
 
     @staticmethod
     def _fill(combo: QtWidgets.QComboBox, values: list[str]) -> None:
-        current: Optional[str] = combo.currentData()
+        current: str | None = combo.currentData()
         all_text = combo.itemText(0)
         combo.blockSignals(True)
         try:

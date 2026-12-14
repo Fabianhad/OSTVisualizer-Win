@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock, call
+
 from tests.helpers.raised import Raised
 
 

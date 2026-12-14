@@ -1,13 +1,16 @@
 from __future__ import annotations
+
 import datetime
 import hashlib
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, is_dataclass
 from decimal import Decimal
 from enum import Enum
 from functools import total_ordering
-from typing import Any, Generic, Iterable, Optional, TypeVar
+from typing import Any, Generic, TypeVar
+
 from ...domain.entities.area import BidArea
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
@@ -18,6 +21,11 @@ from ...domain.entities.file_results import BidLoadResult
 from ...domain.entities.hierarchy_data import HierarchyFileEntry
 from ...domain.entities.layer import BidLayer
 from ...domain.services.ost_text_values import format_ost_datetime, format_ost_decimal
+from ...shared.texts import (
+    COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS,
+    COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES,
+    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+)
 from .collaboration_resource_catalog import (
     CollaborationResourceType,
     parse_annotation_resource_id,
@@ -25,11 +33,6 @@ from .collaboration_resource_catalog import (
 )
 from .insert_annotation_spec_dto import InsertAnnotationSpec
 from .insert_takeoff_spec_dto import InsertTakeoffSpec
-from ...shared.texts import (
-    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
-    COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS,
-    COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES,
-)
 
 BID_LOCKED_MESSAGE = COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED
 COLLABORATION_STALE_SECONDS = 45
@@ -76,7 +79,7 @@ class MutationRejectionReason(str, Enum):
     BID_LOCKED = "bid_locked"
 
 
-def rejection_reason_message(reason: "MutationRejectionReason") -> str:
+def rejection_reason_message(reason: MutationRejectionReason) -> str:
     if reason == MutationRejectionReason.BID_LOCKED:
         return BID_LOCKED_MESSAGE
     raise ValueError(f"Unsupported mutation rejection reason: {reason!r}")
@@ -114,7 +117,7 @@ class ReconciliationFailureKind(str, Enum):
 @dataclass(frozen=True, kw_only=True)
 class ReconciliationResult:
     applied: bool
-    failure_kind: Optional[ReconciliationFailureKind] = None
+    failure_kind: ReconciliationFailureKind | None = None
 
     def __post_init__(self) -> None:
         if self.applied and self.failure_kind is not None:
@@ -127,7 +130,7 @@ class SynchronizationConflictKind(str, Enum):
     SESSION = "session"
 
 
-def session_identities_equal(left: Optional[str], right: Optional[str]) -> bool:
+def session_identities_equal(left: str | None, right: str | None) -> bool:
     if not left or not right:
         return False
     try:
@@ -149,7 +152,7 @@ class CollaborationShutdownState(str, Enum):
 class ResourceRef:
     resource_type: str
     resource_id: str
-    bid_uid: Optional[int] = None
+    bid_uid: int | None = None
 
     def __post_init__(self) -> None:
         if not self.resource_type or len(self.resource_type) > 64:
@@ -201,7 +204,7 @@ class ConcurrencyToken:
             raise ValueError("SQL Server rowversion tokens must contain 8 bytes")
 
     @classmethod
-    def from_database(cls, value: object) -> "ConcurrencyToken":
+    def from_database(cls, value: object) -> ConcurrencyToken:
         if not isinstance(value, (bytes, bytearray, memoryview)):
             raise ValueError("SQL Server returned an invalid rowversion token")
         return cls(bytes(value))
@@ -229,8 +232,8 @@ class PresenceSnapshot:
     session_id: str
     display_name: str
     application_version: str
-    bid_uid: Optional[int]
-    page_uid: Optional[int]
+    bid_uid: int | None
+    page_uid: int | None
     mode: PresenceMode
 
 
@@ -278,7 +281,7 @@ class EditLeaseLoss:
 class EditLeaseResult:
     granted: bool
     message: str = ""
-    handle: Optional[EditLeaseHandle] = None
+    handle: EditLeaseHandle | None = None
 
     def __post_init__(self) -> None:
         if self.granted != (self.handle is not None):
@@ -340,7 +343,7 @@ def canonical_mutation_request_hash(payload: object) -> str:
 
 
 def _require_rejection_reason_only_when_rejected(
-    reason: Optional[MutationRejectionReason],
+    reason: MutationRejectionReason | None,
     outcome_status: MutationOutcomeStatus,
 ) -> None:
     if reason is None:
@@ -410,7 +413,9 @@ class PlanItemsPastePayload:
             raise ValueError(
                 "Existing-parent bindings must name unique paste Takeoff sources"
             )
-        for source_uid, spec in zip(self.takeoff_source_uids, self.takeoff_specs):
+        for source_uid, spec in zip(
+            self.takeoff_source_uids, self.takeoff_specs, strict=False
+        ):
             if source_uid in external_sources and str(spec.parent_uid or "0") in {
                 "",
                 "0",
@@ -422,6 +427,7 @@ class PlanItemsPastePayload:
         for source_uid, spec in zip(
             self.annotation_source_uids,
             self.annotation_specs,
+            strict=False,
         ):
             source_type, _source_uid = parse_annotation_resource_id(source_uid)
             if source_type != spec.annotation_type:
@@ -483,7 +489,7 @@ class PlanPropertyPayload:
             raise ValueError("Plan property updates must be a non-empty list")
 
     @classmethod
-    def from_updates(cls, property_kind: str, updates: list) -> "PlanPropertyPayload":
+    def from_updates(cls, property_kind: str, updates: list) -> PlanPropertyPayload:
         return cls(
             property_kind=property_kind,
             updates_json=json.dumps(
@@ -527,7 +533,7 @@ class PageSettingsPayload:
             raise ValueError("Page setting updates must be a non-empty list")
 
     @classmethod
-    def from_updates(cls, setting_kind: str, updates: list) -> "PageSettingsPayload":
+    def from_updates(cls, setting_kind: str, updates: list) -> PageSettingsPayload:
         return cls(
             setting_kind=setting_kind,
             updates_json=json.dumps(
@@ -592,7 +598,7 @@ class ProjectWritePayload:
             raise ValueError("Project write values must be a JSON object")
 
     @classmethod
-    def from_values(cls, write_kind: str, values: dict) -> "ProjectWritePayload":
+    def from_values(cls, write_kind: str, values: dict) -> ProjectWritePayload:
         return cls(
             write_kind=write_kind,
             values_json=json.dumps(
@@ -630,13 +636,13 @@ class QueuedMutationRequest:
     owning_surface: str
     resources: tuple[ResourceRef, ...]
     dependency_resources: tuple[ResourceRef, ...] = ()
-    bid_uid: Optional[int] = None
+    bid_uid: int | None = None
     page_uid: str = ""
     payload: object = None
     payload_format_version: int = 1
     lifecycle_critical: bool = True
     request_hash: str = field(init=False)
-    edit_lease_handle: Optional[EditLeaseHandle] = None
+    edit_lease_handle: EditLeaseHandle | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -695,7 +701,7 @@ class PendingSqlOperationRecord:
     owning_surface: str
     resources: tuple[ResourceRef, ...]
     dependency_resources: tuple[ResourceRef, ...] = ()
-    bid_uid: Optional[int] = None
+    bid_uid: int | None = None
     page_uid: str = ""
     state: PendingMutationState = PendingMutationState.QUEUED
 
@@ -725,7 +731,7 @@ class PendingSqlOperationRecord:
         cls,
         request: QueuedMutationRequest,
         state: PendingMutationState = PendingMutationState.QUEUED,
-    ) -> "PendingSqlOperationRecord":
+    ) -> PendingSqlOperationRecord:
         return cls(
             database_id=request.database_id,
             operation_id=request.operation_id,
@@ -744,12 +750,12 @@ class PendingSqlOperationRecord:
 class MutationExecutionResult:
     outcome_status: MutationOutcomeStatus
     created_resource_ids: tuple[str, ...] = ()
-    authoritative_result: Optional[AuthoritativeMutationResult] = None
+    authoritative_result: AuthoritativeMutationResult | None = None
     message: str = ""
-    conflict: Optional[SynchronizationConflict] = None
+    conflict: SynchronizationConflict | None = None
     commit_attempted: bool = False
     consumed_lock_tokens: tuple[str, ...] = ()
-    rejection_reason: Optional[MutationRejectionReason] = None
+    rejection_reason: MutationRejectionReason | None = None
     user_message: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
@@ -775,11 +781,11 @@ class QueuedMutationResult:
     operation_id: str
     outcome_status: MutationOutcomeStatus
     created_resource_ids: tuple[str, ...] = ()
-    authoritative_result: Optional[AuthoritativeMutationResult] = None
+    authoritative_result: AuthoritativeMutationResult | None = None
     message: str = ""
-    conflict: Optional[SynchronizationConflict] = None
+    conflict: SynchronizationConflict | None = None
     commit_attempted: bool = False
-    rejection_reason: Optional[MutationRejectionReason] = None
+    rejection_reason: MutationRejectionReason | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -818,10 +824,10 @@ class DatabaseChange:
     sequence: int
     commit_version: int
     transaction_id: str
-    source_session_id: Optional[str]
+    source_session_id: str | None
     resource: ResourceRef
     operation: ChangeOperation
-    resulting_version: Optional[ConcurrencyToken] = None
+    resulting_version: ConcurrencyToken | None = None
     changed_fields: tuple[str, ...] = ()
     payload: str = ""
     source_kind: ChangeSourceKind = ChangeSourceKind.OST_VISUALIZER
@@ -846,19 +852,19 @@ class HydratedDatabaseChangeBatch:
     )
     areas_by_bid: dict[int, tuple[BidArea, ...]] = field(default_factory=dict)
     bid_data_by_bid: dict[int, BidLoadResult] = field(default_factory=dict)
-    hierarchy_file: Optional[HierarchyFileEntry] = None
+    hierarchy_file: HierarchyFileEntry | None = None
     cdn_types: dict[str, CdnType] = field(default_factory=dict)
-    default_layers: Optional[tuple[BidLayer, ...]] = None
-    job_statuses: Optional[tuple[JobStatus, ...]] = None
-    employees: Optional[tuple[Employee, ...]] = None
-    pay_classes: Optional[tuple[PayClass, ...]] = None
-    used_job_status_uids: Optional[frozenset[str]] = None
-    used_employee_uids: Optional[frozenset[str]] = None
+    default_layers: tuple[BidLayer, ...] | None = None
+    job_statuses: tuple[JobStatus, ...] | None = None
+    employees: tuple[Employee, ...] | None = None
+    pay_classes: tuple[PayClass, ...] | None = None
+    used_job_status_uids: frozenset[str] | None = None
+    used_employee_uids: frozenset[str] | None = None
     cover_sheet_by_bid: dict[int, CoverSheetData] = field(default_factory=dict)
     page_delete_content_uids_by_bid: dict[int, frozenset[str]] = field(
         default_factory=dict
     )
-    settings_defaults: Optional[dict] = None
+    settings_defaults: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -892,8 +898,8 @@ class SynchronizationConflict:
     database_id: str
     resource: ResourceRef
     reason: str
-    expected: Optional[ConcurrencyToken] = None
-    actual: Optional[ConcurrencyToken] = None
+    expected: ConcurrencyToken | None = None
+    actual: ConcurrencyToken | None = None
     kind: SynchronizationConflictKind = (
         SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY
     )
@@ -945,15 +951,15 @@ T = TypeVar("T")
 class DatabaseMutationResult(Generic[T]):
     operation_id: str
     outcome_status: MutationOutcomeStatus
-    value: Optional[T] = None
+    value: T | None = None
     resulting_versions: dict[ResourceRef, ConcurrencyToken] = field(
         default_factory=dict
     )
-    conflict: Optional[SynchronizationConflict] = None
-    failure_reason: Optional[str] = None
+    conflict: SynchronizationConflict | None = None
+    failure_reason: str | None = None
     commit_attempted: bool = False
     consumed_lock_tokens: tuple[str, ...] = ()
-    rejection_reason: Optional[MutationRejectionReason] = None
+    rejection_reason: MutationRejectionReason | None = None
 
     def __post_init__(self) -> None:
         try:

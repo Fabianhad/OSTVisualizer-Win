@@ -1,7 +1,8 @@
 import json
 import math
 import sys
-from typing import Any, Callable, Optional, TextIO
+from collections.abc import Callable
+from typing import Any, TextIO
 
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 PARSE_ERROR = -32700
@@ -31,9 +32,7 @@ class JsonRpcStdioServer:
         self._call_tool = call_tool
         self._version = version
 
-    def run(
-        self, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None
-    ) -> None:
+    def run(self, stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
         source = stdin if stdin is not None else sys.stdin
         target = stdout if stdout is not None else sys.stdout
         for line in source:
@@ -43,7 +42,7 @@ class JsonRpcStdioServer:
             target.write(response + "\n")
             target.flush()
 
-    def handle_line(self, line: str) -> Optional[str]:
+    def handle_line(self, line: str) -> str | None:
         text = line.strip()
         if not text:
             return None
@@ -56,7 +55,7 @@ class JsonRpcStdioServer:
         response = self.handle_request(request)
         return None if response is None else _encode(response)
 
-    def handle_request(self, request: Any) -> Optional[dict]:
+    def handle_request(self, request: Any) -> dict | None:
         if not isinstance(request, dict):
             return _error(None, INVALID_REQUEST, "Invalid JSON-RPC request")
         if "id" not in request:

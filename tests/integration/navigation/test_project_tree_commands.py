@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.services.project_write_service import WriteReloadResult
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.loaded_file import LoadedFile
@@ -18,10 +20,9 @@ from ost_visualizer.presentation.handlers.project_write_handler import (
     ProjectWriteHandler,
 )
 from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from tests.presentation.components.project_tree_support import (
-    _EventBus as _project_tree_support__EventBus,
     _app as _project_tree_support__app,
+    _EventBus as _project_tree_support__EventBus,
 )
 
 
@@ -143,8 +144,8 @@ class ProjectTreeCommandWorkflowTests(unittest.TestCase):
             None,
         )
         self.view.on_bid_selection = ui_state.set_bid_selection
-        self.view.on_multi_selection = (
-            lambda bids, _projects, _file_path: ui_state.set_bid_multi_selection(bids)
+        self.view.on_multi_selection = lambda bids, _projects, _file_path: (
+            ui_state.set_bid_multi_selection(bids)
         )
         self.view.on_duplicate_bid = handler.duplicate_bid
         self.view.on_can_duplicate_bid = lambda _bid_ref: True

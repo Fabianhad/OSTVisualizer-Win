@@ -1,8 +1,9 @@
+import unittest
+
 from ost_visualizer.domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,
     DEFAULT_ANNOTATION_CAPTION_IDS,
 )
-import unittest
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 
@@ -202,9 +203,11 @@ class ConditionElevationExportOptionTests(unittest.TestCase):
     def test_non_boolean_values_are_rejected_with_the_key_name(self):
         for field in self.FIELDS:
             for value in ("true", 1, None):
-                with self.subTest(field=field, value=value):
-                    with self.assertRaisesRegex(TypeError, field):
-                        Config.from_dict({field: value})
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(TypeError, field),
+                ):
+                    Config.from_dict({field: value})
 
 
 class AiTakeoffOptionTests(unittest.TestCase):
@@ -220,9 +223,11 @@ class AiTakeoffOptionTests(unittest.TestCase):
         self.assertIs(enabled.to_dict()["ai_takeoff_enabled"], True)
         self.assertEqual(Config.from_dict(enabled.to_dict()), enabled)
         for value in ("true", 1, None):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(TypeError, "ai_takeoff_enabled"):
-                    Config.from_dict({"ai_takeoff_enabled": value})
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(TypeError, "ai_takeoff_enabled"),
+            ):
+                Config.from_dict({"ai_takeoff_enabled": value})
 
 
 def custom_config():

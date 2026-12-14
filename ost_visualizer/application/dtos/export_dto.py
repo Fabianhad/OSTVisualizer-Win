@@ -1,6 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Callable, List, Optional, Tuple
 
 ExportProgressCallback = Callable[[int, int, str], None]
 
@@ -15,10 +15,10 @@ class ExportErrorCode(Enum):
 
 @dataclass
 class ExportRequestDto:
-    page_uids: List[str]
+    page_uids: list[str]
     format_key: str
     filename: str
-    active_page_uid: Optional[str] = None
+    active_page_uid: str | None = None
 
 
 @dataclass
@@ -26,10 +26,10 @@ class ExportResultDto:
     success: bool
     page_count: int = 0
     format_name: str = ""
-    error_message: Optional[str] = None
-    error_code: Optional[ExportErrorCode] = None
-    elevation_name_collisions: Tuple[Tuple[str, int], ...] = ()
-    warnings: Tuple[str, ...] = ()
+    error_message: str | None = None
+    error_code: ExportErrorCode | None = None
+    elevation_name_collisions: tuple[tuple[str, int], ...] = ()
+    warnings: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return self.success

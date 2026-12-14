@@ -24,19 +24,17 @@ live server).
 """
 
 from __future__ import annotations
-import json
+
 import re
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import ClassVar
 
 _FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 _CTE = re.compile(r"WITH Violations AS \(.*?\) SELECT TOP \(1\)[^;]*$", re.DOTALL)
 
 
 class LockSqlTranslationError(AssertionError):
-    """The writer's statement no longer has the shape this evaluator understands."""
-
     pass
 
 
@@ -59,7 +57,7 @@ class LockDatabase:
 
     # Every column the sqlite tables define: a test checks they all exist in the
     # canonical schema, so the evaluation cannot pass on a column SQL Server lacks.
-    COLUMNS = {
+    COLUMNS: ClassVar[dict] = {
         ("ostv", "Sessions"): (
             "SessionId",
             "DisplayName",
@@ -87,7 +85,7 @@ class LockDatabase:
         ("dbo", "JobStatuses"): ("UID", "Locked"),
     }
 
-    def __init__(self, now: Optional[datetime] = None) -> None:
+    def __init__(self, now: datetime | None = None) -> None:
         self.now = now or datetime(2026, 1, 1, 12, 0, 0)
         self.sessions: list[tuple] = []
         self.locks: list[tuple] = []
@@ -108,7 +106,7 @@ class LockDatabase:
         *,
         heartbeat_age: float = 0,
         disconnected: bool = False,
-    ) -> "LockDatabase":
+    ) -> LockDatabase:
         self.sessions.append(
             (
                 session_id,
@@ -126,9 +124,9 @@ class LockDatabase:
         owner: str,
         token: str,
         *,
-        bid_uid: Optional[int] = None,
+        bid_uid: int | None = None,
         expires_in: float = 60,
-    ) -> "LockDatabase":
+    ) -> LockDatabase:
         self.locks.append(
             (
                 resource_type,
@@ -142,14 +140,14 @@ class LockDatabase:
         return self
 
     def add_presence(
-        self, session_id: str, bid_uid: Optional[int], mode: str
-    ) -> "LockDatabase":
+        self, session_id: str, bid_uid: int | None, mode: str
+    ) -> LockDatabase:
         self.presence.append((session_id, bid_uid, mode))
         return self
 
     def add_version(
         self, resource_type: str, resource_id: str, token: bytes
-    ) -> "LockDatabase":
+    ) -> LockDatabase:
         self.versions.append((resource_type, resource_id, token))
         return self
 
@@ -160,17 +158,17 @@ class LockDatabase:
         request_hash: str,
         format_version: int,
         payload: str,
-    ) -> "LockDatabase":
+    ) -> LockDatabase:
         self.transactions.append(
             (operation_id, operation_type, request_hash, format_version, payload)
         )
         return self
 
-    def set_bid(self, bid_uid: int, job_status_uid: Optional[int]) -> "LockDatabase":
+    def set_bid(self, bid_uid: int, job_status_uid: int | None) -> LockDatabase:
         self.bids.append((bid_uid, job_status_uid))
         return self
 
-    def set_status(self, uid: int, locked: Optional[int]) -> "LockDatabase":
+    def set_status(self, uid: int, locked: int | None) -> LockDatabase:
         if locked not in (None, 0, 1):
             raise ValueError("JobStatuses.Locked is a nullable bit")
         self.statuses.append((uid, locked))
@@ -239,7 +237,7 @@ class LockDatabase:
             sql = sql.replace("@" + table, table)
         return sql
 
-    def violation(self, sql: str, params: tuple) -> Optional[tuple]:
+    def violation(self, sql: str, params: tuple) -> tuple | None:
         """The single row (Kind, Owner, ExpectedOrdinal, ActualToken) the writer's
         validation statement returns for these rows, or None. The statement is run
         in two parts: its preamble (the three table variables filled from the three

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+
 from ...domain.entities.annotation_caption import AnnotationCaptionId
 from ...shared.texts import ANNOTATION_CAPTION_DTO_LABEL_WALL_AREA
 

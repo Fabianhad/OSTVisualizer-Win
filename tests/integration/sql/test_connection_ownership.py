@@ -1,13 +1,12 @@
 import os
 import unittest
+
 import pyodbc
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.database.connection_wrapper import ConnectionWrapper
 from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionLease,
-    SqlConnectionManager,
-    SqlConnectionRequest,
 )
 from tests.helpers.sql.cleanup_support import (
     _RawConnection as _cleanup_support__RawConnection,

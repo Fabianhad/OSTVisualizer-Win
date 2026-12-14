@@ -1,5 +1,6 @@
 import errno
 import unittest
+
 from ost_visualizer.domain.services.file_error_reasons import (
     describe_failure,
     file_error_reason,
@@ -14,8 +15,7 @@ DENIED = (
 IN_USE = "The file is open in another program. Close it there and try again."
 DISK_FULL = "There is not enough space on the disk. Free up space and try again."
 NETWORK = (
-    "The network location is not available. Check the network connection and try "
-    "again."
+    "The network location is not available. Check the network connection and try again."
 )
 
 

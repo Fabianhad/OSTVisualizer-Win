@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -20,6 +21,7 @@ from ..actions.action_ids import (
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
+from ..managers.icon_manager import IconId
 from ..texts import (
     ACTION_ARROW_ANNOTATION_LABEL,
     ACTION_ARROW_ANNOTATION_TOOLTIP,
@@ -67,7 +69,6 @@ from ..texts import (
     TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS,
     TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS,
 )
-from ..managers.icon_manager import IconId
 
 
 @dataclass(frozen=True)

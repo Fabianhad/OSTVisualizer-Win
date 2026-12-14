@@ -1,53 +1,32 @@
+import math
 import os
-import re
-from pathlib import Path
 import tempfile
 import unittest
-import zlib
+from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
+from unittest import mock
 from unittest.mock import patch
+
+from PySide6.QtGui import QColor, QImage
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
+from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
+from ost_visualizer.application.dtos.export_dto import ExportErrorCode
 from ost_visualizer.application.dtos.page_export_data_dto import (
+    PageExportData,
     PageExportData as PageExportDto,
 )
-from ost_visualizer.application.dtos.export_dto import ExportErrorCode
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
 )
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.presentation.utils.image_show_mode import (
-    SHOW_BOTH,
-    SHOW_ORIGINAL,
-    SHOW_OVERLAY,
+from ost_visualizer.application.services.annotation_caption_resolver import (
+    AnnotationCaptionResolver,
 )
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
-from PySide6.QtGui import QColor, QImage
-from tests.presentation.visualization.exporters.overlay_export_support import (
-    _Clearable as _overlay_export_support__Clearable,
-    _ColorService as _overlay_export_support__ColorService,
-    _CoordinateSystem as _overlay_export_support__CoordinateSystem,
-    _DISABLED_CAPTION_SETTINGS as _overlay_export_support__DISABLED_CAPTION_SETTINGS,
-    _ExplodingPainter as _overlay_export_support__ExplodingPainter,
-    _FailingClearable as _overlay_export_support__FailingClearable,
-    _FakeWriter as _overlay_export_support__FakeWriter,
-    _geometry as _overlay_export_support__geometry,
-    _ImageCache as _overlay_export_support__ImageCache,
-    _RecordingImageCache as _overlay_export_support__RecordingImageCache,
-    _TakeoffService as _overlay_export_support__TakeoffService,
-    _export_single_page as _overlay_export_support__export_single_page,
-    _make_exporter as _overlay_export_support__make_exporter,
-    _page as _overlay_export_support__page,
-    _near as _overlay_export_support__near,
-    _read_pdf_stream_text as _overlay_export_support__read_pdf_stream_text,
-    _read_pdf_text as _overlay_export_support__read_pdf_text,
-    _render_pdf_page as _overlay_export_support__render_pdf_page,
-)
-import math
+from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -61,25 +40,36 @@ from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
 )
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.elevation_callout import (
+    ElevationCalloutSettings,
+)
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
+from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainService
+from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
+from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_BOTH,
+    SHOW_ORIGINAL,
+    SHOW_OVERLAY,
+)
+from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
+from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     calculate_annotation_geometry,
 )
-from tests.presentation.visualization.exporters.oval_support import (
-    _ColorService as _oval_support__ColorService,
-    _oval_axis_points as _oval_support__oval_axis_points,
-    _page_info as _oval_support__page_info,
-    _rotated_oval_position as _oval_support__rotated_oval_position,
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
 )
-from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    calculate_annotation_geometry,
-    canonical_highlight_quads,
+from tests.domain.services.elevation_support import (
+    _EXPECTED_PDF_CALLOUT_LINES as _elevation_support__EXPECTED_PDF_CALLOUT_LINES,
+    _area_condition as _elevation_support__area_condition,
+    _area_takeoff as _elevation_support__area_takeoff,
+    _CapturingPdfWriter as _elevation_support__CapturingPdfWriter,
 )
 from tests.integration.rendering.pdf_geometry_support import (
     _ColorService as _pdf_geometry_support__ColorService,
@@ -87,42 +77,43 @@ from tests.integration.rendering.pdf_geometry_support import (
     _UomService as _pdf_geometry_support__UomService,
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
-from unittest import mock
-from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
-from ost_visualizer.application.services.annotation_caption_resolver import (
-    AnnotationCaptionResolver,
+from tests.presentation.visualization.exporters.oval_support import (
+    _ColorService as _oval_support__ColorService,
+    _oval_axis_points as _oval_support__oval_axis_points,
+    _page_info as _oval_support__page_info,
+    _rotated_oval_position as _oval_support__rotated_oval_position,
 )
-from ost_visualizer.domain.entities.elevation_callout import (
-    ElevationCallout,
-    ElevationCalloutSettings,
-)
-from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainService
-from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
-from ost_visualizer.presentation.visualization.services.color_service import (
-    ColorService,
-)
-from tests.domain.services.elevation_support import (
-    _CapturingPdfWriter as _elevation_support__CapturingPdfWriter,
-    _EXPECTED_PDF_CALLOUT_LINES as _elevation_support__EXPECTED_PDF_CALLOUT_LINES,
-    _area_condition as _elevation_support__area_condition,
-    _area_takeoff as _elevation_support__area_takeoff,
+from tests.presentation.visualization.exporters.overlay_export_support import (
+    _DISABLED_CAPTION_SETTINGS as _overlay_export_support__DISABLED_CAPTION_SETTINGS,
+    _Clearable as _overlay_export_support__Clearable,
+    _ExplodingPainter as _overlay_export_support__ExplodingPainter,
+    _export_single_page as _overlay_export_support__export_single_page,
+    _FailingClearable as _overlay_export_support__FailingClearable,
+    _FakeWriter as _overlay_export_support__FakeWriter,
+    _geometry as _overlay_export_support__geometry,
+    _ImageCache as _overlay_export_support__ImageCache,
+    _make_exporter as _overlay_export_support__make_exporter,
+    _near as _overlay_export_support__near,
+    _page as _overlay_export_support__page,
+    _read_pdf_stream_text as _overlay_export_support__read_pdf_stream_text,
+    _read_pdf_text as _overlay_export_support__read_pdf_text,
+    _RecordingImageCache as _overlay_export_support__RecordingImageCache,
+    _render_pdf_page as _overlay_export_support__render_pdf_page,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.annotation_caption import AnnotationCaptionId
 from PySide6.QtWidgets import (
     QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
+)
+
+from ost_visualizer.domain.entities.annotation_caption import AnnotationCaptionId
+from ost_visualizer.shared.texts import (
+    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
 )
 from tests.integration.annotations.dimension_support import (
     _ColorService as _dimension_support__ColorService,
     _page_info as _dimension_support__page_info,
-)
-from ost_visualizer.shared.texts import (
-    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -239,8 +230,8 @@ class PDFOverlayExportTests(unittest.TestCase):
     def test_overlay_only_pdf_export_places_moved_overlay_rect_as_vector(self):
         writer = _overlay_export_support__FakeWriter()
         exporter = _overlay_export_support__make_exporter(writer)
-        exporter._create_overlay_rect_background_pdf = (
-            lambda *_args: self.fail("a PDF overlay must not be rasterized")
+        exporter._create_overlay_rect_background_pdf = lambda *_args: self.fail(
+            "a PDF overlay must not be rasterized"
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -259,7 +250,7 @@ class PDFOverlayExportTests(unittest.TestCase):
             (612.0, 792.0),
         )
         for got, expected in zip(
-            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 72.0, 0.0)
+            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 72.0, 0.0), strict=False
         ):
             self.assertAlmostEqual(got, expected)
         self.assertFalse(exported_page.tint_layers)
@@ -271,8 +262,10 @@ class PDFOverlayExportTests(unittest.TestCase):
         exporter = _overlay_export_support__make_exporter(writer)
         calls = []
         exporter._create_overlay_rect_background_pdf = (
-            lambda page, _page_info, temp_dir: calls.append(page.overlay_rotation)
-            or os.path.join(temp_dir, "rotated-overlay.pdf")
+            lambda page, _page_info, temp_dir: (
+                calls.append(page.overlay_rotation)
+                or os.path.join(temp_dir, "rotated-overlay.pdf")
+            )
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -403,10 +396,8 @@ class PDFOverlayExportTests(unittest.TestCase):
         exporter._export_page_cache = cache
         written_images = []
         forwarded = []
-        exporter._write_raster_background_pdf = (
-            lambda image, *args: written_images.append(image)
-            or forwarded.append(args)
-            or "image.pdf"
+        exporter._write_raster_background_pdf = lambda image, *args: (
+            written_images.append(image) or forwarded.append(args) or "image.pdf"
         )
         result = exporter._create_image_source_background_pdf(
             "main.tif",
@@ -480,8 +471,10 @@ class PDFOverlayExportTests(unittest.TestCase):
         )
         captured_pages = []
         exporter._export_composite_renderer = SimpleNamespace(
-            render_composite=lambda page, **_kwargs: captured_pages.append(page)
-            or QImage(10, 10, QImage.Format.Format_ARGB32)
+            render_composite=lambda page, **_kwargs: (
+                captured_pages.append(page)
+                or QImage(10, 10, QImage.Format.Format_ARGB32)
+            )
         )
         exporter._write_raster_background_pdf = lambda *_args: "composite.pdf"
         page = _overlay_export_support__page(rotation=90, flip_x=True, flip_y=True)
@@ -503,8 +496,9 @@ class PDFOverlayExportTests(unittest.TestCase):
         image = QImage(20, 10, QImage.Format.Format_ARGB32)
         captured_pages = []
         exporter._export_composite_renderer = SimpleNamespace(
-            render_composite=lambda page, **_kwargs: captured_pages.append(page)
-            or image
+            render_composite=lambda page, **_kwargs: (
+                captured_pages.append(page) or image
+            )
         )
         exporter._write_raster_background_pdf = (
             lambda rendered, _page_info, _temp_dir, _prefix: (
@@ -531,10 +525,10 @@ class PDFOverlayExportTests(unittest.TestCase):
         exporter = _overlay_export_support__make_exporter(writer)
         calls = []
         exporter._create_image_source_background_pdf = (
-            lambda source_path, page_index, _page_info, temp_dir, prefix: calls.append(
-                (source_path, page_index, prefix)
+            lambda source_path, page_index, _page_info, temp_dir, prefix: (
+                calls.append((source_path, page_index, prefix))
+                or os.path.join(temp_dir, "overlay-image.pdf")
             )
-            or os.path.join(temp_dir, "overlay-image.pdf")
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -557,8 +551,10 @@ class PDFOverlayExportTests(unittest.TestCase):
                 "overlay-only raster export should not use comparison rendering"
             )
         )
-        exporter._create_image_source_background_pdf = lambda _source_path, _page_index, _page_info, temp_dir, _prefix: os.path.join(
-            temp_dir, "overlay-image.pdf"
+        exporter._create_image_source_background_pdf = (
+            lambda _source_path, _page_index, _page_info, temp_dir, _prefix: (
+                os.path.join(temp_dir, "overlay-image.pdf")
+            )
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -571,8 +567,8 @@ class PDFOverlayExportTests(unittest.TestCase):
     def test_main_and_overlay_export_layers_both_sources_as_vector(self):
         writer = _overlay_export_support__FakeWriter()
         exporter = _overlay_export_support__make_exporter(writer)
-        exporter._create_composite_background_pdf = (
-            lambda *_args: self.fail("vector sources must not be rasterized")
+        exporter._create_composite_background_pdf = lambda *_args: self.fail(
+            "vector sources must not be rasterized"
         )
         result = _overlay_export_support__export_single_page(
             exporter,
@@ -601,7 +597,7 @@ class PDFOverlayExportTests(unittest.TestCase):
             ("Original", "Overlay"),
         )
         for got, expected in zip(
-            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            exported_page.overlay_matrix, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), strict=False
         ):
             self.assertAlmostEqual(got, expected)
         self.assertFalse(exported_page.is_blank)
@@ -744,18 +740,20 @@ class PDFOverlayExportTests(unittest.TestCase):
         rendered_image = QImage(10, 10, QImage.Format.Format_ARGB32)
         rendered_image.fill(QColor(255, 0, 0))
         _overlay_export_support__ExplodingPainter.last_instance = None
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with patch(
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch(
                 "ost_visualizer.presentation.visualization.exporters.pdf_exporter.QPainter",
                 _overlay_export_support__ExplodingPainter,
-            ):
-                with self.assertRaisesRegex(RuntimeError, "draw failed"):
-                    exporter._write_raster_background_pdf(
-                        rendered_image,
-                        {"width": 612.0, "height": 792.0},
-                        temp_dir,
-                        "composite",
-                    )
+            ),
+            self.assertRaisesRegex(RuntimeError, "draw failed"),
+        ):
+            exporter._write_raster_background_pdf(
+                rendered_image,
+                {"width": 612.0, "height": 792.0},
+                temp_dir,
+                "composite",
+            )
         self.assertIsNotNone(_overlay_export_support__ExplodingPainter.last_instance)
         self.assertTrue(_overlay_export_support__ExplodingPainter.last_instance.ended)
 
@@ -848,20 +846,22 @@ class PDFOverlayExportTests(unittest.TestCase):
         exporter = _overlay_export_support__make_exporter(writer)
         page_cache = _overlay_export_support__Clearable()
         exporter._export_page_cache = page_cache
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with self.assertLogs(
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            self.assertLogs(
                 "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
                 level="ERROR",
-            ):
-                result = exporter.export(
-                    [],
-                    os.path.join(temp_dir, "out.pdf"),
-                    display_mode="color",
-                    grayscale_enabled=False,
-                    caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
-                    elevation_callouts_enabled=False,
-                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                )
+            ),
+        ):
+            result = exporter.export(
+                [],
+                os.path.join(temp_dir, "out.pdf"),
+                display_mode="color",
+                grayscale_enabled=False,
+                caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
+                elevation_callouts_enabled=False,
+                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+            )
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ExportErrorCode.NO_DATA)
         self.assertEqual(result.error_message, "No valid pages selected for export.")
@@ -999,14 +999,18 @@ class PDFOverlayExportTests(unittest.TestCase):
             "page index beyond the native pages": (
                 [_overlay_export_support__geometry()],
                 "Native PDF page geometry is unavailable for page 2",
-                "The drawing file for page Page 1 is missing or no longer has that "
-                "page. Check the page's drawing file, then try again.",
+                (
+                    "The drawing file for page Page 1 is missing or no longer has that "
+                    "page. Check the page's drawing file, then try again."
+                ),
             ),
             "empty visible box": (
                 [_overlay_export_support__geometry((5.0, 5.0, 5.0, 100.0))] * 3,
                 "Native PDF page geometry is invalid for page 2",
-                "The drawing for page Page 1 has no visible page area. Check the "
-                "page's drawing file, then try again.",
+                (
+                    "The drawing for page Page 1 has no visible page area. Check the "
+                    "page's drawing file, then try again."
+                ),
             ),
         }
         for name, (geometries, message, shown) in cases.items():
@@ -1598,7 +1602,7 @@ class PdfExportPhysicalGeometryTests(unittest.TestCase):
 
 
 class PdfExportQuantityDataTests(unittest.TestCase):
-    PAGE_INFO = {
+    PAGE_INFO: ClassVar[dict] = {
         "scale_factor1": 0.25,
         "scale_factor2": 8.0,
         "rotation": 0,
@@ -1907,7 +1911,7 @@ class PdfExportQuantityDataTests(unittest.TestCase):
             [2.6, 8.8, 7.4, 5.2, 37.4, 45.2, 32.6, 48.8], self.PAGE_INFO
         )
         self.assertEqual(len(polygons[0].vertices), 4)
-        for actual, wanted in zip(polygons[0].vertices, expected):
+        for actual, wanted in zip(polygons[0].vertices, expected, strict=False):
             self.assertAlmostEqual(actual[0], wanted[0], places=6)
             self.assertAlmostEqual(actual[1], wanted[1], places=6)
 
@@ -2040,7 +2044,7 @@ class PdfExportQuantityDataTests(unittest.TestCase):
             )
             for kind in unsupported
         ]
-        polygons, _callouts = self.collect(takeoffs, [linear, count] + unsupported)
+        polygons, _callouts = self.collect(takeoffs, [linear, count, *unsupported])
         self.assertEqual(polygons, [])
 
     def test_a_count_takeoff_is_drawn_around_its_own_position(self):
@@ -2850,16 +2854,16 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
 
     def test_both_images_visible_build_vector_layers_before_any_picture(self):
         layered = []
-        self.exporter._configure_layered_background = (
-            lambda *_args, with_base: layered.append(with_base) or True
+        self.exporter._configure_layered_background = lambda *_args, with_base: (
+            layered.append(with_base) or True
         )
         data = self.configure(self.page(SHOW_BOTH))
         self.assertEqual(layered, [True])
         self.assertEqual(self.calls, [])
         self.assertIsNone(data.is_blank)
         layered.clear()
-        self.exporter._configure_layered_background = (
-            lambda *_args, with_base: layered.append(with_base) and False
+        self.exporter._configure_layered_background = lambda *_args, with_base: (
+            layered.append(with_base) and False
         )
         self.configure(self.page(SHOW_BOTH))
         self.assertEqual(layered, [True])
@@ -3036,17 +3040,19 @@ class PdfExportPageInfoTests(unittest.TestCase):
 
     def test_missing_or_empty_native_geometry_is_refused(self):
         for index in (-1, 1, 5):
-            with self.subTest(index=index):
-                with self.assertRaisesRegex(ValueError, "geometry is unavailable"):
-                    self.exporter([self.geometry()])._build_page_info(
-                        self.page(page_index=index)
-                    )
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(ValueError, "geometry is unavailable"),
+            ):
+                self.exporter([self.geometry()])._build_page_info(
+                    self.page(page_index=index)
+                )
         for box in ((0, 0, 0, 10), (0, 0, 10, 0), (5, 5, 5, 9), (0, 0, -3, 10)):
-            with self.subTest(box=box):
-                with self.assertRaisesRegex(ValueError, "geometry is invalid"):
-                    self.exporter([self.geometry(box=box)])._build_page_info(
-                        self.page()
-                    )
+            with (
+                self.subTest(box=box),
+                self.assertRaisesRegex(ValueError, "geometry is invalid"),
+            ):
+                self.exporter([self.geometry(box=box)])._build_page_info(self.page())
 
     def test_image_pages_keep_their_own_size_and_never_touch_the_pdf_writer(self):
         exporter = self.exporter([])
@@ -3312,33 +3318,31 @@ class PdfExportAnnotationRoutingTests(unittest.TestCase):
         )
         annotations = []
         for annotation_type, count, position, properties in families:
-            for index in range(count):
-                annotations.append(
-                    BidAnnotation(
-                        uid=f"{annotation_type}-{index}",
-                        annotation_type=annotation_type,
-                        page_uid="page-1",
-                        position=list(position),
-                        color="#102030",
-                        width=2.0,
-                        properties=dict(properties),
-                    )
+            annotations.extend(
+                BidAnnotation(
+                    uid=f"{annotation_type}-{index}",
+                    annotation_type=annotation_type,
+                    page_uid="page-1",
+                    position=list(position),
+                    color="#102030",
+                    width=2.0,
+                    properties=dict(properties),
                 )
-            for distractor in ("other-page", "hidden"):
-                annotations.append(
-                    BidAnnotation(
-                        uid=f"{annotation_type}-{distractor}",
-                        annotation_type=annotation_type,
-                        page_uid=(
-                            "elsewhere" if distractor == "other-page" else "page-1"
-                        ),
-                        position=list(position),
-                        color="#102030",
-                        width=2.0,
-                        properties=dict(properties),
-                        visible=distractor != "hidden",
-                    )
+                for index in range(count)
+            )
+            annotations.extend(
+                BidAnnotation(
+                    uid=f"{annotation_type}-{distractor}",
+                    annotation_type=annotation_type,
+                    page_uid=("elsewhere" if distractor == "other-page" else "page-1"),
+                    position=list(position),
+                    color="#102030",
+                    width=2.0,
+                    properties=dict(properties),
+                    visible=distractor != "hidden",
                 )
+                for distractor in ("other-page", "hidden")
+            )
         annotations.append(
             BidAnnotation(
                 uid="cloud",
@@ -3999,8 +4003,9 @@ class PdfRasterBackgroundSourceTests(unittest.TestCase):
         )
         prefixes = []
         self.exporter._write_raster_background_pdf = (
-            lambda _image, _page_info, temp_dir, prefix: prefixes.append(prefix)
-            or f"{temp_dir}/{prefix}.pdf"
+            lambda _image, _page_info, temp_dir, prefix: (
+                prefixes.append(prefix) or f"{temp_dir}/{prefix}.pdf"
+            )
         )
         data = type("Data", (), {})()
         self.assertTrue(
@@ -4045,10 +4050,12 @@ class PdfRasterBackgroundSourceTests(unittest.TestCase):
         )
         calls = []
         self.exporter._write_raster_background_pdf = (
-            lambda image, page_info, temp_dir, prefix: calls.append(
-                (image.width(), image.height(), page_info, temp_dir, prefix)
+            lambda image, page_info, temp_dir, prefix: (
+                calls.append(
+                    (image.width(), image.height(), page_info, temp_dir, prefix)
+                )
+                or "written.pdf"
             )
-            or "written.pdf"
         )
         result = self.exporter._create_overlay_rect_background_pdf(
             _overlay_export_support__page(
@@ -4076,8 +4083,9 @@ class PdfRasterBackgroundSourceTests(unittest.TestCase):
             },
         )()
         self.exporter._write_raster_background_pdf = (
-            lambda _image, _page_info, _temp_dir, prefix: prefixes.append(prefix)
-            or "composite.pdf"
+            lambda _image, _page_info, _temp_dir, prefix: (
+                prefixes.append(prefix) or "composite.pdf"
+            )
         )
         self.assertEqual(
             self.exporter._create_composite_background_pdf(

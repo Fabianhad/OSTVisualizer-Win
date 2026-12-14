@@ -1,9 +1,9 @@
-from typing import Optional, Protocol
+from typing import Protocol
 
 
 class ILicenseSignatureVerifier(Protocol):
     def verify_license_payload(
         self,
         payload: dict,
-        signature: Optional[str],
+        signature: str | None,
     ) -> bool: ...

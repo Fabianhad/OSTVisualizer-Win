@@ -1,11 +1,11 @@
-from typing import Any, Callable, Dict, List, Optional, Set, TypedDict
+from collections.abc import Callable
+from typing import Any, TypedDict
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ..config import COMPACT_SPACING, RELAXED_MARGINS, RELAXED_SPACING
-from .condition_tree_style import apply_tree_indentation
-from .messagebox import confirm_multi_delete, show_warning
-from .qt_lifecycle import delete_later_if_valid, exec_transient_menu
 from ..texts import (
     UTILS_DIALOG_BUTTON_CANCEL,
     UTILS_DIALOG_BUTTON_DELETE,
@@ -16,6 +16,8 @@ from ..texts import (
     UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
     UTILS_DIALOG_TITLE_DELETE_ITEM,
 )
+from .condition_tree_style import apply_tree_indentation
+from .messagebox import confirm_multi_delete, show_warning
 
 
 def authoritative_save_is_current(
@@ -49,7 +51,7 @@ def save_result_succeeded(result) -> bool:
     return result is not None and result is not False
 
 
-def save_result_mapping(result) -> Dict[str, Any]:
+def save_result_mapping(result) -> dict[str, Any]:
     if _is_write_reload_result(result):
         return result.value if isinstance(result.value, dict) else {}
     return result if isinstance(result, dict) else {}
@@ -65,9 +67,9 @@ class BaseListDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget] = None,
-        save_fn: Optional[Callable] = None,
-        save_async_fn: Optional[Callable] = None,
+        parent: QtWidgets.QWidget | None = None,
+        save_fn: Callable | None = None,
+        save_async_fn: Callable | None = None,
     ) -> None:
         super().__init__(parent)
         self.icon_provider = icon_provider
@@ -88,9 +90,11 @@ class BaseListDialog(QtWidgets.QDialog):
     def done(self, result: int) -> None:
         if self._operation_pending:
             return
-        if result == QtWidgets.QDialog.DialogCode.Accepted:
-            if self._save_pending() is False:
-                return
+        if (
+            result == QtWidgets.QDialog.DialogCode.Accepted
+            and self._save_pending() is False
+        ):
+            return
         super().done(result)
 
     def closeEvent(self, event) -> None:
@@ -125,25 +129,25 @@ class BasePickerDialog(BaseListDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget] = None,
-        items: Optional[List[ItemRecord]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        items: list[ItemRecord] | None = None,
         selected_uid: str = "",
-        used_uids: Optional[Set[str]] = None,
-        initial_name: Optional[str] = None,
-        save_fn: Optional[Callable] = None,
-        save_async_fn: Optional[Callable] = None,
+        used_uids: set[str] | None = None,
+        initial_name: str | None = None,
+        save_fn: Callable | None = None,
+        save_async_fn: Callable | None = None,
         accept_button_text: str = UTILS_DIALOG_BUTTON_SELECT,
         show_cancel_button: bool = True,
         accept_requires_selection: bool = True,
         used_uids_fn=None,
     ) -> None:
         super().__init__(icon_provider, parent, save_fn, save_async_fn)
-        self._items: List[ItemRecord] = list(items or [])
-        self._selected_uid: Optional[str] = selected_uid or None
+        self._items: list[ItemRecord] = list(items or [])
+        self._selected_uid: str | None = selected_uid or None
         self._interactive: bool = True
-        self._used_uids: Set[str] = {str(u) for u in (used_uids or set())}
+        self._used_uids: set[str] = {str(u) for u in (used_uids or set())}
         self._used_uids_fn = used_uids_fn
-        self._persisted_deleted_uids: Set[str] = set()
+        self._persisted_deleted_uids: set[str] = set()
         self._accept_button_text = accept_button_text
         self._show_cancel_button = show_cancel_button
         self._accept_requires_selection = accept_requires_selection
@@ -268,7 +272,7 @@ class BasePickerDialog(BaseListDialog):
         if item:
             self.tree.editItem(item, self._edit_col)
 
-    def _on_new_with_name(self, name: str) -> Optional[QtWidgets.QTreeWidgetItem]:
+    def _on_new_with_name(self, name: str) -> QtWidgets.QTreeWidgetItem | None:
         uid = f"new_{self._new_counter}"
         self._new_counter += 1
         record = self._make_new_record(uid, name)
@@ -373,7 +377,7 @@ class BasePickerDialog(BaseListDialog):
         self._update_extra_button_states(visible_selected)
 
     def _update_extra_button_states(
-        self, visible_selected: List[QtWidgets.QTreeWidgetItem]
+        self, visible_selected: list[QtWidgets.QTreeWidgetItem]
     ) -> None:
         pass
 
@@ -415,7 +419,7 @@ class BasePickerDialog(BaseListDialog):
     def _pre_save(self) -> None:
         pass
 
-    def _post_save(self, result: Dict[str, Any]) -> None:
+    def _post_save(self, result: dict[str, Any]) -> None:
         for record in self._items:
             old_uid = str(record["uid"])
             if old_uid in result:
@@ -490,13 +494,13 @@ class BasePickerDialog(BaseListDialog):
             self._save_done = True
         super().done(result)
 
-    def _complete_async_accept(self, result: int, mapping: Dict[str, Any]) -> None:
+    def _complete_async_accept(self, result: int, mapping: dict[str, Any]) -> None:
         self._items = [r for r in self._items if not r["is_new"] or r["name"].strip()]
         self._post_save(mapping)
         self._save_done = True
         super().done(result)
 
-    def get_result(self) -> Dict[str, Any]:
+    def get_result(self) -> dict[str, Any]:
         return {"selected_uid": self._selected_uid}
 
     def _on_cleanup(self) -> None:

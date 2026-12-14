@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional
+
 from ...dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...dtos.paste_ref_remap_dto import PasteRefRemap
 from ...interfaces.i_mdb_writer import IMdbWriter
@@ -7,7 +7,7 @@ from ...interfaces.i_mdb_writer import IMdbWriter
 
 class InsertAnnotationsUseCase:
     def __init__(
-        self, mdb_writer: IMdbWriter, logger: Optional[logging.Logger] = None
+        self, mdb_writer: IMdbWriter, logger: logging.Logger | None = None
     ) -> None:
         self._writer = mdb_writer
         self.logger = logger or logging.getLogger(__name__)
@@ -16,9 +16,9 @@ class InsertAnnotationsUseCase:
         self,
         db_path: str,
         bid_uid: str,
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
+    ) -> list[str]:
         return self._writer.insert_annotations(
             db_path, bid_uid, specs, ref_remap=ref_remap
         )

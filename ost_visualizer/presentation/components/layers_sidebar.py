@@ -1,12 +1,11 @@
-from typing import Callable, List, Optional, Set
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
+
 from ...domain.entities.layer import BidLayer, is_comments_layer_name
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
-from ..utils.tree_widget import set_tree_item_row_height
 from ..texts import (
     LAYERS_SIDEBAR_HEADER_LAYER,
     LAYERS_SIDEBAR_HEADER_SHOW,
@@ -14,6 +13,9 @@ from ..texts import (
     LAYERS_SIDEBAR_TITLE_DELETE_LAYER,
     LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
+from ..utils.tree_widget import set_tree_item_row_height
 
 
 class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
@@ -40,18 +42,18 @@ class BidLayersSidebar(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget):
         super().__init__(parent)
-        self._layers: List[BidLayer] = []
-        self._checkboxes: List[QtWidgets.QCheckBox] = []
-        self._on_toggle: Optional[Callable[[str, bool], None]] = None
+        self._layers: list[BidLayer] = []
+        self._checkboxes: list[QtWidgets.QCheckBox] = []
+        self._on_toggle: Callable[[str, bool], None] | None = None
         self._interactive: bool = True
-        self._selected_uid: Optional[str] = None
-        self._pending_select_uid: Optional[str] = None
-        self._pending_new_item: Optional[QtWidgets.QTreeWidgetItem] = None
-        self._pending_new_prev_uid: Optional[str] = None
+        self._selected_uid: str | None = None
+        self._pending_select_uid: str | None = None
+        self._pending_new_item: QtWidgets.QTreeWidgetItem | None = None
+        self._pending_new_prev_uid: str | None = None
         self._pending_new_after_sequence: int = 0
         self._pending_new_editor_connected: bool = False
         self._block_item_changed: bool = False
-        self._used_uids: Optional[Set[str]] = set()
+        self._used_uids: set[str] | None = set()
         self._build_ui()
 
     def _make_icon_button(
@@ -134,7 +136,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
     def set_toggle_callback(self, callback: Callable[[str, bool], None]) -> None:
         self._on_toggle = callback
 
-    def get_layers(self) -> List[BidLayer]:
+    def get_layers(self) -> list[BidLayer]:
         return list(self._layers)
 
     def set_layer_visible(self, layer_uid: str, show: bool) -> None:
@@ -161,7 +163,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
             layer.show = normalized[layer_uid]
             self._set_checkbox_checked(row, normalized[layer_uid])
 
-    def get_layer_visibility(self, layer_uid: str) -> Optional[bool]:
+    def get_layer_visibility(self, layer_uid: str) -> bool | None:
         normalized_uid = str(layer_uid)
         for row, layer in enumerate(self._layers):
             if str(layer.uid) == normalized_uid and row < len(self._checkboxes):
@@ -204,7 +206,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._refresh_selection_buttons()
 
     def load_layers(
-        self, layers: List[BidLayer], used_uids: Optional[Set[str]] = None
+        self, layers: list[BidLayer], used_uids: set[str] | None = None
     ) -> None:
         self._used_uids = used_uids or set()
         pending_new_prev_uid = self._pending_new_prev_uid
@@ -383,7 +385,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._remove_pending_new_layer()
 
     def _remove_pending_new_layer(self) -> None:
-        item, prev_uid = self._clear_pending_new_layer_state(remove_item=True)
+        _item, prev_uid = self._clear_pending_new_layer_state(remove_item=True)
         if prev_uid:
             self._selected_uid = prev_uid
             row = self._get_selected_row()
@@ -393,7 +395,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
 
     def _clear_pending_new_layer_state(
         self, remove_item: bool
-    ) -> tuple[Optional[QtWidgets.QTreeWidgetItem], Optional[str]]:
+    ) -> tuple[QtWidgets.QTreeWidgetItem | None, str | None]:
         item = self._pending_new_item
         prev_uid = self._pending_new_prev_uid
         self._disconnect_pending_new_editor_signal()
@@ -420,11 +422,11 @@ class BidLayersSidebar(QtWidgets.QWidget):
             self._interactive and can_modify and row < len(self._layers) - 1
         )
 
-    def selected_layer_uid(self) -> Optional[str]:
+    def selected_layer_uid(self) -> str | None:
         layer = self._get_selected_layer()
         return None if layer is None else layer.uid
 
-    def _get_selected_layer(self) -> Optional[BidLayer]:
+    def _get_selected_layer(self) -> BidLayer | None:
         if not self._selected_uid:
             return None
         for layer in self._layers:
@@ -465,14 +467,14 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._connect_pending_new_editor_signal()
         self._start_edit(row)
 
-    def set_used_layer_uids(self, used_uids: Optional[Set[str]]) -> None:
+    def set_used_layer_uids(self, used_uids: set[str] | None) -> None:
         self._used_uids = None if used_uids is None else set(used_uids)
 
     @staticmethod
-    def _is_deletable(layer: Optional[BidLayer]) -> bool:
+    def _is_deletable(layer: BidLayer | None) -> bool:
         return bool(layer and not layer.is_template and not layer.is_locked)
 
-    def _selected_layers(self) -> List[BidLayer]:
+    def _selected_layers(self) -> list[BidLayer]:
         rows = sorted(
             self._table.indexOfTopLevelItem(item)
             for item in self._table.selectedItems()
@@ -500,7 +502,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
             return
         self.layers_deleted.emit([layer.uid for layer in layers])
 
-    def uid_after_removal(self, layer_uids: List[str]) -> Optional[str]:
+    def uid_after_removal(self, layer_uids: list[str]) -> str | None:
         removed = set(layer_uids)
         rows = [row for row, layer in enumerate(self._layers) if layer.uid in removed]
         if not rows:
@@ -533,11 +535,11 @@ class BidLayersSidebar(QtWidgets.QWidget):
                 return
         self._pending_select_uid = layer_uid
 
-    def get_selected_sequence(self) -> Optional[int]:
+    def get_selected_sequence(self) -> int | None:
         layer = self._get_selected_layer()
         return layer.sequence if layer else None
 
-    def get_neighbor_uid(self, direction: int) -> Optional[str]:
+    def get_neighbor_uid(self, direction: int) -> str | None:
         row = self._get_selected_row()
         target = row + direction
         if 0 <= target < len(self._layers):
@@ -547,7 +549,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
     def get_max_sequence(self) -> int:
         if not self._layers:
             return 0
-        return max(l.sequence for l in self._layers)
+        return max(layer.sequence for layer in self._layers)
 
     def clear(self) -> None:
         self._table.clear()

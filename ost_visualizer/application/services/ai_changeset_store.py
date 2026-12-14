@@ -1,9 +1,9 @@
 import threading
 import time
 import uuid
-from dataclasses import dataclass, replace
-from typing import Callable, Dict, Iterable, Optional, Tuple
-from ..dtos.ai_changeset_write_dtos import AppliedChangeset
+from collections.abc import Callable, Iterable
+from dataclasses import replace
+
 from ...domain.entities.ai_changeset import (
     ASSUMPTION_ACCEPTED,
     ASSUMPTION_OPEN,
@@ -33,8 +33,8 @@ from ...domain.entities.ai_changeset import (
     assumption_impact,
 )
 from ...shared.texts import (
-    AI_CHANGESET_STORE_MESSAGE_AT_MOST_CHANGESETS_CAN_BE_OPEN,
     AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
+    AI_CHANGESET_STORE_MESSAGE_AT_MOST_CHANGESETS_CAN_BE_OPEN,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_CHANGED_THIS_CHANGESET_WHILE,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_HAS_NOT_ASKED_TO,
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_CANNOT_DO_THAT_IN_ITS_CURRENT_STATE,
@@ -51,8 +51,9 @@ from ...shared.texts import (
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_SUBJECT,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_CHANGESET_ID,
 )
+from ..dtos.ai_changeset_write_dtos import AppliedChangeset
 
-TokenReader = Callable[[str, str, Tuple[str, ...]], Dict[str, str]]
+TokenReader = Callable[[str, str, tuple[str, ...]], dict[str, str]]
 _CLOSED_STATUS_MESSAGES = {
     STATUS_PROPOSED: AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_IS_STILL_A_PROPOSAL,
     STATUS_PENDING_APPROVAL: AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_IS_WAITING_FOR_APPROVAL,
@@ -78,8 +79,8 @@ _PRUNABLE_STATUSES = (
 class AiChangesetStore:
     def __init__(
         self,
-        clock: Optional[Callable[[], float]] = None,
-        token_reader: Optional[TokenReader] = None,
+        clock: Callable[[], float] | None = None,
+        token_reader: TokenReader | None = None,
         uid_factory: Callable[[], str] = lambda: uuid.uuid4().hex[:12],
     ):
         self._clock = clock or (lambda: time.monotonic())
@@ -88,10 +89,10 @@ class AiChangesetStore:
         )
         self._uid_factory = uid_factory
         self._lock = threading.RLock()
-        self._changesets: Dict[str, AiChangeset] = {}
-        self._applied: Dict[str, AppliedChangeset] = {}
+        self._changesets: dict[str, AiChangeset] = {}
+        self._applied: dict[str, AppliedChangeset] = {}
         self._applied_order: list = []
-        self._closed_order: Dict[str, None] = {}
+        self._closed_order: dict[str, None] = {}
 
     def add(self, changeset: AiChangeset) -> AiChangeset:
         changeset.validate_caps()
@@ -139,7 +140,7 @@ class AiChangesetStore:
                 changeset = self._put(replace(changeset, status=STATUS_EXPIRED))
             return changeset
 
-    def open_for_bid(self, database_id: str, bid_uid: str) -> Tuple[AiChangeset, ...]:
+    def open_for_bid(self, database_id: str, bid_uid: str) -> tuple[AiChangeset, ...]:
         with self._lock:
             matches = [
                 self.get(uid)
@@ -167,7 +168,7 @@ class AiChangesetStore:
                 return changeset
             return self._put(replace(changeset, status=STATUS_PENDING_APPROVAL))
 
-    def approve(self, uid: str, expected_revision: Optional[int] = None) -> AiChangeset:
+    def approve(self, uid: str, expected_revision: int | None = None) -> AiChangeset:
         with self._lock:
             changeset = self.get(uid)
             if changeset.status != STATUS_PENDING_APPROVAL:
@@ -211,7 +212,7 @@ class AiChangesetStore:
                 self._applied_order.remove(changeset.uid)
             return self._put(replace(changeset, status=STATUS_UNDONE))
 
-    def last_applied(self, database_id: str, bid_uid: str) -> Optional[AiChangeset]:
+    def last_applied(self, database_id: str, bid_uid: str) -> AiChangeset | None:
         with self._lock:
             for uid in reversed(self._applied_order):
                 changeset = self._changesets[uid]
@@ -221,12 +222,12 @@ class AiChangesetStore:
                     return changeset
             return None
 
-    def applied_record(self, uid: str) -> Optional[AppliedChangeset]:
+    def applied_record(self, uid: str) -> AppliedChangeset | None:
         with self._lock:
             return self._applied.get(str(uid))
 
     def accept_assumption(
-        self, uid: str, assumption_uid: str, expected_revision: Optional[int] = None
+        self, uid: str, assumption_uid: str, expected_revision: int | None = None
     ) -> AiChangeset:
         return self._set_assumption(
             uid, assumption_uid, ASSUMPTION_ACCEPTED, None, expected_revision
@@ -237,7 +238,7 @@ class AiChangesetStore:
         uid: str,
         assumption_uid: str,
         value: str,
-        expected_revision: Optional[int] = None,
+        expected_revision: int | None = None,
     ) -> AiChangeset:
         return self._set_assumption(
             uid, assumption_uid, ASSUMPTION_OVERRIDDEN, str(value), expected_revision
@@ -251,7 +252,7 @@ class AiChangesetStore:
         value: str,
         reason: str,
         sheet_ref: str,
-        closing_length_in: Optional[float] = None,
+        closing_length_in: float | None = None,
     ) -> AiChangeset:
         if subject not in ASSUMPTION_SUBJECTS:
             raise ChangesetError(
@@ -277,7 +278,7 @@ class AiChangesetStore:
             return self._put(
                 replace(
                     changeset,
-                    assumptions=changeset.assumptions + (assumption,),
+                    assumptions=(*changeset.assumptions, assumption),
                     revision=changeset.revision + 1,
                 )
             )
@@ -315,8 +316,8 @@ class AiChangesetStore:
         uid: str,
         assumption_uid: str,
         status: str,
-        override_value: Optional[str],
-        expected_revision: Optional[int] = None,
+        override_value: str | None,
+        expected_revision: int | None = None,
     ) -> AiChangeset:
         with self._lock:
             changeset = self._require_status(
@@ -340,7 +341,7 @@ class AiChangesetStore:
 
     @staticmethod
     def _require_revision(
-        changeset: AiChangeset, expected_revision: Optional[int]
+        changeset: AiChangeset, expected_revision: int | None
     ) -> None:
         if expected_revision is not None and expected_revision != changeset.revision:
             raise ChangesetError(
@@ -377,7 +378,7 @@ class AiChangesetStore:
             ),
         )
 
-    def _current_tokens(self, changeset: AiChangeset) -> Dict[str, str]:
+    def _current_tokens(self, changeset: AiChangeset) -> dict[str, str]:
         resources = tuple(resource for resource, _token in changeset.base_tokens)
         tokens = self._token_reader(changeset.database_id, changeset.bid_uid, resources)
         return {resource: str(tokens.get(resource, "")) for resource in resources}
@@ -426,7 +427,7 @@ class AiChangesetProposals:
         value: str,
         reason: str,
         sheet_ref: str,
-        closing_length_in: Optional[float] = None,
+        closing_length_in: float | None = None,
     ) -> AiChangeset:
         return self._store.add_assumption(
             uid, subject, target_key, value, reason, sheet_ref, closing_length_in
@@ -437,8 +438,8 @@ class AiChangesetProposals:
     ) -> AiChangeset:
         return self._store.revise_assumption(uid, assumption_uid, value, reason)
 
-    def last_applied(self, database_id: str, bid_uid: str) -> Optional[AiChangeset]:
+    def last_applied(self, database_id: str, bid_uid: str) -> AiChangeset | None:
         return self._store.last_applied(database_id, bid_uid)
 
-    def applied_record(self, uid: str) -> Optional[AppliedChangeset]:
+    def applied_record(self, uid: str) -> AppliedChangeset | None:
         return self._store.applied_record(uid)

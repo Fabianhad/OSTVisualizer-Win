@@ -1,8 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import Optional
 
 
 class LicenseStatus(Enum):
@@ -26,13 +26,13 @@ class LicenseValidationResult(Enum):
 
 @dataclass
 class License:
-    license_key: Optional[str] = None
-    expiry_date: Optional[datetime] = None
-    signature: Optional[str] = None
-    hwid: Optional[str] = None
-    hwid_version: Optional[str] = None
-    last_validated: Optional[datetime] = None
-    signed_expiry_date: Optional[str] = None
+    license_key: str | None = None
+    expiry_date: datetime | None = None
+    signature: str | None = None
+    hwid: str | None = None
+    hwid_version: str | None = None
+    last_validated: datetime | None = None
+    signed_expiry_date: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -48,7 +48,7 @@ class License:
         }
 
     @classmethod
-    def from_dict(cls, data: Optional[dict]) -> License:
+    def from_dict(cls, data: dict | None) -> License:
         if not data:
             return cls()
         if not isinstance(data, dict):
@@ -91,7 +91,7 @@ class License:
             )
 
     @staticmethod
-    def _parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+    def _parse_iso_datetime(value: str | None) -> datetime | None:
         if not value:
             return None
         try:
@@ -99,13 +99,13 @@ class License:
         except (TypeError, ValueError):
             return None
 
-    def is_expired(self, reference_time: Optional[datetime] = None) -> bool:
+    def is_expired(self, reference_time: datetime | None = None) -> bool:
         if not self.expiry_date:
             return True
-        reference = reference_time or datetime.now(timezone.utc)
+        reference = reference_time or datetime.now(UTC)
         expiry = self.expiry_date
         if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.utc)
+            expiry = expiry.replace(tzinfo=UTC)
         if reference.tzinfo is None:
-            reference = reference.replace(tzinfo=timezone.utc)
+            reference = reference.replace(tzinfo=UTC)
         return reference > expiry

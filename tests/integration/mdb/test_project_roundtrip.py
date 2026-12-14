@@ -1,10 +1,12 @@
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
@@ -19,13 +21,12 @@ from ost_visualizer.application.use_cases.project.condition_summary_service impo
 from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.services import uom_service
 from ost_visualizer.domain.services.condition_quantity_service import (
     compute_page_quantities,
 )
-from ost_visualizer.domain.services import uom_service
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
-import tests.helpers.mdb.schema_support as access
 from tests.helpers import skips
 
 
@@ -47,6 +48,7 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=dict(os.environ, OSTV_CROSS_SYSTEM_ACCESS_CHILD="1"),
+                check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return
@@ -56,8 +58,9 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 access.DatabaseCreator().create_database(Path(source), "Workflow")
             )
             connections = access.MdbConnectionManager()
-            writer, reader = access.MdbWriter(connections), access.MdbReader(
-                connections
+            writer, reader = (
+                access.MdbWriter(connections),
+                access.MdbReader(connections),
             )
             self.addCleanup(connections.close)
             bid = writer.create_bid(
@@ -66,13 +69,13 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 {
                     "job_name": "Mixed workflow",
                     "pages": [
-                        dict(
-                            name=name,
-                            width=42,
-                            height=30,
-                            scale_factor1=1,
-                            scale_factor2=48,
-                        )
+                        {
+                            "name": name,
+                            "width": 42,
+                            "height": 30,
+                            "scale_factor1": 1,
+                            "scale_factor2": 48,
+                        }
                         for name in ("Plan A", "Plan B")
                     ],
                 },
@@ -228,7 +231,7 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
             page_b_before = self.semantic_snapshot(before, only_page=page_b)
             self.assertTrue(writer.save_page_scale(source, page_a, 1, 24))
             scaled = reload()
-            for old, new in zip(before[1], scaled[1]):
+            for old, new in zip(before[1], scaled[1], strict=False):
                 expected = (
                     [value / 2 for value in old.position]
                     if old.page_uid == page_a

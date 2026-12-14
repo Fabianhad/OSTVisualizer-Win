@@ -1,5 +1,6 @@
 import math
 import xml.etree.ElementTree as ET
+
 from ....application.dtos.page_write_errors import PageScaleRangeError
 from ....shared.texts import PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE
 from .serialization import POSITION_TEXT_ENCODING
@@ -8,7 +9,7 @@ STORED_POSITION_DECIMALS = 3
 
 
 def require_storable_scaled_values(original, scaled, *, exact: bool = False) -> None:
-    for before, after in zip(original, scaled):
+    for before, after in zip(original, scaled, strict=False):
         if not math.isfinite(after) or (
             not exact and before != 0 and round(after, STORED_POSITION_DECIMALS) == 0
         ):

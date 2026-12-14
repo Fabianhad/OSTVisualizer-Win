@@ -2,6 +2,7 @@ import dataclasses
 import json
 import os
 import unittest
+
 from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
     AiTakeoffSidecarService,
     SidecarContext,
@@ -9,10 +10,11 @@ from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
 from ost_visualizer.domain.entities.ai_takeoff import (
     SIDECAR_LOAD_CORRUPT,
     SIDECAR_LOAD_FOUND,
+    Assumption,
     SidecarLoad,
     SidecarWriteRefused,
+    ai_takeoff_bid_key,
 )
-from ost_visualizer.domain.entities.ai_takeoff import Assumption, ai_takeoff_bid_key
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
@@ -116,13 +118,13 @@ class RecordAssumptionTests(SidecarServiceTestCase):
         ]
         self.sidecars.record_assumptions((_assumption("cs3-a1"),))
         data = json.loads(self.path().read_text(encoding="utf-8"))
-        self.assertEqual([a["uid"] for a in data["assumptions"]], before + ["cs3-a1"])
+        self.assertEqual([a["uid"] for a in data["assumptions"]], [*before, "cs3-a1"])
 
     def test_rebind_mismatch_and_corrupt_sidecars_are_never_written(self):
         cases = {
-            "rebind_required": dict(database_id="db-old"),
-            "fingerprint_mismatch": dict(database_id="db-old", page_count=9),
-            "corrupt": dict(raw=b"{broken"),
+            "rebind_required": {"database_id": "db-old"},
+            "fingerprint_mismatch": {"database_id": "db-old", "page_count": 9},
+            "corrupt": {"raw": b"{broken"},
         }
         for status, values in cases.items():
             with self.subTest(status=status):
@@ -287,9 +289,9 @@ class RebindTests(SidecarServiceTestCase):
 
     def test_rebind_is_refused_for_every_other_status(self):
         cases = {
-            "fingerprint_mismatch": dict(database_id="db-old", page_count=9),
-            "corrupt": dict(raw=b"{broken"),
-            "ok": dict(),
+            "fingerprint_mismatch": {"database_id": "db-old", "page_count": 9},
+            "corrupt": {"raw": b"{broken"},
+            "ok": {},
         }
         for status, values in cases.items():
             with self.subTest(status=status):

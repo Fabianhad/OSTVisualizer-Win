@@ -1,6 +1,7 @@
-import unittest
 import random
+import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
     normalize_scene_page_uids,
@@ -68,6 +69,7 @@ class NormalizeScenePageUidsTests(unittest.TestCase):
 class MeshGeometryValueTests(unittest.TestCase):
     def test_mesh_geometry_is_an_immutable_value(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.application.dtos.mesh_geometry_dto import MeshGeometry
 
         mesh = MeshGeometry([0.0], [1.0], [0], "#fff", 1.0, "p", "c", "t")
@@ -81,6 +83,7 @@ class MeshGeometryValueTests(unittest.TestCase):
 class MeshGeometryFieldTests(unittest.TestCase):
     def test_mesh_geometry_fields_are_keyed_by_name_and_kept_by_identity(self):
         from dataclasses import fields
+
         from ost_visualizer.application.dtos.mesh_geometry_dto import MeshGeometry
 
         vertices, normals, indices = [0.0, 1.0, 2.0], [0.0, 0.0, 1.0], [0, 1, 2]

@@ -1,4 +1,14 @@
+import logging
+import os
+import sqlite3
+import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest import mock
+
 import pyodbc
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
@@ -6,70 +16,31 @@ from ost_visualizer.domain.entities.cover_sheet import (
     JobStatus,
 )
 from ost_visualizer.domain.entities.employee import Employee, PayClass
-from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-    BidDataReaderMixin,
-)
-from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
-from types import SimpleNamespace
-from contextlib import contextmanager
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_reader import (
-    SettingsReaderMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-import unittest
-from unittest import mock
-import sqlite3
-import logging
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    LAYER_REFERENCE_TABLES,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_reader import (
-    _clean_optional_text,
-)
-import os
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.presentation.dialogs.cover_sheet.path_support import (
-    _app as _path_support__app,
-)
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
 )
 from ost_visualizer.infrastructure.database.settings_cardinality import (
     GlobalSettingsCardinalityError,
+)
+from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
+    BidDataReaderMixin,
+)
+from ost_visualizer.infrastructure.mdb.components.constants import (
+    LAYER_REFERENCE_TABLES,
+)
+from ost_visualizer.infrastructure.mdb.components.settings_reader import (
+    SettingsReaderMixin,
+    _clean_optional_text,
+)
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
+from tests.helpers.mdb.operations import (
+    _SqliteConnectionWrapper,
+    _SqliteCursorWrapper,
+    _SqliteMdbOps,
+)
+from tests.presentation.dialogs.cover_sheet.path_support import (
+    _app as _path_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -473,13 +444,15 @@ class SettingsReaderCoverSheetPathTests(unittest.TestCase):
             "self-parent": [SimpleNamespace(UID=9, Name="C", ParentUID=9)],
         }
         for label, rows in cycles.items():
-            with self.subTest(cycle=label):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(cycle=label),
+                self.assertRaisesRegex(
                     CyclicBidOwnedReferenceError,
                     rf"BidPageFolders\.UID={rows[0].UID} participates in a "
                     "ParentUID cycle",
-                ):
-                    Reader()._query_cover_sheet_pages(Connection(rows), "7")
+                ),
+            ):
+                Reader()._query_cover_sheet_pages(Connection(rows), "7")
         folders, pages = Reader()._query_cover_sheet_pages(
             Connection(
                 [
@@ -800,11 +773,13 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             reader.get_master_data_uids_in_use("x.mdb", "pay_classes"), set()
         )
         for kind in ("bids", "", "Employees"):
-            with self.subTest(kind=kind):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(kind=kind),
+                self.assertRaisesRegex(
                     ValueError, "^Unsupported master-data usage kind$"
-                ):
-                    reader.get_master_data_uids_in_use("x.mdb", kind)
+                ),
+            ):
+                reader.get_master_data_uids_in_use("x.mdb", kind)
 
     def test_employee_usage_read_errors_are_downgraded_only_for_data_errors(self):
         for error in (ValueError("v"), TypeError("t"), pyodbc.Error("HY000", "p")):
@@ -1184,7 +1159,7 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "boom"):
             _FailingOpen(None).get_settings_defaults("x.mdb")
 
-    _STORED_SETTINGS = {
+    _STORED_SETTINGS: ClassVar[dict] = {
         "ScaleStyle": 3,
         "ScaleFactor1": 0.5,
         "ScaleFactor2": 24.0,
@@ -1194,7 +1169,7 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         "TakeoffIncrements": 0.5,
         "NextBidNo": 15,
     }
-    _SETTINGS_KEYS = {
+    _SETTINGS_KEYS: ClassVar[dict] = {
         "ScaleStyle": "scale_style",
         "ScaleFactor1": "scale_factor1",
         "ScaleFactor2": "scale_factor2",
@@ -1204,7 +1179,7 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         "TakeoffIncrements": "takeoff_increments",
         "NextBidNo": "next_bid_no",
     }
-    _BUILT_IN_SETTINGS = {
+    _BUILT_IN_SETTINGS: ClassVar[dict] = {
         "scale_style": 1,
         "scale_factor1": 0.125,
         "scale_factor2": 12.0,
@@ -1253,7 +1228,7 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             with self.subTest(stored=stored):
                 reader = _SqliteSettingsReader(
                     self.settings_database(
-                        **{column: stored for column in self._STORED_SETTINGS}
+                        **dict.fromkeys(self._STORED_SETTINGS, stored)
                     )
                 )
                 with self.assertNoLogs("test", level="WARNING"):
@@ -1325,13 +1300,15 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         reader = _SqliteSettingsReader(
             self.settings_database(),
         )
-        with mock.patch(
-            "ost_visualizer.infrastructure.mdb.components.settings_reader."
-            "fetch_optional_global_settings_row",
-            return_value=row,
+        with (
+            mock.patch(
+                "ost_visualizer.infrastructure.mdb.components.settings_reader."
+                "fetch_optional_global_settings_row",
+                return_value=row,
+            ),
+            self.assertLogs("test", level="WARNING") as logs,
         ):
-            with self.assertLogs("test", level="WARNING") as logs:
-                defaults = reader.get_settings_defaults("x.mdb")
+            defaults = reader.get_settings_defaults("x.mdb")
         self.assertEqual(
             defaults, self.expected_settings(ScaleStyle=None, MeasureBase=None)
         )
@@ -2064,13 +2041,17 @@ class CoverSheetFolderTreeTests(unittest.TestCase):
         for statement in (
             "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
             "INSERT INTO Bids VALUES (7, 'J')",
-            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, "
-            "ParentUID INTEGER)",
+            (
+                "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, "
+                "ParentUID INTEGER)"
+            ),
             "INSERT INTO BidPageFolders VALUES (1, 7, 'Root', NULL)",
             "INSERT INTO BidPageFolders VALUES (2, 7, 'Child', 1)",
             "INSERT INTO BidPageFolders VALUES (3, 8, 'Other bid', NULL)",
-            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT, "
-            "BidPageFolderUID INTEGER, Sequence INTEGER)",
+            (
+                "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT, "
+                "BidPageFolderUID INTEGER, Sequence INTEGER)"
+            ),
             "INSERT INTO BidPages VALUES (10, 7, 'Nested', 2, 1)",
             "INSERT INTO BidPages VALUES (11, 7, 'Loose', NULL, 2)",
             "INSERT INTO BidPages VALUES (12, 7, 'Root page', 1, 3)",
@@ -2291,14 +2272,14 @@ class SettingsReaderScopeOfTolerantReadsTests(unittest.TestCase):
             )
         # the data errors it does tolerate keep falling back to the default
         for error in (TypeError("t"), ValueError("v"), OverflowError("o")):
-            with self.subTest(error=type(error).__name__):
-                with self.assertLogs("test", level="WARNING"):
-                    self.assertEqual(
-                        reader._read_settings_field(
-                            Raising(error), "ScaleStyle", int, 1
-                        ),
-                        1,
-                    )
+            with (
+                self.subTest(error=type(error).__name__),
+                self.assertLogs("test", level="WARNING"),
+            ):
+                self.assertEqual(
+                    reader._read_settings_field(Raising(error), "ScaleStyle", int, 1),
+                    1,
+                )
 
     def test_a_non_numeric_bid_uid_makes_the_layer_usage_read_fail(self):
         connection = sqlite3.connect(":memory:")

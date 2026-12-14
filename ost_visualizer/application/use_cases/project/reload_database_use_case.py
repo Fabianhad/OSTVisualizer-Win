@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ....domain.aggregates.ost_aggregate import OstAggregate
 from ....domain.entities.file_state import normalize_path
 from ....domain.entities.identity_refs import BidRef
@@ -14,14 +14,14 @@ class ReloadDatabaseUseCase:
         model: OstAggregate,
         file_manager: FileManager,
         load_bid_use_case: LoadBidUseCase,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self.file_manager = file_manager
         self.load_bid_use_case = load_bid_use_case
         self.logger = logger or logging.getLogger(__name__)
 
-    def execute(self, file_path: Optional[str] = None) -> bool:
+    def execute(self, file_path: str | None = None) -> bool:
         return self._execute(file_path, close_connections=True)
 
     def execute_after_write(self, file_path: str) -> bool:
@@ -29,7 +29,7 @@ class ReloadDatabaseUseCase:
 
     def _execute(
         self,
-        file_path: Optional[str],
+        file_path: str | None,
         *,
         close_connections: bool,
     ) -> bool:

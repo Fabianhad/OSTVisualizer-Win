@@ -1,6 +1,8 @@
 from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set
+
 from .employee import Employee, PayClass
 
 
@@ -13,8 +15,8 @@ class JobStatus:
 
 
 def resolve_bid_status_lock(
-    job_statuses: Iterable[JobStatus], bid_status_uid: Optional[str]
-) -> Optional[bool]:
+    job_statuses: Iterable[JobStatus], bid_status_uid: str | None
+) -> bool | None:
     if bid_status_uid is None or bid_status_uid == "":
         return False
     for status in job_statuses:
@@ -43,8 +45,8 @@ class CoverSheetPage:
 class CoverSheetFolder:
     uid: str
     name: str
-    pages: List[CoverSheetPage] = field(default_factory=list)
-    subfolders: Dict[str, CoverSheetFolder] = field(default_factory=dict)
+    pages: list[CoverSheetPage] = field(default_factory=list)
+    subfolders: dict[str, CoverSheetFolder] = field(default_factory=dict)
 
 
 @dataclass
@@ -64,9 +66,9 @@ class CoverSheetData:
     scale_factor2: float = 12.0
     page_width: float = 42.0
     page_height: float = 30.0
-    folders: Dict[str, CoverSheetFolder] = field(default_factory=dict)
-    pages_without_folder: List[CoverSheetPage] = field(default_factory=list)
-    job_statuses: List[JobStatus] = field(default_factory=list)
-    employees: List[Employee] = field(default_factory=list)
-    pay_classes: List[PayClass] = field(default_factory=list)
-    used_job_status_uids: Set[str] = field(default_factory=set)
+    folders: dict[str, CoverSheetFolder] = field(default_factory=dict)
+    pages_without_folder: list[CoverSheetPage] = field(default_factory=list)
+    job_statuses: list[JobStatus] = field(default_factory=list)
+    employees: list[Employee] = field(default_factory=list)
+    pay_classes: list[PayClass] = field(default_factory=list)
+    used_job_status_uids: set[str] = field(default_factory=set)

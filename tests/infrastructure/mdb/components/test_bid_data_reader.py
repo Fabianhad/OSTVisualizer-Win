@@ -1,89 +1,16 @@
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-import unittest
-import sqlite3
 import logging
+import os
+import sqlite3
+import unittest
 from collections import namedtuple
-from contextlib import contextmanager
 from types import SimpleNamespace
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-    BidDataReaderMixin,
-)
-from tests.infrastructure.mdb.components.bid_reader_support import (
-    _FailingContentConnection,
-    _LimitedReadConnection,
-    _LimitedReadCursor,
-    _Reader,
-    _Schema,
-    _SelectiveSchema,
-    _StrictReadPolicyReader,
-    _TolerantReadPolicyReader,
-    _owner_validation_reader,
-)
-from ost_visualizer.infrastructure.database.bid_owned_identity import (
-    CyclicBidOwnedReferenceError,
-    DanglingBidOwnedReferenceError,
-    IncoherentBidOwnedScopeError,
-)
-from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.domain.entities.layer import Layer
-from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
-    BidSettingsCardinalityError,
-)
-import pyodbc
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    UnsupportedMdbSchemaError,
-)
-from tests.helpers.mdb.import_export_support import (
-    _Rows as _import_export_support__Rows,
-    _SqliteConnection as _import_export_support__SqliteConnection,
-    _SqliteCursor as _import_export_support__SqliteCursor,
-    _SqliteSchema as _import_export_support__SqliteSchema,
-    _create_import_schema as _import_export_support__create_import_schema,
-    _named_row as _import_export_support__named_row,
-)
-from tests.infrastructure.mdb.components.takeoff_hydration_support import (
-    _Connection as _takeoff_hydration_support__Connection,
-    _Cursor as _takeoff_hydration_support__Cursor,
-    _Schema as _takeoff_hydration_support__Schema,
-    _hydrate as _takeoff_hydration_support__hydrate,
-)
+from typing import ClassVar
 from unittest.mock import Mock
+
+import pyodbc
+
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
@@ -93,72 +20,91 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyPageInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
+from ost_visualizer.domain.entities.layer import Layer
+from ost_visualizer.domain.entities.page import build_pages_from_bid_data
 from ost_visualizer.domain.entities.project_factory import build_bid
-from tests.infrastructure.mdb.components.bid_reader_support import (
-    _LimitedReadConnection,
-)
-from tests.infrastructure.mdb.components.test_hierarchy_reader import (
-    _SqliteHierarchySchema,
-)
-import os
-from PySide6 import QtWidgets
-from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
     CALC_LINEAR_BOTH_SIDES,
     CALC_LINEAR_LENGTH,
     CALC_VOLUME,
     UOM_CUBIC_FEET,
     UOM_CUBIC_YARDS,
-    UOM_EACH,
     UOM_INCHES,
-    UOM_SQUARE_INCHES,
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_M2,
     UOM_M3,
     UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
-    normalize_condition_uoms_for_system,
+    UOM_SQUARE_INCHES,
 )
-from tests.integration.quantities.uom_support import (
-    _ReaderConnection as _uom_support__ReaderConnection,
-    _ReaderCursor as _uom_support__ReaderCursor,
-    _ReaderSchema as _uom_support__ReaderSchema,
-    _app as _uom_support__app,
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    CyclicBidOwnedReferenceError,
+    DanglingBidOwnedReferenceError,
+    IncoherentBidOwnedScopeError,
 )
-from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.infrastructure.parsers.position_parser import (
-    extract_z_value_from_name,
+from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
+    BidSettingsCardinalityError,
+)
+from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
+    BidDataReaderMixin,
 )
 from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CONFIRMATION_TABLES,
 )
+from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
+    EMPTY_OVERLAY_RECT,
+    parse_overlay_rect_storage,
+)
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.schema_contract import (
     PAGE_SECTIONS,
     RAW_BID_TABLES,
     RAW_GLOBAL_TABLES,
 )
-from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
-    EMPTY_OVERLAY_RECT,
-    full_page_overlay_rect,
-    parse_overlay_rect_storage,
+from ost_visualizer.infrastructure.parsers.position_parser import (
+    extract_z_value_from_name,
+)
+from tests.helpers import skips
+from tests.helpers.mdb.import_export_support import (
+    _create_import_schema as _import_export_support__create_import_schema,
+    _SqliteConnection as _import_export_support__SqliteConnection,
+    _SqliteSchema as _import_export_support__SqliteSchema,
+)
+from tests.helpers.mdb.operations import (
+    _SqliteConnectionWrapper,
+    _SqliteCursorWrapper,
+    _SqliteMdbOps,
+    _SqliteSchema,
+)
+from tests.infrastructure.mdb.components.bid_reader_support import (
+    _LimitedReadConnection,
+    _owner_validation_reader,
+    _Reader,
+    _SelectiveSchema,
+    _StrictReadPolicyReader,
+    _TolerantReadPolicyReader,
+)
+from tests.infrastructure.mdb.components.takeoff_hydration_support import (
+    _Connection as _takeoff_hydration_support__Connection,
+    _hydrate as _takeoff_hydration_support__hydrate,
+    _Schema as _takeoff_hydration_support__Schema,
+)
+from tests.infrastructure.mdb.components.test_hierarchy_reader import (
+    _SqliteHierarchySchema,
 )
 from tests.integration.geometry.overlay_calibration_support import (
     CALIBRATED_64_RECT as _overlay_calibration_support_CALIBRATED_64_RECT,
     _AllPageColumnsSchema as _overlay_calibration_support__AllPageColumnsSchema,
+    _page_row as _overlay_calibration_support__page_row,
     _RecordingLogger as _overlay_calibration_support__RecordingLogger,
     _RowsConnection as _overlay_calibration_support__RowsConnection,
-    _RowsCursor as _overlay_calibration_support__RowsCursor,
-    _page_row as _overlay_calibration_support__page_row,
 )
-from tests.infrastructure.mdb.components.bid_reader_support import (
-    _owner_validation_reader,
+from tests.integration.quantities.uom_support import (
+    _app as _uom_support__app,
+    _ReaderConnection as _uom_support__ReaderConnection,
+    _ReaderSchema as _uom_support__ReaderSchema,
 )
-from tests.helpers import skips
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -204,8 +150,10 @@ class BidDataReaderPersistenceTests(unittest.TestCase):
                 "BidConditionFolders",
                 "CREATE TABLE BidConditionFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
                 "INSERT INTO BidConditionFolders VALUES (7, 1, ?)",
-                lambda ops, connection, schema: MdbReader._parse_bid_condition_folders_for_bid(
-                    ops, connection, "1", schema
+                lambda ops, connection, schema: (
+                    MdbReader._parse_bid_condition_folders_for_bid(
+                        ops, connection, "1", schema
+                    )
                 ),
             ),
             (
@@ -553,8 +501,7 @@ class BidDataReaderTests(unittest.TestCase):
         database = sqlite3.connect(":memory:")
         database.execute("CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)")
         database.execute(
-            "CREATE TABLE BidComments ("
-            "UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
+            "CREATE TABLE BidComments (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
         )
         database.executemany(
             "INSERT INTO BidComments VALUES (?, ?, ?)",
@@ -826,7 +773,7 @@ class BidDataReaderTests(unittest.TestCase):
             reader._parse_page_area_selections_for_bid(
                 _SqliteConnectionWrapper(conn), "1", pages, reader._schema_ref
             ),
-            {uid: None for uid in pages},
+            dict.fromkeys(pages),
         )
 
     def test_selected_page_reader_returns_text_uid_or_none(self):
@@ -2082,7 +2029,7 @@ class BidLayerReaderTests(unittest.TestCase):
         )
         self.assertEqual(list(layers), ["1", "2", "3", "4", "5", "6"])
         self.assertEqual(
-            [(l.uid, l.name, l.visible) for l in layers.values()],
+            [(layer.uid, layer.name, layer.visible) for layer in layers.values()],
             [
                 ("1", "On -1", True),
                 ("2", "On 1", True),
@@ -2161,15 +2108,15 @@ class BidLayerReaderTests(unittest.TestCase):
         self.assertEqual(
             sorted(
                 (
-                    l.uid,
-                    l.bid_uid,
-                    l.name,
-                    l.show,
-                    l.sequence,
-                    l.is_template,
-                    l.is_locked,
+                    layer.uid,
+                    layer.bid_uid,
+                    layer.name,
+                    layer.show,
+                    layer.sequence,
+                    layer.is_template,
+                    layer.is_locked,
                 )
-                for l in layers
+                for layer in layers
             ),
             [
                 ("1", "7", "Bid layer", True, 2, False, False),
@@ -2192,7 +2139,10 @@ class BidLayerReaderTests(unittest.TestCase):
         )
         layers = _SqliteBidReader(conn).get_bid_layers_for_sidebar("x.mdb", "7")
         self.assertEqual(
-            [(l.uid, l.show, l.sequence, l.is_locked) for l in layers],
+            [
+                (layer.uid, layer.show, layer.sequence, layer.is_locked)
+                for layer in layers
+            ],
             [("1", True, 0, False)],
         )
 
@@ -2213,15 +2163,15 @@ class BidLayerReaderTests(unittest.TestCase):
         self.assertEqual(
             [
                 (
-                    l.uid,
-                    l.bid_uid,
-                    l.name,
-                    l.show,
-                    l.sequence,
-                    l.is_template,
-                    l.is_locked,
+                    layer.uid,
+                    layer.bid_uid,
+                    layer.name,
+                    layer.show,
+                    layer.sequence,
+                    layer.is_template,
+                    layer.is_locked,
                 )
-                for l in layers
+                for layer in layers
             ],
             [
                 ("33", "7", "Template owned", True, 3, True, False),
@@ -2244,8 +2194,15 @@ class BidLayerReaderTests(unittest.TestCase):
         layers = _SqliteBidReader(conn).get_default_layers("x.mdb")
         self.assertEqual(
             [
-                (l.uid, l.name, l.bid_uid, l.show, l.sequence, l.is_locked)
-                for l in layers
+                (
+                    layer.uid,
+                    layer.name,
+                    layer.bid_uid,
+                    layer.show,
+                    layer.sequence,
+                    layer.is_locked,
+                )
+                for layer in layers
             ],
             [("8", "A", "", True, 0, False), ("9", "B", "", True, 0, False)],
         )
@@ -3172,7 +3129,7 @@ class BidTakeoffReaderTests(unittest.TestCase):
             "name_font_italic",
             "name_font_underline",
         )
-        for takeoff, own in zip(takeoffs, attributes):
+        for takeoff, own in zip(takeoffs, attributes, strict=False):
             with self.subTest(attribute=own):
                 self.assertEqual(
                     {a for a in attributes if getattr(takeoff, a) is True}, {own}
@@ -3845,7 +3802,7 @@ class _ReverseColumnSchema(_SqliteSchema):
 class ConditionColumnIsolationTests(unittest.TestCase):
     """One column at a time: a NULL (or a distinct flag) must only affect its own field."""
 
-    _BASELINE = {
+    _BASELINE: ClassVar[dict] = {
         "Type": 4,
         "Thickness": 0.5,
         "Height": 1.5,
@@ -3883,7 +3840,7 @@ class ConditionColumnIsolationTests(unittest.TestCase):
         "DisplayName": -1,
         "DisplayGridWhileDrawing": -1,
     }
-    _NUMERIC_DEFAULTS = {
+    _NUMERIC_DEFAULTS: ClassVar[dict] = {
         name: (100.0 if name == "DisplaySize" else 0)
         for name in _BASELINE
         if name not in ("CdnTypeUID", "BidLayerUID", "BidConditionFolderUID", "Notes")
@@ -3893,9 +3850,9 @@ class ConditionColumnIsolationTests(unittest.TestCase):
         values = dict(self._BASELINE)
         values.update(overrides)
         conn = _db(f"CREATE TABLE BidConditions ({BidConditionReaderTests._FULL})")
-        columns = ("UID", "BidUID", "Name") + tuple(values)
+        columns = ("UID", "BidUID", "Name", *tuple(values))
         _insert(
-            conn, "BidConditions", columns, [(7, 1, "Wall") + tuple(values.values())]
+            conn, "BidConditions", columns, [(7, 1, "Wall", *tuple(values.values()))]
         )
         reader = _SqliteBidReader(conn)
         return reader._parse_bid_conditions_for_bid(
@@ -4179,15 +4136,18 @@ class ElevationRecoveryTests(unittest.TestCase):
 
     def test_an_error_that_is_not_an_unreadable_elevation_is_not_swallowed(self):
         from unittest import mock
+
         from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 
-        with mock.patch.object(
-            bid_data_reader,
-            "extract_z_value_from_name",
-            side_effect=RuntimeError("parser bug"),
+        with (
+            mock.patch.object(
+                bid_data_reader,
+                "extract_z_value_from_name",
+                side_effect=RuntimeError("parser bug"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "parser bug"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "parser bug"):
-                self._conditions([(1, 1, "Wall @T 9' 6\"", 1, 0, None, 0)])
+            self._conditions([(1, 1, "Wall @T 9' 6\"", 1, 0, None, 0)])
 
 
 class TakeoffValueEdgeTests(unittest.TestCase):
@@ -4279,7 +4239,7 @@ class TakeoffValueEdgeTests(unittest.TestCase):
             _SqliteConnectionWrapper(conn), "1", reader._schema_ref
         )
         self.assertEqual(list(extras["4"]), ["Alpha", "Mid", "Zed"])
-        select = [s for s in statements if s.startswith("SELECT")][0]
+        select = next(s for s in statements if s.startswith("SELECT"))
         self.assertEqual(
             select,
             "SELECT [Alpha], [BidConditionUID], [BidPageUID], [BidUID], [Mid], "
@@ -4509,7 +4469,7 @@ class AnnotationNameDecodingTests(unittest.TestCase):
             conn,
             "Other",
             ("UID", "BidUID", "Name"),
-            [(1, 1, "caf\xe9".encode("utf-8"))],
+            [(1, 1, "caf\xe9".encode())],
         )
         reader = _SqliteBidReader(conn)
         wrapper = _SqliteConnectionWrapper(conn)
@@ -4545,20 +4505,23 @@ class RawReadErrorScopeTests(unittest.TestCase):
 
     def test_only_a_value_error_from_the_overlay_rect_parser_is_recovered(self):
         from unittest import mock
+
         from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 
         conn = _db(f"CREATE TABLE BidPages ({BidPageReaderTests._COLUMNS})")
         _insert(conn, "BidPages", ("UID", "BidUID", "OverlayRect"), [(7, 1, "1,2,3,4")])
         reader = _SqliteBidReader(conn)
-        with mock.patch.object(
-            bid_data_reader,
-            "parse_overlay_rect_storage",
-            side_effect=RuntimeError("rect bug"),
+        with (
+            mock.patch.object(
+                bid_data_reader,
+                "parse_overlay_rect_storage",
+                side_effect=RuntimeError("rect bug"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "rect bug"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "rect bug"):
-                reader._parse_bid_pages_for_bid(
-                    _SqliteConnectionWrapper(conn), "1", {}, reader._schema_ref
-                )
+            reader._parse_bid_pages_for_bid(
+                _SqliteConnectionWrapper(conn), "1", {}, reader._schema_ref
+            )
 
 
 class TakeoffExtrasContentTests(unittest.TestCase):
@@ -4711,6 +4674,7 @@ class RealAccessReaderScenarios:
     @staticmethod
     def _create(folder, name="reader.mdb"):
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
 
         path = Path(folder) / name
@@ -5134,6 +5098,7 @@ class RealAccessReaderScenarios:
     @classmethod
     def exercise_scoping_and_types(cls):
         import tempfile
+
         from ost_visualizer.domain.entities.layer import BidLayer
         from ost_visualizer.infrastructure.database.bid_owned_identity import (
             MissingBidOwnedUidError,
@@ -5979,6 +5944,8 @@ class RealAccessReaderScenarios:
     @classmethod
     def exercise_missing_optional_schema(cls):
         import tempfile
+
+        import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
         )
@@ -5986,7 +5953,6 @@ class RealAccessReaderScenarios:
         from ost_visualizer.infrastructure.mdb.schema_compatibility import (
             MdbSchemaInspector,
         )
-        import tests.helpers.mdb.schema_support as access
 
         expect = cls._expect
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -6162,10 +6128,7 @@ class RealAccessReaderScenarios:
                 )
                 expect(
                     selections,
-                    {
-                        uid: None
-                        for uid in ("41", "42", "43", "44", "45", "46", "47", "48")
-                    },
+                    dict.fromkeys(("41", "42", "43", "44", "45", "46", "47", "48")),
                     "no BidPageSettings table: no page area selection",
                 )
                 expect(selected_page, None, "no BidPageSelectedUID column")
@@ -6228,7 +6191,9 @@ class RealAccessReaderScenarios:
     def exercise_access_rejections_and_read_policy(cls):
         import logging
         import tempfile
+
         import pyodbc
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
@@ -6252,7 +6217,7 @@ class RealAccessReaderScenarios:
         def raised(call):
             try:
                 call()
-            except Exception as exc:  # noqa: BLE001 - the type is what is asserted
+            except Exception as exc:
                 return exc
             return None
 
@@ -6280,8 +6245,10 @@ class RealAccessReaderScenarios:
                 "ALTER TABLE [BidTakeoffs] DROP COLUMN [BidUID]",
                 "ALTER TABLE [BidAreas] DROP COLUMN [Name]",
                 "ALTER TABLE [BidConditionFolders] DROP COLUMN [Name]",
-                "ALTER TABLE [BidSettings] DROP CONSTRAINT "
-                "[BidSettings_BidPageSelectedUID1]",
+                (
+                    "ALTER TABLE [BidSettings] DROP CONSTRAINT "
+                    "[BidSettings_BidPageSelectedUID1]"
+                ),
                 "ALTER TABLE [BidSettings] DROP COLUMN [BidPageSelectedUID]",
                 "ALTER TABLE [BidTexts] DROP CONSTRAINT [BidTexts_BidPageUID1]",
                 "DROP INDEX [BidTexts_BidPageUID] ON [BidTexts]",
@@ -6332,7 +6299,8 @@ class RealAccessReaderScenarios:
                 # The Takeoff load re-raises whatever the policy says.
                 for reader in (tolerant, strict):
                     expect_access_error(
-                        lambda: reader.get_bid_data(source, "101"), "takeoff load"
+                        lambda *, reader=reader: reader.get_bid_data(source, "101"),
+                        "takeoff load",
                     )
                 # Areas and folders: swallowed inside a load, raised for a family.
                 with tolerant._connection(source) as connection:
@@ -6447,7 +6415,7 @@ class RealAccessReaderTests(unittest.TestCase):
     def _run_scenario(self, name):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -6461,6 +6429,7 @@ class RealAccessReaderTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

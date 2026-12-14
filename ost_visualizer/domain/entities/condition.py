@@ -1,14 +1,14 @@
 from dataclasses import dataclass
-from typing import Optional, Tuple
+
+from ...shared.texts import (
+    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+)
 from .tower_crane_spec import (
     NOT_A_COUNT_CONDITION_WARNING,
     TowerCraneCatalog,
     TowerCraneSpec,
     has_tower_crane_tag,
     resolve_tower_crane,
-)
-from ...shared.texts import (
-    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
 )
 
 
@@ -31,9 +31,9 @@ class Condition:
     color_fill: int = 0
     z_value: float = 0.0
     is_top: bool = False
-    cdn_type_uid: Optional[str] = None
+    cdn_type_uid: str | None = None
     cdn_type_name: str = PROJECT_DATA_SERVICE_LABEL_UNKNOWN
-    folder_uid: Optional[str] = None
+    folder_uid: str | None = None
     pattern: int = 0
     spacing: float = 0.0
     layer_visible: bool = True
@@ -48,7 +48,7 @@ class Condition:
     drop_run: bool = False
     drop_value: float = 0.0
     notes: str = ""
-    layer_uid: Optional[str] = None
+    layer_uid: str | None = None
     round_quantity: bool = False
     round_up: float = 0.0
     trim: bool = False
@@ -83,17 +83,17 @@ class Condition:
             self.notes or ""
         )
 
-    def tower_crane_spec(self, catalog: TowerCraneCatalog) -> Optional[TowerCraneSpec]:
+    def tower_crane_spec(self, catalog: TowerCraneCatalog) -> TowerCraneSpec | None:
         if self.condition_type != self.TYPE_COUNT:
             return None
         return resolve_tower_crane(self.notes or "", catalog).spec
 
-    def tower_crane_notes(self, catalog: TowerCraneCatalog) -> Tuple[str, ...]:
+    def tower_crane_notes(self, catalog: TowerCraneCatalog) -> tuple[str, ...]:
         if self.condition_type != self.TYPE_COUNT:
             return ()
         return resolve_tower_crane(self.notes or "", catalog).notes
 
-    def tower_crane_warnings(self, catalog: TowerCraneCatalog) -> Tuple[str, ...]:
+    def tower_crane_warnings(self, catalog: TowerCraneCatalog) -> tuple[str, ...]:
         tag = resolve_tower_crane(self.notes or "", catalog)
         if tag.present and self.condition_type != self.TYPE_COUNT:
             return (*tag.warnings, NOT_A_COUNT_CONDITION_WARNING)

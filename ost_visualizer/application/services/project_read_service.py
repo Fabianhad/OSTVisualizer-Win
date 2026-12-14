@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Optional, Tuple
+
 from ...domain.entities.area import BidArea
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
@@ -17,33 +17,29 @@ from ...domain.entities.layer import (
 )
 from ...domain.services.dimension_format_service import (
     display_to_inches as _display_to_inches,
-)
-from ...domain.services.dimension_format_service import (
     inches_to_display as _inches_to_display,
 )
 from ...domain.services.uom_service import (
     get_quantity_options_for_type as _get_quantity_options_for_type,
-)
-from ...domain.services.uom_service import get_uom_label as _get_uom_label
-from ...domain.services.uom_service import (
+    get_uom_label as _get_uom_label,
     get_valid_uoms_for_calc_type as _get_valid_uoms_for_calc_type,
 )
-from ..interfaces.i_mdb_reader import IMdbReader
 from ...shared.texts import (
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
 )
+from ..interfaces.i_mdb_reader import IMdbReader
 
 
 class ProjectReadService:
     def __init__(
         self,
         mdb_reader: IMdbReader,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self._reader = mdb_reader
         self.logger = logger or logging.getLogger(__name__)
 
-    def get_merged_bid_layers(self, file_path: str, bid_uid: str) -> List[BidLayer]:
+    def get_merged_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer]:
         try:
             all_layers = self._reader.get_bid_layers_for_sidebar(file_path, bid_uid)
         except Exception:
@@ -57,31 +53,31 @@ class ProjectReadService:
 
     def get_condition_family(
         self, file_path: str, bid_uid: str
-    ) -> Tuple[Dict[str, Condition], Dict[str, BidConditionFolder]]:
+    ) -> tuple[dict[str, Condition], dict[str, BidConditionFolder]]:
         return self._reader.get_condition_family(file_path, bid_uid)
 
-    def get_default_layers(self, file_path: str) -> List[BidLayer]:
+    def get_default_layers(self, file_path: str) -> list[BidLayer]:
         try:
             return self._reader.get_default_layers(file_path)
         except Exception:
             self.logger.warning("Failed to load default layers", exc_info=True)
             return []
 
-    def get_cdn_types(self, file_path: str) -> Dict[str, CdnType]:
+    def get_cdn_types(self, file_path: str) -> dict[str, CdnType]:
         try:
             return self._reader.get_cdn_types(file_path)
         except Exception:
             self.logger.warning("Failed to load CdnTypes", exc_info=True)
             return {}
 
-    def get_job_statuses(self, file_path: str) -> List[JobStatus]:
+    def get_job_statuses(self, file_path: str) -> list[JobStatus]:
         try:
             return self._reader.get_job_statuses(file_path)
         except Exception:
             self.logger.warning("Failed to load job statuses", exc_info=True)
             return []
 
-    def is_bid_locked(self, file_path: str, bid_status_uid: Optional[str]) -> bool:
+    def is_bid_locked(self, file_path: str, bid_status_uid: str | None) -> bool:
         if bid_status_uid is None or bid_status_uid == "":
             return False
         locked = resolve_bid_status_lock(
@@ -98,7 +94,7 @@ class ProjectReadService:
 
     def get_cover_sheet_data(
         self, file_path: str, bid_uid: str
-    ) -> Optional[CoverSheetData]:
+    ) -> CoverSheetData | None:
         try:
             return self._reader.get_cover_sheet_data(file_path, bid_uid)
         except Exception:
@@ -127,21 +123,21 @@ class ProjectReadService:
 
     def get_employees_and_pay_classes(
         self, file_path: str
-    ) -> Tuple[List[Employee], List[PayClass]]:
+    ) -> tuple[list[Employee], list[PayClass]]:
         try:
             return self._reader.get_employees_and_pay_classes(file_path)
         except Exception:
             self.logger.warning("Failed to load employees", exc_info=True)
             return [], []
 
-    def get_bid_areas(self, file_path: str, bid_uid: str) -> List[BidArea]:
+    def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea]:
         try:
             return self._reader.get_bid_areas(file_path, bid_uid)
         except Exception:
             self.logger.warning("Failed to load bid areas", exc_info=True)
             return []
 
-    def get_area_family(self, file_path: str, bid_uid: str) -> List[BidArea]:
+    def get_area_family(self, file_path: str, bid_uid: str) -> list[BidArea]:
         return self._reader.get_area_family(file_path, bid_uid)
 
     def get_settings_defaults(self, file_path: str) -> dict:
@@ -158,9 +154,7 @@ class ProjectReadService:
             self.logger.warning("Failed to load pages with takeoffs", exc_info=True)
             return set()
 
-    def get_pages_with_delete_content(
-        self, file_path: str, bid_uid: str
-    ) -> Optional[set]:
+    def get_pages_with_delete_content(self, file_path: str, bid_uid: str) -> set | None:
         try:
             return self._reader.get_pages_with_delete_content(file_path, bid_uid)
         except Exception:
@@ -182,7 +176,7 @@ class ProjectReadService:
         return _get_valid_uoms_for_calc_type(calc_type, metric)
 
     @staticmethod
-    def display_to_inches(text: str, metric: bool = False) -> Optional[float]:
+    def display_to_inches(text: str, metric: bool = False) -> float | None:
         return _display_to_inches(text, metric)
 
     @staticmethod

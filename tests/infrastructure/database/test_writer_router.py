@@ -2,6 +2,7 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
 import pyodbc
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -51,11 +52,11 @@ from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
 from tests.helpers.sql.cleanup_support import (
     DatabaseMutationRequest as _cleanup_support_DatabaseMutationRequest,
     _AccessTransactionConnections as _cleanup_support__AccessTransactionConnections,
+    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
     _CredentialStore as _cleanup_support__CredentialStore,
     _WriterCursor as _cleanup_support__WriterCursor,
     _WriterLease as _cleanup_support__WriterLease,
     _WriterManager as _cleanup_support__WriterManager,
-    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
 )
 from tests.helpers.sql.database_foundation_support import (
     _CredentialStore as _database_foundation_support__CredentialStore,
@@ -501,17 +502,21 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
             DatabaseSessionRegistry(),
         )
         with writer._backend_scope("outer.mdb") as outer:
-            with self.assertRaisesRegex(RuntimeError, "inner failure"):
-                with writer._backend_scope(descriptor.database_id) as inner:
-                    self.assertNotEqual(inner, outer)
-                    self.assertEqual(writer._current_backend(), inner)
-                    raise RuntimeError("inner failure")
+            with (
+                self.assertRaisesRegex(RuntimeError, "inner failure"),
+                writer._backend_scope(descriptor.database_id) as inner,
+            ):
+                self.assertNotEqual(inner, outer)
+                self.assertEqual(writer._current_backend(), inner)
+                raise RuntimeError("inner failure")
             self.assertEqual(writer._current_backend(), outer)
         with self.assertRaisesRegex(RuntimeError, "backend scope"):
             writer._current_backend()
-        with self.assertRaises(LookupError):
-            with writer._backend_scope("unregistered-sql-id"):
-                pass
+        with (
+            self.assertRaises(LookupError),
+            writer._backend_scope("unregistered-sql-id"),
+        ):
+            pass
 
     def test_access_router_scopes_preconnection_validation_as_access(self):
         connections = _cleanup_support__AccessTransactionConnections()
@@ -837,16 +842,18 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
 
         writer._schema = lambda _connection: _Schema()
         writer._execute_update_values = fail_update
-        with patch("pyodbc.connect", return_value=raw):
-            with self.assertRaises(pyodbc.DataError) as captured:
-                writer.execute(
-                    _cleanup_support_DatabaseMutationRequest(
-                        database_id="example.mdb", session_id=None
-                    ),
-                    lambda _recorder: writer.save_cover_sheet(
-                        "example.mdb", "7", {"job_name": "Bid"}
-                    ),
-                )
+        with (
+            patch("pyodbc.connect", return_value=raw),
+            self.assertRaises(pyodbc.DataError) as captured,
+        ):
+            writer.execute(
+                _cleanup_support_DatabaseMutationRequest(
+                    database_id="example.mdb", session_id=None
+                ),
+                lambda _recorder: writer.save_cover_sheet(
+                    "example.mdb", "7", {"job_name": "Bid"}
+                ),
+            )
         self.assertIs(captured.exception, original)
         self.assertEqual(raw.commits, 0)
         self.assertEqual(raw.rollbacks, 1)
@@ -1204,9 +1211,11 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
         self.assertEqual(connections.connection_value.rollbacks, 0)
         with self.assertRaises(RuntimeError):
             writer._current_backend()
-        with self.assertRaisesRegex(ValueError, "failed body"):
-            with writer._connection("example.mdb"):
-                raise ValueError("failed body")
+        with (
+            self.assertRaisesRegex(ValueError, "failed body"),
+            writer._connection("example.mdb"),
+        ):
+            raise ValueError("failed body")
         self.assertEqual(connections.connection_value.commits, 1)
         self.assertEqual(connections.connection_value.rollbacks, 1)
         with self.assertRaises(RuntimeError):
@@ -1222,11 +1231,13 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
         writer = DatabaseProjectWriter(
             _NoAccessManager(), registry, object(), DatabaseSessionRegistry()
         )
-        with self.assertRaisesRegex(
-            SqlInfrastructureError, "collaboration mutation transaction"
-        ) as refused:
-            with writer._connection(descriptor.database_id):
-                self.fail("a SQL write connection was granted outside a mutation")
+        with (
+            self.assertRaisesRegex(
+                SqlInfrastructureError, "collaboration mutation transaction"
+            ) as refused,
+            writer._connection(descriptor.database_id),
+        ):
+            self.fail("a SQL write connection was granted outside a mutation")
         self.assertEqual(refused.exception.details.code, SqlErrorCode.SESSION_EXPIRED)
         with self.assertRaises(RuntimeError):
             writer._current_backend()
@@ -1250,9 +1261,11 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
         def operation(_recorder):
             with writer._connection(descriptor.database_id) as lease:
                 observed.append(("lease", lease))
-            with self.assertRaisesRegex(RuntimeError, "cannot switch databases"):
-                with writer._connection("another-database-id"):
-                    self.fail("a SQL mutation switched databases")
+            with (
+                self.assertRaisesRegex(RuntimeError, "cannot switch databases"),
+                writer._connection("another-database-id"),
+            ):
+                self.fail("a SQL mutation switched databases")
             return "unrecorded"
 
         # The operation records no affected resource, so the writer must roll
@@ -1295,7 +1308,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
                         database_id=descriptor.database_id,
                         session_id="session-1",
                     ),
-                    lambda _recorder: calls.append("ran"),
+                    lambda _recorder, *, calls=calls: calls.append("ran"),
                 )
                 self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
                 self.assertEqual(
@@ -1315,14 +1328,16 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
             manager, DatabaseDescriptorRegistry(), object(), object()
         )
         calls = []
-        with patch("pyodbc.connect", side_effect=AssertionError("connection opened")):
-            with self.assertRaises(WriteBlockedError):
-                writer.execute(
-                    _cleanup_support_DatabaseMutationRequest(
-                        database_id="blocked.mdb", session_id=None
-                    ),
-                    lambda _recorder: calls.append("ran"),
-                )
+        with (
+            patch("pyodbc.connect", side_effect=AssertionError("connection opened")),
+            self.assertRaises(WriteBlockedError),
+        ):
+            writer.execute(
+                _cleanup_support_DatabaseMutationRequest(
+                    database_id="blocked.mdb", session_id=None
+                ),
+                lambda _recorder: calls.append("ran"),
+            )
         self.assertEqual(calls, [])
         self.assertEqual(manager._active_leases, {})
         with self.assertRaises(RuntimeError):
@@ -1502,7 +1517,7 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
                             database_id=descriptor.database_id,
                             session_id="session-1",
                         ),
-                        lambda _recorder: calls.append("ran"),
+                        lambda _recorder, *, calls=calls: calls.append("ran"),
                     )
                 self.assertEqual(calls, [])
                 self.assertEqual(manager.lease.commits, 0)

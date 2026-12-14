@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.domain.entities.page import build_pages_from_bid_data
 from ost_visualizer.domain.services import uom_service
 from ost_visualizer.domain.services.overlay_alignment import (
@@ -14,7 +15,6 @@ from ost_visualizer.domain.services.overlay_alignment import (
 )
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
-import tests.helpers.mdb.schema_support as access
 from tests.helpers import skips
 
 _RECT = (12.5, -7.25, 3010.0, 2155.5)
@@ -43,6 +43,7 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=dict(os.environ, OSTV_OVERLAY_PLACEMENT_ACCESS_CHILD="1"),
+                check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return False
@@ -66,13 +67,13 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 {
                     "job_name": "Overlay alignment",
                     "pages": [
-                        dict(
-                            name=name,
-                            width=42,
-                            height=30,
-                            scale_factor1=1,
-                            scale_factor2=48,
-                        )
+                        {
+                            "name": name,
+                            "width": 42,
+                            "height": 30,
+                            "scale_factor1": 1,
+                            "scale_factor2": 48,
+                        }
                         for name in ("Aligned", "Older")
                     ],
                 },
@@ -88,7 +89,9 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 )
             older_before = reader.get_bid_data(source, bid)[3][older]
             self.assertTrue(
-                writer.save_page_overlay_rect(source, older, (40.0, 30.0, 3000.0, 2100.0))
+                writer.save_page_overlay_rect(
+                    source, older, (40.0, 30.0, 3000.0, 2100.0)
+                )
             )
             self.assertTrue(
                 writer.save_page_overlay_placement(
@@ -100,7 +103,9 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 infos = reader.get_bid_data(path, bid_uid)[3]
                 by_name = {info.name: info for info in infos.values()}
                 aligned_info = by_name["Aligned"]
-                for actual, expected in zip(aligned_info.overlay_rect, _RECT):
+                for actual, expected in zip(
+                    aligned_info.overlay_rect, _RECT, strict=False
+                ):
                     self.assertAlmostEqual(actual, expected, places=5)
                 self.assertAlmostEqual(
                     aligned_info.overlay_rotation, _ROTATION, places=12
@@ -160,13 +165,13 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
                 {
                     "job_name": "Overlay reset",
                     "pages": [
-                        dict(
-                            name="Sheet",
-                            width=42,
-                            height=30,
-                            scale_factor1=1,
-                            scale_factor2=48,
-                        )
+                        {
+                            "name": "Sheet",
+                            "width": 42,
+                            "height": 30,
+                            "scale_factor1": 1,
+                            "scale_factor2": 48,
+                        }
                     ],
                 },
             )

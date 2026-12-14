@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.config import license_config
 from ost_visualizer.config.license_config import _load_trusted_public_key
 from ost_visualizer.domain.services.hardware_identity import HWID_EXTERNAL_LENGTH
@@ -12,12 +13,15 @@ ATTACKER_KEY = "attacker-controlled-key"
 
 class LicenseActivationContractTests(unittest.TestCase):
     def test_environment_cannot_replace_the_trusted_license_public_key(self):
-        with patch.dict(
-            os.environ,
-            {"OST_LICENSE_PUBLIC_KEY_PEM": "attacker-controlled-key"},
-        ), patch(
-            "ost_visualizer.config.license_config.Path.exists",
-            return_value=False,
+        with (
+            patch.dict(
+                os.environ,
+                {"OST_LICENSE_PUBLIC_KEY_PEM": "attacker-controlled-key"},
+            ),
+            patch(
+                "ost_visualizer.config.license_config.Path.exists",
+                return_value=False,
+            ),
         ):
             self.assertEqual(_load_trusted_public_key(), "")
 

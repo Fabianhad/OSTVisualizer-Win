@@ -1,7 +1,8 @@
 from dataclasses import replace
-from typing import List, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.entities.employee import PayClass
 from ..config import (
     COMPACT_SPACING,
@@ -11,15 +12,6 @@ from ..config import (
     RELAXED_SPACING,
 )
 from ..dtos.employee_edit_dtos import EmployeeRecord, PayClassRecord
-from ..utils.button_policy import apply_no_highlight_button_policy
-from ..utils.combo_identity import (
-    AmbiguousComboIdentityError,
-    resolve_editable_combo_uid,
-)
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import confirm_not_found, show_warning
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
-from .payroll_class_dialog import PayrollClassListDialog
 from ..texts import (
     EMPLOYEE_DETAIL_DIALOG_BUTTON_CANCEL,
     EMPLOYEE_DETAIL_DIALOG_BUTTON_NEXT,
@@ -28,8 +20,8 @@ from ..texts import (
     EMPLOYEE_DETAIL_DIALOG_LABEL_ADDRESS_1,
     EMPLOYEE_DETAIL_DIALOG_LABEL_ADDRESS_2,
     EMPLOYEE_DETAIL_DIALOG_LABEL_CITY,
-    EMPLOYEE_DETAIL_DIALOG_LABEL_EMP_NO,
     EMPLOYEE_DETAIL_DIALOG_LABEL_E_MAIL,
+    EMPLOYEE_DETAIL_DIALOG_LABEL_EMP_NO,
     EMPLOYEE_DETAIL_DIALOG_LABEL_FIRST_NAME,
     EMPLOYEE_DETAIL_DIALOG_LABEL_HOME_PHONE,
     EMPLOYEE_DETAIL_DIALOG_LABEL_LAST_NAME,
@@ -43,17 +35,26 @@ from ..texts import (
     EMPLOYEE_DETAIL_DIALOG_MESSAGE_LAST_NAME_IS_REQUIRED,
     EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
 )
+from ..utils.button_policy import apply_no_highlight_button_policy
+from ..utils.combo_identity import (
+    AmbiguousComboIdentityError,
+    resolve_editable_combo_uid,
+)
+from ..utils.messagebox import confirm_not_found, show_warning
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
+from .payroll_class_dialog import PayrollClassListDialog
 
 
 class EmployeeDetailDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        employees: List[EmployeeRecord],
+        employees: list[EmployeeRecord],
         current_index: int,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        pay_classes: Optional[List[PayClass]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        pay_classes: list[PayClass] | None = None,
         pay_classes_save_fn=None,
         pay_classes_save_async_fn=None,
         pay_class_usage_fn=None,
@@ -75,7 +76,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self._pay_classes_save_fn = pay_classes_save_fn
         self._pay_classes_save_async_fn = pay_classes_save_async_fn
         self._workspace_state_model = workspace_state_model
-        self._pay_classes: List[PayClassRecord] = [
+        self._pay_classes: list[PayClassRecord] = [
             PayClassRecord.from_pay_class(pc) for pc in (pay_classes or [])
         ]
         self._active_payroll_dialog = None
@@ -230,7 +231,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         current = replace(
             current,
             **{name: widget.text() for name, widget in widgets.items()},
-            pay_class_uid=str(self.combo_pay_class.currentData() or "")
+            pay_class_uid=str(self.combo_pay_class.currentData() or ""),
         )
         merged = []
         for record in self._employees:
@@ -420,18 +421,18 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self._current_index += 1
         self._load(self._current_index)
 
-    def get_results(self) -> List[EmployeeRecord]:
+    def get_results(self) -> list[EmployeeRecord]:
         return self._employees
 
-    def get_current_uid(self) -> Optional[str]:
+    def get_current_uid(self) -> str | None:
         if self._employees and not self._employee_removed:
             return self._employees[self._current_index].uid
         return None
 
-    def get_pay_classes(self) -> List[PayClassRecord]:
+    def get_pay_classes(self) -> list[PayClassRecord]:
         return self._pay_classes
 
-    def _open_payroll_class_dialog(self, initial_name: Optional[str] = None) -> None:
+    def _open_payroll_class_dialog(self, initial_name: str | None = None) -> None:
         employee_uid = self.get_current_uid()
         current_text = self.combo_pay_class.currentText()
         try:

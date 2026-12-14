@@ -1,4 +1,5 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PySide6.QtWidgets import (
@@ -7,6 +8,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsScene,
 )
+
 from ...application.dtos.collaboration_dtos import is_queued_takeoff_preview_uid
 from ...application.dtos.color_dtos import ColorWithOpacity
 from ...application.dtos.hotlink_dto import HotlinkDto
@@ -33,7 +35,7 @@ def _numeric_takeoff_uid(uid: str) -> int:
     return int(uid_text)
 
 
-def _takeoffs_in_draw_order(takeoffs: List[Takeoff]) -> List[Takeoff]:
+def _takeoffs_in_draw_order(takeoffs: list[Takeoff]) -> list[Takeoff]:
     indexed_takeoffs = list(enumerate(takeoffs))
 
     def sort_key(indexed_takeoff: tuple[int, Takeoff]) -> tuple[int, int, int]:
@@ -67,7 +69,7 @@ class SceneBuilder:
         spacing: float,
         line_width: float,
         orientation_angle: float | None = None,
-    ) -> Tuple[Optional[QBrush], List[QGraphicsPathItem]]:
+    ) -> tuple[QBrush | None, list[QGraphicsPathItem]]:
         return self._takeoff_renderer.build_pattern_fill(
             path,
             pattern_type,
@@ -83,7 +85,7 @@ class SceneBuilder:
         scene: QGraphicsScene,
         width: float,
         height: float,
-        color: Optional[QColor] = None,
+        color: QColor | None = None,
     ) -> QGraphicsRectItem:
         canvas = QGraphicsRectItem(0, 0, width, height)
         canvas.setBrush(QBrush(color or QColor(255, 255, 255)))
@@ -99,7 +101,7 @@ class SceneBuilder:
         pdf_height_pts: float,
         view_scale: float,
         rotation: int,
-    ) -> Dict:
+    ) -> dict:
         return build_page_info_util(
             page, pdf_width_pts, pdf_height_pts, view_scale, rotation
         )
@@ -107,14 +109,14 @@ class SceneBuilder:
     def add_takeoff_overlays(
         self,
         scene: QGraphicsScene,
-        takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, ColorWithOpacity],
-        page_info: Dict,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, ColorWithOpacity],
+        page_info: dict,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
-    ) -> Tuple[List[Any], Dict[str, List[Any]]]:
+    ) -> tuple[list[Any], dict[str, list[Any]]]:
         return self.add_takeoff_overlays_subset(
             scene=scene,
             all_takeoffs=takeoffs,
@@ -129,17 +131,17 @@ class SceneBuilder:
     def add_takeoff_overlays_subset(
         self,
         scene: QGraphicsScene,
-        all_takeoffs: List[Takeoff],
-        render_takeoffs: List[Takeoff],
-        conditions: Dict[str, Condition],
-        color_map: Dict[str, ColorWithOpacity],
-        page_info: Dict,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        all_takeoffs: list[Takeoff],
+        render_takeoffs: list[Takeoff],
+        conditions: dict[str, Condition],
+        color_map: dict[str, ColorWithOpacity],
+        page_info: dict,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
-    ) -> Tuple[List[Any], Dict[str, List[Any]]]:
+    ) -> tuple[list[Any], dict[str, list[Any]]]:
         takeoff_items = []
-        uid_to_items: Dict[str, List[Any]] = {}
+        uid_to_items: dict[str, list[Any]] = {}
         ordered_takeoffs = _takeoffs_in_draw_order(all_takeoffs)
         uid_to_draw_index = {
             str(takeoff.uid): draw_index
@@ -176,8 +178,8 @@ class SceneBuilder:
 
     def update_takeoff_overlay_z_values(
         self,
-        takeoffs: List[Takeoff],
-        uid_to_items: Dict[str, List[Any]],
+        takeoffs: list[Takeoff],
+        uid_to_items: dict[str, list[Any]],
     ) -> None:
         for draw_index, takeoff in enumerate(_takeoffs_in_draw_order(takeoffs)):
             for item in uid_to_items.get(str(takeoff.uid), []):
@@ -191,13 +193,13 @@ class SceneBuilder:
     def add_annotation_overlays(
         self,
         scene: QGraphicsScene,
-        annotations: List[Tuple[str, BidAnnotation]],
-        page_info: Dict,
-        current_bid_page_uid: Optional[str],
-    ) -> Tuple[
-        List[QGraphicsItem],
-        List[Tuple[QGraphicsItem, HotlinkDto]],
-        Dict[str, List[Any]],
+        annotations: list[tuple[str, BidAnnotation]],
+        page_info: dict,
+        current_bid_page_uid: str | None,
+    ) -> tuple[
+        list[QGraphicsItem],
+        list[tuple[QGraphicsItem, HotlinkDto]],
+        dict[str, list[Any]],
     ]:
         annotation_items = []
         hotlink_items = []

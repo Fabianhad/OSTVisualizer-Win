@@ -1,20 +1,39 @@
+import logging
+import os
+import sqlite3
+import unittest
+
+import pyodbc
+
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    CyclicBidOwnedReferenceError as _CyclicError,
+    DanglingBidOwnedReferenceError,
+    MissingBidOwnedUidError as _MissingUidError,
+)
+from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
+)
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
     _SqliteCursorWrapper,
     _SqliteDuplicateOps,
     _SqliteMdbOps,
     _SqliteRow,
-    _SqliteSchema,
 )
-import logging
-import pyodbc
-from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
-from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
-import unittest
-import sqlite3
-import os
+from tests.helpers.mdb.real_write_contract import (
+    ListParamConnection as _ListParamConnection,
+    ListParamCursor as _ListParamCursor,
+    RealContractOps,
+    contract_db,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from types import SimpleNamespace
+
+from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
 from ost_visualizer.domain.services.uom_service import (
     CALC_COUNT,
     CALC_LINEAR_BOTH_SIDES,
@@ -28,25 +47,16 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_M3,
     UOM_SQUARE_FEET,
 )
-from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
-from types import MappingProxyType, SimpleNamespace
 from ost_visualizer.infrastructure.mdb.components.constants import (
     PAGE_DELETE_CHILD_TABLES,
     TAKEOFF_REFERENCE_TABLES,
 )
 from tests.presentation.dialogs.cover_sheet.path_support import (
-    _AllDeleteColumnsSchema as _path_support__AllDeleteColumnsSchema,
-    _BulkDeleteCoverSheetOps as _path_support__BulkDeleteCoverSheetOps,
-    _CoverSheetSettingsOps as _path_support__CoverSheetSettingsOps,
-    _FakeConnection as _path_support__FakeConnection,
-    _FakeCursor as _path_support__FakeCursor,
-    _FakeLogger as _path_support__FakeLogger,
-    _FakeSchema as _path_support__FakeSchema,
-    _ScaleConnection as _path_support__ScaleConnection,
-    _ScaleCoverSheetOps as _path_support__ScaleCoverSheetOps,
-    _ScaleCursor as _path_support__ScaleCursor,
     _app as _path_support__app,
+    _BulkDeleteCoverSheetOps as _path_support__BulkDeleteCoverSheetOps,
     _cover_sheet_page_update as _path_support__cover_sheet_page_update,
+    _CoverSheetSettingsOps as _path_support__CoverSheetSettingsOps,
+    _ScaleCoverSheetOps as _path_support__ScaleCoverSheetOps,
 )
 
 
@@ -169,7 +179,7 @@ class SettingsOperationsSaveBidSelectedPageTests(_SettingsOperationsPersistenceF
         conn.execute("CREATE TABLE Bids (UID INTEGER PRIMARY KEY)")
         conn.execute("CREATE TABLE BidPages (UID INTEGER PRIMARY KEY, BidUID INTEGER)")
         conn.execute(
-            "CREATE TABLE BidSettings (" "BidUID INTEGER, BidPageSelectedUID INTEGER)"
+            "CREATE TABLE BidSettings (BidUID INTEGER, BidPageSelectedUID INTEGER)"
         )
         conn.execute("INSERT INTO Bids (UID) VALUES (1)")
         conn.execute("INSERT INTO BidPages (UID, BidUID) VALUES (10, 1)")
@@ -570,8 +580,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
         conn.execute("INSERT INTO Bids VALUES (1)")
         conn.execute("CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)")
         conn.execute(
-            "CREATE TABLE BidTakeoffs ("
-            "UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
         )
         conn.executemany("INSERT INTO BidPages VALUES (?, 1)", ((7,), (8,)))
         conn.executemany(
@@ -596,8 +605,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
             with self.subTest(table=table):
                 self.assertEqual(
                     conn.execute(
-                        f"SELECT UID, BidTakeoffFromUID, BidTakeoffToUID "
-                        f"FROM [{table}]"
+                        f"SELECT UID, BidTakeoffFromUID, BidTakeoffToUID FROM [{table}]"
                     ).fetchall(),
                     [(index * 10 + 3, 80, 81)],
                 )
@@ -625,8 +633,7 @@ class SettingsOperationsDeletePagesTests(_SettingsOperationsPersistenceFixture):
         conn.execute("CREATE TABLE Bids (UID INTEGER)")
         conn.execute("INSERT INTO Bids VALUES (1)")
         conn.execute(
-            "CREATE TABLE BidPages ("
-            "UID INTEGER, BidUID INTEGER, MasterPageUID INTEGER)"
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, MasterPageUID INTEGER)"
         )
         conn.executemany(
             "INSERT INTO BidPages VALUES (?, 1, NULL)",
@@ -1385,8 +1392,7 @@ class SettingsOperationsSaveCoverSheetTests(_SettingsOperationsPersistenceFixtur
                 )
                 self.assertEqual(
                     conn.execute(
-                        "SELECT UID, ParentUID, Name "
-                        "FROM BidPageFolders ORDER BY UID"
+                        "SELECT UID, ParentUID, Name FROM BidPageFolders ORDER BY UID"
                     ).fetchall(),
                     [
                         (
@@ -1487,8 +1493,7 @@ class SettingsOperationsSaveCoverSheetTests(_SettingsOperationsPersistenceFixtur
         )
         self.assertEqual(
             conn.execute(
-                "SELECT UID, BidUID, ParentUID, Name FROM BidPageFolders "
-                "ORDER BY UID"
+                "SELECT UID, BidUID, ParentUID, Name FROM BidPageFolders ORDER BY UID"
             ).fetchall(),
             [(4, 1, None, "Existing"), (5, 1, 4, "Level 1")],
         )
@@ -1633,8 +1638,7 @@ class SettingsOperationsSaveBidAreasTests(_SettingsOperationsPersistenceFixture)
         self.assertEqual(result, {})
         self.assertEqual(
             conn.execute(
-                "SELECT UID, MasterAreaUID, TranslateAreaUID "
-                "FROM BidAreaTranslations"
+                "SELECT UID, MasterAreaUID, TranslateAreaUID FROM BidAreaTranslations"
             ).fetchall(),
             [(23, 11, 11)],
         )
@@ -2503,8 +2507,7 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE Employees (UID INTEGER PRIMARY KEY)")
         conn.execute(
-            "CREATE TABLE BidEmployees ("
-            "UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
+            "CREATE TABLE BidEmployees (UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
         )
         conn.execute(
             "CREATE TABLE BidDPCSubscribers ("
@@ -2515,8 +2518,7 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
             "UID INTEGER PRIMARY KEY, BidEmployeeUID INTEGER)"
         )
         conn.execute(
-            "CREATE TABLE ConditionSets ("
-            "UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
+            "CREATE TABLE ConditionSets (UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
         )
         conn.executemany("INSERT INTO Employees VALUES (?)", ((7,), (8,)))
         conn.executemany("INSERT INTO BidEmployees VALUES (?, ?)", ((70, 7), (71, 8)))
@@ -2559,8 +2561,7 @@ class SettingsOperationsSaveEmployeesTests(_SettingsOperationsPersistenceFixture
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE Employees (UID INTEGER PRIMARY KEY)")
         conn.execute(
-            "CREATE TABLE BidEmployees ("
-            "UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
+            "CREATE TABLE BidEmployees (UID INTEGER PRIMARY KEY, EmployeeUID INTEGER)"
         )
         conn.execute(
             "CREATE TABLE BidDPCSubscribers ("
@@ -2642,8 +2643,10 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
             (
                 "Employees",
                 (
-                    "CREATE TABLE Employees ("
-                    "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)",
+                    (
+                        "CREATE TABLE Employees ("
+                        "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)"
+                    ),
                     "CREATE TABLE Bids (UID INTEGER, EstimatorUID INTEGER)",
                 ),
                 (
@@ -2736,8 +2739,10 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
             ),
             (
                 "Employees",
-                "CREATE TABLE Employees ("
-                "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)",
+                (
+                    "CREATE TABLE Employees ("
+                    "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)"
+                ),
                 lambda ops: ops.save_employees(
                     "large.mdb", {"new": [employee(index) for index in range(100)]}
                 ),
@@ -2823,8 +2828,10 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
             ),
             (
                 "Employees",
-                "CREATE TABLE Employees ("
-                "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)",
+                (
+                    "CREATE TABLE Employees ("
+                    "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)"
+                ),
                 lambda ops: ops.save_employees(
                     "malformed.mdb",
                     {"new": [duplicate_employee, second_employee]},
@@ -3021,12 +3028,16 @@ class SettingsOperationsSaveJobStatusesTests(_SettingsOperationsPersistenceFixtu
                 "Employees",
                 (
                     "CREATE TABLE Employees (UID INTEGER)",
-                    "CREATE TABLE Bids ("
-                    "UID INTEGER, EstimatorUID INTEGER, PrManagerUID INTEGER, "
-                    "JobSiteManagerUID INTEGER)",
+                    (
+                        "CREATE TABLE Bids ("
+                        "UID INTEGER, EstimatorUID INTEGER, PrManagerUID INTEGER, "
+                        "JobSiteManagerUID INTEGER)"
+                    ),
                     "CREATE TABLE BidEmployees (UID INTEGER, EmployeeUID INTEGER)",
-                    "CREATE TABLE BidDPCSubscribers ("
-                    "UID INTEGER, BidEmployeeUID INTEGER)",
+                    (
+                        "CREATE TABLE BidDPCSubscribers ("
+                        "UID INTEGER, BidEmployeeUID INTEGER)"
+                    ),
                     "CREATE TABLE BidTimeCards (UID INTEGER, BidEmployeeUID INTEGER)",
                     "CREATE TABLE ConditionSets (UID INTEGER, EmployeeUID INTEGER)",
                 ),
@@ -3247,23 +3258,29 @@ class SettingsOperationsGuardTests(unittest.TestCase):
         for table, call in cases:
             with self.subTest(table=table):
                 ops, _connection = self.ops(f"CREATE TABLE {table} (Name TEXT);")
-                message = self.logged_failure(lambda: call(ops), None)
+                message = self.logged_failure(
+                    lambda *, call=call, ops=ops: call(ops), None
+                )
                 self.assertRegex(message, f"Missing {table}.UID")
 
     def test_master_data_rows_with_a_duplicated_uid_are_never_deleted(self):
         cases = (
             (
                 "JobStatuses",
-                "CREATE TABLE Bids (UID INTEGER, JobStatusUID INTEGER);"
-                "INSERT INTO Bids VALUES (1, 5);",
+                (
+                    "CREATE TABLE Bids (UID INTEGER, JobStatusUID INTEGER);"
+                    "INSERT INTO Bids VALUES (1, 5);"
+                ),
                 "SELECT JobStatusUID FROM Bids",
                 [(5,)],
                 lambda ops: ops.save_job_statuses("x.mdb", {"deleted_uids": ["5"]}),
             ),
             (
                 "PayClasses",
-                "CREATE TABLE Employees (UID INTEGER, PayClassUID INTEGER);"
-                "INSERT INTO Employees VALUES (1, 5);",
+                (
+                    "CREATE TABLE Employees (UID INTEGER, PayClassUID INTEGER);"
+                    "INSERT INTO Employees VALUES (1, 5);"
+                ),
                 "SELECT PayClassUID FROM Employees",
                 [(5,)],
                 lambda ops: ops.save_pay_classes("x.mdb", {"deleted_uids": ["5"]}),
@@ -3282,7 +3299,9 @@ class SettingsOperationsGuardTests(unittest.TestCase):
                     f"CREATE TABLE {table} (UID INTEGER, Name TEXT);"
                     f"INSERT INTO {table} VALUES (5, 'a'), (5, 'b'), (6, 'c');" + extra
                 )
-                message = self.logged_failure(lambda: call(ops), None)
+                message = self.logged_failure(
+                    lambda *, call=call, ops=ops: call(ops), None
+                )
                 self.assertRegex(message, "duplicate")
                 self.assertEqual(
                     connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone(), (3,)
@@ -4508,12 +4527,11 @@ class MasterDataWriteFailurePolicyTests(unittest.TestCase):
     """A failing row write is skipped under the tolerant policy and raised under the strict one."""
 
     def _case(self, table, columns, rows, event="UPDATE"):
-        conn = _contract_db(
+        return _contract_db(
             f"CREATE TABLE {table} ({columns})",
             *[f"INSERT INTO {table} VALUES {row}" for row in rows],
             _POISON_TRIGGER.format(event=event, table=table),
         )
-        return conn
 
     def test_a_failing_job_status_update_is_skipped_but_later_updates_still_run(self):
         for ops_class, raises in (
@@ -4665,11 +4683,13 @@ class CoverSheetPageAndFolderContractTests(unittest.TestCase):
         "CREATE TABLE Bids (UID INTEGER, JobName TEXT)",
         "INSERT INTO Bids VALUES (1, 'Job')",
         "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, ParentUID INTEGER)",
-        "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, SheetNo TEXT, Name TEXT, "
-        "Width REAL, Height REAL, ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, "
-        "RasterDrawMethod INTEGER, ScaleStyle INTEGER, GUID TEXT, Index1 INTEGER, "
-        "Sequence INTEGER, MultiPageCount INTEGER, ImagePath TEXT, OverlayImagePath TEXT, "
-        "BidPageFolderUID INTEGER)",
+        (
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, SheetNo TEXT, Name TEXT, "
+            "Width REAL, Height REAL, ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, "
+            "RasterDrawMethod INTEGER, ScaleStyle INTEGER, GUID TEXT, Index1 INTEGER, "
+            "Sequence INTEGER, MultiPageCount INTEGER, ImagePath TEXT, OverlayImagePath TEXT, "
+            "BidPageFolderUID INTEGER)"
+        ),
     )
     _PAGE = (
         "SELECT SheetNo, Name, Width, Height, ScaleFactor1, ScaleFactor2, Show, "
@@ -5097,21 +5117,21 @@ class CoverSheetOperationLabelTests(unittest.TestCase):
 
 
 def _employee(uid, **overrides):
-    values = dict(
-        uid=uid,
-        employee_no="E",
-        first_name="First",
-        last_name="Last",
-        address1="A1",
-        address2="A2",
-        city="City",
-        state="ST",
-        zip="12345",
-        home_phone="H",
-        mobile_phone="M",
-        email="e@x",
-        pay_class_uid="",
-    )
+    values = {
+        "uid": uid,
+        "employee_no": "E",
+        "first_name": "First",
+        "last_name": "Last",
+        "address1": "A1",
+        "address2": "A2",
+        "city": "City",
+        "state": "ST",
+        "zip": "12345",
+        "home_phone": "H",
+        "mobile_phone": "M",
+        "email": "e@x",
+        "pay_class_uid": "",
+    }
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -5297,7 +5317,10 @@ class EmployeeSaveContractTests(unittest.TestCase):
         self.assertEqual(
             _RealContractOps(conn).save_employees("x.mdb", {"deleted_uids": ["1"]}), {}
         )
-        q = lambda sql: conn.execute(sql).fetchall()
+
+        def q(sql):
+            return conn.execute(sql).fetchall()
+
         self.assertEqual(q("SELECT UID FROM Employees"), [(2,)])
         self.assertEqual(
             q(
@@ -5393,8 +5416,10 @@ class _AreaFixture:
         "CREATE TABLE Bids (UID INTEGER)",
         "INSERT INTO Bids VALUES (1)",
         "INSERT INTO Bids VALUES (2)",
-        "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER, ParentUID INTEGER, Name TEXT, "
-        "Sequence INTEGER, WasSent INTEGER, GUID TEXT)",
+        (
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER, ParentUID INTEGER, Name TEXT, "
+            "Sequence INTEGER, WasSent INTEGER, GUID TEXT)"
+        ),
         "INSERT INTO BidAreas VALUES (10, 1, NULL, 'Root', 1, 1, '{R}')",
         "INSERT INTO BidAreas VALUES (11, 1, 10, 'Child', 2, 1, '{C}')",
         "INSERT INTO BidAreas VALUES (12, 1, NULL, 'Other', 3, 1, '{O}')",
@@ -5523,7 +5548,10 @@ class BidAreaSaveContractTests(unittest.TestCase, _AreaFixture):
             ),
             {},
         )
-        q = lambda sql: conn.execute(sql).fetchall()
+
+        def q(sql):
+            return conn.execute(sql).fetchall()
+
         self.assertEqual(q("SELECT UID FROM BidAreas WHERE UID = 12"), [])
         self.assertEqual(q("SELECT COUNT(*) FROM BidAreas"), [(3,)])
         self.assertEqual(
@@ -5858,17 +5886,27 @@ class MeasureBaseNormalizationTests(unittest.TestCase):
     _DDL = (
         "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
         "INSERT INTO Bids VALUES (1, 'Job', 0)",
-        "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1 INTEGER, "
-        "UOM2 INTEGER, UOM3 INTEGER, Quantity1 INTEGER, Quantity2 INTEGER, Quantity3 INTEGER)",
+        (
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1 INTEGER, "
+            "UOM2 INTEGER, UOM3 INTEGER, Quantity1 INTEGER, Quantity2 INTEGER, Quantity3 INTEGER)"
+        ),
         "CREATE TABLE WriteLog (Col TEXT, UID INTEGER)",
-        "CREATE TRIGGER log_uom1 AFTER UPDATE OF UOM1 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM1', NEW.UID); END",
-        "CREATE TRIGGER log_uom2 AFTER UPDATE OF UOM2 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM2', NEW.UID); END",
-        "CREATE TRIGGER log_uom3 AFTER UPDATE OF UOM3 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM3', NEW.UID); END",
-        "CREATE TRIGGER log_name AFTER UPDATE OF Name ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('Name', NEW.UID); END",
+        (
+            "CREATE TRIGGER log_uom1 AFTER UPDATE OF UOM1 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM1', NEW.UID); END"
+        ),
+        (
+            "CREATE TRIGGER log_uom2 AFTER UPDATE OF UOM2 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM2', NEW.UID); END"
+        ),
+        (
+            "CREATE TRIGGER log_uom3 AFTER UPDATE OF UOM3 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM3', NEW.UID); END"
+        ),
+        (
+            "CREATE TRIGGER log_name AFTER UPDATE OF Name ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('Name', NEW.UID); END"
+        ),
     )
 
     def _db(self, *rows):
@@ -6423,11 +6461,16 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
                 )
 
     def test_blank_folder_spellings_never_require_a_folder_table(self):
-        no_folders = tuple(
-            s for s in self._DDL if "BidPageFolders" not in s and "BidPages" not in s
-        ) + (
-            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT, Width REAL, Height REAL, "
-            "ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, OverlayImagePath TEXT)",
+        no_folders = (
+            *tuple(
+                s
+                for s in self._DDL
+                if "BidPageFolders" not in s and "BidPages" not in s
+            ),
+            (
+                "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT, Width REAL, Height REAL, "
+                "ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, OverlayImagePath TEXT)"
+            ),
             "INSERT INTO BidPages VALUES (10, 1, 'P', 1.0, 1.0, 0.25, 12.0, 0, '')",
         )
         for blank in ("", 0, "0", None):
@@ -6445,15 +6488,14 @@ class CoverSheetFolderEdgeContractTests(unittest.TestCase):
                 self.assertIs(self._save(conn, {"pages": [page]}), True)
 
     def test_blank_parent_spellings_never_require_hierarchy_support(self):
-        flat = tuple(
-            (
+        flat = (
+            *tuple(
                 s.replace(", ParentUID INTEGER)", ")")
                 if "CREATE TABLE BidPageFolders" in s
                 else s
-            )
-            for s in self._DDL
-            if not s.startswith("INSERT INTO BidPageFolders")
-        ) + (
+                for s in self._DDL
+                if not s.startswith("INSERT INTO BidPageFolders")
+            ),
             "INSERT INTO BidPageFolders VALUES (5, 1, 'Root')",
             "INSERT INTO BidPageFolders VALUES (6, 1, 'Child')",
         )
@@ -6678,7 +6720,7 @@ class MeasureBaseColumnSemanticsTests(unittest.TestCase):
     def _run(self, rows, metric_target=1, columns=None):
         conn = _contract_db(
             "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
-            "INSERT INTO Bids VALUES (1, 'Job', %d)" % (1 - metric_target),
+            f"INSERT INTO Bids VALUES (1, 'Job', {1 - metric_target:d})",
             "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1 INTEGER, "
             "UOM2 INTEGER, UOM3 INTEGER, Quantity1 INTEGER, Quantity2 INTEGER, Quantity3 INTEGER)",
             "CREATE TABLE WriteLog (Col TEXT, UID INTEGER)",
@@ -7387,15 +7429,23 @@ class ConditionValueShapeTests(unittest.TestCase):
     _DDL = (
         "CREATE TABLE Bids (UID INTEGER, JobName TEXT, MeasureBase INTEGER)",
         "INSERT INTO Bids VALUES (1, 'Job', 0)",
-        "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1, UOM2, UOM3, "
-        "Quantity1, Quantity2, Quantity3)",
+        (
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, UOM1, UOM2, UOM3, "
+            "Quantity1, Quantity2, Quantity3)"
+        ),
         "CREATE TABLE WriteLog (Col TEXT, UID INTEGER)",
-        "CREATE TRIGGER log_uom1 AFTER UPDATE OF UOM1 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM1', NEW.UID); END",
-        "CREATE TRIGGER log_uom2 AFTER UPDATE OF UOM2 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM2', NEW.UID); END",
-        "CREATE TRIGGER log_uom3 AFTER UPDATE OF UOM3 ON BidConditions "
-        "BEGIN INSERT INTO WriteLog VALUES ('UOM3', NEW.UID); END",
+        (
+            "CREATE TRIGGER log_uom1 AFTER UPDATE OF UOM1 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM1', NEW.UID); END"
+        ),
+        (
+            "CREATE TRIGGER log_uom2 AFTER UPDATE OF UOM2 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM2', NEW.UID); END"
+        ),
+        (
+            "CREATE TRIGGER log_uom3 AFTER UPDATE OF UOM3 ON BidConditions "
+            "BEGIN INSERT INTO WriteLog VALUES ('UOM3', NEW.UID); END"
+        ),
     )
 
     def test_text_coded_conditions_are_converted_exactly_as_integer_coded_ones(self):
@@ -7543,20 +7593,6 @@ class PageDeleteTextUidTests(unittest.TestCase):
 # substrings, so a changed tail such as the final full stop went unnoticed),
 # iterable inputs of the folder validator and driver-typed identifier reads.
 # ---------------------------------------------------------------------------
-from ost_visualizer.infrastructure.database.bid_owned_identity import (  # noqa: E402
-    CyclicBidOwnedReferenceError as _CyclicError,
-    DanglingBidOwnedReferenceError,
-    MissingBidOwnedUidError as _MissingUidError,
-)
-from tests.helpers.mdb.real_write_contract import (  # noqa: E402
-    ListParamConnection as _ListParamConnection,
-    ListParamCursor as _ListParamCursor,
-)
-from ost_visualizer.shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-    SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
-)
 
 
 class StoredFallbackNameTests(unittest.TestCase):
@@ -7724,22 +7760,26 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
         for field, expected in (
             (
                 "job_status_uid",
-                "This OST database does not support Job Status selection because "
-                "JobStatuses is unavailable.",
+                (
+                    "This OST database does not support Job Status selection because "
+                    "JobStatuses is unavailable."
+                ),
             ),
             (
                 "estimator_uid",
-                "This OST database does not support Estimator selection because "
-                "Employees is unavailable.",
+                (
+                    "This OST database does not support Estimator selection because "
+                    "Employees is unavailable."
+                ),
             ),
         ):
             with self.subTest(field=field):
                 conn = _contract_db(*ddl)
                 self.assertEqual(
                     self.logged(
-                        lambda: _RealContractOps(conn).save_cover_sheet(
-                            "x.mdb", "1", {field: 5}
-                        )
+                        lambda *, conn=conn, field=field: _RealContractOps(
+                            conn
+                        ).save_cover_sheet("x.mdb", "1", {field: 5})
                     ),
                     expected,
                 )
@@ -7765,9 +7805,11 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
 
     # ---- master data and selected page: the missing-table sentences
     def test_each_save_without_its_table_names_the_missing_feature(self):
-        empty = lambda: _contract_db(
-            "CREATE TABLE Bids (UID INTEGER)", "INSERT INTO Bids VALUES (1)"
-        )
+        def empty():
+            return _contract_db(
+                "CREATE TABLE Bids (UID INTEGER)", "INSERT INTO Bids VALUES (1)"
+            )
+
         cases = (
             (
                 lambda ops: ops.save_job_statuses("x.mdb", {}),
@@ -7798,7 +7840,10 @@ class SettingsExactMessageTests(unittest.TestCase, _ValidatorHarness, _AreaFixtu
             with self.subTest(expected=expected):
                 conn = empty()
                 self.assertEqual(
-                    self.logged(lambda: call(_RealContractOps(conn))), expected
+                    self.logged(
+                        lambda *, call=call, conn=conn: call(_RealContractOps(conn))
+                    ),
+                    expected,
                 )
 
     # ---- bid area validator
@@ -7946,7 +7991,7 @@ class _TextUidCursor(_ListParamCursor):
                 row._columns,
                 [
                     f"{v:04d}" if n == "UID" else v
-                    for n, v in zip(row._columns, row._values)
+                    for n, v in zip(row._columns, row._values, strict=False)
                 ],
             )
             for row in rows

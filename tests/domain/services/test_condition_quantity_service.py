@@ -1,12 +1,14 @@
 import math
 import unittest
+from dataclasses import replace
+from typing import ClassVar
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.condition_quantity_service import (
     compute_page_quantities,
     compute_takeoff_cubic_yards,
 )
-from dataclasses import replace
 from ost_visualizer.domain.services.uom_service import (
     CALC_AREA,
     CALC_COUNT,
@@ -150,16 +152,16 @@ class TakeoffLifecycleQuantityTests(unittest.TestCase):
 
 class ConditionQuantityServiceExactTests(unittest.TestCase):
     def area_condition(self, **changes):
-        base = dict(
-            uid="a",
-            condition_type=Condition.TYPE_AREA,
-            calc_type1=CALC_AREA,
-            uom1=UOM_SQUARE_INCHES,
-            calc_type2=CALC_AREA,
-            uom2=UOM_SQUARE_INCHES,
-            calc_type3=CALC_COUNT,
-            uom3=0,
-        )
+        base = {
+            "uid": "a",
+            "condition_type": Condition.TYPE_AREA,
+            "calc_type1": CALC_AREA,
+            "uom1": UOM_SQUARE_INCHES,
+            "calc_type2": CALC_AREA,
+            "uom2": UOM_SQUARE_INCHES,
+            "calc_type3": CALC_COUNT,
+            "uom3": 0,
+        }
         base.update(changes)
         return Condition(**base)
 
@@ -505,7 +507,7 @@ class ConditionQuantityRootSentinelTests(unittest.TestCase):
 
 
 class EverySupportedConditionTypeQuantityTests(unittest.TestCase):
-    SQUARE = [0, 0, 10, 0, 10, 10, 0, 10]
+    SQUARE: ClassVar[list] = [0, 0, 10, 0, 10, 10, 0, 10]
 
     def quantities(self, condition_type, calc_type, uom, position, **dimensions):
         condition = Condition(
@@ -548,7 +550,7 @@ class EverySupportedConditionTypeQuantityTests(unittest.TestCase):
 
 
 class UnsupportedConditionTypePageTests(unittest.TestCase):
-    SQUARE = [0, 0, 10, 0, 10, 10, 0, 10]
+    SQUARE: ClassVar[list] = [0, 0, 10, 0, 10, 10, 0, 10]
 
     def conditions(self, bad_type=7):
         return {
@@ -636,16 +638,16 @@ class UnsupportedConditionTypePageTests(unittest.TestCase):
 
 class UnsupportedConditionTypeBoundaryTests(unittest.TestCase):
     LOGGER = "ost_visualizer.domain.services.condition_quantity_service"
-    SQUARE = [0, 0, 10, 0, 10, 10, 0, 10]
+    SQUARE: ClassVar[list] = [0, 0, 10, 0, 10, 10, 0, 10]
 
     def area(self, uid="good", **changes):
-        base = dict(
-            uid=uid,
-            name="Slab",
-            condition_type=Condition.TYPE_AREA,
-            calc_type1=CALC_AREA,
-            uom1=UOM_SQUARE_INCHES,
-        )
+        base = {
+            "uid": uid,
+            "name": "Slab",
+            "condition_type": Condition.TYPE_AREA,
+            "calc_type1": CALC_AREA,
+            "uom1": UOM_SQUARE_INCHES,
+        }
         base.update(changes)
         return Condition(**base)
 
@@ -673,8 +675,10 @@ class UnsupportedConditionTypeBoundaryTests(unittest.TestCase):
                 (
                     "WARNING",
                     self.LOGGER,
-                    "Skipping quantities for condition bad ('Foreign'): "
-                    "unsupported condition type 7",
+                    (
+                        "Skipping quantities for condition bad ('Foreign'): "
+                        "unsupported condition type 7"
+                    ),
                 )
             ],
         )
@@ -705,10 +709,14 @@ class UnsupportedConditionTypeBoundaryTests(unittest.TestCase):
         self.assertEqual(
             messages,
             [
-                "Skipping quantities for condition bad ('First'): "
-                "unsupported condition type 7",
-                "Skipping quantities for condition worse ('Second'): "
-                "unsupported condition type -3",
+                (
+                    "Skipping quantities for condition bad ('First'): "
+                    "unsupported condition type 7"
+                ),
+                (
+                    "Skipping quantities for condition worse ('Second'): "
+                    "unsupported condition type -3"
+                ),
             ],
         )
 
@@ -772,7 +780,7 @@ class UnsupportedConditionTypeBoundaryTests(unittest.TestCase):
 
 
 class ChildKindAndRoundingBoundaryTests(unittest.TestCase):
-    SQUARE = [0, 0, 10, 0, 10, 10, 0, 10]
+    SQUARE: ClassVar[list] = [0, 0, 10, 0, 10, 10, 0, 10]
 
     def attachment_aware_area(self):
         return Condition(
@@ -896,7 +904,7 @@ class ChildKindAndRoundingBoundaryTests(unittest.TestCase):
 class ForwardedConditionParameterTests(unittest.TestCase):
     """Every Condition/Takeoff parameter reaches the calculator, slot by slot."""
 
-    BOX = [0, 0, 22, 0, 22, 10, 0, 10]
+    BOX: ClassVar[list] = [0, 0, 22, 0, 22, 10, 0, 10]
 
     def page(self, condition, takeoff):
         return compute_page_quantities({"c": condition}, [takeoff])["c"]
@@ -1028,8 +1036,8 @@ class ForwardedConditionParameterTests(unittest.TestCase):
 
 
 class PageUidComparisonTests(unittest.TestCase):
-    SQUARE = [0, 0, 10, 0, 10, 10, 0, 10]
-    HOLE = [0, 0, 2, 0, 2, 2, 0, 2]
+    SQUARE: ClassVar[list] = [0, 0, 10, 0, 10, 10, 0, 10]
+    HOLE: ClassVar[list] = [0, 0, 2, 0, 2, 2, 0, 2]
 
     def condition(self):
         return Condition(
@@ -1068,7 +1076,7 @@ class CubicYardForwardingTests(unittest.TestCase):
     CY = 46656.0  # cubic inches per cubic yard
 
     def area(self, **changes):
-        base = dict(uid="a", condition_type=Condition.TYPE_AREA, thickness=324.0)
+        base = {"uid": "a", "condition_type": Condition.TYPE_AREA, "thickness": 324.0}
         base.update(changes)
         return Condition(**base)
 

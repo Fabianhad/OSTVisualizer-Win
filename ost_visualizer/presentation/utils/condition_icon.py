@@ -1,5 +1,7 @@
 from functools import lru_cache
+
 from PySide6 import QtGui
+
 from ...domain.entities import pattern as _pattern
 
 COLOR_BOX_SIZE = 12

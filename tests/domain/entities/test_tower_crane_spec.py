@@ -1,5 +1,6 @@
 import copy
 import unittest
+
 from ost_visualizer.domain.entities import tower_crane_spec as crane
 from ost_visualizer.domain.entities.tower_crane_spec import (
     TowerCraneCatalog,
@@ -14,8 +15,8 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_models import 
     tower_crane_kit,
 )
 from ost_visualizer.shared.texts import (
-    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE,
     TOWER_CRANE_SPEC_MESSAGE_HOOK_AND_HOOKHEIGHT_ARE_BOTH_GIVEN,
+    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE,
     TOWER_CRANE_SPEC_MESSAGE_TROLLEY_POSITION_OUTSIDE_ITS_TRAVEL,
 )
 
@@ -356,7 +357,10 @@ class TowerCraneSectionNoteTests(unittest.TestCase):
 
         for model in CATALOG.models:
             prefix = f"model={model.id} "
-            top = lambda n, m=model: (m.mast_base_m + n * m.mast_pitch_m) / 0.3048
+
+            def top(n, m=model):
+                return (m.mast_base_m + n * m.mast_pitch_m) / 0.3048
+
             for feet in (30.0, 75.0, 131.2, 200.0):
                 with self.subTest(model=model.id, jib=feet):
                     best = nearest(model.jib_range, model.jib_tip_ft, feet)
@@ -536,9 +540,11 @@ class TowerCraneModelTests(unittest.TestCase):
             (bad_id, "not valid"),
             (bad_default, "outside 1 to 80"),
         ):
-            with self.subTest(message=message):
-                with self.assertRaisesRegex(ValueError, message):
-                    TowerCraneModel.from_kit_metadata(kit)
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                TowerCraneModel.from_kit_metadata(kit)
 
     def test_a_catalog_refuses_two_models_with_one_id(self):
         with self.assertRaisesRegex(ValueError, "repeat"):

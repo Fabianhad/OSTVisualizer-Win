@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+
 from ost_visualizer.application.services.project_write_service import (
     DeleteValidationResult,
     WriteReloadResult,

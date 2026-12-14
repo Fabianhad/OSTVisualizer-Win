@@ -1,5 +1,6 @@
 import math
-from typing import Dict, List, Optional, Sequence, Union
+from collections.abc import Sequence
+
 from ..application.dtos.mesh_geometry_dto import MeshGeometry
 from ..application.dtos.page_visualization_page_dto import PageVisualizationPageDto
 from ..application.dtos.scene_data_dto import ScenePageImageLayer
@@ -33,7 +34,6 @@ from ..presentation.visualization.renderers.threejs.threejs_renderer import (
 )
 from ..presentation.visualization.services.color_service import ColorService
 from ..presentation.visualization.utils.mesh import meshes_to_geometries
-from .utils.filename import sanitize_filename
 from ..shared.texts import (
     EXPORT_SERVICE_TITLE_3D_VIEW,
     I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
@@ -41,9 +41,10 @@ from ..shared.texts import (
     VISUALIZATION_PROVIDER_LABEL_MORE_PAGES_FILE_NAME,
     VISUALIZATION_PROVIDER_LABEL_ONE_PAGE_FILE_NAME,
     VISUALIZATION_PROVIDER_LABEL_TWO_PAGES_FILE_NAME,
-    VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGES_AS,
     VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGE_AS,
+    VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGES_AS,
 )
+from .utils.filename import sanitize_filename
 
 _MAX_EXPORT_FILENAME_LENGTH = 255
 _EXPORTABLE_CONDITION_TYPES = frozenset(
@@ -69,7 +70,7 @@ def _export_dialog_title(format_name: str, page_count: int) -> str:
 def _prepare_export_filename(
     format_extension: str,
     bid_name: str,
-    page_names: List[str],
+    page_names: list[str],
 ) -> str:
     clean_bid_name = sanitize_filename(bid_name)
     clean_names = [sanitize_filename(name) for name in page_names]
@@ -126,14 +127,14 @@ class _MeshGeneratorAdapter(IMeshGenerator):
 
     def generate_meshes(
         self,
-        bid_conditions: Dict,
-        bid_takeoffs: List,
-        page_area_selections: Optional[Dict] = None,
+        bid_conditions: dict,
+        bid_takeoffs: list,
+        page_area_selections: dict | None = None,
         display_mode: str = Config.DISPLAY_MODE_SOLID,
         grayscale_enabled: bool = True,
         *,
         inactive_object_color: str,
-        page_infos: Optional[Dict] = None,
+        page_infos: dict | None = None,
     ):
         coord_system = self._coord_factory.create()
         coordinate_systems_by_page = {}
@@ -190,21 +191,21 @@ class _HtmlRendererAdapter(IHtmlRenderer):
 
     def render(
         self,
-        bid_conditions: Dict[str, Condition],
-        bid_takeoffs: List[Takeoff],
+        bid_conditions: dict[str, Condition],
+        bid_takeoffs: list[Takeoff],
         output_path: str,
         title: str = I_HTML_RENDERER_TITLE_3D_VISUALIZATION,
         display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
         display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
         display_modes_synced: bool = True,
         grayscale_enabled: bool = True,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        page_area_selections: dict[str, str | None] | None = None,
         auto_open: bool = False,
-        pages: Optional[List[PageVisualizationPageDto]] = None,
+        pages: list[PageVisualizationPageDto] | None = None,
         active_page_uid: str = "",
-        layers: Optional[List[BidLayer]] = None,
-        areas: Optional[List[BidArea]] = None,
-        page_image_layer: Optional[ScenePageImageLayer] = None,
+        layers: list[BidLayer] | None = None,
+        areas: list[BidArea] | None = None,
+        page_image_layer: ScenePageImageLayer | None = None,
         *,
         inactive_object_color: str,
         include_elevation_callouts: bool,
@@ -276,10 +277,10 @@ class _ExportStrategyAdapter(IExportStrategy):
     def get_dialog_title(self, page_count: int) -> str:
         return _export_dialog_title(self._name, page_count)
 
-    def prepare_filename(self, bid_name: str, page_names: List[str]) -> str:
+    def prepare_filename(self, bid_name: str, page_names: list[str]) -> str:
         return _prepare_export_filename(self._extension, bid_name, page_names)
 
-    def prepare_title(self, bid_name: str, page_names: List[str]) -> Optional[str]:
+    def prepare_title(self, bid_name: str, page_names: list[str]) -> str | None:
         return None
 
     def get_export_options(self, config: Config, page_area_selections=None):
@@ -298,17 +299,16 @@ class _ExportStrategyAdapter(IExportStrategy):
         return export_options
 
     def execute_export(
-        self, bid_conditions: Dict, takeoffs: List, output_path: str, **export_options
+        self, bid_conditions: dict, takeoffs: list, output_path: str, **export_options
     ) -> bool:
         coord_system = self._coord_factory.create()
         exporter = self._exporter_class(
             coord_system, self._color_service, self._takeoff_service
         )
         try:
-            result = exporter.export(
+            return exporter.export(
                 bid_conditions, takeoffs, output_path, **export_options
             )
-            return result
         finally:
             del exporter
 
@@ -330,7 +330,7 @@ class _HtmlExportStrategyAdapter(IExportStrategy):
     def get_dialog_title(self, page_count: int) -> str:
         return _export_dialog_title(self._name, page_count)
 
-    def prepare_filename(self, bid_name: str, page_names: List[str]) -> str:
+    def prepare_filename(self, bid_name: str, page_names: list[str]) -> str:
         return _prepare_export_filename(self._extension, bid_name, page_names)
 
     def get_export_options(self, config: Config, page_area_selections=None):
@@ -350,11 +350,11 @@ class _HtmlExportStrategyAdapter(IExportStrategy):
             export_options["page_area_selections"] = page_area_selections
         return export_options
 
-    def prepare_title(self, bid_name: str, page_names: List[str]) -> str:
+    def prepare_title(self, bid_name: str, page_names: list[str]) -> str:
         return bid_name.strip()
 
     def execute_export(
-        self, bid_conditions: Dict, takeoffs: List, output_path: str, **export_options
+        self, bid_conditions: dict, takeoffs: list, output_path: str, **export_options
     ) -> bool:
         exportable_takeoffs = [
             t
@@ -402,7 +402,7 @@ class VisualizationProvider(IVisualizationProvider):
         self._html_renderer = _HtmlRendererAdapter(
             self._coord_factory, self._color_service, takeoff_service
         )
-        self._strategies: Dict[str, IExportStrategy] = {
+        self._strategies: dict[str, IExportStrategy] = {
             "obj": _ExportStrategyAdapter(
                 "OBJ",
                 "obj",
@@ -433,7 +433,7 @@ class VisualizationProvider(IVisualizationProvider):
     def get_mesh_generator(self) -> IMeshGenerator:
         return self._mesh_generator
 
-    def get_export_strategy(self, format_key: str) -> Optional[IExportStrategy]:
+    def get_export_strategy(self, format_key: str) -> IExportStrategy | None:
         return self._strategies.get(format_key)
 
     def get_available_formats(self) -> list[str]:
@@ -442,6 +442,6 @@ class VisualizationProvider(IVisualizationProvider):
     def convert_meshes_to_geometries(
         self,
         meshes: Sequence[MeshData],
-        mesh_colors: Dict[str, Union[str, Dict[str, object]]],
-    ) -> List[MeshGeometry]:
+        mesh_colors: dict[str, str | dict[str, object]],
+    ) -> list[MeshGeometry]:
         return meshes_to_geometries(meshes, mesh_colors, self._color_service)

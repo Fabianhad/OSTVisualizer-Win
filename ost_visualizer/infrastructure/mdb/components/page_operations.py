@@ -1,5 +1,7 @@
 import math
+
 import pyodbc
+
 from ....application.dtos.page_write_errors import PageScaleRangeError
 from ....domain.entities.annotation import annotation_rotation_index
 from ....domain.entities.area import UNASSIGNED_AREA_UID
@@ -9,6 +11,10 @@ from ....domain.services.page_scale_transform import (
     SCALE_EPSILON,
     rescale_position_values,
 )
+from ....shared.texts import (
+    PAGE_OPERATIONS_LOG_SKIPPING_PAGE_SCALE_RESCALE_FOR_UID,
+    PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+)
 from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 from ...database.bid_owned_identity import (
     require_existing_bid_scoped_uid_match,
@@ -16,8 +22,8 @@ from ...database.bid_owned_identity import (
 )
 from .constants import PAGE_CONTENT_TABLES
 from .legend_position import (
-    rescale_legend_position,
     require_storable_scaled_values,
+    rescale_legend_position,
 )
 from .overlay_rect import (
     overlay_path_storage_identity,
@@ -26,14 +32,10 @@ from .overlay_rect import (
     serialize_overlay_rect_storage,
 )
 from .serialization import parse_position_storage, serialize_position_for_table
-from ....shared.texts import (
-    PAGE_OPERATIONS_LOG_SKIPPING_PAGE_SCALE_RESCALE_FOR_UID,
-    PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-)
 
 
 class PageOperationsMixin:
-    _POSITION_TABLES = PAGE_CONTENT_TABLES + ("BidTypGroupViews",)
+    _POSITION_TABLES = (*PAGE_CONTENT_TABLES, "BidTypGroupViews")
 
     def save_page_scale(
         self, db_path: str, page_uid: str, sf1: float, sf2: float

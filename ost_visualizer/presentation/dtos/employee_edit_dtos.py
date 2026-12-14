@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import asdict, dataclass
+
 from ...domain.entities.employee import Employee, PayClass
 
 
@@ -10,7 +12,7 @@ class PayClassRecord:
     is_new: bool = False
 
     @classmethod
-    def from_pay_class(cls, pc: PayClass) -> "PayClassRecord":
+    def from_pay_class(cls, pc: PayClass) -> PayClassRecord:
         return cls(uid=pc.uid, name=pc.name)
 
     def to_pay_class(self) -> PayClass:
@@ -39,7 +41,7 @@ class EmployeeRecord:
         return f"{self.first_name} {self.last_name}".strip() or str(self.uid)
 
     @classmethod
-    def from_employee(cls, emp: Employee) -> "EmployeeRecord":
+    def from_employee(cls, emp: Employee) -> EmployeeRecord:
         return cls(
             uid=emp.uid,
             employee_no=emp.employee_no,
@@ -57,8 +59,8 @@ class EmployeeRecord:
         )
 
     def with_authoritative_updates(
-        self, previous: "EmployeeRecord", current: "EmployeeRecord"
-    ) -> "EmployeeRecord":
+        self, previous: EmployeeRecord, current: EmployeeRecord
+    ) -> EmployeeRecord:
         draft_values = asdict(self)
         previous_values = asdict(previous)
         for name, value in asdict(current).items():

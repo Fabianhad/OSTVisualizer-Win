@@ -4,6 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.license_view_model_dto import LicenseViewModelDto
 from ost_visualizer.presentation.coordinators import (
     license_ui_coordinator as license_ui_coordinator_module,
@@ -11,8 +14,6 @@ from ost_visualizer.presentation.coordinators import (
 from ost_visualizer.presentation.coordinators.license_ui_coordinator import (
     LicenseUICoordinator,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 from tests.presentation.utils.dialog_lifecycle_support import (
     FakeEventBus as _dialog_lifecycle_support_FakeEventBus,
     FakeLicenseOrchestrator as _dialog_lifecycle_support_FakeLicenseOrchestrator,
@@ -199,13 +200,15 @@ class DialogLifecycleTests(unittest.TestCase):
             def deleteLater(self):
                 pass
 
-        with patch.object(
-            license_ui_coordinator_module,
-            "LicenseDialog",
-            RaisingLicenseDialog,
+        with (
+            patch.object(
+                license_ui_coordinator_module,
+                "LicenseDialog",
+                RaisingLicenseDialog,
+            ),
+            self.assertRaisesRegex(RuntimeError, "dialog failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "dialog failed"):
-                coordinator.show_dialog()
+            coordinator.show_dialog()
         self.assertTrue(dialogs[0].cleaned)
         self.assertEqual(status_updates, [False])
 

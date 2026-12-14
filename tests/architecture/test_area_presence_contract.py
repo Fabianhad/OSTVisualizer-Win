@@ -1,5 +1,6 @@
 import ast
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _COORDINATOR = (

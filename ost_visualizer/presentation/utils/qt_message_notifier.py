@@ -1,10 +1,12 @@
+import contextlib
 import logging
-from typing import Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
-from .dialog import delete_later_if_valid
 from .messagebox import log_user_notice
+from .qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
 _SEVERITY_MAP = {
@@ -21,8 +23,8 @@ class QtMessageNotifier(QtCore.QObject):
 
     def __init__(
         self,
-        icon_provider: Optional[IWindowIconProvider] = None,
-        parent: Optional[QtCore.QObject] = None,
+        icon_provider: IWindowIconProvider | None = None,
+        parent: QtCore.QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._icon_provider = icon_provider
@@ -30,8 +32,8 @@ class QtMessageNotifier(QtCore.QObject):
         self._set_update_active.connect(self._on_update_state_changed)
         self._queue: list[tuple[str, str, QtWidgets.QMessageBox.Icon]] = []
         self._update_active = False
-        self._default_parent: Optional[QtWidgets.QWidget] = None
-        self._current_dialog: Optional[QtWidgets.QMessageBox] = None
+        self._default_parent: QtWidgets.QWidget | None = None
+        self._current_dialog: QtWidgets.QMessageBox | None = None
 
     def post_message(self, title: str, message: str, severity: str = "info") -> None:
         icon = _SEVERITY_MAP.get(severity, QtWidgets.QMessageBox.Icon.Information)
@@ -45,23 +47,17 @@ class QtMessageNotifier(QtCore.QObject):
         self._set_update_active.emit(active)
 
     def cleanup(self) -> None:
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self._show_message.disconnect()
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self._set_update_active.disconnect()
-        except (TypeError, RuntimeError):
-            pass
         if self._queue:
             self._queue.clear()
         if self._current_dialog is not None:
             dialog = self._current_dialog
             self._current_dialog = None
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 dialog.finished.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             delete_later_if_valid(dialog)
         self._default_parent = None
 
@@ -104,9 +100,7 @@ class QtMessageNotifier(QtCore.QObject):
         if self._current_dialog is not None:
             dialog = self._current_dialog
             self._current_dialog = None
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 dialog.finished.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             delete_later_if_valid(dialog)
         self._maybe_show_next()

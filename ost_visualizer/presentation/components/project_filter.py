@@ -1,6 +1,7 @@
 from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Optional
 
 
 @dataclass(frozen=True)
@@ -16,8 +17,8 @@ class BidFilterFields:
 class ProjectFilter:
     name: str = ""
     job_no: str = ""
-    estimator: Optional[str] = None
-    status: Optional[str] = None
+    estimator: str | None = None
+    status: str | None = None
 
     def is_active(self) -> bool:
         return bool(
@@ -38,9 +39,7 @@ class ProjectFilter:
             return False
         if self.estimator is not None and fields.estimator.strip() != self.estimator:
             return False
-        if self.status is not None and fields.status != self.status:
-            return False
-        return True
+        return not (self.status is not None and fields.status != self.status)
 
 
 def distinct_choices(values: Iterable[str]) -> list[str]:

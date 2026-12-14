@@ -1,12 +1,13 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+
+from ...shared.texts import IMPORT_SERVICE_MESSAGE_THE_IMPORT_SOURCE_CHANGED_AFTER_THE
 from ..dtos.collaboration_dtos import ProjectImportPayload, QueuedMutationResult
 from ..dtos.import_result import ImportResult
 from ..interfaces.i_osp_importer import IOspImporter
 from ..interfaces.i_ost_importer import IOstImporter
 from .base_write_service import BaseWriteService
-from ...shared.texts import IMPORT_SERVICE_MESSAGE_THE_IMPORT_SOURCE_CHANGED_AFTER_THE
 
 
 class ImportService(BaseWriteService):
@@ -17,7 +18,7 @@ class ImportService(BaseWriteService):
         project_write_service,
         reload_database=None,
         event_bus=None,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(reload_database, event_bus, logger)
         self._ost_importer = ost_importer
@@ -32,7 +33,7 @@ class ImportService(BaseWriteService):
         source_path: str,
         source_kind: str,
         target_db_path: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         source = Path(source_path)
@@ -80,7 +81,7 @@ class ImportService(BaseWriteService):
         self,
         ost_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
         refresh: bool = True,
     ) -> ImportResult:
         success = self._ost_importer.import_ost(
@@ -94,7 +95,7 @@ class ImportService(BaseWriteService):
         self,
         osp_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
         refresh: bool = True,
     ) -> ImportResult:
         success = self._osp_importer.import_osp(

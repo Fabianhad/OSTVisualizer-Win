@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
@@ -10,5 +9,5 @@ class VersionInfo:
     download_url: str = ""
     release_date: str = ""
     release_url: str = ""
-    release_notes_url: Optional[str] = None
+    release_notes_url: str | None = None
     release_notes_markdown: str = ""

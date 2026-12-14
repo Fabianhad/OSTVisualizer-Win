@@ -10,6 +10,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
@@ -51,11 +52,11 @@ from ost_visualizer.infrastructure.sql.workspace_state_repository import (
     SqlWorkspaceStateRepository,
 )
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
+from tests.helpers import skips
 from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
-from tests.helpers import skips
 
 
 def _require_marked_server(configuration: DisposableSqlConfiguration) -> None:
@@ -120,26 +121,27 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             request = SqlConnectionRequest(
                 database.location, password=configuration.password
             )
-            with database.connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
+            with (
+                database.connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
+                )
+                bid_uid = int(cursor.fetchone()[0])
+                page_uids = []
+                for _index in range(2):
                     cursor.execute(
-                        "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
-                        "DEFAULT VALUES"
+                        "INSERT INTO [dbo].[BidPages] ([BidUID]) "
+                        "OUTPUT INSERTED.[UID] VALUES (?)",
+                        bid_uid,
                     )
-                    bid_uid = int(cursor.fetchone()[0])
-                    page_uids = []
-                    for _index in range(2):
-                        cursor.execute(
-                            "INSERT INTO [dbo].[BidPages] ([BidUID]) "
-                            "OUTPUT INSERTED.[UID] VALUES (?)",
-                            bid_uid,
-                        )
-                        page_uids.append(int(cursor.fetchone()[0]))
-                    cursor.execute(
-                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
-                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions])"
-                    )
-                    baseline_feed = tuple(map(int, cursor.fetchone()))
+                    page_uids.append(int(cursor.fetchone()[0]))
+                cursor.execute(
+                    "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
+                    "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions])"
+                )
+                baseline_feed = tuple(map(int, cursor.fetchone()))
             repositories = tuple(
                 SqlWorkspaceStateRepository(
                     registry,
@@ -149,7 +151,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 for _descriptor, registry, credentials, *_rest in clients
             )
             for index, (repository, page_uid, zoom) in enumerate(
-                zip(repositories, page_uids, (2.125, 4.25))
+                zip(repositories, page_uids, (2.125, 4.25), strict=False)
             ):
                 descriptor = clients[index][0]
                 repository.save_active_page(
@@ -172,7 +174,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 tuple(
                     state.page_views[str(page_uid)].zoom_fac
-                    for state, page_uid in zip(restored, page_uids)
+                    for state, page_uid in zip(restored, page_uids, strict=False)
                 ),
                 (2.125, 4.25),
             )
@@ -185,29 +187,31 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 ).active_page_uid,
                 str(page_uids[0]),
             )
-            with database.connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT COUNT(*), COUNT(DISTINCT [UserSid]) FROM "
-                        "[ostv].[UserBidWorkspaceState] WHERE [BidUID]=?",
-                        bid_uid,
-                    )
-                    self.assertEqual(tuple(map(int, cursor.fetchone())), (2, 2))
-                    cursor.execute(
-                        "SELECT COUNT(*), COUNT(DISTINCT [UserSid]) FROM "
-                        "[ostv].[UserPageWorkspaceState] WHERE [BidUID]=?",
-                        bid_uid,
-                    )
-                    self.assertEqual(tuple(map(int, cursor.fetchone())), (2, 2))
-                    cursor.execute(
-                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
-                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions])"
-                    )
-                    self.assertEqual(tuple(map(int, cursor.fetchone())), baseline_feed)
-                    cursor.execute(
-                        "DELETE FROM [dbo].[BidPages] WHERE [UID]=?",
-                        page_uids[0],
-                    )
+            with (
+                database.connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT [UserSid]) FROM "
+                    "[ostv].[UserBidWorkspaceState] WHERE [BidUID]=?",
+                    bid_uid,
+                )
+                self.assertEqual(tuple(map(int, cursor.fetchone())), (2, 2))
+                cursor.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT [UserSid]) FROM "
+                    "[ostv].[UserPageWorkspaceState] WHERE [BidUID]=?",
+                    bid_uid,
+                )
+                self.assertEqual(tuple(map(int, cursor.fetchone())), (2, 2))
+                cursor.execute(
+                    "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
+                    "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions])"
+                )
+                self.assertEqual(tuple(map(int, cursor.fetchone())), baseline_feed)
+                cursor.execute(
+                    "DELETE FROM [dbo].[BidPages] WHERE [UID]=?",
+                    page_uids[0],
+                )
             first_after_page_delete = repositories[0].load_bid_state(
                 clients[0][0].database_id, str(bid_uid)
             )
@@ -223,9 +227,10 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
 
     def test_project_import_commits_complete_feed_and_two_sessions_hydrate(self):
         configuration = DisposableSqlConfiguration.from_environment()
-        with DisposableSqlDatabase(
-            configuration
-        ) as database, tempfile.TemporaryDirectory() as tmp:
+        with (
+            DisposableSqlDatabase(configuration) as database,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
             source = Path(tmp) / "integration.ost"
             source.write_text(
                 """
@@ -314,25 +319,27 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(result.value["layer_uids"]), 1)
                 self.assertEqual(len(result.value["area_uids"]), 1)
                 self.assertEqual(len(result.value["takeoff_uids"]), 1)
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT (SELECT COUNT(*) FROM [dbo].[Bids] WHERE [UID]=?), "
-                            "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] WHERE "
-                            "[TransactionId]=?), (SELECT COUNT(*) FROM [ostv].[ChangeLog] "
-                            "WHERE [TransactionId]=?)",
-                            bid_uid,
-                            operation_id,
-                            operation_id,
-                        )
-                        row = tuple(cursor.fetchone())
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT (SELECT COUNT(*) FROM [dbo].[Bids] WHERE [UID]=?), "
+                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] WHERE "
+                        "[TransactionId]=?), (SELECT COUNT(*) FROM [ostv].[ChangeLog] "
+                        "WHERE [TransactionId]=?)",
+                        bid_uid,
+                        operation_id,
+                        operation_id,
+                    )
+                    row = tuple(cursor.fetchone())
                 self.assertEqual(row[:2], (1, 1))
                 self.assertGreaterEqual(row[2], 9)
                 local = store.hydrate_operation(descriptor.database_id, operation_id)
@@ -441,21 +448,23 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     recovered.outcome_status, MutationOutcomeStatus.COMMITTED
                 )
                 recovered_uid = str(recovered.value)
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT COUNT(*) FROM [dbo].[BidProjects] WHERE "
-                            "[UID]=? AND [Name]=N'Recovered'",
-                            int(recovered_uid),
-                        )
-                        self.assertEqual(int(cursor.fetchone()[0]), 1)
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM [dbo].[BidProjects] WHERE "
+                        "[UID]=? AND [Name]=N'Recovered'",
+                        int(recovered_uid),
+                    )
+                    self.assertEqual(int(cursor.fetchone()[0]), 1)
                 hydrated = store.hydrate_operation(descriptor.database_id, operation_id)
                 self.assertIsNotNone(hydrated.hierarchy_file)
                 rollback_operation = str(uuid.uuid4())
@@ -478,20 +487,22 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                         descriptor.database_id, rollback_operation
                     ).found
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT COUNT(*) FROM [dbo].[BidProjects] WHERE "
-                            "[Name]=N'Must Roll Back'"
-                        )
-                        self.assertEqual(int(cursor.fetchone()[0]), 0)
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM [dbo].[BidProjects] WHERE "
+                        "[Name]=N'Must Roll Back'"
+                    )
+                    self.assertEqual(int(cursor.fetchone()[0]), 0)
             finally:
                 store.close_session(
                     descriptor.database_id,
@@ -547,7 +558,9 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 DatabaseSessionRegistry(),
             )
             writers = []
-            for session_registry, session in zip(session_registries, sessions):
+            for session_registry, session in zip(
+                session_registries, sessions, strict=False
+            ):
                 session_registry.register(descriptor.database_id, session.session_id)
                 writers.append(
                     SqlProjectWriter(
@@ -668,7 +681,9 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                                     request_hash=(f"{len(scenario):064x}"[-64:]),
                                     resources=(resource,),
                                 ),
-                                lambda _recorder: operation_ran.append(True),
+                                lambda _recorder, *, operation_ran=operation_ran: (
+                                    operation_ran.append(True)
+                                ),
                             )
                             self.assertEqual(
                                 mutation.outcome_status,
@@ -691,22 +706,24 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     (expiring_resource,),
                     "expiration integration test",
                 )[0]
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                    ),
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "UPDATE [ostv].[Locks] SET [AcquiredAt]="
-                            "DATEADD(second, -2, SYSUTCDATETIME()), "
-                            "[LastRenewedAt]=DATEADD(second, -2, SYSUTCDATETIME()), "
-                            "[ExpiresAt]=DATEADD(second, -1, SYSUTCDATETIME()) "
-                            "WHERE [LockToken]=?",
-                            expired_lock.lock_token,
-                        )
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                        ),
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "UPDATE [ostv].[Locks] SET [AcquiredAt]="
+                        "DATEADD(second, -2, SYSUTCDATETIME()), "
+                        "[LastRenewedAt]=DATEADD(second, -2, SYSUTCDATETIME()), "
+                        "[ExpiresAt]=DATEADD(second, -1, SYSUTCDATETIME()) "
+                        "WHERE [LockToken]=?",
+                        expired_lock.lock_token,
+                    )
                 replacement = stores[1].acquire_locks(
                     descriptor.database_id,
                     sessions[1].session_id,
@@ -725,7 +742,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                         replacement.lock_token,
                     )
             finally:
-                for store, session in zip(stores, sessions):
+                for store, session in zip(stores, sessions, strict=False):
                     store.close_session(
                         descriptor.database_id,
                         session.session_id,
@@ -744,48 +761,51 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             username="",
             database="master",
         )
-        with admin.connection(
-            SqlConnectionRequest(windows_master, database_override="master"),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "DECLARE @secret nvarchar(128)=?; "
-                    "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                    f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                    "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                    "EXEC sys.sp_executesql @statement",
-                    password,
-                )
+        with (
+            admin.connection(
+                SqlConnectionRequest(windows_master, database_override="master"),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "DECLARE @secret nvarchar(128)=?; "
+                "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
+                f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
+                "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
+                "EXEC sys.sp_executesql @statement",
+                password,
+            )
         self.addCleanup(self._drop_test_login, admin, windows_master, login)
         with DisposableSqlDatabase(configuration) as database:
-            with database.connections.connection(
-                SqlConnectionRequest(
-                    database.location,
-                    password=configuration.password,
-                ),
-                autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
-                        "DEFAULT VALUES"
-                    )
-                    bid_uid = int(cursor.fetchone()[0])
-                    cursor.execute(
-                        "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
-                        "OUTPUT INSERTED.[UID] VALUES (?)",
-                        bid_uid,
-                    )
-                    condition_uid = int(cursor.fetchone()[0])
-                    cursor.execute(
-                        "INSERT INTO [dbo].[BidPages] ([BidUID]) "
-                        "OUTPUT INSERTED.[UID] VALUES (?)",
-                        bid_uid,
-                    )
-                    page_uid = int(cursor.fetchone()[0])
-                    cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                    apply_sql_client_permissions(cursor, login)
+            with (
+                database.connections.connection(
+                    SqlConnectionRequest(
+                        database.location,
+                        password=configuration.password,
+                    ),
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
+                )
+                bid_uid = int(cursor.fetchone()[0])
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
+                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                condition_uid = int(cursor.fetchone()[0])
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidPages] ([BidUID]) "
+                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                page_uid = int(cursor.fetchone()[0])
+                cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
+                apply_sql_client_permissions(cursor, login)
             client_location = replace(
                 database.location,
                 authentication_mode=SqlAuthenticationMode.SQL_SERVER,
@@ -817,7 +837,9 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             )
             session_registries = (DatabaseSessionRegistry(), DatabaseSessionRegistry())
             writers = []
-            for session_registry, session in zip(session_registries, session_rows):
+            for session_registry, session in zip(
+                session_registries, session_rows, strict=False
+            ):
                 session_registry.register(descriptor.database_id, session.session_id)
                 writers.append(
                     SqlProjectWriter(
@@ -1015,45 +1037,47 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                         ),
                         ("Arial", 0x665544, 12, False, True, True),
                     )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT [ChangedFields], [Payload] FROM "
-                            "[ostv].[ChangeLog] WHERE [TransactionId] IN (?, ?)",
-                            first_operation,
-                            second_operation,
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT [ChangedFields], [Payload] FROM "
+                        "[ostv].[ChangeLog] WHERE [TransactionId] IN (?, ?)",
+                        first_operation,
+                        second_operation,
+                    )
+                    change_rows = cursor.fetchall()
+                    self.assertEqual(len(change_rows), 4)
+                    self.assertTrue(
+                        all(
+                            changed_fields is None and payload is None
+                            for changed_fields, payload in change_rows
                         )
-                        change_rows = cursor.fetchall()
-                        self.assertEqual(len(change_rows), 4)
-                        self.assertTrue(
-                            all(
-                                changed_fields is None and payload is None
-                                for changed_fields, payload in change_rows
-                            )
-                        )
-                        cursor.execute(
-                            "SELECT [ResultPayload] FROM [ostv].[ChangeTransactions] "
-                            "WHERE [TransactionId] IN (?, ?)",
-                            first_operation,
-                            second_operation,
-                        )
-                        marker_payloads = [
-                            json.loads(str(row[0])) for row in cursor.fetchall()
-                        ]
-                        self.assertEqual(
-                            {
-                                (payload["value_available"], *payload["value"])
-                                for payload in marker_payloads
-                            },
-                            {(True, first_uid), (True, second_uid)},
-                        )
+                    )
+                    cursor.execute(
+                        "SELECT [ResultPayload] FROM [ostv].[ChangeTransactions] "
+                        "WHERE [TransactionId] IN (?, ?)",
+                        first_operation,
+                        second_operation,
+                    )
+                    marker_payloads = [
+                        json.loads(str(row[0])) for row in cursor.fetchall()
+                    ]
+                    self.assertEqual(
+                        {
+                            (payload["value_available"], *payload["value"])
+                            for payload in marker_payloads
+                        },
+                        {(True, first_uid), (True, second_uid)},
+                    )
                 own_second = store.poll_changes(
                     descriptor.database_id,
                     remote_first.observed_batch.delivered_through_version,
@@ -1199,31 +1223,32 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
     def test_bounded_two_session_stability_has_no_stranded_collaboration_state(self):
         configuration = DisposableSqlConfiguration.from_environment()
         with DisposableSqlDatabase(configuration) as database:
-            with database.connections.connection(
-                SqlConnectionRequest(
-                    database.location,
-                    password=configuration.password,
-                ),
-                autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
-                        "DEFAULT VALUES"
-                    )
-                    bid_uid = int(cursor.fetchone()[0])
-                    cursor.execute(
-                        "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
-                        "OUTPUT INSERTED.[UID] VALUES (?)",
-                        bid_uid,
-                    )
-                    condition_uid = int(cursor.fetchone()[0])
-                    cursor.execute(
-                        "INSERT INTO [dbo].[BidPages] ([BidUID]) "
-                        "OUTPUT INSERTED.[UID] VALUES (?)",
-                        bid_uid,
-                    )
-                    page_uid = int(cursor.fetchone()[0])
+            with (
+                database.connections.connection(
+                    SqlConnectionRequest(
+                        database.location,
+                        password=configuration.password,
+                    ),
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
+                )
+                bid_uid = int(cursor.fetchone()[0])
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidConditions] ([BidUID]) "
+                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                condition_uid = int(cursor.fetchone()[0])
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidPages] ([BidUID]) "
+                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    bid_uid,
+                )
+                page_uid = int(cursor.fetchone()[0])
             (
                 descriptor,
                 registry,
@@ -1252,7 +1277,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             )
             registries = (DatabaseSessionRegistry(), DatabaseSessionRegistry())
             writers = []
-            for session_registry, session in zip(registries, sessions):
+            for session_registry, session in zip(registries, sessions, strict=False):
                 session_registry.register(descriptor.database_id, session.session_id)
                 writers.append(
                     SqlProjectWriter(
@@ -1298,7 +1323,7 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     )
                     operation_id = str(uuid.uuid4())
 
-                    def place(recorder):
+                    def place(recorder, *, index=index, writer=writer):
                         created = writer.insert_takeoffs(
                             descriptor.database_id,
                             bid_key,
@@ -1371,7 +1396,13 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     )
                     delete_operation_id = str(uuid.uuid4())
 
-                    def delete(recorder):
+                    def delete(
+                        recorder,
+                        *,
+                        created_uid=created_uid,
+                        takeoff_resource=takeoff_resource,
+                        writer=writer,
+                    ):
                         writer.verify_plan_items_exist(
                             descriptor.database_id,
                             str(bid_uid),
@@ -1451,30 +1482,32 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     for takeoff in hydrated.bid_data_by_bid[bid_uid].bid_takeoffs
                 }
                 self.assertEqual(hydrated_uids, retained_uids)
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions]), "
-                            "(SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
-                            "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs]), "
-                            "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] marker "
-                            "WHERE NOT EXISTS (SELECT 1 FROM [ostv].[ChangeLog] changes "
-                            "WHERE changes.[TransactionId]=marker.[TransactionId])), "
-                            "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                            "WHERE ISJSON([ResultPayload])<>1), "
-                            "(SELECT COUNT(*) FROM [ostv].[Locks])"
-                        )
-                        self.assertEqual(
-                            tuple(int(value) for value in cursor.fetchone()),
-                            (120, 240, 80, 0, 0, 0),
-                        )
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions]), "
+                        "(SELECT COUNT(*) FROM [ostv].[ChangeLog]), "
+                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs]), "
+                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] marker "
+                        "WHERE NOT EXISTS (SELECT 1 FROM [ostv].[ChangeLog] changes "
+                        "WHERE changes.[TransactionId]=marker.[TransactionId])), "
+                        "(SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                        "WHERE ISJSON([ResultPayload])<>1), "
+                        "(SELECT COUNT(*) FROM [ostv].[Locks])"
+                    )
+                    self.assertEqual(
+                        tuple(int(value) for value in cursor.fetchone()),
+                        (120, 240, 80, 0, 0, 0),
+                    )
                 ordered = sorted(placement_seconds)
                 p95_index = max(0, math.ceil(0.95 * len(ordered)) - 1)
                 ordered_deletions = sorted(deletion_seconds)
@@ -1523,12 +1556,14 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
 
     @staticmethod
     def _drop_test_login(admin, windows_master, login):
-        with admin.connection(
-            SqlConnectionRequest(windows_master, database_override="master"),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(f"DROP LOGIN [{login}]")
+        with (
+            admin.connection(
+                SqlConnectionRequest(windows_master, database_override="master"),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(f"DROP LOGIN [{login}]")
 
     @staticmethod
     def _create_test_client(database, configuration, label):
@@ -1543,30 +1578,34 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             username="",
             database="master",
         )
-        with admin.connection(
-            SqlConnectionRequest(windows_master, database_override="master"),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "DECLARE @secret nvarchar(128)=?; "
-                    "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                    f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                    "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                    "EXEC sys.sp_executesql @statement",
-                    password,
-                )
-        try:
-            with database.connections.connection(
-                SqlConnectionRequest(
-                    database.location,
-                    password=configuration.password,
-                ),
+        with (
+            admin.connection(
+                SqlConnectionRequest(windows_master, database_override="master"),
                 autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                    apply_sql_client_permissions(cursor, login)
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "DECLARE @secret nvarchar(128)=?; "
+                "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
+                f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
+                "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
+                "EXEC sys.sp_executesql @statement",
+                password,
+            )
+        try:
+            with (
+                database.connections.connection(
+                    SqlConnectionRequest(
+                        database.location,
+                        password=configuration.password,
+                    ),
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
+                apply_sql_client_permissions(cursor, login)
         except BaseException:
             try:
                 SqlCollaborationIntegrationTests._drop_test_login(
@@ -1606,19 +1645,21 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
             username="",
             database="master",
         )
-        with admin.connection(
-            SqlConnectionRequest(windows_master, database_override="master"),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "DECLARE @secret nvarchar(128)=?; "
-                    "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                    f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                    "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                    "EXEC sys.sp_executesql @statement",
-                    password,
-                )
+        with (
+            admin.connection(
+                SqlConnectionRequest(windows_master, database_override="master"),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "DECLARE @secret nvarchar(128)=?; "
+                "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
+                f"[{login}] WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
+                "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
+                "EXEC sys.sp_executesql @statement",
+                password,
+            )
         try:
             with DisposableSqlDatabase(configuration) as database:
                 windows_database = replace(
@@ -1628,35 +1669,37 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 )
                 setup_stage = "opening the disposable database"
                 try:
-                    with database.connections.connection(
-                        SqlConnectionRequest(windows_database),
-                        autocommit=True,
-                    ) as lease:
-                        with lease.cursor() as cursor:
-                            setup_stage = "seeding the bid"
-                            cursor.execute(
-                                "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
-                                "DEFAULT VALUES"
-                            )
-                            bid_uid = int(cursor.fetchone()[0])
-                            setup_stage = "seeding the condition"
-                            cursor.execute(
-                                "INSERT INTO [dbo].[BidConditions] "
-                                "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
-                                bid_uid,
-                            )
-                            condition_uid = int(cursor.fetchone()[0])
-                            setup_stage = "seeding the page"
-                            cursor.execute(
-                                "INSERT INTO [dbo].[BidPages] "
-                                "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
-                                bid_uid,
-                            )
-                            page_uid = int(cursor.fetchone()[0])
-                            setup_stage = "creating the client user"
-                            cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                            setup_stage = "applying client permissions"
-                            apply_sql_client_permissions(cursor, login)
+                    with (
+                        database.connections.connection(
+                            SqlConnectionRequest(windows_database),
+                            autocommit=True,
+                        ) as lease,
+                        lease.cursor() as cursor,
+                    ):
+                        setup_stage = "seeding the bid"
+                        cursor.execute(
+                            "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] "
+                            "DEFAULT VALUES"
+                        )
+                        bid_uid = int(cursor.fetchone()[0])
+                        setup_stage = "seeding the condition"
+                        cursor.execute(
+                            "INSERT INTO [dbo].[BidConditions] "
+                            "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+                            bid_uid,
+                        )
+                        condition_uid = int(cursor.fetchone()[0])
+                        setup_stage = "seeding the page"
+                        cursor.execute(
+                            "INSERT INTO [dbo].[BidPages] "
+                            "([BidUID]) OUTPUT INSERTED.[UID] VALUES (?)",
+                            bid_uid,
+                        )
+                        page_uid = int(cursor.fetchone()[0])
+                        setup_stage = "creating the client user"
+                        cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
+                        setup_stage = "applying client permissions"
+                        apply_sql_client_permissions(cursor, login)
                 except DatabaseCatalogError:
                     self.fail(f"Disposable SQL setup failed while {setup_stage}.")
                 client_location = replace(
@@ -1704,27 +1747,29 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     ResourceRef("condition", condition_key, bid_uid),
                     ResourceRef("page", page_key, bid_uid),
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        client_location,
-                        password=password,
-                    ),
-                    autocommit=True,
-                ) as seed_versions:
-                    with seed_versions.cursor() as cursor:
-                        cursor.execute(
-                            "INSERT INTO [ostv].[EntityVersions] "
-                            "([ResourceType], [ResourceId], [BidUID], "
-                            "[ModifiedBySessionId]) OUTPUT INSERTED.[Token] "
-                            "VALUES (?, ?, ?, ?)",
-                            requested_resource.resource_type,
-                            requested_resource.resource_id,
-                            requested_resource.bid_uid,
-                            session.session_id,
-                        )
-                        expected_collection_version = ConcurrencyToken.from_database(
-                            cursor.fetchone()[0]
-                        )
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            client_location,
+                            password=password,
+                        ),
+                        autocommit=True,
+                    ) as seed_versions,
+                    seed_versions.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "INSERT INTO [ostv].[EntityVersions] "
+                        "([ResourceType], [ResourceId], [BidUID], "
+                        "[ModifiedBySessionId]) OUTPUT INSERTED.[Token] "
+                        "VALUES (?, ?, ?, ?)",
+                        requested_resource.resource_type,
+                        requested_resource.resource_id,
+                        requested_resource.bid_uid,
+                        session.session_id,
+                    )
+                    expected_collection_version = ConcurrencyToken.from_database(
+                        cursor.fetchone()[0]
+                    )
                 operation_id = "859945fa-fbf8-4b90-bafe-735976033238"
                 lock = store.acquire_locks(
                     descriptor.database_id,
@@ -1795,62 +1840,62 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(len(result.value or ()), 1)
                 self.assertIn(requested_resource, result.resulting_versions)
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                            "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
-                            "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
-                            "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?), "
-                            "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [LockToken]=?)",
-                            operation_id,
-                            operation_id,
-                            int((result.value or ())[0]),
-                            lock.lock_token,
-                        )
-                        self.assertEqual(tuple(cursor.fetchone()), (1, 2, 1, 0))
-                        cursor.execute(
-                            "SELECT CONVERT(nvarchar(36), [TransactionId]) FROM "
-                            "[ostv].[ChangeLog] WHERE [TransactionId]=?",
-                            operation_id,
-                        )
-                        stored_transaction_ids = {
-                            str(row[0]) for row in cursor.fetchall()
-                        }
-                        self.assertEqual(
-                            {value.lower() for value in stored_transaction_ids},
-                            {operation_id},
-                        )
-                        self.assertNotEqual(stored_transaction_ids, {operation_id})
-                        cursor.execute(
-                            "SELECT [OperationType], [RequestHash], "
-                            "[ResultFormatVersion], [ResultPayload] FROM "
-                            "[ostv].[ChangeTransactions] WHERE [TransactionId]=?",
-                            operation_id,
-                        )
-                        marker = cursor.fetchone()
-                        self.assertEqual(
-                            tuple(marker)[:3],
-                            (
-                                CollaborationMutationType.TAKEOFF_PLACEMENT.value,
-                                "a" * 64,
-                                1,
-                            ),
-                        )
-                        self.assertEqual(
-                            json.loads(str(marker[3])),
-                            {
-                                "value_available": True,
-                                "value": list(result.value or ()),
-                            },
-                        )
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                        "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
+                        "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
+                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?), "
+                        "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [LockToken]=?)",
+                        operation_id,
+                        operation_id,
+                        int((result.value or ())[0]),
+                        lock.lock_token,
+                    )
+                    self.assertEqual(tuple(cursor.fetchone()), (1, 2, 1, 0))
+                    cursor.execute(
+                        "SELECT CONVERT(nvarchar(36), [TransactionId]) FROM "
+                        "[ostv].[ChangeLog] WHERE [TransactionId]=?",
+                        operation_id,
+                    )
+                    stored_transaction_ids = {str(row[0]) for row in cursor.fetchall()}
+                    self.assertEqual(
+                        {value.lower() for value in stored_transaction_ids},
+                        {operation_id},
+                    )
+                    self.assertNotEqual(stored_transaction_ids, {operation_id})
+                    cursor.execute(
+                        "SELECT [OperationType], [RequestHash], "
+                        "[ResultFormatVersion], [ResultPayload] FROM "
+                        "[ostv].[ChangeTransactions] WHERE [TransactionId]=?",
+                        operation_id,
+                    )
+                    marker = cursor.fetchone()
+                    self.assertEqual(
+                        tuple(marker)[:3],
+                        (
+                            CollaborationMutationType.TAKEOFF_PLACEMENT.value,
+                            "a" * 64,
+                            1,
+                        ),
+                    )
+                    self.assertEqual(
+                        json.loads(str(marker[3])),
+                        {
+                            "value_available": True,
+                            "value": list(result.value or ()),
+                        },
+                    )
                 hydrated = store.hydrate_operation(
                     descriptor.database_id,
                     operation_id,
@@ -1927,25 +1972,27 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     delete_result.outcome_status,
                     MutationOutcomeStatus.COMMITTED,
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                            "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
-                            "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
-                            "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?)",
-                            delete_operation_id,
-                            delete_operation_id,
-                            int(created_uid),
-                        )
-                        self.assertEqual(tuple(cursor.fetchone()), (1, 2, 0))
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                        "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
+                        "[ostv].[ChangeLog] WHERE [TransactionId]=?), "
+                        "(SELECT COUNT(*) FROM [dbo].[BidTakeoffs] WHERE [UID]=?)",
+                        delete_operation_id,
+                        delete_operation_id,
+                        int(created_uid),
+                    )
+                    self.assertEqual(tuple(cursor.fetchone()), (1, 2, 0))
                 deleted_hydrated = store.hydrate_operation(
                     descriptor.database_id,
                     delete_operation_id,
@@ -1994,21 +2041,23 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     "changed or was deleted",
                     repeated_delete.conflict.reason,
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        database.location,
-                        password=configuration.password,
-                        read_only=True,
-                    ),
-                    autocommit=True,
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
-                            "WHERE [TransactionId]=?",
-                            repeated_delete_operation_id,
-                        )
-                        self.assertEqual(int(cursor.fetchone()[0]), 0)
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            database.location,
+                            password=configuration.password,
+                            read_only=True,
+                        ),
+                        autocommit=True,
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM [ostv].[ChangeTransactions] "
+                        "WHERE [TransactionId]=?",
+                        repeated_delete_operation_id,
+                    )
+                    self.assertEqual(int(cursor.fetchone()[0]), 0)
                 sessions.remove_lock(descriptor.database_id, takeoff_resource)
                 store.release_lock(
                     descriptor.database_id,
@@ -2021,12 +2070,14 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     "integration-test-complete",
                 )
         finally:
-            with admin.connection(
-                SqlConnectionRequest(windows_master, database_override="master"),
-                autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(f"DROP LOGIN [{login}]")
+            with (
+                admin.connection(
+                    SqlConnectionRequest(windows_master, database_override="master"),
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(f"DROP LOGIN [{login}]")
 
     def test_inverse_identity_commit_order_is_delivered_without_splitting(self):
         configuration = DisposableSqlConfiguration.from_environment()
@@ -2160,18 +2211,20 @@ class SqlCollaborationIntegrationTests(unittest.TestCase):
                     "test-observer",
                 ).observed_batch
                 self.assertEqual(after_rollback.changes, ())
-                with database.connections.connection(
-                    request, autocommit=True
-                ) as verification:
-                    with verification.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog] "
-                            "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
-                            "[ostv].[ChangeTransactions] WHERE [TransactionId]=?)",
-                            rolled_back_transaction,
-                            rolled_back_transaction,
-                        )
-                        self.assertEqual(tuple(cursor.fetchone()), (0, 0))
+                with (
+                    database.connections.connection(
+                        request, autocommit=True
+                    ) as verification,
+                    verification.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT (SELECT COUNT(*) FROM [ostv].[ChangeLog] "
+                        "WHERE [TransactionId]=?), (SELECT COUNT(*) FROM "
+                        "[ostv].[ChangeTransactions] WHERE [TransactionId]=?)",
+                        rolled_back_transaction,
+                        rolled_back_transaction,
+                    )
+                    self.assertEqual(tuple(cursor.fetchone()), (0, 0))
             finally:
                 for session in sessions:
                     store.close_session(

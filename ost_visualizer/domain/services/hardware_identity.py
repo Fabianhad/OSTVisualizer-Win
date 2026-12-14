@@ -85,8 +85,7 @@ def is_usable_identity_uuid(identifier: uuid.UUID) -> bool:
 
 def build_hwid(identity: MachineIdentity) -> str:
     material = (
-        f"{_HASH_CONTEXT}|{HWID_VERSION}|{identity.source.value}|"
-        f"{identity.identifier}"
+        f"{_HASH_CONTEXT}|{HWID_VERSION}|{identity.source.value}|{identity.identifier}"
     )
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest().upper()
     return f"{HWID_VERSION}:{digest}"

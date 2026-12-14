@@ -1,7 +1,8 @@
 import logging
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Collection, List, Optional, Set
+
 from PySide6 import QtCore
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
@@ -13,7 +14,6 @@ from PySide6.QtWidgets import (
     QGraphicsTextItem,
 )
 
-_PENDING_MUTATION_ORIGINAL_OPACITY_ROLE = 20
 from .....application.dtos.hotlink_dto import HotlinkDto
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
@@ -44,6 +44,8 @@ from .geometry_utils import (
 )
 from .graphics_items import ClippedTextGraphicsItem
 from .handle_style import apply_takeoff_handle_style
+
+_PENDING_MUTATION_ORIGINAL_OPACITY_ROLE = 20
 
 logger = logging.getLogger(__name__)
 _TEXT_SELECTION_OUTLINE_COLOR = QColor(128, 128, 128)
@@ -150,18 +152,21 @@ class SelectionManagerMixin:
             and (not layer_uid or layer_uid not in self._hidden_layer_uids)
         )
 
-    def find_takeoffs_at(self, scene_pos) -> List[str]:
-        seen: Set[str] = set()
-        annotation_hits: List[str] = []
-        takeoff_hits: List[str] = []
+    def find_takeoffs_at(self, scene_pos) -> list[str]:
+        seen: set[str] = set()
+        annotation_hits: list[str] = []
+        takeoff_hits: list[str] = []
         for item in self._scene.items(scene_pos):
             uid = item.data(0)
             if not uid or uid in seen or not self._is_selectable(uid):
                 continue
             ann = self._current_annotations.get(uid)
-            if ann is not None and ann.is_text:
-                if not self._text_annotation_contains_scene_point(uid, scene_pos):
-                    continue
+            if (
+                ann is not None
+                and ann.is_text
+                and not self._text_annotation_contains_scene_point(uid, scene_pos)
+            ):
+                continue
             seen.add(uid)
             if ann is not None:
                 annotation_hits.append(uid)
@@ -245,7 +250,7 @@ class SelectionManagerMixin:
                 return True
         return False
 
-    def find_text_annotation_at(self, scene_pos: QtCore.QPointF) -> Optional[str]:
+    def find_text_annotation_at(self, scene_pos: QtCore.QPointF) -> str | None:
         for uid, ann in self._current_annotations.items():
             if (
                 ann.is_text
@@ -255,14 +260,14 @@ class SelectionManagerMixin:
                 return uid
         return None
 
-    def find_linear_annotation_near(self, scene_pos) -> Optional[str]:
+    def find_linear_annotation_near(self, scene_pos) -> str | None:
         for uid, _tx in self._iter_ann_hits(scene_pos):
             return uid
         return None
 
     def find_takeoff_at(
-        self, scene_pos, cycle_from_uid: Optional[str] = None
-    ) -> Optional[str]:
+        self, scene_pos, cycle_from_uid: str | None = None
+    ) -> str | None:
         uids = self.find_takeoffs_at(scene_pos)
         if not uids:
             ann_uid = self.find_linear_annotation_near(scene_pos)
@@ -288,12 +293,16 @@ class SelectionManagerMixin:
         dy = local.y() - link_info.center_y
         return (dx * dx + dy * dy) ** 0.5 <= link_info.radius
 
-    def find_selected_movable_at(self, scene_pos: QtCore.QPointF) -> Optional[str]:
+    def find_selected_movable_at(self, scene_pos: QtCore.QPointF) -> str | None:
         for uid in self._selected_uids:
             ann = self._current_annotations.get(uid)
-            if ann is not None and ann.is_text and self._is_selectable(uid):
-                if self._text_annotation_contains_scene_point(uid, scene_pos):
-                    return uid
+            if (
+                ann is not None
+                and ann.is_text
+                and self._is_selectable(uid)
+                and self._text_annotation_contains_scene_point(uid, scene_pos)
+            ):
+                return uid
         for item, link_info in self._hotlink_items:
             scene_key = str(item.data(0) or "")
             if (
@@ -319,7 +328,7 @@ class SelectionManagerMixin:
                 return uid
         return None
 
-    def find_hotlink_at(self, scene_pos) -> Optional[HotlinkDto]:
+    def find_hotlink_at(self, scene_pos) -> HotlinkDto | None:
         for item, link_info in self._hotlink_items:
             scene_key = str(item.data(0) or "")
             if (
@@ -349,7 +358,7 @@ class SelectionManagerMixin:
         self._handle_infos.append(HandleInfo(item=h, cursor=cursor))
         return h
 
-    def _make_endpoint_handles(self, tx_pos) -> List:
+    def _make_endpoint_handles(self, tx_pos) -> list:
         if len(tx_pos) < 4:
             return []
         p0 = self._pt_to_scene(tx_pos[0], tx_pos[1])
@@ -368,12 +377,12 @@ class SelectionManagerMixin:
         self.update_selection_visuals(emit=emit)
         self._update_cursor()
 
-    def get_selected_takeoff_uids(self) -> List[str]:
+    def get_selected_takeoff_uids(self) -> list[str]:
         return sorted(
             uid for uid in self._selected_uids if uid in self._current_takeoffs
         )
 
-    def get_selected_uids(self) -> List[str]:
+    def get_selected_uids(self) -> list[str]:
         return sorted(self._selected_uids)
 
     def set_selected_uids(self, uids: set, emit: bool = True) -> None:
@@ -399,7 +408,7 @@ class SelectionManagerMixin:
         self.set_selected_uids(selected_uids)
         self.takeoff_selection_command_applied.emit(self.get_selected_takeoff_uids())
 
-    def select_takeoffs_in_area(self, area_uid: Optional[str]) -> None:
+    def select_takeoffs_in_area(self, area_uid: str | None) -> None:
         if not self._selection_enabled or self._cursor_mode != CURSOR_MODE_SELECT:
             return
         page_area_selections = (
@@ -631,7 +640,7 @@ class SelectionManagerMixin:
             self.plan_item_selection_changed.emit(list(valid))
             self.takeoff_selection_changed.emit(list(valid_takeoffs))
 
-    def _create_single_handles(self, uid: str) -> List:
+    def _create_single_handles(self, uid: str) -> list:
         cs = self._scene_builder.get_coordinate_system()
         ann = self._current_annotations.get(uid)
         if ann is not None:
@@ -707,7 +716,7 @@ class SelectionManagerMixin:
             )
         ]
 
-    def _create_annotation_handles(self, ann, uid, cs) -> List:
+    def _create_annotation_handles(self, ann, uid, cs) -> list:
         atype = ann.annotation_type
         pos = ann.position
         if atype in (
@@ -790,7 +799,7 @@ class SelectionManagerMixin:
             return handles
         return []
 
-    def _text_annotation_resize_box_points(self, ann, cs) -> List:
+    def _text_annotation_resize_box_points(self, ann, cs) -> list:
         pos = ann.position
         if len(pos) < 4:
             return []
@@ -814,7 +823,7 @@ class SelectionManagerMixin:
         tx = cs.transform_vertices_to_2d(corners_ost)
         return [self._pt_to_scene(tx[i], tx[i + 1]) for i in range(0, len(tx), 2)]
 
-    def _make_text_annotation_selection_items(self, ann, uid: str, cs) -> List:
+    def _make_text_annotation_selection_items(self, ann, uid: str, cs) -> list:
         pts = self._text_annotation_resize_box_points(ann, cs)
         if len(pts) < 4:
             return []
@@ -822,7 +831,7 @@ class SelectionManagerMixin:
         if polygon.count() < 4:
             return []
         outline = self._make_text_annotation_outline_item(uid, polygon)
-        return [outline] + self._make_bbox_handles(pts)
+        return [outline, *self._make_bbox_handles(pts)]
 
     def _make_text_annotation_outline_item(
         self, uid: str, polygon: QPolygonF
@@ -888,7 +897,7 @@ class SelectionManagerMixin:
             return [bx1, by1, bx2, by1, bx2, by2, bx1, by2]
         return []
 
-    def _make_bbox_handles(self, pts) -> List:
+    def _make_bbox_handles(self, pts) -> list:
         n = len(pts)
         if n < 4:
             return []
@@ -913,7 +922,7 @@ class SelectionManagerMixin:
             )
         return handles
 
-    def _create_multi_borders(self, uids) -> List:
+    def _create_multi_borders(self, uids) -> list:
         borders = []
         yellow_pen = QPen(QColor(255, 220, 0))
         yellow_pen.setWidthF(2.0)

@@ -1,7 +1,9 @@
 import base64
 import struct
 import zlib
+
 from PySide6.QtGui import QImage
+
 from ...application.dtos.ai_takeoff_dtos import CropPlan
 from ..visualization.utils.image_bands import convert_to_format
 

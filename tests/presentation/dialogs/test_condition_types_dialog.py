@@ -3,24 +3,12 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.services.project_write_service import (
-    BatchWriteResult,
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.presentation.dialogs.condition_types_dialog import (
-    ConditionTypesDialog as MasterConditionTypesDialog,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterConditionTypesDialog as _master_data_support_MasterConditionTypesDialog,
-    _app as _master_data_support__app,
-)
 from ost_visualizer.presentation.texts import (
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
@@ -29,6 +17,11 @@ from ost_visualizer.presentation.texts import (
     CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
 )
 from tests.helpers.raised import Raised
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterConditionTypesDialog as _master_data_support_MasterConditionTypesDialog,
+    _app as _master_data_support__app,
+)
 
 
 class ConditionTypeDialogEditingTests(unittest.TestCase):
@@ -105,7 +98,9 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                 ]
                 saved_deletions = []
 
-                def save(changes):
+                def save(
+                    changes, *, persisted=persisted, saved_deletions=saved_deletions
+                ):
                     saved_deletions.append(list(changes["deleted_uids"]))
                     persisted[:] = [
                         item
@@ -124,7 +119,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                     condition_types=persisted,
                     save_fn=save,
                     save_async_fn=queue if asynchronous else None,
-                    reload_fn=lambda: list(persisted),
+                    reload_fn=lambda *, persisted=persisted: list(persisted),
                 )
                 try:
                     dialog.show()
@@ -182,7 +177,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                         CdnType(uid="c", name="Zulu"),
                     ]
 
-                    def save(changes):
+                    def save(changes, *, persisted=persisted, success=success):
                         if not success:
                             return False
                         persisted[:] = [
@@ -203,7 +198,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                         current_uid="b",
                         save_fn=save,
                         save_async_fn=queue if asynchronous else None,
-                        reload_fn=lambda: list(persisted),
+                        reload_fn=lambda *, persisted=persisted: list(persisted),
                     )
                     try:
                         dialog.edit_find.setText("Match")
@@ -284,7 +279,9 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                     _master_data_support_FakeIconProvider(),
                     condition_types=[CdnType(uid="type-1", name="Concrete")],
                     save_fn=save_fn,
-                    reload_fn=lambda: reload_calls.append("reload") or [],
+                    reload_fn=lambda *, reload_calls=reload_calls: (
+                        reload_calls.append("reload") or []
+                    ),
                     menu_mode=True,
                 )
                 try:
@@ -323,7 +320,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             condition_types=[],
             save_fn=lambda _changes: self.fail("sync save must not run"),
             save_async_fn=async_save,
-            reload_fn=lambda: [],
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -362,7 +359,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             save_async_fn=lambda changes, _completed: (
                 async_calls.append(changes) or False
             ),
-            reload_fn=lambda: [],
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -470,11 +467,13 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
             save_fn=lambda _changes: False,
-            blocked_delete_uids_fn=lambda uids: validate_calls.append(list(uids))
-            or set(),
-            delete_fn=lambda uids: delete_calls.append(list(uids))
-            or WriteReloadResult({}, True, True),
-            reload_fn=lambda: [],
+            blocked_delete_uids_fn=lambda uids: (
+                validate_calls.append(list(uids)) or set()
+            ),
+            delete_fn=lambda uids: (
+                delete_calls.append(list(uids)) or WriteReloadResult({}, True, True)
+            ),
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -503,7 +502,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             save_fn=lambda _changes: self.fail("delete_fn owns deletion"),
             blocked_delete_uids_fn=lambda _uids: {"type-1"},
             delete_fn=lambda uids: delete_calls.append(list(uids)) or True,
-            reload_fn=lambda: [],
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -533,7 +532,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
             save_fn=lambda changes: save_calls.append(changes) or {},
-            reload_fn=lambda: [],
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -579,7 +578,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                 RuntimeError("validation unavailable")
             ),
             delete_fn=lambda uids: delete_calls.append(list(uids)),
-            reload_fn=lambda: [],
+            reload_fn=list,
             menu_mode=True,
         )
         try:
@@ -615,7 +614,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             condition_types=[CdnType(uid="type-1", name="Concrete")],
             save_fn=lambda changes: save_calls.append(changes) or {},
-            reload_fn=lambda: [],
+            reload_fn=list,
         )
         try:
             item = dialog.tree.topLevelItem(0)

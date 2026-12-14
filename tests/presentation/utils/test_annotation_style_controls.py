@@ -4,11 +4,18 @@ from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 from ost_visualizer.presentation.managers.icon_manager import (
-    ICON_SPECS,
     IconId,
     IconManager,
+)
+from ost_visualizer.presentation.texts import (
+    ANNOTATION_STYLE_CONTROLS_ACTION_PX,
+    ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
+    ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
@@ -24,16 +31,9 @@ from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
     PLAN_TOOL_SPECS,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
     _submenu_by_title as _preferences_support__submenu_by_title,
-)
-from ost_visualizer.presentation.texts import (
-    ANNOTATION_STYLE_CONTROLS_ACTION_PX,
-    ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
-    ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT,
 )
 
 
@@ -513,8 +513,8 @@ class AnnotationStyleControlsPreferenceTests(unittest.TestCase):
                     action.setCheckable(True)
                     IconManager.apply(action, spec.icon_id)
                     action.triggered.connect(
-                        lambda checked=False, key=spec.action_key: triggered.append(
-                            (key, checked)
+                        lambda checked=False, key=spec.action_key, *, triggered=triggered: (
+                            triggered.append((key, checked))
                         )
                     )
                     button = QtWidgets.QToolButton(parent)

@@ -6,9 +6,10 @@ import threading
 import unittest
 import uuid
 from contextlib import contextmanager
-from typing import Optional
 from unittest.mock import patch
+
 import pyodbc
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     ResourceRef,
@@ -27,15 +28,15 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
 )
 from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from tests.paths import REPO_ROOT
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.persistence.repositories.file_project_repository import (
     FileProjectRepository,
     MdbFileParser,
 )
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 class _LifecycleCounts:
@@ -120,7 +121,7 @@ class _FakeConnection:
         counts: _LifecycleCounts,
         connection_string: str,
         autocommit: bool,
-        max_active_cursors: Optional[int] = None,
+        max_active_cursors: int | None = None,
     ) -> None:
         self.counts = counts
         self.connection_string = connection_string
@@ -370,9 +371,11 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
         path_key = os.path.normcase(os.path.abspath(path))
         self.assertTrue(repository.load_file(path).success)
         original_reader = manager._read_conns[path_key]
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with writer._connection(path) as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            writer._connection(path) as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         self.assertTrue(
             repository.reload_database(path, close_connections=False).success
         )
@@ -474,7 +477,7 @@ def _create_real_access_database(test_case, directory, statements):
     test_case.addCleanup(pythoncom.CoUninitialize)
     try:
         engine = win32com.client.Dispatch("DAO.DBEngine.120")
-    except pythoncom.com_error as exc:
+    except pythoncom.com_error:
         skips.skip_now(skips.ACCESS_DAO)
     path = os.path.join(directory, "real.mdb")
     database = engine.CreateDatabase(path, ";LANGID=0x0409;CP=1252;COUNTRY=0", 64)
@@ -516,10 +519,12 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
 
     @staticmethod
     def _item_names(manager, path):
-        with manager.connection(path) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT Name FROM Items ORDER BY UID")
-                return [row[0] for row in cursor.fetchall()]
+        with (
+            manager.connection(path) as connection,
+            connection.cursor() as cursor,
+        ):
+            cursor.execute("SELECT Name FROM Items ORDER BY UID")
+            return [row[0] for row in cursor.fetchall()]
 
     def scenario_rollback_discards_pending_rows_and_keeps_the_writer_handle(
         self,
@@ -532,10 +537,12 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         with writer._connection(path) as connection:
             connection.cursor().execute("INSERT INTO Items VALUES (1, 'kept')")
         write_handle = manager._write_conns[key]
-        with self.assertRaisesRegex(ValueError, "validation failed"):
-            with writer._connection(path) as connection:
-                connection.cursor().execute("INSERT INTO Items VALUES (2, 'pending')")
-                raise ValueError("validation failed")
+        with (
+            self.assertRaisesRegex(ValueError, "validation failed"),
+            writer._connection(path) as connection,
+        ):
+            connection.cursor().execute("INSERT INTO Items VALUES (2, 'pending')")
+            raise ValueError("validation failed")
         # Successful rollback + passing health probe: the handle is reused.
         self.assertIs(manager._write_conns[key], write_handle)
         self.assertEqual(self._item_names(manager, path), ["kept"])
@@ -557,17 +564,21 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         write_handle = manager._write_conns[key]
         # Constraint violation (SQLSTATE 23000) on the second statement dooms
         # the whole Access mutation, including the first statement.
-        with self.assertRaises(pyodbc.IntegrityError) as constraint:
-            with writer._connection(path) as connection:
-                cursor = connection.cursor()
-                cursor.execute("INSERT INTO Items VALUES (2, 'doomed')")
-                cursor.execute("INSERT INTO Items VALUES (1, 'duplicate')")
+        with (
+            self.assertRaises(pyodbc.IntegrityError) as constraint,
+            writer._connection(path) as connection,
+        ):
+            cursor = connection.cursor()
+            cursor.execute("INSERT INTO Items VALUES (2, 'doomed')")
+            cursor.execute("INSERT INTO Items VALUES (1, 'duplicate')")
         self.assertEqual(constraint.exception.args[0], "23000")
         self.assertIs(manager._write_conns[key], write_handle)
         # Schema error (SQLSTATE 42S02) on a read lease is a statement error.
-        with self.assertRaises(pyodbc.ProgrammingError) as missing:
-            with manager.connection(path) as connection:
-                connection.cursor().execute("SELECT * FROM MissingTable")
+        with (
+            self.assertRaises(pyodbc.ProgrammingError) as missing,
+            manager.connection(path) as connection,
+        ):
+            connection.cursor().execute("SELECT * FROM MissingTable")
         self.assertEqual(missing.exception.args[0], "42S02")
         self.assertEqual(self._item_names(manager, path), ["kept"])
         self.assertIs(manager._read_conns[key], read_handle)
@@ -685,6 +696,7 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)

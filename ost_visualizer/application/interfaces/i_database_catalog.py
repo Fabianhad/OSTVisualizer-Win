@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from typing import List, Protocol
+from typing import Protocol
+
 from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 
 
@@ -33,7 +34,7 @@ class SqlDatabaseCatalogEntry:
 class IDatabaseCatalog(Protocol):
     def list_databases(
         self, location: SqlServerDatabaseLocation, password: str = ""
-    ) -> List[SqlDatabaseCatalogEntry]: ...
+    ) -> list[SqlDatabaseCatalogEntry]: ...
     def get_database(
         self,
         location: SqlServerDatabaseLocation,

@@ -1,9 +1,12 @@
+import contextlib
+import itertools
 import logging
 import math
 import os
 import weakref
 from functools import partial
-from typing import NamedTuple, Optional
+from typing import NamedTuple
+
 from PySide6 import QtCore
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QGuiApplication, QPainterPath, QPen
@@ -14,6 +17,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
 )
 from shiboken6 import isValid
+
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -30,15 +34,10 @@ from .....domain.entities.annotation import (
     BidAnnotation,
 )
 from .....domain.entities.condition import Condition
-from .....domain.entities.takeoff import Takeoff
 from .....domain.entities.file_extensions import is_pdf_suffix
 from .....domain.entities.named_view import named_view_position_from_bounds
+from .....domain.entities.takeoff import Takeoff
 from ....modes.cursor import CURSOR_MODE_ANNOTATION_PLACE, CURSOR_MODE_SELECT
-from ....utils.annotation_defaults import (
-    PLACEABLE_ANNOTATION_TYPES,
-    annotation_default_style,
-    dimension_annotation_properties,
-)
 from ....scene.plan_view_z_order import (
     ANNOTATION_BODY_Z,
     DIMENSION_LABEL_Z,
@@ -47,12 +46,17 @@ from ....scene.plan_view_z_order import (
     TAKEOFF_PREVIEW_INDICATOR_Z,
     TAKEOFF_PREVIEW_OUTLINE_Z,
 )
+from ....utils.annotation_defaults import (
+    PLACEABLE_ANNOTATION_TYPES,
+    annotation_default_style,
+    dimension_annotation_properties,
+)
 from ....utils.image_show_mode import mode_to_flags
 from ....visualization.core.geometry.takeoff_geometry import (
     MINIMUM_RENDERED_LINEAR_THICKNESS,
     compute_count_vertices,
-    compute_takeoff_footprint_vertices,
     compute_line_angle,
+    compute_takeoff_footprint_vertices,
     resolve_point_takeoff_shape,
 )
 from ....visualization.pdf import ost_pdf
@@ -179,7 +183,7 @@ def overlay_source_point_to_page_point(
     )
 
 
-def extract_pdf_snap_segments(source: PdfSnapSource) -> Optional[list]:
+def extract_pdf_snap_segments(source: PdfSnapSource) -> list | None:
     renderer = ost_pdf.PDFRenderer()
     try:
         with pdfium_lock:
@@ -575,9 +579,7 @@ class PlacementModeMixin:
             if condition.condition_type == Condition.TYPE_LINEAR:
                 if condition.is_curved_segment or len(pos) < 4:
                     continue
-                thickness_ost = float(
-                    condition.thickness if condition.thickness else 1.0
-                )
+                thickness_ost = float(condition.thickness or 1.0)
                 usable_len = len(pos) - (len(pos) % 2)
                 for i in range(0, usable_len - 2, 2):
                     add_linear_border_segments(
@@ -602,7 +604,7 @@ class PlacementModeMixin:
                 add_count_border_segments(takeoff, condition)
         return segments
 
-    def _pdf_snap_source(self) -> Optional[PdfSnapSource]:
+    def _pdf_snap_source(self) -> PdfSnapSource | None:
         cache_key = self._pdf_snap_cache_key()
         if cache_key is None:
             return None
@@ -874,10 +876,8 @@ class PlacementModeMixin:
                     break
             self._backout_orig_parent_path = None
         for item in self._place_preview_items:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._scene.removeItem(item)
-            except (TypeError, RuntimeError):
-                pass
         self._place_preview_items.clear()
 
     def _enter_annotation_place_mode(self, annotation_type: str) -> bool:
@@ -1172,7 +1172,7 @@ class PlacementModeMixin:
             end_x, end_y = self._snap_angle_for_placement(
                 last_x, last_y, ost_x, ost_y, snap_kind
             )
-            points = self._annotation_place_points + [(end_x, end_y)]
+            points = [*self._annotation_place_points, (end_x, end_y)]
             self._add_area_annotation_preview(
                 annotation_type, points, color, width, page_transform
             )
@@ -1244,7 +1244,7 @@ class PlacementModeMixin:
         ost_x, ost_y = self._snap_angle_for_placement(
             last_x, last_y, ost_x, ost_y, snap_kind
         )
-        candidate = self._annotation_place_points + [(ost_x, ost_y)]
+        candidate = [*self._annotation_place_points, (ost_x, ost_y)]
         if len(candidate) < 4 or not polyline_self_intersects(candidate):
             self._annotation_place_points.append((ost_x, ost_y))
         self.update_annotation_place_preview(scene_pos)
@@ -1368,7 +1368,7 @@ class PlacementModeMixin:
                 return False
             distance = sum(
                 math.hypot(bx - ax, by - ay)
-                for (ax, ay), (bx, by) in zip(points, points[1:])
+                for (ax, ay), (bx, by) in itertools.pairwise(points)
             )
             if not _meets_placement_minimum(distance, min_len):
                 return False
@@ -1576,7 +1576,7 @@ class PlacementModeMixin:
                 [endpoint.final_x, endpoint.final_y]
             )
             snapped_end = (snapped_scene[0], snapped_scene[1])
-            polyline_pts = scene_pts + [snapped_end]
+            polyline_pts = [*scene_pts, snapped_end]
             is_invalid = polyline_self_intersects(polyline_pts)
             fill_color = QColor(200, 0, 0) if is_invalid else qcolor
             path = QPainterPath()
@@ -1731,7 +1731,7 @@ class PlacementModeMixin:
                         last_ox, last_oy, ost_x, ost_y, snap_kind
                     )
                     ost_x, ost_y = endpoint.final_x, endpoint.final_y
-                    candidate = self._place_points + [(ost_x, ost_y)]
+                    candidate = [*self._place_points, (ost_x, ost_y)]
                     if polyline_self_intersects(candidate):
                         flash_hex, _ = self._condition_preview_color_and_opacity(
                             active_uid
@@ -1910,8 +1910,8 @@ class PlacementModeMixin:
         fill_brush = None
         pattern_items = []
         if condition.is_linear or condition.display_grid_while_drawing:
-            pattern_type = condition.pattern if condition.pattern else 1
-            spacing = condition.spacing if condition.spacing else 4.0
+            pattern_type = condition.pattern or 1
+            spacing = condition.spacing or 4.0
             fill_brush, pattern_items = self._scene_builder.build_pattern_fill(
                 path,
                 pattern_type,
@@ -1970,7 +1970,7 @@ class PlacementModeMixin:
             )
 
     def _build_linear_path(self, cs, condition, x1, y1, x2, y2) -> QPainterPath:
-        thickness_ost = condition.thickness if condition.thickness else 1.0
+        thickness_ost = condition.thickness or 1.0
         view_scale = cs.page_info.get("view_scale", 1.0)
         thickness_px = cs.ost_to_pdf_points(thickness_ost) * view_scale
         thickness_px = max(thickness_px, MINIMUM_RENDERED_LINEAR_THICKNESS)
@@ -2017,7 +2017,10 @@ class PlacementModeMixin:
         return False
 
     def _check_hole_overlap(
-        self, pos_flat: list, parent_uid: str = None, exclude_uid: str = None
+        self,
+        pos_flat: list,
+        parent_uid: str | None = None,
+        exclude_uid: str | None = None,
     ) -> bool:
         parent_uid = parent_uid or self._backout_parent_uid
         if not parent_uid:
@@ -2302,10 +2305,8 @@ class PlacementModeMixin:
 
     def clear_paste_backout_preview(self) -> None:
         for item in self._paste_backout_preview_items:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._scene.removeItem(item)
-            except (TypeError, RuntimeError):
-                pass
         self._paste_backout_preview_items.clear()
 
     def update_paste_backout_preview(self, cursor_scene: QtCore.QPointF) -> None:
@@ -2318,10 +2319,10 @@ class PlacementModeMixin:
         results, _ = self._paste_backout_validate_all(translated_list)
         cs = self._scene_builder.get_coordinate_system()
         page_transform = self._current_page_transform()
-        for source, pos, (_, is_valid) in zip(
-            self._paste_backout_sources, translated_list, results
+        for source, translated, (_, is_valid) in zip(
+            self._paste_backout_sources, translated_list, results, strict=False
         ):
-            pos = self._pasted_child_polygon(source, pos)
+            pos = self._pasted_child_polygon(source, translated)
             tx = cs.transform_vertices_to_2d(pos)
             if len(tx) < 4:
                 continue
@@ -2354,7 +2355,7 @@ class PlacementModeMixin:
         placements = []
         source_uids = {source["uid"] for source in self._paste_backout_sources}
         for src, pos, (parent_uid, _) in zip(
-            self._paste_backout_sources, translated_list, results
+            self._paste_backout_sources, translated_list, results, strict=False
         ):
             placements.append(
                 {

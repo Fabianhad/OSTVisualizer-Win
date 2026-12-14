@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ....domain.aggregates.ost_aggregate import OstAggregate
 from ....domain.entities.file_results import FileLoadResult
 from ....domain.entities.project_factory import build_projects
@@ -14,13 +14,13 @@ class LoadFileUseCase:
         model: OstAggregate,
         data_service: ProjectDataService,
         file_manager: FileManager,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self.data_service = data_service
         self.file_manager = file_manager
         self.logger = logger or logging.getLogger(__name__)
-        self.last_error: Optional[str] = None
+        self.last_error: str | None = None
 
     def execute(self, file_path: str) -> bool:
         self.last_error = None

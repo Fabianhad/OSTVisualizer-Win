@@ -7,6 +7,10 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
+import tests.integration.surfaces.test_presentation as cross_surface
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
@@ -19,9 +23,6 @@ from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.app_config_presentation_manager import (
     AppConfigPresentationManager,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete, isValid
-import tests.integration.surfaces.test_presentation as cross_surface
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )
@@ -65,7 +66,7 @@ class TakeoffToolbarVisibilityTests(unittest.TestCase):
                 _takeoff_toolbar_visibility=self.controller,
                 _refresh_annotation_style_controls=Mock(),
                 get_workspace_toolbars=lambda: [self.bundle.main_toolbar],
-                get_toolbar_text_buttons=lambda: [],
+                get_toolbar_text_buttons=list,
                 takeoff_sidebar=None,
                 plan_view=self.bundle.plan_view,
                 get_annotation_window=lambda: detached,

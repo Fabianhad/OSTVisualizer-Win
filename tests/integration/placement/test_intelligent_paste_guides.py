@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QGraphicsLineItem
 from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.page import Page
@@ -51,7 +52,7 @@ CONDITIONS = {
         uid="att", name="Att", ref_no=4, condition_type=Condition.TYPE_ATTACHMENT
     ),
 }
-COLORS = {uid: "#ff0000" for uid in CONDITIONS}
+COLORS = dict.fromkeys(CONDITIONS, "#ff0000")
 
 
 def _takeoffs():

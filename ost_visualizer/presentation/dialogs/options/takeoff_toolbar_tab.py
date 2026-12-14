@@ -1,7 +1,7 @@
 from PySide6 import QtCore, QtWidgets
+
 from ....domain.entities.config import Config
 from ...config import COMPACT_SPACING, RELAXED_SPACING
-from ...utils.plan_tool_registry import TAKEOFF_TOOLBAR_ITEMS
 from ...texts import (
     TAKEOFF_TOOLBAR_TAB_BUTTON_RESTORE_DEFAULT_TOOLBAR,
     TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS,
@@ -10,6 +10,7 @@ from ...texts import (
     TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS,
     TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS,
 )
+from ...utils.plan_tool_registry import TAKEOFF_TOOLBAR_ITEMS
 
 
 class TakeoffToolbarTab(QtWidgets.QWidget):

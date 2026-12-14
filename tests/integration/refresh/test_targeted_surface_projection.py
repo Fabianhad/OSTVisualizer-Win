@@ -1,11 +1,13 @@
 import unittest
-from unittest.mock import Mock, patch, MagicMock
 from types import SimpleNamespace
-from ost_visualizer.application.events.app_events import AppEvents
+from unittest.mock import Mock, patch
+
 from PySide6 import QtWidgets
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.identity_refs import BidRef
+
 import tests.integration.surfaces.test_presentation as surface_fixture
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
 
 
 class TargetedRefreshSurfaceTests(unittest.TestCase):
@@ -58,11 +60,12 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         before_transform = plan.viewportTransform()
         item = case.detached._page_combo._page_items[page.uid]
         page.name = "Renamed"
-        with patch.object(
-            plan, "load_page", wraps=plan.load_page
-        ) as load, patch.object(
-            case.manager, "_get_page_data", wraps=case.manager._get_page_data
-        ) as capture:
+        with (
+            patch.object(plan, "load_page", wraps=plan.load_page) as load,
+            patch.object(
+                case.manager, "_get_page_data", wraps=case.manager._get_page_data
+            ) as capture,
+        ):
             case.bus.publish(
                 AppEvents.PAGE_METADATA_CHANGED,
                 database_id=case.bid_ref.file_path,
@@ -99,12 +102,12 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         page = case.data.page
         # Use the production EventBus with the reentrant consumer preceding the view.
         bus = type(case.bus)()
-        payload = dict(
-            database_id=case.bid_ref.file_path,
-            bid_uid=case.bid_ref.bid_uid,
-            page_uids=(page.uid,),
-            changed_fields=("name",),
-        )
+        payload = {
+            "database_id": case.bid_ref.file_path,
+            "bid_uid": case.bid_ref.bid_uid,
+            "page_uids": (page.uid,),
+            "changed_fields": ("name",),
+        }
 
         def rename_again(**_event):
             bus.unsubscribe(AppEvents.PAGE_METADATA_CHANGED, rename_again)
@@ -160,11 +163,12 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         original_text = case.detached._page_combo._page_items[page.uid].text()
         # Positive control: for the still-current Bid the scale event does reach
         # the detached surface's page-data read and scale update.
-        with patch.object(
-            case.manager, "_get_page_data", return_value=case.detached.page_data
-        ) as control_capture, patch.object(
-            case.detached, "update_page_scale"
-        ) as control_scale:
+        with (
+            patch.object(
+                case.manager, "_get_page_data", return_value=case.detached.page_data
+            ) as control_capture,
+            patch.object(case.detached, "update_page_scale") as control_scale,
+        ):
             case.bus.publish(
                 AppEvents.PAGE_METADATA_CHANGED,
                 database_id=case.bid_ref.file_path,
@@ -178,9 +182,11 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         case.data.get_current_bid_ref = lambda: BidRef("bid.mdb", "other-bid")
         case.data.page = Page(page.uid, "Unrelated Page with reused UID")
         for field in ("name", "scale"):
-            with self.subTest(field=field), patch.object(
-                case.manager, "_get_page_data"
-            ) as capture, patch.object(case.detached, "update_page_scale") as scale:
+            with (
+                self.subTest(field=field),
+                patch.object(case.manager, "_get_page_data") as capture,
+                patch.object(case.detached, "update_page_scale") as scale,
+            ):
                 case.bus.publish(
                     AppEvents.PAGE_METADATA_CHANGED,
                     database_id=case.bid_ref.file_path,
@@ -225,9 +231,11 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Accepted
 
         module = "ost_visualizer.presentation.components.page_settings_bar"
-        with patch(module + ".BidAreaPickerDialog", Picker), patch(
-            module + ".exec_with_ost_blocking", execute
-        ), patch(module + ".show_warning") as warning:
+        with (
+            patch(module + ".BidAreaPickerDialog", Picker),
+            patch(module + ".exec_with_ost_blocking", execute),
+            patch(module + ".show_warning") as warning,
+        ):
             bar._on_area_browse()
         self.assertTrue(result[0].write_success)
         self.assertFalse(result[0].reload_success)
@@ -262,11 +270,13 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Rejected
 
         module = "ost_visualizer.presentation.components.page_settings_bar"
-        with patch(module + ".BidAreaPickerDialog", Picker), patch(
-            module + ".exec_with_ost_blocking", execute
-        ), patch.object(
-            bar.area_combo, "load_areas", wraps=bar.area_combo.load_areas
-        ) as load:
+        with (
+            patch(module + ".BidAreaPickerDialog", Picker),
+            patch(module + ".exec_with_ost_blocking", execute),
+            patch.object(
+                bar.area_combo, "load_areas", wraps=bar.area_combo.load_areas
+            ) as load,
+        ):
             bar._on_area_browse()
         self.assertEqual(bar.area_combo.currentText(), "Later authoritative name")
         self.assertEqual(bar.area_combo.get_current_area_uid(), "a2")
@@ -296,11 +306,13 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Rejected
 
         module = "ost_visualizer.presentation.components.page_settings_bar"
-        with patch(module + ".BidAreaPickerDialog", Picker), patch(
-            module + ".exec_with_ost_blocking", execute
-        ), patch.object(
-            bar.area_combo, "load_areas", wraps=bar.area_combo.load_areas
-        ) as load:
+        with (
+            patch(module + ".BidAreaPickerDialog", Picker),
+            patch(module + ".exec_with_ost_blocking", execute),
+            patch.object(
+                bar.area_combo, "load_areas", wraps=bar.area_combo.load_areas
+            ) as load,
+        ):
             bar._on_area_browse()
         self.assertEqual(bar.area_combo.currentText(), "Later authoritative name")
         self.assertEqual(bar.area_combo.get_current_area_uid(), "a2")
@@ -369,8 +381,9 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             )
 
         module = "ost_visualizer.presentation.components.page_settings_bar"
-        with patch(module + ".BidAreaPickerDialog", Picker), patch(
-            module + ".exec_with_ost_blocking", execute
+        with (
+            patch(module + ".BidAreaPickerDialog", Picker),
+            patch(module + ".exec_with_ost_blocking", execute),
         ):
             bar._on_area_browse()
         return assignment
@@ -464,8 +477,9 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             )
 
         module = "ost_visualizer.presentation.components.page_settings_bar"
-        with patch(module + ".BidAreaPickerDialog", Picker), patch(
-            module + ".exec_with_ost_blocking", execute
+        with (
+            patch(module + ".BidAreaPickerDialog", Picker),
+            patch(module + ".exec_with_ost_blocking", execute),
         ):
             bar._on_area_browse()
         if not late_projection:

@@ -1,14 +1,15 @@
 import ctypes
 import gc
 import os
-import time
 import unittest
-from collections import deque
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import delete, isValid
+
+import tests.presentation.components.test_project_tree_view as project_fixture
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
 )
@@ -35,28 +36,26 @@ from ost_visualizer.presentation.utils.windows import (
     remove_minimize_maximize,
     set_initial_window_size,
 )
-import tests.presentation.components.test_project_tree_view as project_fixture
-from tests.integration.conditions.test_nested_layer_editor import FakeReadService
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterJobStatusesDialog as _master_data_support_MasterJobStatusesDialog,
-)
 from tests.helpers.workspace_state import (
     InMemoryWorkspaceStateRepository,
     make_workspace_state_model,
     with_workspace_state,
 )
+from tests.integration.conditions.test_nested_layer_editor import FakeReadService
 from tests.integration.cursor.cursor_trace_support import (
     _CursorTrace as _cursor_trace_support__CursorTrace,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterJobStatusesDialog as _master_data_support_MasterJobStatusesDialog,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.presentation.utils.windows import set_fixed_width_auto_height
-from PySide6 import QtCore, QtWidgets
+from tests.helpers import skips
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )
-from tests.helpers import skips
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

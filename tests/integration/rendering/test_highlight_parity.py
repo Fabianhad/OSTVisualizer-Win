@@ -2,19 +2,17 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import (
+    QApplication,
+    QStyle,
+    QStyleOptionGraphicsItem,
+)
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
-    HighlightGraphicsItem,
-)
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QStyle,
-    QStyleOptionGraphicsItem,
 )
 
 

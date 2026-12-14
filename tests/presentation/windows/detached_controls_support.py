@@ -2,9 +2,10 @@ import os
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.domain.entities.page import Page
-from PySide6 import QtCore, QtWidgets
 
 
 class FakeCombo:

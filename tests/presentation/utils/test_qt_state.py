@@ -2,7 +2,9 @@
 
 import base64
 import unittest
+
 from PySide6.QtCore import QByteArray
+
 from ost_visualizer.presentation.utils.qt_state import (
     decode_byte_array,
     encode_byte_array,

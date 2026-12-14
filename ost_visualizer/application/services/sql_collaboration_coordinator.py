@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import getpass
 import json
 import logging
@@ -8,65 +9,13 @@ import random
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Optional
+
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import file_error_reason
-from ..dtos.application_info import APPLICATION_VERSION
-from ..dtos.collaboration_dtos import (
-    COLLABORATION_STALE_SECONDS,
-    AuthoritativeMutationResult,
-    CollaborationMetrics,
-    CollaborationMutationType,
-    CollaborationPollingPolicy,
-    CollaborationShutdownState,
-    CollaborationStatus,
-    DatabaseSession,
-    DurableOperationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseRequest,
-    EditLeaseResult,
-    MutationExecutionResult,
-    MutationOutcomeStatus,
-    MutationRejectionReason,
-    PendingMutationState,
-    PendingSqlOperationRecord,
-    PresenceMode,
-    QueuedMutationRequest,
-    QueuedMutationResult,
-    ReconciliationFailureKind,
-    ReconciliationResult,
-    ResourceLock,
-    ResourceRef,
-    SynchronizationState,
-    queued_takeoff_preview_uid,
-    rejection_reason_message,
-)
-from ..dtos.collaboration_resource_catalog import (
-    parse_annotation_resource_id,
-    resource_definition,
-)
-from ..dtos.local_draft_dtos import LocalDraftState
-from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
-from ..events.app_events import AppEvents
-from ..interfaces.i_collaboration_store import ICollaborationStore
-from ..interfaces.i_database_catalog import DatabaseCatalogError
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
-from ..interfaces.i_pending_sql_operation_repository import (
-    IPendingSqlOperationRepository,
-)
-from ..interfaces.i_remote_change_reader import IRemoteChangeReader
-from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
-from .database_capability_service import DatabaseCapabilityService
-from .local_draft_registry import LocalDraftRegistry
-from .pending_mutation_registry import PendingMutationRegistry
-from .remote_change_reconciliation_service import RemoteChangeReconciliationService
-from .synchronization_conflict_publisher import publish_synchronization_conflict
-from ..utils.user_text import shared_user_text, user_error_message
 from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_A_RELOAD_IS_ALREADY_PENDING,
     SQL_COLLABORATION_COORDINATOR_LOG_AN_AUTOMATIC_RELOAD_IS_SCHEDULED,
@@ -75,8 +24,6 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_LOG_NO_RELOAD_WAS_STARTED,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_CHANGES_COULD_NOT_BE_SHOWN,
     SQL_COLLABORATION_COORDINATOR_LOG_SQL_COLLABORATION_WORKER_STOPPED_AFTER_AN,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_COMMITTED_SQL_MUTATION_COULD_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_FILE_OR_NETWORK_ERROR_STOPPED,
@@ -86,6 +33,8 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_REMOTE_SQL_CATCH_UP_CHANGE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SQL_COLLABORATION_EDIT_LOCK_COULD,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_EDIT_LEASE_REQUIRES_AT_LEAST,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_OF_THE_REQUESTED_RESOURCES_IS,
@@ -137,12 +86,66 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLOAD,
 )
+from ..dtos.application_info import APPLICATION_VERSION
+from ..dtos.collaboration_dtos import (
+    COLLABORATION_STALE_SECONDS,
+    AuthoritativeMutationResult,
+    CollaborationMetrics,
+    CollaborationMutationType,
+    CollaborationPollingPolicy,
+    CollaborationShutdownState,
+    CollaborationStatus,
+    DatabaseSession,
+    DurableOperationResult,
+    EditLeaseHandle,
+    EditLeaseLoss,
+    EditLeaseRequest,
+    EditLeaseResult,
+    MutationExecutionResult,
+    MutationOutcomeStatus,
+    MutationRejectionReason,
+    PendingMutationState,
+    PendingSqlOperationRecord,
+    PresenceMode,
+    QueuedMutationRequest,
+    QueuedMutationResult,
+    ReconciliationFailureKind,
+    ReconciliationResult,
+    ResourceLock,
+    ResourceRef,
+    SynchronizationState,
+    queued_takeoff_preview_uid,
+    rejection_reason_message,
+)
+from ..dtos.collaboration_resource_catalog import (
+    parse_annotation_resource_id,
+    resource_definition,
+)
+from ..dtos.local_draft_dtos import LocalDraftState
+from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
+from ..events.app_events import AppEvents
+from ..interfaces.i_collaboration_store import ICollaborationStore
+from ..interfaces.i_database_catalog import DatabaseCatalogError
+from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
+from ..interfaces.i_pending_sql_operation_repository import (
+    IPendingSqlOperationRepository,
+)
+from ..interfaces.i_remote_change_reader import IRemoteChangeReader
+from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
+from ..utils.user_text import shared_user_text, user_error_message
+from .database_capability_service import DatabaseCapabilityService
+from .local_draft_registry import LocalDraftRegistry
+from .pending_mutation_registry import PendingMutationRegistry
+from .remote_change_reconciliation_service import RemoteChangeReconciliationService
+from .synchronization_conflict_publisher import publish_synchronization_conflict
 
 logger = logging.getLogger(__name__)
 CONTROLLED_RECOVERY_AUTOMATIC_RETRIES = 3
 _LOCAL_DETACH_REASONS = frozenset({"closed", "unchecked", "connection-removed"})
 _DATABASE_DRAIN_GRACE_SECONDS = 5.0
 _MAX_QUEUED_MUTATIONS = 64
+_DEFAULT_POLLING_POLICY = CollaborationPollingPolicy()
 
 
 def _os_error_message(error: OSError) -> str:
@@ -188,11 +191,11 @@ class _ProjectionFailure:
     source: str
     entity_types: tuple[str, ...] = ()
     operations: tuple[str, ...] = ()
-    revision: Optional[int] = None
-    error: Optional[BaseException] = None
+    revision: int | None = None
+    error: BaseException | None = None
 
     @classmethod
-    def of_batch(cls, source, hydrated, error=None) -> "_ProjectionFailure":
+    def of_batch(cls, source, hydrated, error=None) -> _ProjectionFailure:
         batch = hydrated.batch
         changes = tuple(batch.changes)
         return cls(
@@ -206,7 +209,7 @@ class _ProjectionFailure:
         )
 
     @classmethod
-    def of_request(cls, source, request, error=None) -> "_ProjectionFailure":
+    def of_request(cls, source, request, error=None) -> _ProjectionFailure:
         return cls(
             source=source,
             entity_types=tuple(
@@ -242,12 +245,12 @@ class _DatabaseRuntime:
     session_generation: int = 0
     restored_session_generation: int = -1
     retry_initial_failure: bool = True
-    initial_open_callback: Optional[Callable[[bool, str], None]] = None
+    initial_open_callback: Callable[[bool, str], None] | None = None
     stop_event: threading.Event = field(default_factory=threading.Event)
     ready_event: threading.Event = field(default_factory=threading.Event)
     command_event: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
-    session: Optional[DatabaseSession] = None
+    session: DatabaseSession | None = None
     acknowledged_version: int = 0
     observed_high_water_version: int = 0
     feed_epoch: str = ""
@@ -271,13 +274,13 @@ class _DatabaseRuntime:
     )
     recovery_attempted: bool = False
     recovery_retry_count: int = 0
-    recovery_retry_at: Optional[float] = None
-    bid_uid: Optional[int] = None
-    page_uid: Optional[int] = None
+    recovery_retry_at: float | None = None
+    bid_uid: int | None = None
+    page_uid: int | None = None
     mode: PresenceMode = PresenceMode.VIEWING
     close_reason: str = "closed"
-    thread: Optional[threading.Thread] = None
-    end_reason: Optional[_WorkerEndReason] = None
+    thread: threading.Thread | None = None
+    end_reason: _WorkerEndReason | None = None
     marker_lookup_blocked: bool = False
     poll_count: int = 0
     poll_duration_seconds: float = 0.0
@@ -305,8 +308,8 @@ class _QueuedMutation:
     operation: Callable[[], MutationExecutionResult]
     callback: Callable[[QueuedMutationResult], None]
     typed_request: QueuedMutationRequest
-    result_validator: Optional[Callable[[MutationExecutionResult], str]] = None
-    edit_lease_handle: Optional[EditLeaseHandle] = None
+    result_validator: Callable[[MutationExecutionResult], str] | None = None
+    edit_lease_handle: EditLeaseHandle | None = None
 
 
 class SqlCollaborationCoordinator:
@@ -323,7 +326,7 @@ class SqlCollaborationCoordinator:
         local_drafts: LocalDraftRegistry,
         event_bus,
         supported_schema_version: int,
-        polling_policy: CollaborationPollingPolicy = CollaborationPollingPolicy(),
+        polling_policy: CollaborationPollingPolicy = _DEFAULT_POLLING_POLICY,
         *,
         pending_mutations: PendingMutationRegistry,
         operation_journal: IPendingSqlOperationRepository,
@@ -371,9 +374,9 @@ class SqlCollaborationCoordinator:
         ] = {}
         self._local_detach_drains: set[tuple[str, int]] = set()
         self._database_cleanup_failures: dict[str, str] = {}
-        self._mutation_drain_callbacks: dict[str, list[Callable[[bool, str], None]]] = (
-            {}
-        )
+        self._mutation_drain_callbacks: dict[
+            str, list[Callable[[bool, str], None]]
+        ] = {}
         self._mutation_drain_failures: dict[str, list[str]] = {}
         self._shutdown_cleanup_errors: list[str] = []
         self._event_bus.subscribe(AppEvents.FILE_OPENED, self._on_file_opened)
@@ -511,7 +514,7 @@ class SqlCollaborationCoordinator:
         database_id: str,
         *,
         retry_initial_failure: bool = True,
-        on_initial_open: Optional[Callable[[bool, str], None]] = None,
+        on_initial_open: Callable[[bool, str], None] | None = None,
     ) -> bool:
         descriptor = self._registry.resolve(database_id)
         if (
@@ -554,7 +557,7 @@ class SqlCollaborationCoordinator:
         self,
         database_id: str,
         reason: str = "closed",
-        callback: Optional[Callable[[bool, str], None]] = None,
+        callback: Callable[[bool, str], None] | None = None,
     ) -> None:
         if reason in _LOCAL_DETACH_REASONS:
             self._clear_restart_backoff(database_id)
@@ -601,9 +604,7 @@ class SqlCollaborationCoordinator:
         )
         thread.start()
 
-    def _detach_runtime(
-        self, database_id: str, reason: str
-    ) -> Optional[_DatabaseRuntime]:
+    def _detach_runtime(self, database_id: str, reason: str) -> _DatabaseRuntime | None:
         with self._lock:
             runtime = self._runtimes.pop(database_id, None)
         if runtime is None:
@@ -699,8 +700,8 @@ class SqlCollaborationCoordinator:
     def update_presence(
         self,
         database_id: str,
-        bid_uid: Optional[str],
-        page_uid: Optional[str],
+        bid_uid: str | None,
+        page_uid: str | None,
         mode: PresenceMode = PresenceMode.VIEWING,
     ) -> None:
         runtime = self._runtime(database_id)
@@ -773,7 +774,7 @@ class SqlCollaborationCoordinator:
         operation: Callable[[], MutationExecutionResult],
         callback: Callable[[QueuedMutationResult], None],
         *,
-        result_validator: Optional[Callable[[MutationExecutionResult], str]] = None,
+        result_validator: Callable[[MutationExecutionResult], str] | None = None,
     ) -> int:
         runtime = self._runtime(request.database_id)
         generation = runtime.generation if runtime is not None else 0
@@ -909,7 +910,7 @@ class SqlCollaborationCoordinator:
 
     def _enqueue_mutation(
         self,
-        runtime: Optional[_DatabaseRuntime],
+        runtime: _DatabaseRuntime | None,
         request: _QueuedMutation,
     ) -> int:
         database_id = request.database_id
@@ -1195,9 +1196,9 @@ class SqlCollaborationCoordinator:
             return self._shutdown_state
 
     def request_shutdown(
-        self, callback: Optional[Callable[[bool, str], None]] = None
+        self, callback: Callable[[bool, str], None] | None = None
     ) -> None:
-        terminal_result: Optional[tuple[bool, str]] = None
+        terminal_result: tuple[bool, str] | None = None
         with self._lock:
             if self._shutdown_state == CollaborationShutdownState.CLOSED:
                 terminal_result = (True, "")
@@ -1868,7 +1869,7 @@ class SqlCollaborationCoordinator:
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                     message=_user_failure_text(exc),
                 )
-            except Exception as exc:
+            except Exception:
                 logger.exception(
                     "SQL mutation %s failed before commit",
                     request.operation_id,
@@ -2019,9 +2020,12 @@ class SqlCollaborationCoordinator:
                     ),
                     None,
                 )
-                if stored is not None and expected is not None:
-                    if stored.lock_token == expected.lock_token:
-                        runtime.owned_locks.pop(resource.lease_identity, None)
+                if (
+                    stored is not None
+                    and expected is not None
+                    and stored.lock_token == expected.lock_token
+                ):
+                    runtime.owned_locks.pop(resource.lease_identity, None)
             runtime.edit_depth = max(0, runtime.edit_depth - 1)
             if runtime.edit_depth == 0:
                 runtime.mode = PresenceMode.VIEWING
@@ -2065,9 +2069,7 @@ class SqlCollaborationCoordinator:
             try:
                 request = runtime.mutation_requests.get_nowait()
             except queue.Empty:
-                if dispatch_failure is not None:
-                    raise dispatch_failure
-                return
+                break
             try:
                 self._dispatch_mutation_result(
                     request.callback,
@@ -2082,6 +2084,8 @@ class SqlCollaborationCoordinator:
             except Exception as exc:
                 if dispatch_failure is None:
                     dispatch_failure = exc
+        if dispatch_failure is not None:
+            raise dispatch_failure
 
     def _dispatch_mutation_result(
         self,
@@ -2246,7 +2250,7 @@ class SqlCollaborationCoordinator:
                 commit_attempted=True,
             )
         callback_failed = False
-        callback_error: Optional[BaseException] = None
+        callback_error: BaseException | None = None
         try:
             callback(result)
         except Exception as exc:
@@ -2495,7 +2499,7 @@ class SqlCollaborationCoordinator:
         acquired: list[ResourceLock],
         message: str,
     ) -> None:
-        cleanup_error: Optional[DatabaseCatalogError | OSError | ValueError] = None
+        cleanup_error: DatabaseCatalogError | OSError | ValueError | None = None
         for lock in acquired:
             try:
                 self._store.release_lock(
@@ -2524,9 +2528,7 @@ class SqlCollaborationCoordinator:
             try:
                 request, callback = runtime.edit_requests.get_nowait()
             except queue.Empty:
-                if dispatch_failure is not None:
-                    raise dispatch_failure
-                return
+                break
             self._local_drafts.finish(request.draft_id)
             try:
                 self._dispatch_lease_result(
@@ -2539,6 +2541,8 @@ class SqlCollaborationCoordinator:
             except Exception as exc:
                 if dispatch_failure is None:
                     dispatch_failure = exc
+        if dispatch_failure is not None:
+            raise dispatch_failure
 
     def _process_release_requests(self, runtime: _DatabaseRuntime) -> None:
         while not runtime.stop_event.is_set():
@@ -2675,15 +2679,14 @@ class SqlCollaborationCoordinator:
         )
         with runtime.lock:
             runtime.session = updated
-        renewed_locks = []
-        for owned_lock in owned_locks:
-            renewed_locks.append(
-                self._store.renew_lock(
-                    runtime.database_id,
-                    updated.session_id,
-                    owned_lock.lock_token,
-                )
+        renewed_locks = [
+            self._store.renew_lock(
+                runtime.database_id,
+                updated.session_id,
+                owned_lock.lock_token,
             )
+            for owned_lock in owned_locks
+        ]
         if renewed_locks:
             with runtime.lock:
                 for renewed in renewed_locks:
@@ -3037,7 +3040,7 @@ class SqlCollaborationCoordinator:
     def _recovered_authoritative_result(
         request: QueuedMutationRequest,
         result: DurableOperationResult,
-    ) -> Optional[AuthoritativeMutationResult]:
+    ) -> AuthoritativeMutationResult | None:
         try:
             payload = json.loads(result.result_payload)
         except (TypeError, ValueError):
@@ -3241,7 +3244,7 @@ class SqlCollaborationCoordinator:
         started: float,
         failure_kind: ReconciliationFailureKind | None,
         applied: bool,
-        failure: Optional[_ProjectionFailure] = None,
+        failure: _ProjectionFailure | None = None,
     ) -> None:
         runtime = self._session_runtime(database_id, generation, session_generation)
         if runtime is None:
@@ -3287,7 +3290,7 @@ class SqlCollaborationCoordinator:
         self,
         hydrated,
         projection_barrier: RemoteProjectionBarrier | None = None,
-        errors: Optional[list] = None,
+        errors: list | None = None,
     ) -> ReconciliationResult:
         try:
             return self._reconciliation.apply(hydrated, projection_barrier)
@@ -3302,7 +3305,7 @@ class SqlCollaborationCoordinator:
         self,
         database_id: str,
         reason: str,
-        failure: Optional[_ProjectionFailure] = None,
+        failure: _ProjectionFailure | None = None,
     ) -> None:
         runtime = self._runtime(database_id)
         if runtime is None:
@@ -3323,13 +3326,13 @@ class SqlCollaborationCoordinator:
         )
 
     def _on_reconciliation_required(
-        self, payload, failure: Optional[_ProjectionFailure] = None
+        self, payload, failure: _ProjectionFailure | None = None
     ) -> None:
         database_id, generation, reason = payload
         runtime = self._runtime(database_id, generation)
         if runtime is None:
             return
-        retry_delay: Optional[float] = None
+        retry_delay: float | None = None
         with runtime.lock:
             already_requested = runtime.recovery_requested
             local_revision = runtime.acknowledged_version
@@ -3395,9 +3398,9 @@ class SqlCollaborationCoordinator:
 
     @staticmethod
     def _log_projection_failure(
-        failure: Optional[_ProjectionFailure],
+        failure: _ProjectionFailure | None,
         reason: str,
-        local_revision: Optional[int],
+        local_revision: int | None,
         recovery: str,
     ) -> None:
         failure = failure or _ProjectionFailure(source="recovery request")
@@ -3549,7 +3552,7 @@ class SqlCollaborationCoordinator:
 
     def _clear_runtime_edits(
         self, runtime: _DatabaseRuntime, reason: str
-    ) -> tuple[Optional[DatabaseSession], tuple[ResourceLock, ...]]:
+    ) -> tuple[DatabaseSession | None, tuple[ResourceLock, ...]]:
         with runtime.lock:
             session = runtime.session
             locks = tuple(runtime.owned_locks.values())
@@ -3686,8 +3689,8 @@ class SqlCollaborationCoordinator:
             )
 
     def _runtime(
-        self, database_id: str, generation: Optional[int] = None
-    ) -> Optional[_DatabaseRuntime]:
+        self, database_id: str, generation: int | None = None
+    ) -> _DatabaseRuntime | None:
         with self._lock:
             runtime = self._runtimes.get(database_id)
         if runtime is None or (
@@ -3701,7 +3704,7 @@ class SqlCollaborationCoordinator:
         database_id: str,
         runtime_generation: int,
         session_generation: int,
-    ) -> Optional[_DatabaseRuntime]:
+    ) -> _DatabaseRuntime | None:
         runtime = self._runtime(database_id, runtime_generation)
         if runtime is None:
             return None

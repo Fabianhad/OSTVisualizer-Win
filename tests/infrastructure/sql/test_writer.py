@@ -1,79 +1,30 @@
-from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _RecordedMutation
-from ost_visualizer.infrastructure.sql.errors import (
-    SqlErrorCode,
-    SqlErrorDetails,
-    SqlInfrastructureError,
-)
-from ost_visualizer.application.services.database_session_registry import (
-    DatabaseSessionRegistry,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
-    ChangeOperation,
-    CollaborationMutationType,
-    CollaborationPollingPolicy,
-    CollaborationShutdownState,
-    CollaborationStatus,
-    ConcurrencyToken,
-    DatabaseChange,
-    DatabaseChangeBatch,
-    DatabaseChangePollResult,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
-    DatabaseSession,
-    DurableOperationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
-    HydratedDatabaseChangeBatch,
-    MutationExecutionResult,
-    MutationOutcomeStatus,
-    PendingMutationState,
-    PendingSqlOperationRecord,
-    PresenceMode,
-    QueuedMutationRequest,
-    QueuedMutationResult,
-    ReconciliationFailureKind,
-    ReconciliationResult,
-    ResourceLock,
-    ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
-    SynchronizationState,
-    queued_takeoff_preview_uid,
-    session_identities_equal,
-)
-from types import SimpleNamespace
-import uuid
-import unittest
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.database.settings_cardinality import (
-    GlobalSettingsCardinalityError,
-    fetch_optional_global_settings_row,
-)
-from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
-from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
+import random
 import re
-from tests.paths import REPO_ROOT
+import threading
+import unittest
+import uuid
+from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
+
 import pyodbc
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    BID_LOCKED_MESSAGE,
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
+    DatabaseMutationRequest,
     DatabaseMutationRequest as _DatabaseMutationRequest,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
     ExpectedResourceVersion,
     MutationOutcomeStatus,
+    MutationRejectionReason,
+    PlanTakeoffOwnership,
     ResourceRef,
     SynchronizationConflictKind,
 )
@@ -84,80 +35,85 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
+)
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
-    credential_target_for,
+)
+from ost_visualizer.infrastructure.database.annotation_storage import (
+    ANNOTATION_TABLE_BY_TYPE,
+)
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.database.settings_cardinality import (
     GlobalSettingsCardinalityError,
+    fetch_optional_global_settings_row,
 )
 from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     ACCESS_BULK_CHUNK_SIZE,
 )
+from ost_visualizer.infrastructure.mdb.components.constants import (
+    TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
+    TAKEOFF_REFERENCE_TABLES,
+    TAKEOFF_SELF_REFERENCE_COLUMNS,
+)
 from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
+)
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlErrorCode,
+    SqlErrorDetails,
+    SqlInfrastructureError,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 from ost_visualizer.infrastructure.sql.writer import (
     SqlProjectWriter,
+    _BidLockedRefusal,
     _OptimisticConflict,
     _RecordedMutation,
     _SqlMutationState,
 )
-from tests.helpers.sql.strict_sql_fakes import strict_cursor, strict_manager
-from tests.helpers.sql.cleanup_support import (
-    DatabaseMutationRequest as _cleanup_support_DatabaseMutationRequest,
-    _CreationCursor as _cleanup_support__CreationCursor,
-    _CredentialStore as _cleanup_support__CredentialStore,
-    _RawCursor as _cleanup_support__RawCursor,
-    _WriterCursor as _cleanup_support__WriterCursor,
-    _WriterLease as _cleanup_support__WriterLease,
-    _WriterManager as _cleanup_support__WriterManager,
-    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    CollaborationMutationType,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
-    DurableOperationResult,
-    MutationOutcomeStatus,
-    PageSettingsPayload,
-    PendingMutationState,
-    PendingSqlOperationRecord,
-    PlanPropertyPayload,
-    ProjectImportPayload,
-    ProjectWritePayload,
-    QueuedMutationRequest,
-    QueuedMutationResult,
-    ResourceRef,
-)
-from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _SqlMutationState
-from ost_visualizer.application.dtos.collaboration_dtos import PlanTakeoffOwnership
-from ost_visualizer.infrastructure.database.annotation_storage import (
-    ANNOTATION_TABLE_BY_TYPE,
-)
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    TAKEOFF_REFERENCE_TABLES,
-    TAKEOFF_SELF_REFERENCE_COLUMNS,
-)
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     DATABASE_SESSION_REGISTRY_MESSAGE_THIS_SQL_DATABASE_HAS_NO_ACTIVE,
-    WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
-    WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
     WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
     WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
 )
+from tests.helpers.sql.cleanup_support import (
+    DatabaseMutationRequest as _cleanup_support_DatabaseMutationRequest,
+    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
+    _CredentialStore as _cleanup_support__CredentialStore,
+    _RawCursor as _cleanup_support__RawCursor,
+    _WriterCursor as _cleanup_support__WriterCursor,
+    _WriterLease as _cleanup_support__WriterLease,
+    _WriterManager as _cleanup_support__WriterManager,
+)
+from tests.helpers.sql.sqlite_lock_validation import LockDatabase
+from tests.helpers.sql.strict_sql_fakes import (
+    MAX_PARAMETERS,
+    BidLockState,
+    Reply,
+    StrictRawConnection,
+    StrictSqlServer,
+    _matcher as _conflict_pin__matcher,
+    applock_rules,
+    flatten_parameters,
+    sql_server_error,
+    strict_cursor,
+    strict_manager,
+)
+from tests.paths import REPO_ROOT
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -227,7 +183,7 @@ class SqlSettingsLockTests(unittest.TestCase):
         self.assertEqual(row, (31,))
         self.assertEqual(
             cursor.statements,
-            ["SELECT [NextBidNo] FROM [dbo].[Settings] " "WITH (UPDLOCK, HOLDLOCK)"],
+            ["SELECT [NextBidNo] FROM [dbo].[Settings] WITH (UPDLOCK, HOLDLOCK)"],
         )
         # Only the locking read carries the hint; the write targets the plain table.
         self.assertEqual(
@@ -746,8 +702,10 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 writer._write_schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
 
                 @contextlib.contextmanager
-                def connection(_database_id):
-                    yield SimpleNamespace(cursor=lambda: strict_cursor(cursor))
+                def connection(_database_id, *, cursor=cursor):
+                    yield SimpleNamespace(
+                        cursor=lambda *, cursor=cursor: strict_cursor(cursor)
+                    )
 
                 writer._connection = connection
                 if parent_uid == 10:
@@ -811,8 +769,10 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 writer._write_schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
 
                 @contextlib.contextmanager
-                def connection(_database_id):
-                    yield SimpleNamespace(cursor=lambda: strict_cursor(cursor))
+                def connection(_database_id, *, cursor=cursor):
+                    yield SimpleNamespace(
+                        cursor=lambda *, cursor=cursor: strict_cursor(cursor)
+                    )
 
                 writer._connection = connection
                 if not rejected:
@@ -861,12 +821,14 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 writer._write_schema = CurrentSqlWriteSchema(SQL_SCHEMA_V1.core_schema)
 
                 @contextlib.contextmanager
-                def connection(_database_id):
-                    yield SimpleNamespace(cursor=lambda: strict_cursor(cursor))
+                def connection(_database_id, *, cursor=cursor):
+                    yield SimpleNamespace(
+                        cursor=lambda *, cursor=cursor: strict_cursor(cursor)
+                    )
 
                 writer._connection = connection
-                writer._execute_mutation_transaction = (
-                    lambda _request, operation: operation(None)
+                writer._execute_mutation_transaction = lambda _request, operation: (
+                    operation(None)
                 )
                 result = writer.execute(
                     _cleanup_support_DatabaseMutationRequest(
@@ -874,7 +836,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                         session_id="session",
                         resources=(ResourceRef("takeoff", "10", 7),),
                     ),
-                    lambda _recorder: writer.verify_plan_items_exist(
+                    lambda _recorder, *, writer=writer: writer.verify_plan_items_exist(
                         "database",
                         "7",
                         ("10",),
@@ -1339,8 +1301,10 @@ class WriterSqlCleanupTests(unittest.TestCase):
             ],
             [
                 (
-                    "INSERT INTO [dbo].[BidProjects] ([Name]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    (
+                        "INSERT INTO [dbo].[BidProjects] ([Name]) "
+                        "OUTPUT INSERTED.[UID] VALUES (?)"
+                    ),
                     ("Project A",),
                 )
             ],
@@ -1721,7 +1685,9 @@ class WriterSqlCleanupTests(unittest.TestCase):
                             database_id=descriptor.database_id,
                             session_id="session-1",
                         ),
-                        lambda _recorder: operation(writer, descriptor.database_id),
+                        lambda _recorder, *, descriptor=descriptor, operation=operation, writer=writer: (
+                            operation(writer, descriptor.database_id)
+                        ),
                     )
                 self.assertEqual(manager.lease.commits, 0)
                 self.assertEqual(manager.lease.rollbacks, 1)
@@ -1759,7 +1725,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
             result.resulting_versions,
             {resource: ConcurrencyToken((1).to_bytes(8, "big"))},
         )
-        finish_sql, params = next(
+        _finish_sql, params = next(
             statement
             for statement in manager.lease.statements
             if "DECLARE @Changes TABLE" in statement[0]
@@ -1963,7 +1929,9 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 lambda _recorder: writer.import_ost_data(
                     descriptor.database_id,
                     raw_data,
-                    lambda data, _bid_offset, _cdn_map, _status_map, _employee_map, _pay_class_map: data,
+                    lambda data, _bid_offset, _cdn_map, _status_map, _employee_map, _pay_class_map: (
+                        data
+                    ),
                 ),
             )
         self.assertEqual(manager.lease.commits, 0)
@@ -2515,30 +2483,35 @@ class WriterSqlCleanupTests(unittest.TestCase):
         cases = (
             (
                 "wrong checksum",
-                {"metadata": (1, "0" * 64) + canonical_metadata[2:]},
+                {"metadata": (1, "0" * 64, *canonical_metadata[2:])},
                 SqlErrorCode.SCHEMA_MISMATCH,
             ),
             (
                 "read-only database",
                 {
-                    "metadata": canonical_metadata[:2]
-                    + ("READ_ONLY",)
-                    + canonical_metadata[3:]
+                    "metadata": (
+                        *canonical_metadata[:2],
+                        "READ_ONLY",
+                        *canonical_metadata[3:],
+                    )
                 },
                 SqlErrorCode.SCHEMA_MISMATCH,
             ),
             (
                 "unvalidated mixed writer",
                 {
-                    "metadata": canonical_metadata[:3]
-                    + ("mixed_application", "disabled")
-                    + canonical_metadata[5:]
+                    "metadata": (
+                        *canonical_metadata[:3],
+                        "mixed_application",
+                        "disabled",
+                        *canonical_metadata[5:],
+                    )
                 },
                 SqlErrorCode.SCHEMA_MISMATCH,
             ),
             (
                 "snapshot isolation off",
-                {"metadata": canonical_metadata[:8] + (0, 1)},
+                {"metadata": (*canonical_metadata[:8], 0, 1)},
                 SqlErrorCode.SCHEMA_MISMATCH,
             ),
             (
@@ -2640,22 +2613,19 @@ class SqlWriterRecoveryIdentityTests(unittest.TestCase):
                 "mutation type",
                 (other_type, request.request_hash, 1, payload),
                 SqlInfrastructureError,
-                "^A committed SQL operation ID was reused with a different "
-                "request[.]$",
+                "^A committed SQL operation ID was reused with a different request[.]$",
             ),
             (
                 "request hash",
                 (request.mutation_type, "2" * 64, 1, payload),
                 SqlInfrastructureError,
-                "^A committed SQL operation ID was reused with a different "
-                "request[.]$",
+                "^A committed SQL operation ID was reused with a different request[.]$",
             ),
             (
                 "format version",
                 (request.mutation_type, request.request_hash, 2, payload),
                 SqlInfrastructureError,
-                "^A committed SQL operation ID was reused with a different "
-                "request[.]$",
+                "^A committed SQL operation ID was reused with a different request[.]$",
             ),
             (
                 "invalid json",
@@ -2678,15 +2648,13 @@ class SqlWriterRecoveryIdentityTests(unittest.TestCase):
                     '{"value":true,"value_available":false}',
                 ),
                 RuntimeError,
-                "^A committed SQL operation cannot reconstruct its result "
-                "payload[.]$",
+                "^A committed SQL operation cannot reconstruct its result payload[.]$",
             ),
             (
                 "missing availability flag",
                 (request.mutation_type, request.request_hash, 1, '{"value":true}'),
                 RuntimeError,
-                "^A committed SQL operation cannot reconstruct its result "
-                "payload[.]$",
+                "^A committed SQL operation cannot reconstruct its result payload[.]$",
             ),
             (
                 "unexpected extra key",
@@ -2697,8 +2665,7 @@ class SqlWriterRecoveryIdentityTests(unittest.TestCase):
                     '{"value":true,"value_available":true,"extra":1}',
                 ),
                 RuntimeError,
-                "^A committed SQL operation cannot reconstruct its result "
-                "payload[.]$",
+                "^A committed SQL operation cannot reconstruct its result payload[.]$",
             ),
         ):
             with self.subTest(label=label):
@@ -2818,7 +2785,7 @@ class WriterRelationshipTests(unittest.TestCase):
         )
         connection = SimpleNamespace(
             cursor=lambda: SimpleNamespace(
-                execute=lambda *_args: None, fetchall=lambda: [], close=lambda: None
+                execute=lambda *_args: None, fetchall=list, close=lambda: None
             )
         )
         with (
@@ -2871,16 +2838,6 @@ class WriterRelationshipTests(unittest.TestCase):
         ):
             writer._resolve_sql_employees(connection_with(existing), raw_data, {}, {})
         insert.assert_not_called()
-
-
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    MAX_PARAMETERS,
-    Reply,
-    StrictSqlServer,
-    StrictSqlViolation,
-    applock_rules,
-    sql_server_error,
-)
 
 
 class _StrictMutationServer(StrictSqlServer):
@@ -3223,9 +3180,8 @@ class WriterStrictTransactionTests(unittest.TestCase):
         writer, descriptor, server = _strict_writer()
         server.fail("commit", KeyboardInterrupt())
         _resource, mutate = _record_database_update(descriptor)
-        with server.patched():
-            with self.assertRaises(KeyboardInterrupt):
-                writer.execute(self._request(descriptor), mutate)
+        with server.patched(), self.assertRaises(KeyboardInterrupt):
+            writer.execute(self._request(descriptor), mutate)
         raw = server.connections[0]
         # once the commit began its outcome is unknown: never roll back or retry
         self.assertEqual((raw.commits, raw.rollbacks), (1, 0))
@@ -3238,9 +3194,11 @@ class WriterStrictTransactionTests(unittest.TestCase):
         def fail(_recorder):
             raise RuntimeError("operation failed")
 
-        with server.patched():
-            with self.assertRaisesRegex(RuntimeError, "operation failed"):
-                writer.execute(self._request(descriptor), fail)
+        with (
+            server.patched(),
+            self.assertRaisesRegex(RuntimeError, "operation failed"),
+        ):
+            writer.execute(self._request(descriptor), fail)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
         self.assertTrue(raw.closed)
@@ -3299,9 +3257,11 @@ class WriterStrictTransactionTests(unittest.TestCase):
                     recorder.record(ResourceRef("project", "1"), ChangeOperation.CREATE)
                     return True
 
-                with server.patched():
-                    with self.assertRaises(SqlInfrastructureError) as raised:
-                        writer.execute(self._request(descriptor), mutate)
+                with (
+                    server.patched(),
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                ):
+                    writer.execute(self._request(descriptor), mutate)
                 self.assertEqual(raised.exception.details.code, code)
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
@@ -3363,8 +3323,8 @@ class WriterStrictTransactionTests(unittest.TestCase):
                     writer, descriptor, server = _strict_writer()
                     server.on(
                         "AND [IsTemplate] <> 0 AND",
-                        lambda _call: Reply.rows(
-                            *(((7,),) if template_row_exists else ())
+                        lambda _call, *, template_row_exists=template_row_exists: (
+                            Reply.rows(*(((7,),) if template_row_exists else ()))
                         ),
                     )
                     server.on(
@@ -3500,6 +3460,7 @@ class WriterStrictImportTests(unittest.TestCase):
                     for name in layer_sql.split("(")[1].split(")")[0].split(",")
                 ],
                 layer_params,
+                strict=False,
             )
         )
         # bound as Python values, rebound to the INSERTED bid identity
@@ -3557,9 +3518,11 @@ class WriterStrictImportTests(unittest.TestCase):
             mutation_type=CollaborationMutationType.PROJECT_IMPORT.value,
             request_hash="a" * 64,
         )
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                writer.execute(request, mutate)
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            writer.execute(request, mutate)
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONSTRAINT_FAILED)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
@@ -3603,11 +3566,6 @@ class WriterDefaultLayerMatchProbeTests(unittest.TestCase):
                     self.assertIn("[IsTemplate] <> 0", sql)
                     self.assertIn("[Show] = ?", sql)
                     self.assertEqual(params, (7, -1))
-
-
-from tests.helpers.sql.strict_sql_fakes import (
-    _matcher as _conflict_pin__matcher,
-)  # noqa: E402
 
 
 class WriterTransactionConflictPinTests(unittest.TestCase):
@@ -3701,12 +3659,14 @@ class WriterTransactionConflictPinTests(unittest.TestCase):
                 with self.subTest(error=label, stage=stage):
                     writer, descriptor, server = self._writer()
                     self._raise_at(server, stage, make_error())
-                    with server.patched():
-                        with self.assertRaises(SqlInfrastructureError) as raised:
-                            writer.execute(
-                                self._request(descriptor),
-                                self._project_mutation(writer, descriptor),
-                            )
+                    with (
+                        server.patched(),
+                        self.assertRaises(SqlInfrastructureError) as raised,
+                    ):
+                        writer.execute(
+                            self._request(descriptor),
+                            self._project_mutation(writer, descriptor),
+                        )
                     error = raised.exception
                     self.assertEqual(error.details.code, SqlErrorCode.UNKNOWN)
                     self.assertIsNone(error.details.native_code)
@@ -3773,13 +3733,6 @@ class WriterTransactionConflictPinTests(unittest.TestCase):
                     server.assert_everything_closed()
 
 
-from tests.helpers.sql.strict_sql_fakes import BidLockState  # noqa: E402
-from ost_visualizer.application.dtos.collaboration_dtos import (  # noqa: E402
-    BID_LOCKED_MESSAGE,
-    MutationRejectionReason,
-)
-
-
 class WriterBidLockRuleTests(unittest.TestCase):
     """Decision B1/B2: the SQL writer transaction refuses a write that touches a
     non-'bid' resource carrying the UID of a LOCKED Bid (REJECTED, reason
@@ -3801,7 +3754,7 @@ class WriterBidLockRuleTests(unittest.TestCase):
 
     TAKEOFF = ResourceRef("takeoff", "10", 8)
     # status UID -> Locked bit
-    STATUSES = {1: 1, 2: 0, 3: None}
+    STATUSES: ClassVar[dict] = {1: 1, 2: 0, 3: None}
 
     def _locks(self, **bids):
         """Bid 8 locked (status 1), 9 unlocked (status 2), 10 NULL Locked (3)."""
@@ -4206,9 +4159,6 @@ class WriterBidLockRuleTests(unittest.TestCase):
         self.assertEqual(executed, [1])
 
 
-from tests.helpers.sql.sqlite_lock_validation import LockDatabase  # noqa: E402
-
-
 class _EvaluatedMutationServer(_StrictMutationServer):
     """The mutation server whose prepare and lock-validation batches are EVALUATED:
     the SQL the writer sent runs on sqlite over a ``LockDatabase`` instead of
@@ -4444,21 +4394,21 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     def test_active_editors_block_a_bid_write_only_while_alive_and_editing(self):
         stale = 45
         cases = (
-            ("editing and fresh", dict(), "editing", True),
+            ("editing and fresh", {}, "editing", True),
             (
                 "heartbeat exactly at the stale limit",
-                dict(heartbeat_age=stale),
+                {"heartbeat_age": stale},
                 "editing",
                 True,
             ),
             (
                 "heartbeat one second past the limit",
-                dict(heartbeat_age=stale + 1),
+                {"heartbeat_age": stale + 1},
                 "editing",
                 False,
             ),
-            ("disconnected", dict(disconnected=True), "editing", False),
-            ("viewing only", dict(), "viewing", False),
+            ("disconnected", {"disconnected": True}, "editing", False),
+            ("viewing only", {}, "viewing", False),
         )
         for label, session_kwargs, mode, refused in cases:
             with self.subTest(case=label):
@@ -4514,7 +4464,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                 database = self._database()
                 if stored is not None:
                     database.add_version("takeoff", "10", stored)
-                result, request, server, executed = self._run(
+                result, _request, server, executed = self._run(
                     database,
                     [self.TAKEOFF],
                     expected_versions=(
@@ -4683,7 +4633,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         for label, build, resources, kwargs, message in cases:
             with self.subTest(case=label):
                 database = build(self._database())
-                result, request, server, executed = self._run(
+                result, _request, _server, executed = self._run(
                     database, resources, **kwargs
                 )
                 self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
@@ -4693,7 +4643,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     def test_a_locked_bid_outranks_every_other_violation(self):
         database = self._database().set_status(1, 1).set_bid(8, 1)
         database.add_lock("takeoff", "10", "ana-session", self.TOKEN, bid_uid=8)
-        result, _request, server, executed = self._run(
+        result, _request, _, executed = self._run(
             database,
             [self.TAKEOFF],
             required_lock_tokens=("11111111-0000-0000-0000-000000000009",),
@@ -4715,10 +4665,10 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
     def test_session_liveness_is_judged_by_the_server_clock_and_the_stale_window(self):
         stale = 45
         for label, session_kwargs, alive in (
-            ("fresh", dict(), True),
-            ("exactly at the window", dict(heartbeat_age=stale), True),
-            ("one second past the window", dict(heartbeat_age=stale + 1), False),
-            ("disconnected", dict(disconnected=True), False),
+            ("fresh", {}, True),
+            ("exactly at the window", {"heartbeat_age": stale}, True),
+            ("one second past the window", {"heartbeat_age": stale + 1}, False),
+            ("disconnected", {"disconnected": True}, False),
         ):
             with self.subTest(case=label):
                 database = LockDatabase().add_session(self.ME, "Me", **session_kwargs)
@@ -4974,7 +4924,7 @@ class WriterFinishResultValidationTests(unittest.TestCase):
             try:
                 outcome = writer.execute(request, operation)
                 error = None
-            except Exception as exc:  # noqa: BLE001 - the class under test is the type
+            except Exception as exc:
                 outcome, error = None, exc
         return outcome, error, server, executed
 
@@ -4992,7 +4942,7 @@ class WriterFinishResultValidationTests(unittest.TestCase):
 
     def test_a_well_formed_answer_commits_and_maps_every_ordinal(self):
         rows = [(0, b"\x00" * 7 + b"\x05"), (1, b"\x00" * 7 + b"\x06")]
-        outcome, error, server, executed = self._run(rows, resources=2)
+        outcome, error, _server, _executed = self._run(rows, resources=2)
         self.assertIsNone(error)
         self.assertEqual(outcome.outcome_status, MutationOutcomeStatus.COMMITTED)
         self.assertEqual(
@@ -5029,8 +4979,7 @@ class WriterFinishResultValidationTests(unittest.TestCase):
                 self._assert_refused_before_commit(
                     *self._run([(0, token), (ordinal, token)], resources=2),
                     RuntimeError,
-                    "The SQL version/feed batch returned an invalid resource "
-                    "ordinal.",
+                    "The SQL version/feed batch returned an invalid resource ordinal.",
                 )
 
     def test_the_last_valid_ordinal_is_accepted(self):
@@ -5090,9 +5039,8 @@ class WriterOperationResultPayloadTests(unittest.TestCase):
             ("object", object()),
             ("nested object", {"k": [object()]}),
         ):
-            with self.subTest(value=label):
-                with self.assertRaises(TypeError):
-                    serialize(value)
+            with self.subTest(value=label), self.assertRaises(TypeError):
+                serialize(value)
 
     def test_an_unserializable_result_rolls_back_without_a_marker(self):
         writer, descriptor, server = _strict_writer()
@@ -5110,9 +5058,8 @@ class WriterOperationResultPayloadTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(resource,),
         )
-        with server.patched():
-            with self.assertRaises(TypeError):
-                writer.execute(request, operation)
+        with server.patched(), self.assertRaises(TypeError):
+            writer.execute(request, operation)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
         self.assertNotIn("DECLARE @Changes TABLE", " ".join(server.statements(1)))
@@ -5138,12 +5085,14 @@ class WriterConnectionLeaseRuleTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(resource,),
         )
-        with server.patched():
-            with self.assertRaisesRegex(
+        with (
+            server.patched(),
+            self.assertRaisesRegex(
                 RuntimeError,
                 "^A SQL mutation cannot switch databases inside its transaction[.]$",
-            ):
-                writer.execute(request, operation)
+            ),
+        ):
+            writer.execute(request, operation)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
         self.assertEqual(len(server.connections), 1)
@@ -5209,8 +5158,9 @@ class WriterBulkCoalescingTierTests(unittest.TestCase):
         )
 
     def test_the_database_wide_collapse_keeps_one_collection_per_family(self):
-        records = self._conditions(451, 1) + [
-            _RecordedMutation(ResourceRef("takeoff", "t1", 1), ChangeOperation.UPDATE)
+        records = [
+            *self._conditions(451, 1),
+            _RecordedMutation(ResourceRef("takeoff", "t1", 1), ChangeOperation.UPDATE),
         ]
         self.assertEqual(
             SqlProjectWriter._coalesce_records(records),
@@ -5258,9 +5208,6 @@ class WriterBulkCoalescingTierTests(unittest.TestCase):
         self.assertTrue(all(change["is_feed"] for change in changes))
         self.assertEqual({change["operation"] for change in changes}, {"update"})
         self.assertEqual(len(result.resulting_versions), 450)
-
-
-from tests.helpers.sql.strict_sql_fakes import flatten_parameters  # noqa: E402
 
 
 class _ScriptedCursor:
@@ -5407,8 +5354,10 @@ class WriterInsertValuesTests(unittest.TestCase):
             connection.executed,
             [
                 (
-                    "INSERT INTO [dbo].[BidLayers] ([BidUID], [Name]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?, ?)",
+                    (
+                        "INSERT INTO [dbo].[BidLayers] ([BidUID], [Name]) "
+                        "OUTPUT INSERTED.[UID] VALUES (?, ?)"
+                    ),
                     (100, "Layer"),
                 )
             ],
@@ -5543,15 +5492,19 @@ class WriterInsertValuesTests(unittest.TestCase):
             connection.executed,
             [
                 (
-                    "INSERT INTO [dbo].[BidPageSettings] ([BidPageUID], "
-                    "[BidAreaUID], [BidAreaSelected]) OUTPUT INSERTED.[UID] "
-                    "VALUES (?, ?, ?)",
+                    (
+                        "INSERT INTO [dbo].[BidPageSettings] ([BidPageUID], "
+                        "[BidAreaUID], [BidAreaSelected]) OUTPUT INSERTED.[UID] "
+                        "VALUES (?, ?, ?)"
+                    ),
                     (7, None, 1),
                 ),
                 (
-                    "INSERT INTO [dbo].[BidPageSettings] ([BidPageUID], "
-                    "[BidAreaUID], [BidAreaSelected]) OUTPUT INSERTED.[UID] "
-                    "VALUES (?, ?, ?)",
+                    (
+                        "INSERT INTO [dbo].[BidPageSettings] ([BidPageUID], "
+                        "[BidAreaUID], [BidAreaSelected]) OUTPUT INSERTED.[UID] "
+                        "VALUES (?, ?, ?)"
+                    ),
                     (8, 3, 0),
                 ),
             ],
@@ -5581,6 +5534,7 @@ class WriterCaughtMutationErrorTests(unittest.TestCase):
 class WriterConstructionTests(unittest.TestCase):
     def test_defaults_and_injected_collaborators(self):
         import logging
+
         from ost_visualizer.infrastructure.sql.connection_manager import (
             SqlConnectionManager,
         )
@@ -5619,9 +5573,11 @@ class WriterConstructionTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(resource,),
         )
-        with self.assertLogs("sp3.refusals", level="WARNING") as logged:
-            with server.patched():
-                result = writer.execute(request, lambda _recorder: True)
+        with (
+            self.assertLogs("sp3.refusals", level="WARNING") as logged,
+            server.patched(),
+        ):
+            result = writer.execute(request, lambda _recorder: True)
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.REJECTED)
         self.assertEqual(len(logged.records), 1)
 
@@ -5650,7 +5606,7 @@ class WriterConstructionTests(unittest.TestCase):
                 writer, descriptor, server = _strict_writer()
                 resource = ResourceRef("database", descriptor.database_id)
 
-                def operation(recorder):
+                def operation(recorder, *, fail=fail, resource=resource):
                     recorder.record(resource, ChangeOperation.UPDATE)
                     if fail:
                         raise RuntimeError("boom")
@@ -5681,6 +5637,7 @@ class WriterConstructionTests(unittest.TestCase):
 class WriterImportConversionTests(unittest.TestCase):
     def test_values_convert_by_the_target_column_type(self):
         from datetime import datetime
+
         from ost_visualizer.infrastructure.mdb.components.serialization import (
             encode_annotation_text,
             encode_text_blob,
@@ -5769,9 +5726,11 @@ class WriterImportConversionTests(unittest.TestCase):
             ),
             ("x", "", RuntimeError, "^Unsupported SQL import type: $"),
         ):
-            with self.subTest(value=value, type=type_name):
-                with self.assertRaisesRegex(error, text):
-                    convert(value, type_name)
+            with (
+                self.subTest(value=value, type=type_name),
+                self.assertRaisesRegex(error, text),
+            ):
+                convert(value, type_name)
 
 
 class WriterInsertIdentityRawTests(unittest.TestCase):
@@ -5792,8 +5751,10 @@ class WriterInsertIdentityRawTests(unittest.TestCase):
             connection.executed,
             [
                 (
-                    "INSERT INTO [dbo].[BidLayers] ([BidUID], [Name], [Show], "
-                    "[Sequence]) OUTPUT INSERTED.[UID] VALUES (?, ?, ?, ?)",
+                    (
+                        "INSERT INTO [dbo].[BidLayers] ([BidUID], [Name], [Show], "
+                        "[Sequence]) OUTPUT INSERTED.[UID] VALUES (?, ?, ?, ?)"
+                    ),
                     (100, "L", True, 3),
                 )
             ],
@@ -5942,8 +5903,10 @@ class WriterMasterDataResolutionTests(unittest.TestCase):
             connection.executed,
             [
                 (
-                    "SELECT [UID], [EmployeeNo], [FirstName], [LastName], [EMail] "
-                    "FROM [dbo].[Employees]",
+                    (
+                        "SELECT [UID], [EmployeeNo], [FirstName], [LastName], [EMail] "
+                        "FROM [dbo].[Employees]"
+                    ),
                     (),
                 )
             ],
@@ -5986,9 +5949,11 @@ class WriterMasterDataResolutionTests(unittest.TestCase):
                 ]
             },
         )
-        with patch.object(writer, "_insert_identity_raw") as insert:
-            with self.assertRaisesRegex(RuntimeError, "ambiguous.*Employees"):
-                writer._resolve_sql_employees(connection, raw, {}, {})
+        with (
+            patch.object(writer, "_insert_identity_raw") as insert,
+            self.assertRaisesRegex(RuntimeError, "ambiguous.*Employees"),
+        ):
+            writer._resolve_sql_employees(connection, raw, {}, {})
         insert.assert_not_called()
         self.assertEqual(connection.cursors, [])
 
@@ -6028,9 +5993,11 @@ class WriterMasterDataResolutionTests(unittest.TestCase):
             bid_row={"UID": "1"},
             global_tables={"Employees": [{"UID": "95", "EmployeeNo": "E9"}]},
         )
-        with patch.object(writer, "_insert_identity_raw") as insert:
-            with self.assertRaisesRegex(RuntimeError, "duplicate UID 60"):
-                writer._resolve_sql_employees(connection, raw, {}, {})
+        with (
+            patch.object(writer, "_insert_identity_raw") as insert,
+            self.assertRaisesRegex(RuntimeError, "duplicate UID 60"),
+        ):
+            writer._resolve_sql_employees(connection, raw, {}, {})
         insert.assert_not_called()
         connection.assert_every_cursor_closed_once(self)
 
@@ -6184,11 +6151,6 @@ class WriterImportOrchestrationTests(unittest.TestCase):
             },
         )
         self.assertIsNone(raw.bid_row["BidProjectUID"])
-
-
-from ost_visualizer.infrastructure.mdb.components.constants import (  # noqa: E402
-    TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
-)
 
 
 class _MissingColumnSchema(CurrentSqlWriteSchema):
@@ -6390,17 +6352,19 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
                 return self.row
 
         for ordinal in (-1, 1, 2):
-            with self.subTest(ordinal=ordinal):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(ordinal=ordinal),
+                self.assertRaisesRegex(
                     RuntimeError,
                     "^The SQL rowversion validation batch returned an invalid "
                     "ordinal[.]$",
-                ):
-                    SqlProjectWriter._validate_mutation_locks(
-                        state,
-                        strict_cursor(_Cursor(("rowversion", None, ordinal, None))),
-                        {resource},
-                    )
+                ),
+            ):
+                SqlProjectWriter._validate_mutation_locks(
+                    state,
+                    strict_cursor(_Cursor(("rowversion", None, ordinal, None))),
+                    {resource},
+                )
         with self.assertRaises(_OptimisticConflict):
             SqlProjectWriter._validate_mutation_locks(
                 state,
@@ -6539,16 +6503,18 @@ class WriterRecoveredPayloadShapeTests(unittest.TestCase):
             ("availability is 1, not true", '{"value":1,"value_available":1}'),
             ("availability is a string", '{"value":1,"value_available":"true"}'),
         ):
-            with self.subTest(payload=label):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(payload=label),
+                self.assertRaisesRegex(
                     RuntimeError,
                     "^A committed SQL operation cannot reconstruct its result "
                     "payload[.]$",
-                ):
-                    SqlProjectWriter._recovered_operation_result(
-                        state,
-                        (request.mutation_type, request.request_hash, 1, payload),
-                    )
+                ),
+            ):
+                SqlProjectWriter._recovered_operation_result(
+                    state,
+                    (request.mutation_type, request.request_hash, 1, payload),
+                )
         for value in ("0", "false", "null", "[]", '{"a":[1,2]}'):
             with self.subTest(value=value):
                 result = SqlProjectWriter._recovered_operation_result(
@@ -6577,10 +6543,6 @@ class WriterAccessFallbackHookTests(unittest.TestCase):
                 self.assertIs(
                     SqlProjectWriter._is_access_resource_exceeded(error), False
                 )
-
-
-import threading  # noqa: E402
-from tests.helpers.sql.strict_sql_fakes import StrictRawConnection  # noqa: E402
 
 
 class _PersistingConnection(StrictRawConnection):
@@ -6772,7 +6734,7 @@ class WriterLeaseIsolationTests(unittest.TestCase):
                 result = writer.execute(request, operation)
                 if result.outcome_status != MutationOutcomeStatus.COMMITTED:
                     failures.append((name, result.outcome_status))
-            except BaseException as exc:  # noqa: BLE001 - reported below
+            except BaseException as exc:
                 failures.append((name, exc))
 
         with server.patched():
@@ -6875,11 +6837,13 @@ class WriterSessionAndTrustTests(unittest.TestCase):
 
         writer, descriptor, server = _strict_writer(_Untrusted())
         executed = []
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                writer.execute(
-                    self._request(descriptor), lambda recorder: executed.append(1)
-                )
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            writer.execute(
+                self._request(descriptor), lambda recorder: executed.append(1)
+            )
         self.assertEqual(raised.exception.details.code, SqlErrorCode.PERMISSION_DENIED)
         self.assertTrue(raised.exception.read_only_required)
         self.assertEqual(executed, [])
@@ -6900,9 +6864,11 @@ class WriterSessionAndTrustTests(unittest.TestCase):
 
         server.rules.insert(0, (lambda sql: "ostv_permission_snapshot" in sql, lost))
         executed = []
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                writer.execute(self._request(descriptor), lambda r: executed.append(1))
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            writer.execute(self._request(descriptor), lambda r: executed.append(1))
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         self.assertEqual(executed, [])
         raw = server.connections[0]
@@ -6927,10 +6893,6 @@ class WriterEvaluatedTablesTests(unittest.TestCase):
         for table, columns in LockDatabase.COLUMNS.items():
             with self.subTest(table=table):
                 self.assertTrue(set(columns) <= canonical[table])
-
-
-import hashlib  # noqa: E402
-import re  # noqa: E402
 
 
 class WriterLockValidationBoundaryTests(unittest.TestCase):
@@ -7071,12 +7033,12 @@ class WriterValidationPriorityTextTests(unittest.TestCase):
 
     def test_every_violation_branch_has_its_own_priority_expression(self):
         sql = self._statement()
-        found = dict(
-            (kind, priority.strip())
+        found = {
+            kind: priority.strip()
             for priority, kind in re.findall(
                 r"SELECT (-?\d+|[\w.\[\]*+]+)(?: AS \[Priority\])?, N'(\w+)'", sql
             )
-        )
+        }
         self.assertEqual(
             found,
             {
@@ -7462,11 +7424,10 @@ class WriterStrictBatchProtocolTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(ResourceRef("takeoff", "7", 8),),
         )
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError):
-                writer.execute(
-                    request, lambda recorder: operation(writer, descriptor, recorder)
-                )
+        with server.patched(), self.assertRaises(SqlInfrastructureError):
+            writer.execute(
+                request, lambda recorder: operation(writer, descriptor, recorder)
+            )
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
         self.assertEqual(
@@ -7527,10 +7488,7 @@ class WriterSchemaContractTests(unittest.TestCase):
         for name, body in re.findall(
             r"DECLARE @(\w+) TABLE \(((?:[^()]|\([^()]*\))*)\)", sql
         ):
-            found[name] = dict(
-                (column, kind)
-                for column, kind in re.findall(r"\[(\w+)\] (\w+(?:\(\w+\))?)", body)
-            )
+            found[name] = dict(re.findall(r"\[(\w+)\] (\w+(?:\(\w+\))?)", body))
         return found
 
     def _statements(self):
@@ -7662,10 +7620,6 @@ class WriterSchemaContractTests(unittest.TestCase):
         self.assertIn("presence.[ActivityMode]=N'editing'", validation)
 
 
-import random  # noqa: E402
-from ost_visualizer.infrastructure.sql.writer import _BidLockedRefusal  # noqa: E402
-
-
 class _LockRulesOracle:
     """An INDEPENDENT restatement of the lock-validation rules, written from the rule
     descriptions (not from the SQL): which Violations branch fires for a state, with
@@ -7691,12 +7645,15 @@ class _LockRulesOracle:
                 if resource.resource_type == "bid" or resource.bid_uid is None:
                     continue
                 for bid_uid, status_uid in db.bids:
-                    if bid_uid == resource.bid_uid and status_uid in locked_status:
-                        if (
+                    if (
+                        bid_uid == resource.bid_uid
+                        and status_uid in locked_status
+                        and (
                             locked_status[status_uid] is None
                             or locked_status[status_uid] == 1
-                        ):
-                            found.append((-1, "bid_locked", None))
+                        )
+                    ):
+                        found.append((-1, "bid_locked", None))
         for ordinal, resource in enumerate(self.ordered):
             for lock in db.locks:
                 if lock[5] <= now or lock[3] == me:
@@ -7738,14 +7695,22 @@ class _LockRulesOracle:
             matching = [lock for lock in own_live if lock[4].lower() == token]
             if not matching:
                 found.append((100000, "token_expired", None))
-            for lock in matching:
-                if (lock[0], lock[1]) not in requested:
-                    found.append((100001, "token_resource", None))
+            found.extend(
+                (100001, "token_resource", None)
+                for lock in matching
+                if (lock[0], lock[1]) not in requested
+            )
         for ordinal, resource in enumerate(self.ordered):
-            for lock in own_live:
-                if (lock[0], lock[1]) == (resource.resource_type, resource.resource_id):
-                    if lock[4].lower() not in tokens:
-                        found.append((100010 + ordinal, "owned_omitted", None))
+            found.extend(
+                (100010 + ordinal, "owned_omitted", None)
+                for lock in own_live
+                if (lock[0], lock[1])
+                == (
+                    resource.resource_type,
+                    resource.resource_id,
+                )
+                and lock[4].lower() not in tokens
+            )
         for ordinal, expected in enumerate(request.expected_versions):
             key = (expected.resource.resource_type, expected.resource.resource_id)
             rows = [v for v in db.versions if (v[0], v[1]) == key]
@@ -7771,7 +7736,7 @@ class WriterLockRulesOracleTests(unittest.TestCase):
     disagreement. The oracle encodes the rules, so a failure can also mean the oracle
     is wrong: both were reconciled on the unmutated writer."""
 
-    UNIVERSE = [
+    UNIVERSE: ClassVar[list] = [
         ResourceRef("bid", "8", 8),
         ResourceRef("bid", "9", 9),
         ResourceRef("takeoff", "10", 8),
@@ -7780,14 +7745,18 @@ class WriterLockRulesOracleTests(unittest.TestCase):
         ResourceRef("project", "3"),
         ResourceRef("database", "d"),
     ]
-    SESSIONS = {"session-1": "Me", "ana-session": "Ana", "bob-session": "Bob"}
-    MESSAGES = {
+    SESSIONS: ClassVar[dict] = {
+        "session-1": "Me",
+        "ana-session": "Ana",
+        "bob-session": "Bob",
+    }
+    MESSAGES: ClassVar[dict] = {
         "item_owner": "This item is being edited by {}.",
         "bid_owner": "This bid is being changed by {}.",
         "child_owner": "This bid contains an item being edited by {}.",
         "active_editor": "This bid is actively being edited by {}.",
     }
-    FIXED = {
+    FIXED: ClassVar[dict] = {
         "token_expired": "A required SQL edit lock expired before the write.",
         "token_resource": "A SQL edit lock does not belong to this mutation.",
         "owned_omitted": "The mutation did not present its owned SQL edit lock.",
@@ -7803,7 +7772,7 @@ class WriterLockRulesOracleTests(unittest.TestCase):
                 disconnected=rng.random() < 0.2,
             )
         tokens = []
-        for resource in self.UNIVERSE + [ResourceRef("takeoff", "99", 8)]:
+        for resource in [*self.UNIVERSE, ResourceRef("takeoff", "99", 8)]:
             if rng.random() < 0.45:
                 token = str(uuid.UUID(int=rng.getrandbits(128)))
                 tokens.append(token)
@@ -8069,8 +8038,10 @@ class WriterSecondPassSurvivorTests(unittest.TestCase):
         self.assertEqual(
             raised.exception.__notes__,
             [
-                "This OST database is missing required writable columns "
-                "BidLayers.BidUID, Name for insert_layer."
+                (
+                    "This OST database is missing required writable columns "
+                    "BidLayers.BidUID, Name for insert_layer."
+                )
             ],
         )
         with self.assertRaises(SqlInfrastructureError) as raised:
@@ -8400,9 +8371,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
             seen.append(tuple(ordered_locks))
             return real(cursor, ordered_locks)
 
-        with patch.object(writer_module, "acquire_resource_transaction_locks", spy):
-            with server.patched():
-                result = writer.execute(request, mutate)
+        with (
+            patch.object(writer_module, "acquire_resource_transaction_locks", spy),
+            server.patched(),
+        ):
+            result = writer.execute(request, mutate)
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
         self.assertEqual(
             seen,
@@ -8478,9 +8451,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
                 ]
             },
         )
-        with patch.object(writer, "_insert_identity_raw") as insert:
-            with self.assertRaises(RuntimeError) as raised:
-                writer._resolve_global_by_column(connection, raw, "CdnTypes", "Name")
+        with (
+            patch.object(writer, "_insert_identity_raw") as insert,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            writer._resolve_global_by_column(connection, raw, "CdnTypes", "Name")
         self.assertEqual(
             str(raised.exception),
             "Imported master-data identity is ambiguous for CdnTypes.Name: "
@@ -8537,8 +8512,10 @@ class WriterVerifierReworkTests(unittest.TestCase):
             cursor.executed,
             [
                 (
-                    "INSERT INTO [dbo].[BidProjects] ([Name]) "
-                    "OUTPUT INSERTED.[UID] VALUES (?)",
+                    (
+                        "INSERT INTO [dbo].[BidProjects] ([Name]) "
+                        "OUTPUT INSERTED.[UID] VALUES (?)"
+                    ),
                     ("P",),
                 )
             ],
@@ -8555,10 +8532,10 @@ class WriterVerifierReworkTests(unittest.TestCase):
                 self.assertEqual(cursor.executed, [])
 
     def test_session_failures_carry_the_session_expired_code_and_flag(self):
-        from ost_visualizer.infrastructure.sql.writer import _BidLockedRefusal
         from ost_visualizer.application.dtos.collaboration_dtos import (
             BID_LOCKED_MESSAGE,
         )
+        from ost_visualizer.infrastructure.sql.writer import _BidLockedRefusal
 
         refusal = _BidLockedRefusal()
         self.assertEqual(refusal.details.code, SqlErrorCode.LOCKED)
@@ -8581,9 +8558,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(resource,),
         )
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                writer._execute_mutation_transaction(request, mutate)
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            writer._execute_mutation_transaction(request, mutate)
         self.assertEqual(raised.exception.details.code, SqlErrorCode.SESSION_EXPIRED)
         self.assertTrue(raised.exception.session_expired)
         self.assertEqual(
@@ -8603,9 +8582,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
             request_hash="a" * 64,
             resources=(resource,),
         )
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                writer._execute_mutation_transaction(request, mutate)
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            writer._execute_mutation_transaction(request, mutate)
         self.assertEqual(raised.exception.details.code, SqlErrorCode.SESSION_EXPIRED)
         self.assertTrue(raised.exception.session_expired)
         self.assertEqual(
@@ -8651,11 +8632,8 @@ class WriterA1eGapTests(unittest.TestCase):
             recorder.record(resource, ChangeOperation.UPDATE)
             return True
 
-        with server.patched():
-            with self.assertRaises(ValueError) as raised:
-                writer.execute(
-                    self._request(descriptor, resources=(resource,)), operation
-                )
+        with server.patched(), self.assertRaises(ValueError) as raised:
+            writer.execute(self._request(descriptor, resources=(resource,)), operation)
         self.assertIs(raised.exception, first)
         self.assertEqual(str(raised.exception), "first")
 
@@ -8668,9 +8646,8 @@ class WriterA1eGapTests(unittest.TestCase):
         def failing_operation(_recorder):
             raise RuntimeError("operation failed")
 
-        with server.patched():
-            with self.assertRaises(KeyboardInterrupt):
-                writer.execute(self._request(descriptor), failing_operation)
+        with server.patched(), self.assertRaises(KeyboardInterrupt):
+            writer.execute(self._request(descriptor), failing_operation)
 
     def test_a_non_driver_error_while_rolling_back_propagates(self):
         writer, descriptor, server = _strict_writer()
@@ -8679,9 +8656,8 @@ class WriterA1eGapTests(unittest.TestCase):
         def failing_operation(_recorder):
             raise RuntimeError("operation failed")
 
-        with server.patched():
-            with self.assertRaises(ValueError) as raised:
-                writer.execute(self._request(descriptor), failing_operation)
+        with server.patched(), self.assertRaises(ValueError) as raised:
+            writer.execute(self._request(descriptor), failing_operation)
         self.assertEqual(str(raised.exception), "rollback bug")
 
     def _fail_session_context_clear(self, server, failure):
@@ -8701,17 +8677,15 @@ class WriterA1eGapTests(unittest.TestCase):
         writer, descriptor, server = _strict_writer()
         resource, mutate = _record_database_update(descriptor)
         self._fail_session_context_clear(server, KeyboardInterrupt())
-        with server.patched():
-            with self.assertRaises(KeyboardInterrupt):
-                writer.execute(self._request(descriptor, resources=(resource,)), mutate)
+        with server.patched(), self.assertRaises(KeyboardInterrupt):
+            writer.execute(self._request(descriptor, resources=(resource,)), mutate)
 
     def test_a_non_driver_error_while_clearing_the_session_context_propagates(self):
         writer, descriptor, server = _strict_writer()
         resource, mutate = _record_database_update(descriptor)
         self._fail_session_context_clear(server, ValueError("context bug"))
-        with server.patched():
-            with self.assertRaises(ValueError) as raised:
-                writer.execute(self._request(descriptor, resources=(resource,)), mutate)
+        with server.patched(), self.assertRaises(ValueError) as raised:
+            writer.execute(self._request(descriptor, resources=(resource,)), mutate)
         self.assertEqual(str(raised.exception), "context bug")
 
     def test_any_baseexception_in_the_operation_rolls_back_and_is_reraised(self):
@@ -8724,10 +8698,12 @@ class WriterA1eGapTests(unittest.TestCase):
                 def aborted_operation(_recorder, abort=abort):
                     raise abort
 
-                with server.patched():
-                    with self.assertLogs(writer.logger, level="ERROR") as logged:
-                        with self.assertRaises(exception_type) as raised:
-                            writer.execute(self._request(descriptor), aborted_operation)
+                with (
+                    server.patched(),
+                    self.assertLogs(writer.logger, level="ERROR") as logged,
+                    self.assertRaises(exception_type) as raised,
+                ):
+                    writer.execute(self._request(descriptor), aborted_operation)
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(
                     logged.records[0].getMessage(),
@@ -8748,10 +8724,12 @@ class WriterA1eGapTests(unittest.TestCase):
         def interrupted_operation(_recorder):
             raise interrupt
 
-        with server.patched():
-            with self.assertLogs(writer.logger, level="ERROR") as logged:
-                with self.assertRaises(SystemExit) as raised:
-                    writer.execute(self._request(descriptor), interrupted_operation)
+        with (
+            server.patched(),
+            self.assertLogs(writer.logger, level="ERROR") as logged,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            writer.execute(self._request(descriptor), interrupted_operation)
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(
             logged.records[0].getMessage(),
@@ -8774,11 +8752,10 @@ class WriterA1eGapTests(unittest.TestCase):
         )
 
         def interrupted_operation(_recorder):
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
 
-        with server.patched():
-            with self.assertRaises(KeyboardInterrupt):
-                writer.execute(self._request(descriptor), interrupted_operation)
+        with server.patched(), self.assertRaises(KeyboardInterrupt):
+            writer.execute(self._request(descriptor), interrupted_operation)
         self.assertEqual(rollbacks_at_clear, [1])
 
     def test_a_non_interrupt_baseexception_from_the_commit_is_not_rolled_back(self):
@@ -8787,9 +8764,8 @@ class WriterA1eGapTests(unittest.TestCase):
         abort = _SqlAbort()
         server.fail("commit", abort)
         _resource, mutate = _record_database_update(descriptor)
-        with server.patched():
-            with self.assertRaises(_SqlAbort) as raised:
-                writer.execute(self._request(descriptor), mutate)
+        with server.patched(), self.assertRaises(_SqlAbort) as raised:
+            writer.execute(self._request(descriptor), mutate)
         self.assertIs(raised.exception, abort)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (1, 0))
@@ -8805,9 +8781,11 @@ class WriterA1eGapTests(unittest.TestCase):
                 def interrupted_operation(_recorder, interrupt=interrupt):
                     raise interrupt
 
-                with server.patched():
-                    with self.assertRaises(interrupt_type) as raised:
-                        writer.execute(self._request(descriptor), interrupted_operation)
+                with (
+                    server.patched(),
+                    self.assertRaises(interrupt_type) as raised,
+                ):
+                    writer.execute(self._request(descriptor), interrupted_operation)
                 self.assertIs(raised.exception, interrupt)
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
@@ -8832,12 +8810,12 @@ class WriterA1eGapTests(unittest.TestCase):
                 def interrupted_operation(_recorder, interrupt=interrupt):
                     raise interrupt
 
-                with server.patched():
-                    with self.assertLogs(writer.logger, level="ERROR") as logged:
-                        with self.assertRaises(KeyboardInterrupt) as raised:
-                            writer.execute(
-                                self._request(descriptor), interrupted_operation
-                            )
+                with (
+                    server.patched(),
+                    self.assertLogs(writer.logger, level="ERROR") as logged,
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                ):
+                    writer.execute(self._request(descriptor), interrupted_operation)
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(len(logged.records), 1)
                 self.assertEqual(
@@ -8865,10 +8843,12 @@ class WriterA1eGapTests(unittest.TestCase):
         def interrupted_operation(_recorder):
             raise interrupt
 
-        with server.patched():
-            with self.assertLogs(writer.logger, level="ERROR") as logged:
-                with self.assertRaises(SystemExit) as raised:
-                    writer.execute(self._request(descriptor), interrupted_operation)
+        with (
+            server.patched(),
+            self.assertLogs(writer.logger, level="ERROR") as logged,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            writer.execute(self._request(descriptor), interrupted_operation)
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(len(logged.records), 1)
         self.assertEqual(
@@ -8890,16 +8870,14 @@ class WriterA1eGapTests(unittest.TestCase):
         def interrupted_operation(_recorder):
             raise first
 
-        with server.patched():
-            with self.assertRaises(SystemExit) as raised:
-                writer.execute(self._request(descriptor), interrupted_operation)
+        with server.patched(), self.assertRaises(SystemExit) as raised:
+            writer.execute(self._request(descriptor), interrupted_operation)
         self.assertIs(raised.exception, second)
         self.assertIs(raised.exception.__context__, first)
         writer, descriptor, server = _strict_writer()
         self._fail_session_context_clear(server, second)
-        with server.patched():
-            with self.assertRaises(SystemExit) as raised:
-                writer.execute(self._request(descriptor), interrupted_operation)
+        with server.patched(), self.assertRaises(SystemExit) as raised:
+            writer.execute(self._request(descriptor), interrupted_operation)
         self.assertIs(raised.exception, second)
         self.assertIs(raised.exception.__context__, first)
 
@@ -8936,9 +8914,11 @@ class WriterA1eGapTests(unittest.TestCase):
                 columns.add("BidUID")
             return columns, {}
 
-        with patch.object(writer, "_get_table_info", side_effect=table_info):
-            with patch.object(writer, "_insert_identity_raw", side_effect=insert):
-                identities = writer._write_remapped_identity_graph(connection, raw)
+        with (
+            patch.object(writer, "_get_table_info", side_effect=table_info),
+            patch.object(writer, "_insert_identity_raw", side_effect=insert),
+        ):
+            identities = writer._write_remapped_identity_graph(connection, raw)
         return inserted, identities, connection
 
     def test_every_imported_child_row_receives_the_new_bid_identity(self):

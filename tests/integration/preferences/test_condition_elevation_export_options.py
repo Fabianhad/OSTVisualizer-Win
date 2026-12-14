@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtGui
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
@@ -14,7 +16,6 @@ from ost_visualizer.infrastructure.persistence.repositories.json_config_reposito
     JsonConfigRepository,
 )
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
-from shiboken6 import delete, isValid
 from tests.presentation.dialogs.options.preference_support import (
     FakeConfigRepository,
     FakeEventBus,

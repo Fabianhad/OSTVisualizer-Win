@@ -1,6 +1,8 @@
 import logging
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.coordinators.navigation_state_machine import (
     NavigationStateMachine,
@@ -9,13 +11,13 @@ from ost_visualizer.presentation.coordinators.navigation_state_machine import (
 
 
 class FakeUiState:
-    selected_page_uids = ["p1"]
+    selected_page_uids: ClassVar[list] = ["p1"]
     active_page_uid = "p1"
-    highlighted_condition_uids = {"c1"}
+    highlighted_condition_uids: ClassVar[set] = {"c1"}
     selected_project_uid = "project-1"
     selected_file_path = "a.mdb"
     place_condition_uid = "c1"
-    place_condition_uids = ["c1"]
+    place_condition_uids: ClassVar[list] = ["c1"]
 
     def __init__(self, bid_ref=None, database_selected=False):
         self._bid_ref = bid_ref
@@ -231,8 +233,9 @@ class NavigationStateMachineTests(unittest.TestCase):
             NavState.PLACE_MODE,
         ]
         for target in targets:
-            with self.subTest(target=target), self.assertLogs(
-                self.logger, level="WARNING"
+            with (
+                self.subTest(target=target),
+                self.assertLogs(self.logger, level="WARNING"),
             ):
                 self.assertFalse(nav.transition_to(target))
             self.assertEqual(nav.current_state, NavState.REFRESHING)

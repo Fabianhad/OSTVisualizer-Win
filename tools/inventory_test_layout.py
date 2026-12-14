@@ -74,8 +74,10 @@ def inventory():
             for node in methods
             if any(
                 not isinstance(child, (ast.Pass, ast.Expr))
-                or isinstance(child, ast.Expr)
-                and not isinstance(child.value, ast.Constant)
+                or (
+                    isinstance(child, ast.Expr)
+                    and not isinstance(child.value, ast.Constant)
+                )
                 for child in node.body
             )
         ]
@@ -126,7 +128,9 @@ def inventory():
             "behavior_kind": (
                 "declarations/data/constants"
                 if not behavioral_methods
-                else "thin delegation" if thin_delegate else "implemented behavior"
+                else "thin delegation"
+                if thin_delegate
+                else "implemented behavior"
             ),
         }
     tests = {}

@@ -1,11 +1,11 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ..config import COMPACT_MARGINS, COMPACT_SPACING, RENAME_PAGE_WINDOW_WIDTH
-from ..utils.messagebox import show_warning
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     RENAME_PAGE_DIALOG_BUTTON_CANCEL,
     RENAME_PAGE_DIALOG_BUTTON_NEXT_PAGE,
@@ -20,6 +20,8 @@ from ..texts import (
     RENAME_PAGE_DIALOG_TITLE_SAVE_FAILED,
     RENAME_PAGE_DIALOG_TITLE_VALIDATION_ERROR,
 )
+from ..utils.messagebox import show_warning
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 _NAV_BUTTON_WIDTH = 100
 
@@ -34,8 +36,8 @@ class RenamePageDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget],
-        pages: List[PageRenameTarget],
+        parent: QtWidgets.QWidget | None,
+        pages: list[PageRenameTarget],
         current_page_uid: str,
         save_fn: Callable[[str, str], bool],
         *,
@@ -115,7 +117,7 @@ class RenamePageDialog(QtWidgets.QDialog):
                 return index
         return 0
 
-    def _current_page(self) -> Optional[PageRenameTarget]:
+    def _current_page(self) -> PageRenameTarget | None:
         if 0 <= self._current_index < len(self._pages):
             return self._pages[self._current_index]
         return None

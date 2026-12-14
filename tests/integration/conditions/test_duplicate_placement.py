@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
@@ -18,10 +20,8 @@ from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
 
 

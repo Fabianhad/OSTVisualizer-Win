@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from PySide6 import QtGui
+
 from ...domain.entities.font_definition import FontDefinition
 
 

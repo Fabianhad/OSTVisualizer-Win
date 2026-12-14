@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_NODE_GROUP,
     ConditionSummaryGrouping,
@@ -38,11 +40,10 @@ from ost_visualizer.presentation.dialogs.open_files_dialog import OpenFilesDialo
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.presentation.utils.header_support import (
+    _app as _header_support__app,
     _EventBus as _header_support__EventBus,
     _IconProvider as _header_support__IconProvider,
-    _app as _header_support__app,
 )
 
 

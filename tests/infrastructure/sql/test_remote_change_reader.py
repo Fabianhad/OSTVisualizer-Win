@@ -1,49 +1,27 @@
-from tests.helpers.sql.strict_sql_fakes import StrictLeaseProxy, strict_manager
+import logging
+import re
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     ChangeOperation,
-    CollaborationMutationType,
-    CollaborationPollingPolicy,
-    CollaborationShutdownState,
-    CollaborationStatus,
-    ConcurrencyToken,
-    DatabaseChange,
-    DatabaseChangeBatch,
-    DatabaseChangePollResult,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
-    DatabaseSession,
-    DurableOperationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
     HydratedDatabaseChangeBatch,
-    MutationExecutionResult,
-    MutationOutcomeStatus,
-    PendingMutationState,
-    PendingSqlOperationRecord,
-    PresenceMode,
-    QueuedMutationRequest,
-    QueuedMutationResult,
-    ReconciliationFailureKind,
-    ReconciliationResult,
-    ResourceLock,
     ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
-    SynchronizationState,
-    queued_takeoff_preview_uid,
-    session_identities_equal,
 )
-from ost_visualizer.domain.entities.cover_sheet import JobStatus
-from ost_visualizer.domain.entities.employee import Employee, PayClass
-from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.cover_sheet import JobStatus
+from ost_visualizer.domain.entities.database_descriptor import (
+    SqlServerDatabaseLocation,
+)
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
+from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionRequest,
+)
+from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from ost_visualizer.infrastructure.sql.remote_change_reader import (
     _MAX_HYDRATION_BATCH_PARAMETERS,
     _MAX_HYDRATION_BATCH_QUERIES,
@@ -51,10 +29,23 @@ from ost_visualizer.infrastructure.sql.remote_change_reader import (
     _execute_recorded_queries,
     _recorded_query_batches,
 )
+from ost_visualizer.infrastructure.sql.schema_definition import (
+    SQL_SCHEMA_V1,
+)
+from ost_visualizer.infrastructure.sql.write_schema import (
+    CurrentSqlWriteSchema,
+)
 from tests.helpers.sql.collaboration import (
-    _ReadRequestFactory,
     _batch,
     _change,
+    _ReadRequestFactory,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    MAX_PARAMETERS,
+    Reply,
+    StrictSqlServer,
+    snapshot_transaction_rules,
+    strict_manager,
 )
 
 
@@ -65,10 +56,9 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
         reader._reader = SimpleNamespace(
             _schema=lambda _connection: object(),
             _parse_cdn_types=lambda _connection: {},
-            _parse_bid_layers_for_bid=lambda _connection, bid_uid: calls.append(
-                ("condition-layers", bid_uid)
-            )
-            or {},
+            _parse_bid_layers_for_bid=lambda _connection, bid_uid: (
+                calls.append(("condition-layers", bid_uid)) or {}
+            ),
             _parse_bid_conditions_for_bid=lambda _connection, bid_uid, *_args: {
                 "10": Condition(uid="10")
             },
@@ -355,18 +345,24 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
         with replay.cursor() as cursor:
             # Whitespace differences are not an order change.
             cursor.execute("SELECT A", 1)
-        with replay.cursor() as cursor:
-            with self.assertRaisesRegex(RuntimeError, "order changed"):
-                cursor.execute("SELECT B", 99)
+        with (
+            replay.cursor() as cursor,
+            self.assertRaisesRegex(RuntimeError, "order changed"),
+        ):
+            cursor.execute("SELECT B", 99)
         replay = _execute_recorded_queries(_Connection(), queries)
-        with replay.cursor() as cursor:
-            with self.assertRaisesRegex(RuntimeError, "order changed"):
-                cursor.execute("SELECT B")
+        with (
+            replay.cursor() as cursor,
+            self.assertRaisesRegex(RuntimeError, "order changed"),
+        ):
+            cursor.execute("SELECT B")
         empty = _execute_recorded_queries(_Connection(), ())
         empty.assert_consumed()
-        with empty.cursor() as cursor:
-            with self.assertRaisesRegex(RuntimeError, "no result set remaining"):
-                cursor.execute("SELECT A")
+        with (
+            empty.cursor() as cursor,
+            self.assertRaisesRegex(RuntimeError, "no result set remaining"),
+        ):
+            cursor.execute("SELECT A")
 
     def test_replay_rejects_batches_with_too_few_result_sets(self):
         class _Cursor:
@@ -577,7 +573,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
                         return self
 
                     @staticmethod
-                    def fetchone():
+                    def fetchone(*, version_row=version_row):
                         return version_row
 
                     def __enter__(self):
@@ -811,29 +807,6 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
         self.assertIsNone(hydrated.job_statuses)
 
 
-import logging  # noqa: E402
-import re  # noqa: E402
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    MAX_PARAMETERS,
-    Reply,
-    StrictSqlServer,
-    snapshot_transaction_rules,
-)
-from ost_visualizer.domain.entities.database_descriptor import (  # noqa: E402
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (  # noqa: E402
-    SqlConnectionRequest,
-)
-from ost_visualizer.infrastructure.sql.reader import SqlProjectReader  # noqa: E402
-from ost_visualizer.infrastructure.sql.schema_definition import (  # noqa: E402
-    SQL_SCHEMA_V1,
-)
-from ost_visualizer.infrastructure.sql.write_schema import (  # noqa: E402
-    CurrentSqlWriteSchema,
-)
-
-
 def _takeoff_columns():
     return tuple(
         sorted(
@@ -885,9 +858,8 @@ class RemoteChangeReaderStrictReplayTests(unittest.TestCase):
         request = SqlConnectionRequest(
             SqlServerDatabaseLocation(server="localhost", database="TEST")
         )
-        with server.patched():
-            with reader._connections.connection(request) as lease:
-                return reader.hydrate_connection(batch, lease)
+        with server.patched(), reader._connections.connection(request) as lease:
+            return reader.hydrate_connection(batch, lease)
 
     def test_takeoff_only_batch_replays_every_recorded_query_through_the_driver(self):
         server = StrictSqlServer()
@@ -1193,10 +1165,12 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
         return spy.names(), hydrated
 
     def test_each_resource_family_hydrates_exactly_its_own_reads(self):
-        bid = lambda kind, uid="1", bid_uid=8: ResourceRef(
-            kind, uid, bid_uid
-        )  # noqa: E731
-        database = lambda kind: ResourceRef(kind, "database")  # noqa: E731
+        def bid(kind, uid="1", bid_uid=8):
+            return ResourceRef(kind, uid, bid_uid)
+
+        def database(kind):
+            return ResourceRef(kind, "database")
+
         cases = (
             (
                 "condition",
@@ -1492,8 +1466,8 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
             )
         )
         reader._connections = server.manager()
-        reader.hydrate_connection = (
-            lambda batch, _connection: HydratedDatabaseChangeBatch(batch)
+        reader.hydrate_connection = lambda batch, _connection: (
+            HydratedDatabaseChangeBatch(batch)
         )
         with server.patched():
             result = reader.initial_reconciliation("db-42", None, 5)
@@ -1512,7 +1486,7 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
         self.assertLess(_MAX_HYDRATION_BATCH_PARAMETERS, 2100)
         exactly = tuple((f"SELECT {i}", ()) for i in range(400))
         self.assertEqual([len(b) for b in _recorded_query_batches(exactly)], [400])
-        over = exactly + (("SELECT 400", ()),)
+        over = (*exactly, ("SELECT 400", ()))
         self.assertEqual([len(b) for b in _recorded_query_batches(over)], [400, 1])
 
     def test_a_single_query_at_the_parameter_cap_is_one_batch_and_batches_restart_at_zero(
@@ -1572,15 +1546,17 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
         )
 
         replay = _QueryReplayConnection([("SELECT A", (1,), (), ())])
-        with replay.cursor() as cursor:
-            with self.assertRaisesRegex(RuntimeError, "order changed"):
-                cursor.execute("SELECT B", 1)
+        with (
+            replay.cursor() as cursor,
+            self.assertRaisesRegex(RuntimeError, "order changed"),
+        ):
+            cursor.execute("SELECT B", 1)
 
     def test_recording_and_replay_cursors_are_driver_like_context_managers(self):
         from ost_visualizer.infrastructure.sql.remote_change_reader import (
+            _normalized_sql,
             _QueryRecordingConnection,
             _QueryReplayConnection,
-            _normalized_sql,
         )
 
         self.assertEqual(_normalized_sql("  SELECT\n  a ,\tb  "), "SELECT a , b")
@@ -1597,9 +1573,11 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
             recording.queries,
             [("SELECT [UID] FROM [BidTakeoffs] WHERE 1=1", (8,)), ("SELECT 1", ())],
         )
-        with self.assertRaisesRegex(ValueError, "propagates"):
-            with recording.cursor():
-                raise ValueError("propagates")
+        with (
+            self.assertRaisesRegex(ValueError, "propagates"),
+            recording.cursor(),
+        ):
+            raise ValueError("propagates")
         replay = _QueryReplayConnection([("SELECT 1", (), (("V",),), ((1,),))])
         cursor = replay.cursor()
         self.assertEqual(cursor.description, ())
@@ -1608,9 +1586,8 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
         self.assertIs(cursor.execute("SELECT 1"), cursor)
         self.assertEqual(cursor.description, (("V",),))
         self.assertIs(cursor.__exit__(None, None, None), False)
-        with self.assertRaisesRegex(ValueError, "propagates"):
-            with replay.cursor():
-                raise ValueError("propagates")
+        with self.assertRaisesRegex(ValueError, "propagates"), replay.cursor():
+            raise ValueError("propagates")
 
 
 class RemoteChangeReaderLastSurvivorTests(unittest.TestCase):

@@ -1,9 +1,10 @@
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
+from ..texts import COLOR_BUTTON_TITLE_SELECT_COLOR
 from ..utils.color_swatch import rounded_color_swatch
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.windows import remove_minimize_maximize
-from ..texts import COLOR_BUTTON_TITLE_SELECT_COLOR
 
 _COLOR_PREVIEW_SIZE = 24
 

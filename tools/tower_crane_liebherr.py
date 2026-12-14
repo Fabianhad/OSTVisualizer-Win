@@ -22,16 +22,18 @@ kit ``ost_visualizer/resources/models/tower_crane_liebherr.glb``.
 """
 
 from __future__ import annotations
-import math
+
+import itertools
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+
 from tools.tower_crane_kit import (
-    REPO,
-    ROPE_RADIUS,
     CONCRETE_COLOUR,
     CRANE_YELLOW,
     GLASS_COLOUR,
+    REPO,
+    ROPE_RADIUS,
     KitBuild,
     KitPart,
     Triangle,
@@ -104,7 +106,7 @@ def _m(source_length: float) -> float:
 
 
 BASE_NODES = ("Box020", "Object004", "Object007")
-MAST_NODES = ("Object001",) + tuple(f"Object{n:03d}" for n in range(8, 26))
+MAST_NODES = ("Object001", *tuple(f"Object{n:03d}" for n in range(8, 26)))
 MAST_AXIS_NODE = "Object001"
 BASE_BOTTOM_NODE = "Box020"
 SLEWING_NODES = ("Box021", "Plane002")
@@ -214,12 +216,12 @@ PART_ORDER = (
 )
 
 
-def _spans(component: Sequence[Triangle]) -> Tuple[float, float, float]:
+def _spans(component: Sequence[Triangle]) -> tuple[float, float, float]:
     return tuple(extent(component, k)[1] - extent(component, k)[0] for k in range(3))
 
 
-def _signature(component: Sequence[Triangle]) -> Tuple:
-    return (len(component),) + tuple(round(s / KIT_SCALE, 2) for s in _spans(component))
+def _signature(component: Sequence[Triangle]) -> tuple:
+    return (len(component), *tuple(round(s / KIT_SCALE, 2) for s in _spans(component)))
 
 
 def _near(value: float, target: float, tolerance: float) -> bool:
@@ -227,17 +229,17 @@ def _near(value: float, target: float, tolerance: float) -> bool:
 
 
 def _within(
-    component: Sequence[Triangle], axis: int, window: Tuple[float, float]
+    component: Sequence[Triangle], axis: int, window: tuple[float, float]
 ) -> bool:
     low, high = extent(component, axis)
     return window[0] <= low and high <= window[1]
 
 
-def _flatten(groups: Sequence[Sequence[Triangle]]) -> List[Triangle]:
+def _flatten(groups: Sequence[Sequence[Triangle]]) -> list[Triangle]:
     return [triangle for group in groups for triangle in group]
 
 
-def _points(groups: Sequence[Sequence[Triangle]]) -> List[Tuple[float, float, float]]:
+def _points(groups: Sequence[Sequence[Triangle]]) -> list[tuple[float, float, float]]:
     return [
         vertex[0] for group in groups for triangle in group for vertex in triangle[:3]
     ]
@@ -248,7 +250,7 @@ def lateral_centre(triangles: Sequence[Triangle]) -> float:
     the median midpoint of matching pieces (same size and the same x and y)
     lying at least LATERAL_PAIR_MIN_SEPARATION apart, so one-sided fittings
     such as ladders do not count."""
-    groups: Dict[Tuple, List[float]] = {}
+    groups: dict[tuple, list[float]] = {}
     for piece in components(triangles, WELD_TOLERANCE):
         key = _signature(piece) + tuple(
             round(sum(extent(piece, k)) / 2.0 / KIT_SCALE, 2) for k in (0, 1)
@@ -257,7 +259,7 @@ def lateral_centre(triangles: Sequence[Triangle]) -> float:
     midpoints = []
     for zs in groups.values():
         zs.sort()
-        for low, high in list(zip(zs, reversed(zs)))[: len(zs) // 2]:
+        for low, high in list(zip(zs, reversed(zs), strict=False))[: len(zs) // 2]:
             if high - low >= LATERAL_PAIR_MIN_SEPARATION:
                 midpoints.append((low + high) / 2.0)
     if not midpoints:
@@ -269,12 +271,12 @@ def lateral_centre(triangles: Sequence[Triangle]) -> float:
     return (midpoints[middle - 1] + midpoints[middle]) / 2.0
 
 
-def recentred(triangles: Sequence[Triangle], centre: float) -> List[Triangle]:
+def recentred(triangles: Sequence[Triangle], centre: float) -> list[Triangle]:
     """The triangles moved across the crane so ``centre`` lands on the mast axis."""
     return shift(triangles, (0.0, 0.0, centre))
 
 
-def kit_origin(nodes: Dict[str, List[Triangle]]) -> Tuple[float, float, float]:
+def kit_origin(nodes: dict[str, list[Triangle]]) -> tuple[float, float, float]:
     """The mast axis (centre of the first mast section) at the base bottom."""
     if MAST_AXIS_NODE not in nodes or BASE_BOTTOM_NODE not in nodes:
         raise ValueError(
@@ -288,7 +290,7 @@ def kit_origin(nodes: Dict[str, List[Triangle]]) -> Tuple[float, float, float]:
     )
 
 
-def _drum(coils: Sequence[Sequence[Triangle]]) -> List[Triangle]:
+def _drum(coils: Sequence[Sequence[Triangle]]) -> list[Triangle]:
     """The coiled rope of a winch (rings across the jib) as one plain drum."""
     radii = sorted(max(_spans(c)[0], _spans(c)[1]) / 2.0 for c in coils)
     points = _points(coils)
@@ -318,11 +320,11 @@ def _rising(component: Sequence[Triangle]) -> bool:
 
 def regular_diagonals(
     diagonals: Sequence[Sequence[Triangle]], first_bay: float, pitch: float, bays: int
-) -> Tuple[List[Triangle], float]:
+) -> tuple[list[Triangle], float]:
     """One modelled V of side diagonals per side, stretched to one V per bay.
     Returns the diagonals for ``bays`` bays from ``first_bay`` and the
     modelled zigzag period."""
-    generated: List[Triangle] = []
+    generated: list[Triangle] = []
     periods = []
     for side in (-1.0, 1.0):
         on_side = [d for d in diagonals if (sum(extent(d, 2)) / 2.0) * side > 0.0]
@@ -351,9 +353,9 @@ def regular_diagonals(
     return generated, sum(periods) / len(periods)
 
 
-def _regular_run(values: Sequence[float]) -> Tuple[float, int]:
+def _regular_run(values: Sequence[float]) -> tuple[float, int]:
     """The step of a run of evenly spaced values and how many steps it has."""
-    steps = [b - a for a, b in zip(values, values[1:])]
+    steps = [b - a for a, b in itertools.pairwise(values)]
     run = 1
     while run < len(steps) and abs(steps[run] - steps[0]) < _m(0.003):
         run += 1
@@ -361,11 +363,11 @@ def _regular_run(values: Sequence[float]) -> Tuple[float, int]:
 
 
 def paint(
-    nodes: Dict[str, List[Triangle]],
+    nodes: dict[str, list[Triangle]],
     material_names: Sequence[str],
     cab_texels: Sequence,
-    painted: Dict[str, int],
-) -> Tuple[int, int]:
+    painted: dict[str, int],
+) -> tuple[int, int]:
     """Give every yellow source material the one yellow, the operator cab its
     white body and glass windows, and the counterweight its concrete. Returns
     the cab's (body, window) triangle counts."""
@@ -377,12 +379,12 @@ def paint(
     yellow = painted[YELLOW_MATERIAL]
     for name, triangles in nodes.items():
         nodes[name] = [
-            t[:3] + (yellow,) if t[3] in yellow_sources else t for t in triangles
+            (*t[:3], yellow) if t[3] in yellow_sources else t for t in triangles
         ]
     deck = nodes[CAB_NODE]
     if len(cab_texels) != len(deck):
         raise ValueError("the cab node's texture samples do not match its triangles")
-    texel_of = {id(t): texel for t, texel in zip(deck, cab_texels)}
+    texel_of = {id(t): texel for t, texel in zip(deck, cab_texels, strict=False)}
     cabs = [
         piece
         for piece in components(deck, WELD_TOLERANCE)
@@ -398,7 +400,7 @@ def paint(
         is_window = max(texel) >= WINDOW_MIN_TEXEL
         material_of[id(t)] = painted[GLASS_MATERIAL if is_window else CAB_MATERIAL]
     nodes[CAB_NODE] = [
-        t[:3] + (material_of[id(t)],) if id(t) in material_of else t for t in deck
+        (*t[:3], material_of[id(t)]) if id(t) in material_of else t for t in deck
     ]
     weights = [
         c
@@ -409,7 +411,7 @@ def paint(
         raise ValueError("the counterweight below the counterjib was not found")
     concrete = {id(t) for piece in weights for t in piece}
     nodes[COUNTERJIB_NODE] = [
-        t[:3] + (painted[CONCRETE_MATERIAL],) if id(t) in concrete else t
+        (*t[:3], painted[CONCRETE_MATERIAL]) if id(t) in concrete else t
         for t in nodes[COUNTERJIB_NODE]
     ]
     windows = sum(1 for m in material_of.values() if m == painted[GLASS_MATERIAL])
@@ -423,7 +425,7 @@ def is_counterweight(component: Sequence[Triangle]) -> bool:
 
 def end_point(
     component: Sequence[Triangle], axis: int, high: bool
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """The centre of a piece's high (or low) end along an axis: its points
     within 2 cm of its largest (or smallest) value there."""
     points = _points([component])
@@ -432,7 +434,7 @@ def end_point(
     return tuple(sum(p[k] for p in end) / len(end) for k in range(3))
 
 
-def strut_foot(strut: Sequence[Triangle]) -> Tuple[float, float, float]:
+def strut_foot(strut: Sequence[Triangle]) -> tuple[float, float, float]:
     """The centre of a strut's lower end (its points within 2 cm of its bottom)."""
     return end_point(strut, 1, high=False)
 
@@ -481,9 +483,9 @@ def build(source: Path = SOURCE) -> KitBuild:
         for name, tris in raw.items()
     }
     paint(nodes, material_names, cab_texels.get(CAB_NODE, []), painted)
-    parts: Dict[str, KitPart] = {}
+    parts: dict[str, KitPart] = {}
 
-    def gather(names: Sequence[str]) -> List[Triangle]:
+    def gather(names: Sequence[str]) -> list[Triangle]:
         return [triangle for name in names for triangle in nodes[name]]
 
     # Mast: the stack of identical sections, cut exactly at each section's
@@ -494,7 +496,7 @@ def build(source: Path = SOURCE) -> KitBuild:
     y0 = round(bottoms[0], 5)
     mast_pitch = round(exact_pitch, 5)
     y_top = y0 + mast_bays * mast_pitch
-    mast_planes = bottoms + [y_top]
+    mast_planes = [*bottoms, y_top]
     mast_slabs = split_along(gather(MAST_NODES), 1, mast_planes, 0.5 * mast_pitch)
     # Bay 0 has no section below it, so it lacks the overlap the others share.
     assert_periodic(
@@ -787,10 +789,10 @@ def build(source: Path = SOURCE) -> KitBuild:
     cjib_whole = 1.2 * cjib_pitch
     # The deck has two layers of panels; each becomes its own plate, run over
     # the whole repeat (the lower layer stops 0.54 m short of the mast end).
-    layers: Dict[float, List[Triangle]] = {}
+    layers: dict[float, list[Triangle]] = {}
     for panel in deck:
         layers.setdefault(round(extent(panel, 1)[0] / KIT_SCALE, 2), []).extend(panel)
-    plates: List[Triangle] = []
+    plates: list[Triangle] = []
     for _y, layer in sorted(layers.items()):
         low, high = bounds(layer)
         low[0], high[0] = min(low[0], end_plane), max(high[0], c0 + DECK_ROOT_OVERLAP)

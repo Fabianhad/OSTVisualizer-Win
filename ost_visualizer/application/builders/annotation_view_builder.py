@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ..interfaces.i_annotation_view_manager import IAnnotationViewManager
 from ..services.annotation_view_event_handler import AnnotationViewEventHandler
 from ..use_cases.annotation_view.open_annotation_view_use_case import (
@@ -14,7 +14,7 @@ class AnnotationViewBuilder:
         event_bus,
         view_manager_factory,
         repository_factory,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.container = container
         self.event_bus = event_bus

@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.presentation.visualization.core import ost_geometry
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 

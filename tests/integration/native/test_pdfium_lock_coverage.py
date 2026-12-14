@@ -6,10 +6,11 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from tests.paths import REPO_ROOT
-from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
+
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
+from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
 _CONTENT = (
     "0 0 0 RG 1 w 10 10 m 190 90 l S\n"
@@ -193,7 +194,8 @@ class PythonCallerLockTests(_PdfiumLockCase):
         cache = PageCache()
         sizes = []
         worker = threading.Thread(
-            target=lambda: sizes.append(cache.get_page_size(self.pdf_path, 0))
+            target=lambda shared: sizes.append(shared.get_page_size(self.pdf_path, 0)),
+            args=(cache,),
         )
         with _PdfiumEntries() as probe:
             worker.start()

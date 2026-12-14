@@ -1,6 +1,8 @@
 import ast
+import itertools
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.application.services.visualization_service import (
     VisualizationService,
@@ -137,7 +139,7 @@ def _subscribes_event_to_handler(tree, event_name, handler_name):
             items = node.elts
         else:
             continue
-        for first, second in zip(items, items[1:]):
+        for first, second in itertools.pairwise(items):
             if (
                 isinstance(first, ast.Attribute)
                 and first.attr == event_name
@@ -187,7 +189,6 @@ class CanonicalExecutionPathTests(unittest.TestCase):
         # Positive control: about eighteen dialog calls pass a conditionally
         # selected ``*_async_fn`` (counted with grep); the scan must see them.
         self.assertGreaterEqual(selected_keywords, 12)
-
 
     def test_registered_canonical_methods_exist(self):
         expected_methods = {

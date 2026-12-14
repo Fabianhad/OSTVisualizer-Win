@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+
 from tools import tower_crane_kit as kit
 
 # One triangle, counter-clockwise seen from +Z, normal +Z.
@@ -127,7 +128,7 @@ class NormalMatrixTests(unittest.TestCase):
                     [0.0, 0.0, 0.0, 1.0],
                 ]
                 got = kit.apply3(kit.normal_matrix(world), (0.0, 0.0, 1.0))
-                for g, e in zip(got, expected):
+                for g, e in zip(got, expected, strict=False):
                     self.assertAlmostEqual(g, e)
 
     def test_a_proper_transform_is_unchanged(self):
@@ -160,16 +161,16 @@ class MirroredNodeTests(unittest.TestCase):
     def test_a_mirrored_node_keeps_outward_normals_and_matching_winding(self):
         triangle = _mast_triangle({"scale": [-1.0, 1.0, 1.0]})
         for _position, normal in triangle:
-            for g, e in zip(normal, (0.0, 0.0, 1.0)):
+            for g, e in zip(normal, (0.0, 0.0, 1.0), strict=False):
                 self.assertAlmostEqual(g, e)
         # The triangle's own winding agrees with its normals (it was swapped).
-        for g, e in zip(_geometric_normal(triangle), (0.0, 0.0, 1.0)):
+        for g, e in zip(_geometric_normal(triangle), (0.0, 0.0, 1.0), strict=False):
             self.assertAlmostEqual(g, e)
 
     def test_a_mirrored_node_without_stored_normals_gets_outward_face_normals(self):
         triangle = _mast_triangle({"scale": [-1.0, 1.0, 1.0]}, with_normals=False)
         for _position, normal in triangle:
-            for g, e in zip(normal, (0.0, 0.0, 1.0)):
+            for g, e in zip(normal, (0.0, 0.0, 1.0), strict=False):
                 self.assertAlmostEqual(g, e)
 
     def test_an_ordinary_node_is_untouched(self):
@@ -179,7 +180,7 @@ class MirroredNodeTests(unittest.TestCase):
             [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)],
         )
         for _position, normal in triangle:
-            for g, e in zip(normal, (0.0, 0.0, 1.0)):
+            for g, e in zip(normal, (0.0, 0.0, 1.0), strict=False):
                 self.assertAlmostEqual(g, e)
 
 
@@ -398,7 +399,7 @@ class PeriodicityTests(unittest.TestCase):
     def test_point_sets_match_when_each_point_has_a_close_partner(self):
         first = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)]
         # A near-duplicate vertex does not break the match ...
-        doubled = first + [(1.0001, 0.0, 0.0)]
+        doubled = [*first, (1.0001, 0.0, 0.0)]
         self.assertTrue(kit.same_points(first, doubled, 0.001))
         # ... but a point with no partner within the tolerance does.
         self.assertFalse(
@@ -414,8 +415,7 @@ class PeriodicityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not run the whole repeat"):
             kit.assert_prismatic(short, 0, (1.0, 9.0), 2.0, 0.005, "jib")
         tapered = [
-            tuple(((p[0], p[1] * (1.0 + p[0] / 10.0), p[2]), n) for p, n in t[:3])
-            + (0,)
+            (*tuple(((p[0], p[1] * (1.0 + p[0] / 10.0), p[2]), n) for p, n in t[:3]), 0)
             for t in chord
         ]
         with self.assertRaisesRegex(ValueError, "changes its cross-section"):
@@ -484,7 +484,7 @@ class FeatureEdgeTests(unittest.TestCase):
         positions, indices = _mesh(_box((0.0, 0.0, 0.0), (2.0, 1.0, 1.0)))
         lines = kit.feature_edges(positions, indices, ())
         self.assertEqual(len(lines), 24)
-        for a, b in zip(lines[0::2], lines[1::2]):
+        for a, b in zip(lines[0::2], lines[1::2], strict=False):
             differing = sum(1 for k in range(3) if positions[a][k] != positions[b][k])
             self.assertEqual(differing, 1)
 
@@ -495,7 +495,7 @@ class FeatureEdgeTests(unittest.TestCase):
         self.assertEqual(len(with_seams), 24)
         lines = kit.feature_edges(positions, indices, [(0, 0.0), (0, 2.0)])
         self.assertEqual(len(lines), 8)
-        for a, b in zip(lines[0::2], lines[1::2]):
+        for a, b in zip(lines[0::2], lines[1::2], strict=False):
             self.assertEqual({positions[a][0], positions[b][0]}, {0.0, 2.0})
         # Only edges lying on a plane are seams: one cut removes one ring.
         self.assertEqual(len(kit.feature_edges(positions, indices, [(0, 0.0)])), 16)
@@ -521,7 +521,7 @@ class RopeAndPlateTests(unittest.TestCase):
     def test_a_dense_flat_node_becomes_a_thin_box(self):
         dense = [t for i in range(50) for t in _quad(i * 0.1, i * 0.1 + 0.1, 0.0, 1.0)]
         # Lay the strip flat at y = 3 (x stays, the quad's y becomes z).
-        flat = [tuple(((p[0], 3.0, p[1]), n) for p, n in t[:3]) + (7,) for t in dense]
+        flat = [(*tuple(((p[0], 3.0, p[1]), n) for p, n in t[:3]), 7) for t in dense]
         box = kit.plate_node(flat)
         self.assertEqual(len(box), 12)
         points = _points(box)
@@ -545,7 +545,7 @@ class RopeAndPlateTests(unittest.TestCase):
 
 
 def _flat(points, material=0, normal=UP):
-    return tuple((p, normal) for p in points) + (material,)
+    return (*tuple((p, normal) for p in points), material)
 
 
 class CoveredTriangleTests(unittest.TestCase):
@@ -566,7 +566,7 @@ class CoveredTriangleTests(unittest.TestCase):
             _flat([(0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]),
         ]
         across = _flat([(0.1, 0.1, 0.0), (0.9, 0.1, 0.0), (0.5, 0.9, 0.0)])
-        self.assertEqual(kit.drop_covered_triangles(square + [across]), square)
+        self.assertEqual(kit.drop_covered_triangles([*square, across]), square)
 
     def test_back_faces_partial_overlaps_other_planes_and_materials_stay(self):
         back = (self.SMALL[0], self.SMALL[2], self.SMALL[1], 0)

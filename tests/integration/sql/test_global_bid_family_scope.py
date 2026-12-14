@@ -1,5 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, create_autospec
+
+import tests.integration.navigation.test_remote_batch_handoff as test_remote_batch_navigation_handoff
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -22,11 +24,10 @@ from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.domain.services.file_manager_service import FileManager
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _RecordedMutation
-import tests.integration.navigation.test_remote_batch_handoff as test_remote_batch_navigation_handoff
+from tests.helpers.sql.collaboration import _batch, _change
 from tests.integration.sql.test_global_condition_scope import (
     strict_project_reader_double,
 )
-from tests.helpers.sql.collaboration import _batch, _change
 
 FAMILIES = (
     "pages_collection",
@@ -169,7 +170,9 @@ class GlobalBidFamilyScopeTests(unittest.TestCase):
     def test_scoped_families_preserve_bid_ownership(self):
         for family in FAMILIES:
             with self.subTest(family=family):
-                context, reader, connection, hydrated = self.make_fixture(family, False)
+                context, _reader, connection, hydrated = self.make_fixture(
+                    family, False
+                )
                 self.check_scope(family, hydrated)
                 self.check_projection(context, hydrated)
                 self.check_active_areas(context, family)
@@ -178,7 +181,7 @@ class GlobalBidFamilyScopeTests(unittest.TestCase):
     def test_global_families_hydrate_before_acknowledgement(self):
         for family in FAMILIES:
             with self.subTest(family=family):
-                context, reader, connection, hydrated = self.make_fixture(family, True)
+                context, _reader, connection, hydrated = self.make_fixture(family, True)
                 self.check_scope(family, hydrated)
                 self.check_projection(context, hydrated)
                 self.check_active_areas(context, family)
@@ -207,7 +210,7 @@ class GlobalBidFamilyScopeTests(unittest.TestCase):
     def test_global_empty_collections_are_present_and_clear_active_state(self):
         for family in FAMILIES:
             with self.subTest(family=family):
-                context, reader, connection, hydrated = self.make_fixture(
+                context, _reader, _connection, hydrated = self.make_fixture(
                     family, True, empty=True
                 )
                 self.check_scope(family, hydrated)

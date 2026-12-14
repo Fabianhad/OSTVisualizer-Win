@@ -1,32 +1,33 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
+
+from ost_visualizer.application.dtos.export_dialog_dto import ExportDialogDto
 from ost_visualizer.application.dtos.export_dto import (
     ExportErrorCode,
     ExportRequestDto,
     ExportResultDto,
 )
-from ost_visualizer.application.dtos.export_dialog_dto import ExportDialogDto
 from ost_visualizer.application.interfaces.i_exporter import IExportStrategy
 from ost_visualizer.application.interfaces.i_visualization_provider import (
     IVisualizationProvider,
 )
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.application.services.export_service import ExportService
-from ost_visualizer.domain.services.project_data_service import (
-    CollectedTakeoffsResult,
-    ProjectDataService,
-)
-import tempfile
-from pathlib import Path
 from ost_visualizer.application.services.page_visualization_metadata_service import (
     PageVisualizationMetadataService,
 )
 from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.project_data_service import (
+    CollectedTakeoffsResult,
+    ProjectDataService,
+)
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     EXPORT_SERVICE_MESSAGE_NO_FILE_WAS_WRITTEN,
@@ -307,13 +308,17 @@ class ExportServiceFailureBoundaryTests(unittest.TestCase):
                 ExportErrorCode.WORKER_FAILED,
             ),
             "destination unavailable": (
-                "The file could not be written. Please ensure you have write "
-                "permissions to the destination folder and try again.",
+                (
+                    "The file could not be written. Please ensure you have write "
+                    "permissions to the destination folder and try again."
+                ),
                 ExportErrorCode.WRITE_FAILED,
             ),
             "sharing violation": (
-                "The file could not be written. The file is open in another program. "
-                "Close it there and try again.",
+                (
+                    "The file could not be written. The file is open in another program. "
+                    "Close it there and try again."
+                ),
                 ExportErrorCode.WRITE_FAILED,
             ),
             "boom": (

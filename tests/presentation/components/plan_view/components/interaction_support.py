@@ -1,36 +1,21 @@
-import math
 import os
-import unittest
-from itertools import combinations
-from types import SimpleNamespace
-from unittest.mock import patch
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
-from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
-from ost_visualizer.domain.entities import pattern as pattern_values
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_POLYGON,
-    BidAnnotation,
+from PySide6 import QtCore
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QColor, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsPathItem,
+    QGraphicsScene,
+    QGraphicsTextItem,
 )
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.components.plan_view.components import (
-    input_handler as input_handler_module,
-)
 from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
     DragHandlerMixin,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
 )
 from ost_visualizer.presentation.components.plan_view.components.input_handler import (
     InputHandlerMixin,
@@ -39,45 +24,7 @@ from ost_visualizer.presentation.components.plan_view.components.placement_mode 
     PlacementModeMixin,
 )
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-    PolygonControlPointTarget,
     SelectionManagerMixin,
-)
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_SELECT,
-)
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    set_annotation_style_for_tool,
-)
-from ost_visualizer.presentation.visualization.core.geometry.linear_geometry import (
-    LinearGeometry,
-)
-from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
-    MINIMUM_RENDERED_LINEAR_THICKNESS,
-    MINIMUM_RENDERED_POINT_TAKEOFF_SIZE,
-    compute_takeoff_footprint_vertices,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    AnnotationItemRenderer,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    format_dimension_distance,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
-    TakeoffRenderer,
-)
-from PySide6 import QtCore
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
 )
 
 
@@ -553,7 +500,7 @@ class FakeContextMenuEvent:
 
 
 class CapturingMenu:
-    instances = []
+    instances: ClassVar[list] = []
     action_text_to_return = None
 
     def __init__(self, _parent=None):

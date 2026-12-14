@@ -1,19 +1,19 @@
 import logging
-from typing import List, Optional
+
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....domain.entities import shape as shapes
 from ....domain.entities.condition import Condition
 from ....domain.entities.takeoff import Takeoff
+from ...texts import (
+    MESH_FACTORY_LOG_DROP_STUB_UNION_FAILED_FOR_TAKEOFF,
+    MESH_FACTORY_LOG_DROP_STUB_UNION_RAISED_FOR_TAKEOFF,
+)
 from ..core.boolean_operations import boolean_union
 from ..core.geometry.takeoff_geometry import (
     point_takeoff_vertical_extent,
     resolve_point_takeoff_shape,
 )
 from ..core.mesh_generator import MeshData, MeshGenerator
-from ...texts import (
-    MESH_FACTORY_LOG_DROP_STUB_UNION_FAILED_FOR_TAKEOFF,
-    MESH_FACTORY_LOG_DROP_STUB_UNION_RAISED_FOR_TAKEOFF,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +26,8 @@ class MeshFactory:
         self,
         takeoff: Takeoff,
         condition: Condition,
-        holes: Optional[List[List[tuple]]] = None,
-    ) -> Optional[MeshData]:
+        holes: list[list[tuple]] | None = None,
+    ) -> MeshData | None:
         position = takeoff.position
         if not position:
             return None
@@ -43,8 +43,8 @@ class MeshFactory:
         self,
         takeoff: Takeoff,
         condition: Condition,
-        position: List[float],
-    ) -> Optional[MeshData]:
+        position: list[float],
+    ) -> MeshData | None:
         curve = takeoff.curve
         if curve >= 0 and len(position) >= 6:
             return self._create_curved_linear_mesh(takeoff, condition, position)
@@ -56,17 +56,17 @@ class MeshFactory:
         self,
         takeoff,
         condition,
-        position: List[float],
-    ) -> Optional[MeshData]:
+        position: list[float],
+    ) -> MeshData | None:
         x1, y1, x2, y2 = position[:4]
-        height = max(condition.height if condition.height else 1, 1)
-        thickness = max(condition.thickness if condition.thickness else 1, 1)
-        z_offset = condition.z_value if condition.z_value else 0
-        is_top = condition.is_top if condition.is_top else False
+        height = max(condition.height or 1, 1)
+        thickness = max(condition.thickness or 1, 1)
+        z_offset = condition.z_value or 0
+        is_top = condition.is_top or False
         if is_top:
             z_offset = z_offset - height
-        rise = condition.rise if condition.rise else 0
-        run = condition.run if condition.run else 0
+        rise = condition.rise or 0
+        run = condition.run or 0
         mesh = self.mesh_generator.generate_linear_mesh(
             x1,
             y1,
@@ -120,19 +120,19 @@ class MeshFactory:
         self,
         takeoff,
         condition,
-        position: List[float],
-    ) -> Optional[MeshData]:
+        position: list[float],
+    ) -> MeshData | None:
         if len(position) < 6:
             return None
         x1, y1, x2, y2, cx, cy = position[:6]
-        height = max(condition.height if condition.height else 1, 1)
-        thickness = max(condition.thickness if condition.thickness else 1, 1)
-        z_offset = condition.z_value if condition.z_value else 0
-        is_top = condition.is_top if condition.is_top else False
+        height = max(condition.height or 1, 1)
+        thickness = max(condition.thickness or 1, 1)
+        z_offset = condition.z_value or 0
+        is_top = condition.is_top or False
         if is_top:
             z_offset = z_offset - height
-        rise = condition.rise if condition.rise else 0
-        run = condition.run if condition.run else 0
+        rise = condition.rise or 0
+        run = condition.run or 0
         mesh = self.mesh_generator.generate_curved_mesh(
             x1,
             y1,
@@ -171,18 +171,18 @@ class MeshFactory:
         self,
         takeoff: Takeoff,
         condition: Condition,
-        position: List[float],
-        holes: Optional[List[List[tuple]]] = None,
-    ) -> Optional[MeshData]:
-        thickness = max(condition.thickness if condition.thickness else 1, 1)
+        position: list[float],
+        holes: list[list[tuple]] | None = None,
+    ) -> MeshData | None:
+        thickness = max(condition.thickness or 1, 1)
         if len(position) < 6:
             return None
-        z_offset = condition.z_value if condition.z_value else 0
-        is_top = condition.is_top if condition.is_top else False
+        z_offset = condition.z_value or 0
+        is_top = condition.is_top or False
         if is_top:
             z_offset = z_offset - thickness
-        rise = condition.rise if condition.rise else 0
-        run = condition.run if condition.run else 0
+        rise = condition.rise or 0
+        run = condition.run or 0
         rotation = takeoff.rotation
         vertices = [
             (position[j], position[j + 1])
@@ -205,8 +205,8 @@ class MeshFactory:
         self,
         takeoff: Takeoff,
         condition: Condition,
-        position: List[float],
-    ) -> Optional[MeshData]:
+        position: list[float],
+    ) -> MeshData | None:
         if len(position) < 2:
             return None
         x, y = position[:2]
@@ -223,7 +223,7 @@ class MeshFactory:
         height: float,
         z_offset: float,
         spec: shapes.ShapeSpec,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         if spec.shape_id == shapes.CIRCLE:
             return self.mesh_generator.generate_cylinder_mesh(
                 x, y, spec.width, height, z_offset, spec.rotation

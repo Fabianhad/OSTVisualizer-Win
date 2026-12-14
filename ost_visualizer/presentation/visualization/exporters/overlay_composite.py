@@ -1,5 +1,4 @@
 import math
-from typing import Optional
 
 COMPARE_BASE_LAYER_RGB = (255, 0, 0)
 COMPARE_OVERLAY_LAYER_RGB = (0, 0, 255)
@@ -12,7 +11,7 @@ def overlay_placement_matrix(
     rotation_radians: float,
     overlay_size: tuple[float, float],
     page_height: float,
-) -> Optional[PlacementMatrix]:
+) -> PlacementMatrix | None:
     rect_x, rect_y, rect_w, rect_h = (float(value) for value in rect)
     overlay_w, overlay_h = (float(value) for value in overlay_size)
     rotation = float(rotation_radians)

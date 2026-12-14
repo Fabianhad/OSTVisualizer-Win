@@ -1,13 +1,12 @@
-from typing import Optional
 from ...domain.services.project_data_service import ProjectDataService
-from ..dtos.file_dto import FileLoadResultDto
-from .project_operations_service import ProjectOperationsService
 from ...shared.texts import (
     FILE_LOADING_SERVICE_MESSAGE_FAILED_TO_RELOAD_DATABASE,
     FILE_LOADING_SERVICE_MESSAGE_FAILED_TO_UNLOAD_FILE,
     FILE_LOADING_SERVICE_MESSAGE_NO_FILE_PATH_PROVIDED,
     LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE,
 )
+from ..dtos.file_dto import FileLoadResultDto
+from .project_operations_service import ProjectOperationsService
 
 
 class FileLoadingService:
@@ -34,7 +33,7 @@ class FileLoadingService:
             )
         return FileLoadResultDto(success=True, file_path=file_path)
 
-    def unload_file(self, file_path: Optional[str] = None) -> FileLoadResultDto:
+    def unload_file(self, file_path: str | None = None) -> FileLoadResultDto:
         success = self.operations_service.unload_file(file_path)
         if not success:
             return FileLoadResultDto(
@@ -49,7 +48,7 @@ class FileLoadingService:
             for entry in self.data_service.get_hierarchy().loaded_files
         )
 
-    def reload_database(self, file_path: Optional[str] = None) -> FileLoadResultDto:
+    def reload_database(self, file_path: str | None = None) -> FileLoadResultDto:
         success = self.operations_service.reload_database(file_path)
         if not success:
             return FileLoadResultDto(

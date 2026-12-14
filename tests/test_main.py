@@ -1,18 +1,17 @@
 from __future__ import annotations
+
 import contextlib
 import io
 import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
 from ost_visualizer import main as application_main
-from ost_visualizer.presentation.utils.theme import ActiveIndicatorStyle
-import tempfile
-from pathlib import Path
 from ost_visualizer.application.dtos.file_import_args import (
-    PROJECT_IMPORT_EXTENSION_OSP,
-    PROJECT_IMPORT_EXTENSION_OST,
     ParsedProjectFileArg,
     ProjectFileArgs,
     RejectedProjectFileArg,
@@ -23,10 +22,9 @@ from ost_visualizer.main import (
     _project_file_args_from_payload,
     _project_file_args_to_payload,
 )
+from ost_visualizer.presentation.utils.theme import ActiveIndicatorStyle
 from tests.helpers.startup_import import (
     FakeLocalServer as _startup_import_FakeLocalServer,
-    FakeSignal as _startup_import_FakeSignal,
-    FakeSocketBytes as _startup_import_FakeSocketBytes,
     FragmentedLocalSocket as _startup_import_FragmentedLocalSocket,
 )
 
@@ -465,9 +463,8 @@ class SingleInstancePayloadTests(unittest.TestCase):
             ),
         }
         for label, (data, error) in cases.items():
-            with self.subTest(label):
-                with self.assertRaises(error):
-                    _project_file_args_from_payload(data)
+            with self.subTest(label), self.assertRaises(error):
+                _project_file_args_from_payload(data)
 
     def test_sender_writes_the_payload_then_flushes_and_waits_one_second(self):
         socket = FakeClientSocket(True)
@@ -531,7 +528,7 @@ class SingleInstancePayloadTests(unittest.TestCase):
         socket = _startup_import_FragmentedLocalSocket()
         socket.push(payload)
         socket.disconnect()
-        server, queued, logger = self.install(socket)
+        _server, queued, logger = self.install(socket)
         self.assertEqual(queued, [args])
         self.assertEqual(logger.records, [])
 
@@ -543,7 +540,7 @@ class SingleInstancePayloadTests(unittest.TestCase):
         }.items():
             with self.subTest(label):
                 socket = _startup_import_FragmentedLocalSocket()
-                server, queued, logger = self.install(socket)
+                _server, queued, logger = self.install(socket)
                 socket.push(data)
                 socket.disconnect()
                 self.assertEqual(queued, [])
@@ -555,12 +552,12 @@ class SingleInstancePayloadTests(unittest.TestCase):
 
     def test_empty_or_argument_free_connections_do_not_enqueue_anything(self):
         socket = _startup_import_FragmentedLocalSocket()
-        server, queued, logger = self.install(socket)
+        _, queued, logger = self.install(socket)
         socket.disconnect()
         self.assertEqual((queued, logger.records), ([], []))
-        free_args, payload = self.payload()
+        _free_args, payload = self.payload()
         silent = _startup_import_FragmentedLocalSocket()
-        server, queued, logger = self.install(silent)
+        _server, queued, logger = self.install(silent)
         silent.push(payload)
         silent.disconnect()
         self.assertEqual((queued, logger.records), ([], []))

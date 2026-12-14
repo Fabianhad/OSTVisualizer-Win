@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -9,19 +10,21 @@ import struct
 import sys
 import uuid
 from dataclasses import replace
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 from pathlib import Path
+
 import pyodbc
+
 from .common import (
     BACKUP_PROPERTY,
     DATABASE_PROPERTY,
-    DEPLOYMENT_PROPERTY,
     DEPLOYMENT_KIND_PROPERTY,
+    DEPLOYMENT_PROPERTY,
     DISPOSABLE_PROPERTY,
-    ConnectionSecret,
-    DeploymentConfig,
     PRIVATE_STATE_ROOT,
     REPOSITORY_ROOT,
+    ConnectionSecret,
+    DeploymentConfig,
     active_application_sessions,
     atomic_write_private,
     connect,
@@ -41,44 +44,44 @@ from .common import (
 
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
-from ost_visualizer.domain.entities.database_descriptor import (  # noqa: E402
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    PresenceMode,
+    ResourceRef,
+)
+from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
 )
-from ost_visualizer.infrastructure.sql.client_permissions import (  # noqa: E402
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DATABASE_ROLES,
     apply_sql_client_permissions,
     require_sql_client_editability,
 )
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionManager,
-)  # noqa: E402
-from ost_visualizer.infrastructure.sql.database_creator import (
-    SqlDatabaseCreator,
-)  # noqa: E402
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)  # noqa: E402
 from ost_visualizer.infrastructure.sql.collaboration_store import (
     SqlCollaborationStore,
-)  # noqa: E402
+)
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionManager,
+)
+from ost_visualizer.infrastructure.sql.database_creator import (
+    SqlDatabaseCreator,
+)
 from ost_visualizer.infrastructure.sql.remote_change_reader import (
     SqlRemoteChangeReader,
-)  # noqa: E402
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    PresenceMode,
-    ResourceRef,
-)  # noqa: E402
+)
 from ost_visualizer.infrastructure.sql.schema_definition import (
     SQL_SCHEMA_V1,
-)  # noqa: E402
+)
 from ost_visualizer.infrastructure.sql.schema_inspector import (
     SqlSchemaInspector,
-)  # noqa: E402
+)
 from ost_visualizer.infrastructure.sql.schema_validator import (
     SqlSchemaValidator,
-)  # noqa: E402
+)
 
 APPLICATION_VERSION = "container-server"
 CONTAINER_DEPLOYMENT_KIND = "container"
@@ -671,7 +674,7 @@ def rotate_client_password(config: DeploymentConfig) -> dict[str, object]:
             raise ExceptionGroup(
                 "Client password rotation and rollback both failed; administrator recovery is required.",
                 (rotation_error, rollback_error),
-            )
+            ) from rollback_error
         raise
     return {
         "status": "client-password-rotated",
@@ -703,7 +706,7 @@ def _backup(
     prefix: str,
 ) -> Path:
     config.backup_host_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = config.backup_host_directory / f"{database_name}_{prefix}_{timestamp}.bak"
     sql_path = config.backup_sql_directory / path.name
     quoted = quote_identifier(database_name)
@@ -731,7 +734,7 @@ def restore_verify(config: DeploymentConfig, path: Path) -> dict[str, object]:
     marker = f"restore-{uuid.uuid4()}"
     target = (
         "OSTV_RESTORE_"
-        + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_")
+        + datetime.now(UTC).strftime("%Y%m%d_%H%M%S_")
         + secrets.token_hex(4)
     )
     quote_identifier(target)
@@ -958,15 +961,15 @@ def _fingerprint_connection(
     database_name: str, connection: pyodbc.Connection
 ) -> dict[str, object]:
     definitions: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
-    for table in SQL_SCHEMA_V1.core_schema.tables:
-        definitions.append(
-            (
-                "dbo",
-                table.name,
-                tuple(column.name for column in table.columns),
-                tuple(column.name for column in table.columns if column.primary_key),
-            )
+    definitions.extend(
+        (
+            "dbo",
+            table.name,
+            tuple(column.name for column in table.columns),
+            tuple(column.name for column in table.columns if column.primary_key),
         )
+        for table in SQL_SCHEMA_V1.core_schema.tables
+    )
     definitions.extend(
         (
             table.schema,
@@ -1109,7 +1112,7 @@ def restore_migration(
     admin_master = replace(admin, database="master")
     staging = (
         "OSTV_MIGRATE_"
-        + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_")
+        + datetime.now(UTC).strftime("%Y%m%d_%H%M%S_")
         + secrets.token_hex(4)
     )
     quote_identifier(staging)

@@ -1,15 +1,16 @@
 import logging
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.builders.service_builder import ServiceBuilder
+from ost_visualizer.application.dtos.condition_summary_dtos import (
+    ConditionSummaryGrouping,
+)
 from ost_visualizer.application.events.app_events import (
     AppEvents,
 )
 from ost_visualizer.application.service_container import ServiceContainer
 from ost_visualizer.application.services.update_check_service import UpdateCheckService
-from ost_visualizer.application.dtos.condition_summary_dtos import (
-    ConditionSummaryGrouping,
-)
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -113,7 +114,7 @@ class ServiceBuilderContractsTests(unittest.TestCase):
             get_current_bid_ref=lambda: bid_ref,
             get_bid=lambda _ref: bid,
             get_bid_conditions=lambda: {condition.uid: condition},
-            get_bid_condition_folders=lambda: {},
+            get_bid_condition_folders=dict,
             get_all_takeoffs=lambda: [
                 Takeoff("takeoff", condition.uid, page_uid="page", position=[1, 2])
             ],

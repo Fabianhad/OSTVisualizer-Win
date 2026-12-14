@@ -1,4 +1,4 @@
-from typing import Any, Dict, NamedTuple
+from typing import Any, NamedTuple
 
 
 class ColorWithOpacity(NamedTuple):
@@ -7,5 +7,5 @@ class ColorWithOpacity(NamedTuple):
 
 
 class ColorMappingResult(NamedTuple):
-    hierarchy_map: Dict[str, Any]
-    condition_color_map: Dict[str, Any]
+    hierarchy_map: dict[str, Any]
+    condition_color_map: dict[str, Any]

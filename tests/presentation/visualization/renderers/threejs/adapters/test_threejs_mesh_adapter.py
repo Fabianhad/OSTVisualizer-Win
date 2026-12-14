@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
@@ -312,12 +313,26 @@ class ThreejsExportLayerTests(unittest.TestCase):
         # every position is mapped (x, y, z) -> (x, z, -y).
         self.assertEqual(
             geometry["vertices"],
-            [0.0, 0.0, 0.0]
-            + [0.0, 0.0, 0.0]
-            + [1.0, 0.0, 0.0]
-            + [1.0, 0.0, 0.0]
-            + [0.0, 0.0, -1.0]
-            + [0.0, 1.0, 0.0],
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                1.0,
+                0.0,
+            ],
         )
         self.assertEqual(geometry["indices"], [0, 2, 4, 1, 3, 5])
         # Face normals (0, 0, 1) and (0, -1, 0) map to (0, 1, 0) and (0, 0, 1).

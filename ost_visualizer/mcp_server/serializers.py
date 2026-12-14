@@ -2,6 +2,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+
 from ..application.dtos.ai_takeoff_dtos import UntrustedText
 
 UNTRUSTED_TEXT_KEYS = frozenset(

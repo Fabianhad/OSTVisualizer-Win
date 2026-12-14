@@ -1,4 +1,5 @@
-from typing import List, Optional, Sequence
+from collections.abc import Sequence
+
 from ...domain.entities.file_extensions import is_pdf_suffix
 from ...domain.entities.layer import IMAGE_LAYER_NAME
 from ...domain.services.project_data_service import ProjectDataService
@@ -10,9 +11,9 @@ class PageVisualizationMetadataService:
     def __init__(self, project_data_service: ProjectDataService):
         self.project_data = project_data_service
 
-    def build_pages(self, page_uids: Sequence[str]) -> List[PageVisualizationPageDto]:
+    def build_pages(self, page_uids: Sequence[str]) -> list[PageVisualizationPageDto]:
         image_layer_uid = self.project_data.get_image_layer_uid() or IMAGE_LAYER_NAME
-        pages: List[PageVisualizationPageDto] = []
+        pages: list[PageVisualizationPageDto] = []
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
             if not page:
@@ -20,7 +21,7 @@ class PageVisualizationMetadataService:
             sf1 = page.scale_factor1 or 1.0
             sf2 = page.scale_factor2 or 1.0
             ratio = sf2 / sf1 if sf1 > 0 else 1.0
-            pdf_path: Optional[str] = None
+            pdf_path: str | None = None
             if page.image_path and is_pdf_suffix(page.image_path):
                 pdf_path = page.image_path
             pages.append(
@@ -63,7 +64,7 @@ class PageVisualizationMetadataService:
         }
 
     def resolve_active_page(
-        self, page_uids: Sequence[str], requested_uid: Optional[str]
+        self, page_uids: Sequence[str], requested_uid: str | None
     ) -> str:
         exported = {str(uid) for uid in page_uids}
         if requested_uid and requested_uid in exported:

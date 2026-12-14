@@ -1,8 +1,11 @@
+import datetime
 import logging
-import re
 import sqlite3
-import pyodbc
 import unittest
+from contextlib import contextmanager
+
+import pyodbc
+
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
@@ -16,49 +19,33 @@ from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
 from ost_visualizer.infrastructure.mdb.components.bid_operations import (
     BidOperationsMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
+from ost_visualizer.infrastructure.mdb.components.constants import (
+    COVER_SHEET_PAGE_SELECTION_TYPE as _PAGE_SELECTION_TYPE,
+    LAYER_REFERENCE_TABLES,
+    PAGE_DELETE_CHILD_TABLES,
 )
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
+from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
+    BID_RELATIONSHIPS as _BID_RELATIONSHIPS,
 )
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
+from ost_visualizer.shared.texts import (
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from tests.helpers import skips
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
     _SqliteCursorWrapper,
     _SqliteDuplicateOps,
     _SqliteMdbOps,
     _SqliteRow,
-    _SqliteSchema,
 )
-from contextlib import contextmanager
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    LAYER_REFERENCE_TABLES,
-    PAGE_DELETE_CHILD_TABLES,
+from tests.helpers.mdb.real_write_contract import (
+    ListParamConnection,
+    ListParamCursor,
+    RealContractOps,
+    contract_db,
 )
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-import datetime
-from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
-from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
-from tests.helpers import skips
 
 
 class BidOperationsPersistenceTests(unittest.TestCase):
@@ -981,8 +968,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
     def test_duplicate_bid_relationship_preflight_rejects_takeoff_parent_cycle(self):
         conn = sqlite3.connect(":memory:")
         conn.execute(
-            "CREATE TABLE BidTakeoffs "
-            "(UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
         )
         conn.executemany(
             "INSERT INTO BidTakeoffs VALUES (?, 1, ?)",
@@ -1000,8 +986,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
     def test_duplicate_bid_relationship_preflight_accepts_valid_parent_chain(self):
         conn = sqlite3.connect(":memory:")
         conn.execute(
-            "CREATE TABLE BidTakeoffs "
-            "(UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
         )
         conn.executemany(
             "INSERT INTO BidTakeoffs VALUES (?, 1, ?)",
@@ -1018,7 +1003,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
     def test_duplicate_bid_relationship_preflight_accepts_valid_area_chain(self):
         conn = sqlite3.connect(":memory:")
         conn.execute(
-            "CREATE TABLE BidAreas " "(UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
         )
         conn.executemany(
             "INSERT INTO BidAreas VALUES (?, 1, ?)",
@@ -1072,7 +1057,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
                 ops = _SqliteDuplicateOps(conn)
                 with self.assertRaisesRegex(
                     DanglingBidOwnedReferenceError,
-                    "BidTypAreaCounts.UID=30 references missing " "BidTypAreas.UID=21",
+                    "BidTypAreaCounts.UID=30 references missing BidTypAreas.UID=21",
                 ):
                     ops._require_duplicable_bid_relationships(
                         _SqliteCursorWrapper(conn), ops._schema_ref, 1
@@ -1184,8 +1169,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             "UID INTEGER, BidUID INTEGER, Width REAL, Height REAL)"
         )
         conn.execute(
-            "CREATE TABLE BidLegends ("
-            "UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
+            "CREATE TABLE BidLegends (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)"
         )
         statements = []
         conn.set_trace_callback(statements.append)
@@ -1424,11 +1408,14 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             "WHERE BidUID=3 ORDER BY UID"
         ).fetchall()
         self.assertEqual(len(copied_takeoffs), 2)
-        (root_uid, root_page, root_condition, root_parent), (
-            child_uid,
-            child_page,
-            child_condition,
-            child_parent,
+        (
+            (root_uid, root_page, root_condition, root_parent),
+            (
+                _child_uid,
+                child_page,
+                child_condition,
+                child_parent,
+            ),
         ) = copied_takeoffs
         self.assertEqual((root_page, child_page), (new_page[0][0],) * 2)
         self.assertEqual((root_condition, child_condition), (new_condition[0][0],) * 2)
@@ -1544,10 +1531,7 @@ class BidOperationsCascadeAndDefaultsTests(unittest.TestCase):
             page_scoped = table in module._PAGE_SCOPED
             columns = page_scoped_columns if page_scoped else "BidUID INTEGER"
             conn.execute(f"CREATE TABLE [{table}] (UID INTEGER, {columns})")
-            if "BidPageUID" in columns:
-                rows = ((1, 11), (2, 21))
-            else:
-                rows = ((1, 1), (2, 2))
+            rows = ((1, 11), (2, 21)) if "BidPageUID" in columns else ((1, 1), (2, 2))
             conn.executemany(f"INSERT INTO [{table}] VALUES (?, ?)", rows)
         return conn, tables
 
@@ -3153,29 +3137,39 @@ class BidDeleteCascadeCompletenessTests(unittest.TestCase):
 
 class CreateBidWriteContractTests(unittest.TestCase):
     _DDL = (
-        "CREATE TABLE Settings (NextBidNo INTEGER, ScaleStyle INTEGER, ScaleFactor1 REAL, "
-        "ScaleFactor2 REAL, PageWidth REAL, PageHeight REAL, MeasureBase INTEGER, "
-        "TakeoffIncrements REAL)",
+        (
+            "CREATE TABLE Settings (NextBidNo INTEGER, ScaleStyle INTEGER, ScaleFactor1 REAL, "
+            "ScaleFactor2 REAL, PageWidth REAL, PageHeight REAL, MeasureBase INTEGER, "
+            "TakeoffIncrements REAL)"
+        ),
         "CREATE TABLE BidProjects (UID INTEGER)",
         "CREATE TABLE JobStatuses (UID INTEGER)",
         "CREATE TABLE Employees (UID INTEGER)",
-        "CREATE TABLE Bids (UID INTEGER, BidProjectUID INTEGER, GUID TEXT, BidNo INTEGER, "
-        "JobName TEXT, JobStatusUID INTEGER, EstimatorUID INTEGER, Notes BLOB, "
-        "BidDate TEXT, JobID TEXT, CreateDateTime TEXT, MeasureBase INTEGER, "
-        "TakeoffIncrements REAL, ScaleStyle INTEGER, ScaleFactor1 REAL, ScaleFactor2 REAL, "
-        "PageWidth REAL, PageHeight REAL, HoursPerDay INTEGER, LegendFlags INTEGER, "
-        "BidType INTEGER, PriceUsing INTEGER, WeekStartDay INTEGER, PageScale REAL, "
-        "CoverSheetSelItemType INTEGER, CoverSheetSelItemUID INTEGER)",
-        "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, Show INTEGER, "
-        "IsLocked INTEGER, Sequence INTEGER, IsTemplate INTEGER)",
+        (
+            "CREATE TABLE Bids (UID INTEGER, BidProjectUID INTEGER, GUID TEXT, BidNo INTEGER, "
+            "JobName TEXT, JobStatusUID INTEGER, EstimatorUID INTEGER, Notes BLOB, "
+            "BidDate TEXT, JobID TEXT, CreateDateTime TEXT, MeasureBase INTEGER, "
+            "TakeoffIncrements REAL, ScaleStyle INTEGER, ScaleFactor1 REAL, ScaleFactor2 REAL, "
+            "PageWidth REAL, PageHeight REAL, HoursPerDay INTEGER, LegendFlags INTEGER, "
+            "BidType INTEGER, PriceUsing INTEGER, WeekStartDay INTEGER, PageScale REAL, "
+            "CoverSheetSelItemType INTEGER, CoverSheetSelItemUID INTEGER)"
+        ),
+        (
+            "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, Show INTEGER, "
+            "IsLocked INTEGER, Sequence INTEGER, IsTemplate INTEGER)"
+        ),
         "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, ParentUID INTEGER)",
-        "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, SheetNo TEXT, Name TEXT, "
-        "Width REAL, Height REAL, ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, "
-        "RasterDrawMethod INTEGER, ScaleStyle INTEGER, GUID TEXT, Index1 INTEGER, "
-        "Sequence INTEGER, MultiPageCount INTEGER, ImagePath TEXT, OverlayImagePath TEXT, "
-        "BidPageFolderUID INTEGER)",
-        "CREATE TABLE BidLegends (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
-        "FontName TEXT, FontSize INTEGER, MoveToCorner INTEGER)",
+        (
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, SheetNo TEXT, Name TEXT, "
+            "Width REAL, Height REAL, ScaleFactor1 REAL, ScaleFactor2 REAL, Show INTEGER, "
+            "RasterDrawMethod INTEGER, ScaleStyle INTEGER, GUID TEXT, Index1 INTEGER, "
+            "Sequence INTEGER, MultiPageCount INTEGER, ImagePath TEXT, OverlayImagePath TEXT, "
+            "BidPageFolderUID INTEGER)"
+        ),
+        (
+            "CREATE TABLE BidLegends (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
+            "FontName TEXT, FontSize INTEGER, MoveToCorner INTEGER)"
+        ),
         "CREATE TABLE BidSettings (UID INTEGER, BidUID INTEGER, BidPageSelectedUID INTEGER)",
     )
 
@@ -3834,9 +3828,11 @@ class _BlobTypedOps(RealContractOps):
 _RICH_DDL = (
     "CREATE TABLE Settings (NextBidNo INTEGER)",
     "INSERT INTO Settings VALUES (5)",
-    "CREATE TABLE Bids (UID INTEGER, GUID TEXT, BidNo INTEGER, JobName TEXT, "
-    "CopyFromBidNO INTEGER, CopyTimeStamp TEXT, CreateDateTime TEXT, ModDateTime TEXT, "
-    "CoverSheetSelItemType INTEGER, CoverSheetSelItemUID INTEGER)",
+    (
+        "CREATE TABLE Bids (UID INTEGER, GUID TEXT, BidNo INTEGER, JobName TEXT, "
+        "CopyFromBidNO INTEGER, CopyTimeStamp TEXT, CreateDateTime TEXT, ModDateTime TEXT, "
+        "CoverSheetSelItemType INTEGER, CoverSheetSelItemUID INTEGER)"
+    ),
     "INSERT INTO Bids VALUES (1, '{SRC}', 3, 'Source', NULL, NULL, NULL, NULL, 1, 101)",
     "INSERT INTO Bids VALUES (2, '{OTHER}', 4, 'Other', NULL, NULL, NULL, NULL, 0, NULL)",
     "CREATE TABLE BidPlanRooms (UID INTEGER, BidUID INTEGER, Name TEXT, GUID TEXT, Notes BLOB)",
@@ -3863,33 +3859,45 @@ _RICH_DDL = (
     "INSERT INTO BidSettings VALUES (1, 1, 101)",
     "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT)",
     "INSERT INTO BidLayers VALUES (80, 1, 'Layer')",
-    "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, BidLayerUID INTEGER, "
-    "BidConditionFolderUID INTEGER, Notes BLOB, GUID TEXT)",
+    (
+        "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, BidLayerUID INTEGER, "
+        "BidConditionFolderUID INTEGER, Notes BLOB, GUID TEXT)"
+    ),
     "INSERT INTO BidConditions VALUES (90, 1, 'Cond', 80, 61, 'memo', '{C90}')",
     "CREATE TABLE BidZones (UID INTEGER, BidUID INTEGER, Name TEXT)",
     "INSERT INTO BidZones VALUES (95, 1, 'Zone')",
-    "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, GUID TEXT, Name TEXT, "
-    "BidPageFolderUID INTEGER, MasterPageUID INTEGER)",
+    (
+        "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, GUID TEXT, Name TEXT, "
+        "BidPageFolderUID INTEGER, MasterPageUID INTEGER)"
+    ),
     "INSERT INTO BidPages VALUES (100, 1, '{P100}', 'Page one', 71, NULL)",
     "INSERT INTO BidPages VALUES (101, 1, '{P101}', 'Page two', 70, 100)",
     "INSERT INTO BidPages VALUES (200, 2, '{P200}', 'Foreign page', NULL, NULL)",
-    "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
-    "BidConditionUID INTEGER, BidAreaUID INTEGER, ParentUID INTEGER, Position BLOB, Tag TEXT)",
+    (
+        "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
+        "BidConditionUID INTEGER, BidAreaUID INTEGER, ParentUID INTEGER, Position BLOB, Tag TEXT)"
+    ),
     "INSERT INTO BidTakeoffs VALUES (110, 1, 100, 90, 31, NULL, 'pos', 'a')",
     "INSERT INTO BidTakeoffs VALUES (111, 1, 100, 90, 0, 110, 'pos2', 'b')",
     "INSERT INTO BidTakeoffs VALUES (112, 2, 200, 999, 0, NULL, 'x', 'foreign')",
     "CREATE TABLE BidNamedViews (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, Name TEXT)",
     "INSERT INTO BidNamedViews VALUES (120, 1, 100, 'View')",
-    "CREATE TABLE BidHotLinks (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
-    "BidPageViewUID INTEGER, BidLayerUID INTEGER)",
+    (
+        "CREATE TABLE BidHotLinks (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, "
+        "BidPageViewUID INTEGER, BidLayerUID INTEGER)"
+    ),
     "INSERT INTO BidHotLinks VALUES (130, 1, 100, 120, 80)",
-    "CREATE TABLE BidPageSettings (UID INTEGER, BidPageUID INTEGER, BidAreaUID INTEGER, "
-    "BidTypAreaUID INTEGER, BidAreaSelected INTEGER)",
+    (
+        "CREATE TABLE BidPageSettings (UID INTEGER, BidPageUID INTEGER, BidAreaUID INTEGER, "
+        "BidTypAreaUID INTEGER, BidAreaSelected INTEGER)"
+    ),
     "INSERT INTO BidPageSettings VALUES (140, 100, 30, NULL, 1)",
     "INSERT INTO BidPageSettings VALUES (141, 100, 31, 40, 0)",
     "INSERT INTO BidPageSettings VALUES (142, 100, 31, NULL, 2)",
-    "CREATE TABLE BidAreaTranslations (UID INTEGER, BidPageUID INTEGER, MasterAreaUID INTEGER, "
-    "TranslateAreaUID INTEGER)",
+    (
+        "CREATE TABLE BidAreaTranslations (UID INTEGER, BidPageUID INTEGER, MasterAreaUID INTEGER, "
+        "TranslateAreaUID INTEGER)"
+    ),
     "INSERT INTO BidAreaTranslations VALUES (150, 100, 30, 31)",
     "CREATE TABLE BidLegends (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER, FontName TEXT, GUID TEXT)",
     "INSERT INTO BidLegends VALUES (160, 1, 101, 'Arial', '{L160}')",
@@ -4475,9 +4483,12 @@ class DuplicateHelperContractTests(unittest.TestCase):
                 )
                 ops = ops_class(conn)
                 cursor = _PyodbcBlobCursor(conn)
-                call = lambda: ops._copy_bid_table_rows(
-                    cursor, "T", "BidUID", "5", "7", schema=ops._schema_ref
-                )
+
+                def call(*, cursor=cursor, ops=ops):
+                    return ops._copy_bid_table_rows(
+                        cursor, "T", "BidUID", "5", "7", schema=ops._schema_ref
+                    )
+
                 if strict:
                     with self.assertRaises(pyodbc.Error):
                         call()
@@ -4535,9 +4546,12 @@ class DuplicateHelperContractTests(unittest.TestCase):
                 )
                 ops = ops_class(conn)
                 cursor = _PyodbcBlobCursor(conn)
-                call = lambda: ops._copy_with_uid_map(
-                    cursor, "T", "BidUID", "5", "7", schema=ops._schema_ref
-                )
+
+                def call(*, cursor=cursor, ops=ops):
+                    return ops._copy_with_uid_map(
+                        cursor, "T", "BidUID", "5", "7", schema=ops._schema_ref
+                    )
+
                 if strict:
                     with self.assertRaises(pyodbc.Error):
                         call()
@@ -4664,9 +4678,12 @@ class DuplicateHelperContractTests(unittest.TestCase):
                 )
                 ops = ops_class(conn)
                 cursor = _PyodbcBlobCursor(conn)
-                call = lambda: ops._copy_page_table_rows(
-                    cursor, ops._schema_ref, "BidTexts", "5", "7", {"10": "110"}
-                )
+
+                def call(*, cursor=cursor, ops=ops):
+                    return ops._copy_page_table_rows(
+                        cursor, ops._schema_ref, "BidTexts", "5", "7", {"10": "110"}
+                    )
+
                 if strict:
                     with self.assertRaises(pyodbc.Error):
                         call()
@@ -4974,11 +4991,11 @@ class DuplicateHelperContractTests(unittest.TestCase):
                 "INSERT INTO BidTypAreaCounts VALUES (1, ?, ?)", (area, typical)
             )
             with self.subTest(area=area, typical=typical):
-                ops, cursor, schema = self._ops(conn)
+                _, cursor, schema = self._ops(conn)
                 check(cursor, schema, 5)
         conn.execute("DELETE FROM BidTypAreaCounts")
         conn.execute("INSERT INTO BidTypAreaCounts VALUES (1, 30, 99)")
-        ops, cursor, schema = self._ops(conn)
+        _ops, cursor, schema = self._ops(conn)
         with self.assertRaisesRegex(
             DanglingBidOwnedReferenceError, r"BidTypAreas\.UID=99"
         ):
@@ -4997,14 +5014,14 @@ class DuplicateHelperContractTests(unittest.TestCase):
                 f"CREATE TABLE BidTypAreas ({typicals})",
                 "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER, BidTypAreaUID INTEGER)",
             )
-            ops, cursor, schema = self._ops(conn)
+            _ops, cursor, schema = self._ops(conn)
             check(cursor, schema, 5)
 
     def test_page_relationship_validation_needs_the_page_identity_columns(self):
         check = BidOperationsMixin._require_duplicable_indirect_page_relationships
         for page_columns in ("UID INTEGER", "BidUID INTEGER"):
             conn = contract_db(f"CREATE TABLE BidPages ({page_columns})")
-            ops, cursor, schema = self._ops(conn)
+            _ops, cursor, schema = self._ops(conn)
             check(cursor, schema, 5)
 
     def test_validation_ignores_children_that_are_not_page_sections(self):
@@ -5276,16 +5293,6 @@ class DuplicateBlankReferenceTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Round 3: bound parameter types, loosely typed id cells, redundant-guard pins
 # ---------------------------------------------------------------------------
-from tests.helpers.mdb.real_write_contract import ListParamConnection, ListParamCursor
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    COVER_SHEET_PAGE_SELECTION_TYPE as _PAGE_SELECTION_TYPE,
-)
-from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
-    BID_RELATIONSHIPS as _BID_RELATIONSHIPS,
-)
-from ost_visualizer.shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-)
 
 
 class _ParamLogCursor(ListParamCursor):
@@ -5995,7 +6002,7 @@ class _TextPageUidCursor(_BlobTypedCursor):
                 row._columns,
                 [
                     f"{v:04d}" if n == "UID" else v
-                    for n, v in zip(row._columns, row._values)
+                    for n, v in zip(row._columns, row._values, strict=False)
                 ],
             )
             for row in rows
@@ -6025,7 +6032,9 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
     def _duplicate_through_real_access():
         import tempfile
         from pathlib import Path
+
         import pyodbc
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
@@ -6114,10 +6123,10 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
 
     @skips.requires_access
     def test_duplicate_bid_accepts_numeric_text_identifiers_on_real_access(self):
-        import sys
-        from tests.helpers.mdb.schema_support import _access_available
-        from tests.paths import REPO_ROOT
         import subprocess
+        import sys
+
+        from tests.paths import REPO_ROOT
 
         code = (
             "from tests.infrastructure.mdb.components.test_bid_operations import "
@@ -6130,5 +6139,6 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

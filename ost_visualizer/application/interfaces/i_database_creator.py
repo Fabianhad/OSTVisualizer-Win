@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional, Protocol
+from typing import Protocol
 
 
 class IDatabaseCreator(Protocol):
@@ -7,5 +8,5 @@ class IDatabaseCreator(Protocol):
         self,
         db_path: Path,
         name: str,
-        progress_callback: Optional[Callable[[str], None]] = None,
+        progress_callback: Callable[[str], None] | None = None,
     ) -> bool: ...

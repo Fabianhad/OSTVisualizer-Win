@@ -1,6 +1,6 @@
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional
+
 from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
     parse_annotation_resource_id,
@@ -30,22 +30,22 @@ class _PlanUpdateSnapshot:
     display_mode: str
     grayscale_enabled: bool
     place_condition_uids: tuple[str, ...]
-    bid_ref: Optional[BidRef]
+    bid_ref: BidRef | None
     page_area_selections: tuple
     hidden_layer_uids: frozenset[str]
-    snap_settings: Optional[tuple]
+    snap_settings: tuple | None
     ordered_pages: tuple
     changed_takeoff_uids: tuple[str, ...]
     changed_annotation_uids: tuple[str, ...]
     changed_annotation_types: tuple[str, ...]
     force_overlay_refresh: bool = False
-    remote_identity: Optional[_RemotePlanIdentity] = None
+    remote_identity: _RemotePlanIdentity | None = None
 
 
 @dataclass(frozen=True)
 class _PreparedPlanUpdate:
     snapshot: _PlanUpdateSnapshot
-    color_map: Dict
+    color_map: dict
     annotations: tuple
 
 
@@ -80,14 +80,14 @@ class ViewerSyncCoordinator:
         if self.plan_view:
             self.plan_view.clear()
 
-    def _ordered_pages(self) -> List:
+    def _ordered_pages(self) -> list:
         return list(self._project_data.get_all_pages())
 
     def update_plan_view_for_active(
         self,
-        changed_takeoff_uids: Optional[List[str]] = None,
-        changed_annotation_uids: Optional[List[str]] = None,
-        changed_annotation_types: Optional[List[str]] = None,
+        changed_takeoff_uids: list[str] | None = None,
+        changed_annotation_uids: list[str] | None = None,
+        changed_annotation_types: list[str] | None = None,
     ) -> None:
         uid = self._ui_state.active_page_uid
         if not uid:
@@ -105,10 +105,10 @@ class ViewerSyncCoordinator:
 
     def update_plan_view(
         self,
-        page_uid: Optional[str],
-        changed_takeoff_uids: Optional[List[str]] = None,
-        changed_annotation_uids: Optional[List[str]] = None,
-        changed_annotation_types: Optional[List[str]] = None,
+        page_uid: str | None,
+        changed_takeoff_uids: list[str] | None = None,
+        changed_annotation_uids: list[str] | None = None,
+        changed_annotation_types: list[str] | None = None,
         force_overlay_refresh: bool = False,
     ) -> None:
         snapshot = self._capture_plan_update(
@@ -188,14 +188,14 @@ class ViewerSyncCoordinator:
 
     def _capture_plan_update(
         self,
-        page_uid: Optional[str],
+        page_uid: str | None,
         *,
-        changed_takeoff_uids: Optional[List[str]] = None,
-        changed_annotation_uids: Optional[List[str]] = None,
-        changed_annotation_types: Optional[List[str]] = None,
+        changed_takeoff_uids: list[str] | None = None,
+        changed_annotation_uids: list[str] | None = None,
+        changed_annotation_types: list[str] | None = None,
         force_overlay_refresh: bool = False,
-        remote_identity: Optional[_RemotePlanIdentity] = None,
-    ) -> Optional[_PlanUpdateSnapshot]:
+        remote_identity: _RemotePlanIdentity | None = None,
+    ) -> _PlanUpdateSnapshot | None:
         if not self.plan_view or not page_uid:
             return None
         page = self._project_data.get_page(page_uid)
@@ -373,12 +373,14 @@ class ViewerSyncCoordinator:
                 zip(
                     previous.changed_annotation_uids,
                     previous.changed_annotation_types,
+                    strict=False,
                 )
             )
             | set(
                 zip(
                     current.changed_annotation_uids,
                     current.changed_annotation_types,
+                    strict=False,
                 )
             )
         )

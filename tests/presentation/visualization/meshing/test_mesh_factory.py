@@ -1,10 +1,9 @@
 import unittest
 from unittest.mock import patch
+
+from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.coordinate_transformation_service import (
-    OSTCoordinateSystem,
-)
 from ost_visualizer.domain.services.uom_service import calculate_polygon_area
 from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
     compute_takeoff_footprint_vertices,
@@ -12,13 +11,9 @@ from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry im
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.meshing.mesh_factory import MeshFactory
 from tests.presentation.visualization.meshing.page_flip_support import (
-    PAGE_HEIGHT_POINTS as _page_flip_support_PAGE_HEIGHT_POINTS,
-    PAGE_WIDTH_POINTS as _page_flip_support_PAGE_WIDTH_POINTS,
     _area_mesh as _page_flip_support__area_mesh,
-    _page_info as _page_flip_support__page_info,
     _xy_bounds as _page_flip_support__xy_bounds,
 )
-from ost_visualizer.domain.entities import shape as shapes
 from tests.presentation.visualization.renderers.threejs.export_support import (
     _IdentityMeshCoordinateSystem as _export_support__IdentityMeshCoordinateSystem,
 )
@@ -112,10 +107,10 @@ class MeshFactoryPageFlipTests(unittest.TestCase):
             self.assertAlmostEqual(_signed_volume(mirrored), _signed_volume(baseline))
         self.assertEqual(
             calculate_polygon_area(
-                list(zip(baseline_position[::2], baseline_position[1::2]))
+                list(zip(baseline_position[::2], baseline_position[1::2], strict=False))
             ),
             calculate_polygon_area(
-                list(zip(vertical_position[::2], vertical_position[1::2]))
+                list(zip(vertical_position[::2], vertical_position[1::2], strict=False))
             ),
         )
         self.assertEqual(baseline_takeoff.position, baseline_position)
@@ -227,11 +222,13 @@ class MeshFactoryDropStubUnionTests(unittest.TestCase):
             self.assertTrue(plain.faces)
             for failure, behaviour in failures.items():
                 with self.subTest(shape=shape, failure=failure):
-                    with patch(self.union_target, **behaviour) as union:
-                        with self.assertLogs(self.logger_name, "WARNING") as logs:
-                            mesh = self._factory().create_mesh_for_takeoff(
-                                takeoff, self._wall_condition(with_drop=True)
-                            )
+                    with (
+                        patch(self.union_target, **behaviour) as union,
+                        self.assertLogs(self.logger_name, "WARNING") as logs,
+                    ):
+                        mesh = self._factory().create_mesh_for_takeoff(
+                            takeoff, self._wall_condition(with_drop=True)
+                        )
                     union.assert_called_once()
                     self.assertIsNotNone(mesh)
                     self.assertEqual(mesh.vertices, plain.vertices)
@@ -250,11 +247,13 @@ class MeshFactoryDropStubUnionTests(unittest.TestCase):
         combined = MeshData(vertices=[(0.0, 0.0, 0.0)] * 3, faces=[(0, 1, 2)])
         for shape, takeoff in self._wall_takeoffs().items():
             with self.subTest(shape=shape):
-                with patch(self.union_target, return_value=combined) as union:
-                    with self.assertNoLogs(self.logger_name, "WARNING"):
-                        mesh = self._factory().create_mesh_for_takeoff(
-                            takeoff, self._wall_condition(with_drop=True)
-                        )
+                with (
+                    patch(self.union_target, return_value=combined) as union,
+                    self.assertNoLogs(self.logger_name, "WARNING"),
+                ):
+                    mesh = self._factory().create_mesh_for_takeoff(
+                        takeoff, self._wall_condition(with_drop=True)
+                    )
                 self.assertIs(mesh, combined)
                 wall, stub, metadata = union.call_args.args
                 self.assertEqual(wall.faces, self._plain_wall(takeoff).faces)

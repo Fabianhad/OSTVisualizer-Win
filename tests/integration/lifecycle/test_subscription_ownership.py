@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.license_view_model_dto import LicenseViewModelDto
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.coordinators.event_coordinator import EventCoordinator
@@ -12,8 +14,6 @@ from ost_visualizer.presentation.coordinators.license_ui_coordinator import (
     LicenseUICoordinator,
 )
 from ost_visualizer.presentation.dialogs.license_dialog import LicenseDialog
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
 from tests.presentation.utils.dialog_lifecycle_support import (
     FakeIconProvider as _dialog_lifecycle_support_FakeIconProvider,
     FakeLicenseOrchestrator as _dialog_lifecycle_support_FakeLicenseOrchestrator,

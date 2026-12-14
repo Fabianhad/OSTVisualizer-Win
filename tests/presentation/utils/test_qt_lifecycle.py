@@ -1,13 +1,15 @@
 import os
 import unittest
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from shiboken6 import delete, isValid
+
 from ost_visualizer.presentation.utils.qt_lifecycle import (
     delete_later_if_valid,
     exec_transient_menu,
 )
-from shiboken6 import delete, isValid
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )

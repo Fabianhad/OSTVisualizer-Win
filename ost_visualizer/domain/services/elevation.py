@@ -1,7 +1,8 @@
 import html
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import isfinite
-from typing import Iterable, Optional
+
 from ..dtos.raw_bid_data_dto import RawBidData
 from ..entities.condition import Condition
 from .dimension_format_service import inches_to_display
@@ -79,7 +80,7 @@ def format_structural_elevation(value: float) -> str:
 
 def resolve_condition_elevation_bounds(
     condition: Condition,
-) -> Optional[ConditionElevationBounds]:
+) -> ConditionElevationBounds | None:
     parts = parse_elevation(condition.name)
     if not parts.value.strip():
         return None
@@ -125,7 +126,7 @@ def strip_elevation_suffix(name: str) -> str:
     if not is_strippable_elevation_text(_unescaped(parts.value).strip()):
         return name
     base_name = parts.base_name.rstrip()
-    return base_name if base_name else name
+    return base_name or name
 
 
 def elevation_name_collisions(names: Iterable[str]) -> list[tuple[str, int]]:

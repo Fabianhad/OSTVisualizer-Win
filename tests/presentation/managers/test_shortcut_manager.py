@@ -1,4 +1,8 @@
 import unittest
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
+
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_COPY,
     ACTION_DELETE,
@@ -10,8 +14,6 @@ from ost_visualizer.presentation.managers.shortcut_manager import (
     ShortcutId,
     ShortcutManager,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
 
 
 class ShortcutWindowOwnershipTests(unittest.TestCase):

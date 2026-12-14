@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import List, Optional, Set
+
 from ...domain.entities.identity_refs import BidRef
 
 logger = logging.getLogger(__name__)
@@ -65,15 +65,15 @@ _VALID_REFRESH_TARGETS = {
 
 @dataclass
 class RefreshSnapshot:
-    bid_ref: Optional[BidRef]
-    page_uids: List[str]
-    active_page_uid: Optional[str]
-    highlighted_condition_uids: Set[str]
-    project_uid: Optional[str]
+    bid_ref: BidRef | None
+    page_uids: list[str]
+    active_page_uid: str | None
+    highlighted_condition_uids: set[str]
+    project_uid: str | None
     database_selected: bool = False
-    selected_file_path: Optional[str] = None
-    place_condition_uid: Optional[str] = None
-    place_condition_uids: List[str] = None
+    selected_file_path: str | None = None
+    place_condition_uid: str | None = None
+    place_condition_uids: list[str] = None
     selected_area_uid: str = ""
 
     def __post_init__(self):
@@ -85,7 +85,7 @@ class NavigationStateMachine:
     def __init__(self):
         self._state = NavState.NO_FILE
         self._transitioning = False
-        self._refresh_snapshot: Optional[RefreshSnapshot] = None
+        self._refresh_snapshot: RefreshSnapshot | None = None
 
     @property
     def current_state(self) -> NavState:
@@ -96,7 +96,7 @@ class NavigationStateMachine:
         return self._state == NavState.REFRESHING
 
     @property
-    def refresh_snapshot(self) -> Optional[RefreshSnapshot]:
+    def refresh_snapshot(self) -> RefreshSnapshot | None:
         return self._refresh_snapshot
 
     def transition_to(self, target: NavState) -> bool:
@@ -118,8 +118,8 @@ class NavigationStateMachine:
     def compute_state_for(
         self,
         has_file: bool,
-        bid_ref: Optional[BidRef],
-        active_page_uid: Optional[str],
+        bid_ref: BidRef | None,
+        active_page_uid: str | None,
     ) -> NavState:
         if not has_file:
             return NavState.NO_FILE

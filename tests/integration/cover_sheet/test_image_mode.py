@@ -3,30 +3,20 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.services.page_load_strategy_service import (
     PageLoadStrategyService,
 )
-from ost_visualizer.domain.entities.cover_sheet import (
-    CoverSheetData,
-    CoverSheetFolder,
-    CoverSheetPage,
-    JobStatus,
-)
 from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.presentation.utils.overlay_context_menu import (
     add_overlay_submenu_with_select,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
 from tests.presentation.dialogs.cover_sheet.path_support import (
     CoverSheetDialog as _path_support_CoverSheetDialog,
-    _FakeIconProvider as _path_support__FakeIconProvider,
     _app as _path_support__app,
     _cover_sheet_data as _path_support__cover_sheet_data,
+    _FakeIconProvider as _path_support__FakeIconProvider,
     _first_page_update as _path_support__first_page_update,
     _path_buttons as _path_support__path_buttons,
 )

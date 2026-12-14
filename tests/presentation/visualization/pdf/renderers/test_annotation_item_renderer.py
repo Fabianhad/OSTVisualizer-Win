@@ -1,33 +1,17 @@
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QStyle,
-    QStyleOptionGraphicsItem,
-)
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QTextOption
-from PySide6.QtCore import QPointF, QRectF, Qt
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    AnnotationItemRenderer,
-    HighlightGraphicsItem,
-)
+import math
 import os
 import unittest
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.presentation.scene.plan_view_z_order import (
-    ANNOTATION_BODY_Z,
-    DIMENSION_LABEL_Z,
-    FOREGROUND_OVERLAY_Z,
-    PAGE_IMAGE_Z,
-    PAGE_VISIBLE_FRAME_Z,
-    PAPER_HIGHLIGHT_Z,
-    TAKEOFF_BODY_Z,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    AnnotationItemRenderer,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    ClippedTextGraphicsItem,
+from unittest.mock import patch
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,47 +19,46 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
+    QStyle,
+    QStyleOptionGraphicsItem,
 )
-import math
+
+import tests.presentation.components.plan_view.test_view as view_fixtures
+from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
-from PySide6.QtWidgets import QApplication, QGraphicsPathItem
-from tests.presentation.visualization.exporters.oval_support import (
-    _page_info as _oval_support__page_info,
-    _rotated_oval_position as _oval_support__rotated_oval_position,
-)
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-)
-from tests.integration.annotations.dimension_support import (
-    _page_info as _dimension_support__page_info,
-)
-from unittest.mock import patch
-from PySide6.QtWidgets import QApplication
-import tests.presentation.components.plan_view.test_view as view_fixtures
-from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QGraphicsItem
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
     NAMED_VIEW_LABEL_ITEM_KIND,
+    ClippedTextGraphicsItem,
 )
 from ost_visualizer.presentation.scene.plan_view_z_order import (
+    ANNOTATION_BODY_Z,
+    DIMENSION_LABEL_Z,
+    FOREGROUND_OVERLAY_Z,
     NAMED_VIEW_LABEL_BACKGROUND_Z,
     NAMED_VIEW_LABEL_Z,
+    PAGE_VISIBLE_FRAME_Z,
+    PAPER_HIGHLIGHT_Z,
+    TAKEOFF_BODY_Z,
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
+    AnnotationItemRenderer,
+    HighlightGraphicsItem,
     build_dimension_path,
     build_highlight_path,
     create_dimension_text_item,
     create_named_view_label_font,
     update_dimension_text_item,
+)
+from tests.integration.annotations.dimension_support import (
+    _page_info as _dimension_support__page_info,
+)
+from tests.presentation.visualization.exporters.oval_support import (
+    _page_info as _oval_support__page_info,
+    _rotated_oval_position as _oval_support__rotated_oval_position,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -849,7 +832,7 @@ class PathItemPixelTests(_AppCase):
             expected.extend([cp1, cp2, end])
         actual = _elements(item[0])
         self.assertEqual(len(actual), len(expected))
-        for got, wanted in zip(actual, expected):
+        for got, wanted in zip(actual, expected, strict=False):
             self.assertAlmostEqual(got[0], wanted[0], places=4)
             self.assertAlmostEqual(got[1], wanted[1], places=4)
 
@@ -1329,7 +1312,9 @@ class RotatedShapeAndBoundsTests(_AppCase):
                     for i in range(4)
                 ]
                 lengths = [math.hypot(*edge) for edge in edges]
-                for got, want in zip(lengths, (width, height, width, height)):
+                for got, want in zip(
+                    lengths, (width, height, width, height), strict=False
+                ):
                     self.assertAlmostEqual(got, want, places=4)
                 for i in range(4):
                     a, b = edges[i], edges[(i + 1) % 4]
@@ -1745,7 +1730,7 @@ class NamedViewItemTests(_AppCase):
         self.assertEqual((label.pos().x(), label.pos().y()), (49.0, 79.0))
 
     def test_a_named_view_renders_a_green_frame_and_tab(self):
-        frame, background, label = self._named_view()
+        frame, background, _label = self._named_view()
         image = _render([frame, background], 160, 110)
         green = QColor(0, 128, 0)
         self.assertEqual(image.pixelColor(80, 30), green)
@@ -1791,7 +1776,7 @@ class HighlightPaintTests(_AppCase):
         return image, before, after
 
     def test_painting_leaves_the_painter_state_as_it_found_it(self):
-        image, before, after = self._paint(self._highlight())
+        _image, before, after = self._paint(self._highlight())
         self.assertEqual(before, after)
         self.assertEqual(after[0], QPainter.CompositionMode.CompositionMode_SourceOver)
 

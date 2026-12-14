@@ -1,4 +1,5 @@
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _MCP_SERVER_MODULES = {
@@ -17,7 +18,7 @@ def _mcp_server_sources(test_case, root):
     # Positive control: the glob must reach the real MCP modules, otherwise
     # every token scan below would pass over an empty file list.
     test_case.assertTrue(
-        _MCP_SERVER_MODULES <= {path.name for path in files},
+        {path.name for path in files} >= _MCP_SERVER_MODULES,
         sorted(path.name for path in files),
     )
     return files
@@ -26,7 +27,8 @@ def _mcp_server_sources(test_case, root):
 class McpReadOnlyEnforcementTests(unittest.TestCase):
     def test_mcp_server_does_not_import_write_paths(self):
         root = REPO_ROOT / "ost_visualizer"
-        files = _mcp_server_sources(self, root) + [
+        files = [
+            *_mcp_server_sources(self, root),
             root / "application" / "services" / "mcp_read_service.py",
             root / "presentation" / "services" / "mcp_context_bridge.py",
         ]
@@ -46,7 +48,8 @@ class McpReadOnlyEnforcementTests(unittest.TestCase):
 
     def test_mcp_server_does_not_expose_temporary_csv_paths(self):
         root = REPO_ROOT / "ost_visualizer"
-        files = _mcp_server_sources(self, root) + [
+        files = [
+            *_mcp_server_sources(self, root),
             root / "application" / "services" / "mcp_read_service.py",
         ]
         for path in files:

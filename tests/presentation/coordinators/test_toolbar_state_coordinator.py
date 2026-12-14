@@ -1,6 +1,10 @@
-from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
-from types import SimpleNamespace
+import os
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
@@ -24,33 +28,10 @@ from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_PLACE,
     CURSOR_MODE_SELECT,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-import os
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from ost_visualizer.presentation.config import (
-    COMPACT_SPACING,
-    OPTIONS_WINDOW_WIDTH,
-    RELAXED_SPACING,
-    TAB_INDEX_TAKEOFF,
-)
-from ost_visualizer.presentation.texts import (
-    OPTIONS_DIALOG_TITLE,
-    OPTIONS_GROUP_AUTO_ZOOM,
-    OPTIONS_GROUP_CONFIRMATIONS,
-    OPTIONS_GROUP_PREFERENCES,
-    OPTIONS_GROUP_SNAP_ANGLE,
-    OPTIONS_LABEL_RESET_ALL_SETTINGS,
-    OPTIONS_TAB_EXPORT,
-    OPTIONS_TAB_FONTS_COLORS,
-    OPTIONS_TAB_MCP_SETUP,
-    OPTIONS_TAB_OPTIONS,
-    OPTIONS_TAB_TAKEOFF_TOOLBAR,
-)
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
@@ -317,14 +298,16 @@ class _AreaPlacementAccess(_Access):
             and not self.project_data.annotation_layer_visible
         ):
             return False
-        if self.area_active and feature in {
-            Feature.SELECT_PLAN_ITEMS,
-            Feature.EDIT_PLAN_ITEMS,
-            Feature.PLACE_ANNOTATIONS,
-            Feature.EDIT_ANNOTATION_TEXT,
-        }:
-            return False
-        return True
+        return not (
+            self.area_active
+            and feature
+            in {
+                Feature.SELECT_PLAN_ITEMS,
+                Feature.EDIT_PLAN_ITEMS,
+                Feature.PLACE_ANNOTATIONS,
+                Feature.EDIT_ANNOTATION_TEXT,
+            }
+        )
 
     def is_allowed_for_active_placement(self, feature: Feature) -> bool:
         if feature == Feature.PLACE_ANNOTATIONS:
@@ -1088,9 +1071,11 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
                         return "c1"
 
                 project_data = _ProjectData()
-                project_data.get_bid_conditions = lambda: {
-                    "c1": Condition(uid="c1", layer_visible=layer_visible)
-                }
+                project_data.get_bid_conditions = (
+                    lambda *, layer_visible=layer_visible: {
+                        "c1": Condition(uid="c1", layer_visible=layer_visible)
+                    }
+                )
                 action = QtGui.QAction()
                 coordinator = ToolbarStateCoordinator(
                     _UiState(active_page_uid="p1"), _Access(), project_data
@@ -1813,7 +1798,7 @@ class ToolbarNoPagePlacementTests(unittest.TestCase):
                 return False
 
         ui_state = SimpleNamespace(
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
             get_selected_bid_ref=lambda: None,
             selected_project_uid=None,
             selected_page_uids=[],

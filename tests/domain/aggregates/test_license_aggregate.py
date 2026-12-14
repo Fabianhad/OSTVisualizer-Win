@@ -1,8 +1,9 @@
 import unittest
 import uuid
-from datetime import datetime, timedelta, timezone
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import patch
+
 from ost_visualizer.domain.aggregates.license_aggregate import LicenseAggregate
 from ost_visualizer.domain.entities.license import License, LicenseValidationResult
 from ost_visualizer.domain.services.hardware_identity import (
@@ -18,7 +19,7 @@ from ost_visualizer.shared.texts import (
 )
 
 SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
-NOW = datetime(2026, 9, 30, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 9, 30, 12, tzinfo=UTC)
 
 
 class FixedDatetime(datetime):
@@ -226,7 +227,9 @@ class LicenseActivationContractTests(_LicenseClockFixture):
         ):
             with self.subTest(expected=expected):
                 aggregate = LicenseAggregate(
-                    MemoryLicenseRepository(candidate), lambda: machine, verifier
+                    MemoryLicenseRepository(candidate),
+                    lambda *, machine=machine: machine,
+                    verifier,
                 )
                 self.assertEqual(aggregate.validate(), expected)
                 self.assertFalse(aggregate.has_valid_license())
@@ -280,15 +283,15 @@ class _ScriptedRepository:
 
 
 def _valid_license(**changes):
-    values = dict(
-        license_key="LIC-1",
-        expiry_date=NOW + timedelta(days=5),
-        signature="signed",
-        hwid=TEST_HWID,
-        hwid_version=HWID_VERSION,
-        last_validated=NOW,
-        signed_expiry_date=(NOW + timedelta(days=5)).isoformat(),
-    )
+    values = {
+        "license_key": "LIC-1",
+        "expiry_date": NOW + timedelta(days=5),
+        "signature": "signed",
+        "hwid": TEST_HWID,
+        "hwid_version": HWID_VERSION,
+        "last_validated": NOW,
+        "signed_expiry_date": (NOW + timedelta(days=5)).isoformat(),
+    }
     values.update(changes)
     return License(**values)
 
@@ -309,7 +312,7 @@ def _aggregate(
     machine=TEST_HWID,
     verifier=True,
     logger=None,
-    **kwargs
+    **kwargs,
 ):
     if verifier is True:
         verifier = _verifier_for(license_value or _valid_license())
@@ -595,25 +598,25 @@ class LicenseAggregateOfflineGraceTests(_LicenseClockFixture):
         normalize = LicenseAggregate._normalize_datetime
         self.assertIsNone(normalize(None))
         self.assertEqual(
-            normalize(datetime(2026, 1, 1)), datetime(2026, 1, 1, tzinfo=timezone.utc)
+            normalize(datetime(2026, 1, 1)), datetime(2026, 1, 1, tzinfo=UTC)
         )
         east = timezone(timedelta(hours=2))
         self.assertEqual(
             normalize(datetime(2026, 1, 1, 12, tzinfo=east)),
-            datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+            datetime(2026, 1, 1, 10, tzinfo=UTC),
         )
 
 
 class LicenseAggregateUpdateTests(_LicenseClockFixture):
     def new_values(self, **changes):
-        values = dict(
-            license_key="LIC-NEW",
-            expiry_date=NOW + timedelta(days=30),
-            signature="signed",
-            hwid=TEST_HWID,
-            hwid_version=HWID_VERSION,
-            signed_expiry_date=(NOW + timedelta(days=30)).isoformat(),
-        )
+        values = {
+            "license_key": "LIC-NEW",
+            "expiry_date": NOW + timedelta(days=30),
+            "signature": "signed",
+            "hwid": TEST_HWID,
+            "hwid_version": HWID_VERSION,
+            "signed_expiry_date": (NOW + timedelta(days=30)).isoformat(),
+        }
         values.update(changes)
         return values
 
@@ -655,12 +658,12 @@ class LicenseAggregateUpdateTests(_LicenseClockFixture):
         # Versions on both sides of "v1" ("v0" < "v1" < "v2" < "x") pin that the
         # check is an exact match, not an ordering comparison.
         for changes in (
-            dict(hwid="short"),
-            dict(hwid_version="v0"),
-            dict(hwid_version="v2"),
-            dict(hwid_version="x"),
-            dict(hwid=TEST_HWID.lower()),
-            dict(hwid_version=""),
+            {"hwid": "short"},
+            {"hwid_version": "v0"},
+            {"hwid_version": "v2"},
+            {"hwid_version": "x"},
+            {"hwid": TEST_HWID.lower()},
+            {"hwid_version": ""},
         ):
             values = self.new_values(**changes)
             previous = _valid_license(license_key="OLD")
@@ -849,7 +852,6 @@ class LicenseAggregateHwidAndSignatureHelperTests(_LicenseClockFixture):
                 self.assertFalse(aggregate.has_valid_license())
 
     def test_response_signatures_need_a_canonical_hwid_and_a_verifier(self):
-        cached = _valid_license()
         verifier = SignatureVerifier(
             {"license_key": "LIC-1", "expiry_date": "2099-01-01", "hwid": TEST_HWID}
         )
@@ -946,14 +948,14 @@ class LicenseAggregateReloadAndPersistenceTests(_LicenseClockFixture):
                     ),
                 )
 
-        values = dict(
-            license_key="LIC-NEW",
-            expiry_date=NOW + timedelta(days=30),
-            signature="signed",
-            hwid=TEST_HWID,
-            hwid_version=HWID_VERSION,
-            signed_expiry_date=(NOW + timedelta(days=30)).isoformat(),
-        )
+        values = {
+            "license_key": "LIC-NEW",
+            "expiry_date": NOW + timedelta(days=30),
+            "signature": "signed",
+            "hwid": TEST_HWID,
+            "hwid_version": HWID_VERSION,
+            "signed_expiry_date": (NOW + timedelta(days=30)).isoformat(),
+        }
         verifier = SignatureVerifier(
             {
                 "license_key": "LIC-NEW",

@@ -2,38 +2,43 @@ import os
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
-from PySide6 import QtWidgets
+from ost_visualizer.presentation.texts import (
+    LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER,
+    LAYERS_DIALOG_MESSAGE_LAYER_ALREADY_EXISTS,
+    LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
+    LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
+    LAYERS_DIALOG_TITLE_MOVE_LAYER,
+    LAYERS_DIALOG_TITLE_RENAME_LAYER,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
+
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
     WriteReloadResult,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import (
-    LayersDialog as MasterLayersDialog,
     LayersDialogMode,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
+from ost_visualizer.presentation.texts import (
+    LAYERS_DIALOG_TITLE_DELETE_LAYER,
+    LAYERS_DIALOG_TITLE_DUPLICATE_LAYER,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterLayersDialog as _master_data_support_MasterLayersDialog,
     _app as _master_data_support__app,
-)
-from ost_visualizer.presentation.texts import (
-    LAYERS_DIALOG_TITLE_DELETE_LAYER,
-    LAYERS_DIALOG_TITLE_DUPLICATE_LAYER,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -127,7 +132,7 @@ class LayersDialogInteractionTests(unittest.TestCase):
             insert_async_fn=lambda name, sequence, _completed: (
                 async_calls.append((name, sequence)) or False
             ),
-            reload_fn=lambda: [],
+            reload_fn=list,
         )
         try:
             dialog._on_new()
@@ -224,7 +229,7 @@ class LayersDialogInteractionTests(unittest.TestCase):
         dialog = _master_data_support_MasterLayersDialog(
             _master_data_support_FakeIconProvider(),
             layers=[self._layer("layer-1", "Layer 1", 1)],
-            reload_fn=lambda: [],
+            reload_fn=list,
             update_name_fn=lambda uid, name: rename_calls.append((uid, name)) or True,
         )
         try:
@@ -274,7 +279,7 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-1", "Layer 1", 1),
                 self._layer("layer-2", "Layer 2", 2),
             ],
-            reload_fn=lambda: [],
+            reload_fn=list,
             update_name_fn=lambda uid, name: rename_calls.append((uid, name)) or True,
         )
         try:
@@ -380,12 +385,14 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 self._layer("layer-2", "Layer 2", 2),
             ],
             reload_fn=lambda: reload_calls.append("reload") or [],
-            delete_many_fn=lambda uids: delete_many_calls.append(list(uids))
-            or BatchWriteResult(
-                requested_uids=["layer-1", "layer-2"],
-                succeeded_uids=["layer-1", "layer-2"],
-                failed_uids=[],
-                reload_success=True,
+            delete_many_fn=lambda uids: (
+                delete_many_calls.append(list(uids))
+                or BatchWriteResult(
+                    requested_uids=["layer-1", "layer-2"],
+                    succeeded_uids=["layer-1", "layer-2"],
+                    failed_uids=[],
+                    reload_success=True,
+                )
             ),
         )
         try:
@@ -431,14 +438,14 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 ]
                 writes = []
 
-                def reject(*args):
+                def reject(*args, writes=writes):
                     writes.append(args)
                     raise RuntimeError("Database write rejected")
 
                 dialog = _master_data_support_MasterLayersDialog(
                     _master_data_support_FakeIconProvider(),
                     layers=layers,
-                    reload_fn=lambda: list(layers),
+                    reload_fn=lambda *, layers=layers: list(layers),
                     update_name_fn=reject,
                     update_show_fn=reject,
                     update_all_show_fn=reject,
@@ -513,7 +520,7 @@ class LayersDialogInteractionTests(unittest.TestCase):
                     dialog = _master_data_support_MasterLayersDialog(
                         _master_data_support_FakeIconProvider(),
                         layers=layers,
-                        reload_fn=lambda: list(layers),
+                        reload_fn=lambda *, layers=layers: list(layers),
                         update_name_fn=reject,
                         update_show_fn=reject,
                         update_all_show_fn=reject,
@@ -550,11 +557,10 @@ class LayersDialogInteractionTests(unittest.TestCase):
                 dialog = _master_data_support_MasterLayersDialog(
                     _master_data_support_FakeIconProvider(),
                     layers=layers,
-                    reload_fn=lambda: list(layers),
-                    update_all_show_async_fn=lambda _show, completed: callbacks.append(
-                        completed
-                    )
-                    or True,
+                    reload_fn=lambda *, layers=layers: list(layers),
+                    update_all_show_async_fn=lambda _show, completed, *, callbacks=callbacks: (
+                        callbacks.append(completed) or True
+                    ),
                 )
                 try:
                     dialog.show()
@@ -599,10 +605,9 @@ class LayersDialogInteractionTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             layers=layers,
             reload_fn=lambda: list(layers),
-            update_show_async_fn=lambda _uid, _show, completed: callbacks.append(
-                completed
-            )
-            or True,
+            update_show_async_fn=lambda _uid, _show, completed: (
+                callbacks.append(completed) or True
+            ),
         )
         try:
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
@@ -900,12 +905,14 @@ class LayersDialogBuiltInDeleteTests(unittest.TestCase):
         dialog = self._dialog(
             layers,
             reload_fn=lambda: list(layers),
-            delete_many_fn=lambda uids: deleted.append(list(uids))
-            or BatchWriteResult(
-                requested_uids=list(uids),
-                succeeded_uids=list(uids),
-                failed_uids=[],
-                reload_success=True,
+            delete_many_fn=lambda uids: (
+                deleted.append(list(uids))
+                or BatchWriteResult(
+                    requested_uids=list(uids),
+                    succeeded_uids=list(uids),
+                    failed_uids=[],
+                    reload_success=True,
+                )
             ),
         )
         self._select(dialog, "1", "7")
@@ -1091,16 +1098,6 @@ class LayersDialogMatchesTheStoredLayersTests(unittest.TestCase):
                 LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
             ),
         )
-
-
-from ost_visualizer.presentation.texts import (
-    LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER,
-    LAYERS_DIALOG_MESSAGE_LAYER_ALREADY_EXISTS,
-    LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
-    LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
-    LAYERS_DIALOG_TITLE_MOVE_LAYER,
-    LAYERS_DIALOG_TITLE_RENAME_LAYER,
-)
 
 
 class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):

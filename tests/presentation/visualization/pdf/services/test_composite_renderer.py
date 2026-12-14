@@ -1,43 +1,44 @@
+import math
+import os
+import threading
+import unittest
+from collections import OrderedDict
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6 import QtGui
+from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QImage, QPainter
-from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
-    CompositeRenderer,
-)
-from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
-from ost_visualizer.presentation.visualization.utils.image_effects import tint_image
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.identity_refs import BidRef
+
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
 )
-from unittest.mock import patch
-from collections import OrderedDict
-import unittest
-import threading
-import os
-import math
-from pathlib import Path
-from typing import Optional
-from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCALE
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
-from PySide6 import QtCore, QtGui, QtWidgets
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+from ost_visualizer.presentation.visualization.pdf.services import (
+    composite_renderer as composite_module,
+)
+from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
+    CompositeRenderer,
+)
+from ost_visualizer.presentation.visualization.utils.image_effects import tint_image
+from tests.integration.geometry.overlay_calibration_support import (
+    CALIBRATED_64_RECT as _overlay_calibration_support_CALIBRATED_64_RECT,
+    _page as _overlay_calibration_support__page,
+)
 from tests.presentation.components.plan_view.frame_cache_support import (
     FakeCompositeFramePageCache as _preferences_support_FakeCompositeFramePageCache,
     FakeDenseMarkerOverlayMovementPageCache as _preferences_support_FakeDenseMarkerOverlayMovementPageCache,
-    FakeFrameCacheAdapter as _preferences_support_FakeFrameCacheAdapter,
     FakeOverlayMovementPageCache as _preferences_support_FakeOverlayMovementPageCache,
     FakeShiftedSourceMarkerTifPageCache as _preferences_support_FakeShiftedSourceMarkerTifPageCache,
-)
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
 )
 from tests.presentation.components.plan_view.visible_frame_support import (
     _first_blue_column as _preferences_support__first_blue_column,
 )
-from PySide6.QtCore import QPointF
-from tests.integration.geometry.overlay_calibration_support import (
-    CALIBRATED_64_RECT as _overlay_calibration_support_CALIBRATED_64_RECT,
-    _page as _overlay_calibration_support__page,
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -50,17 +51,17 @@ def _image(width=20, height=20):
 
 
 def _page(**overrides):
-    values = dict(
-        uid="page-1",
-        name="Page 1",
-        image_path="base.pdf",
-        overlay_image_path="overlay.pdf",
-        width_pts=100.0,
-        height_pts=100.0,
-        scale_factor1=0.1875,
-        scale_factor2=12.0,
-        overlay_rect=(0.0, 0.0, 100.0 / 72.0 * 64.0, 100.0 / 72.0 * 64.0),
-    )
+    values = {
+        "uid": "page-1",
+        "name": "Page 1",
+        "image_path": "base.pdf",
+        "overlay_image_path": "overlay.pdf",
+        "width_pts": 100.0,
+        "height_pts": 100.0,
+        "scale_factor1": 0.1875,
+        "scale_factor2": 12.0,
+        "overlay_rect": (0.0, 0.0, 100.0 / 72.0 * 64.0, 100.0 / 72.0 * 64.0),
+    }
     values.update(overrides)
     return Page(**values)
 
@@ -277,12 +278,15 @@ class CompositeRendererTests(unittest.TestCase):
             waiting.set()
             return original_wait(*values, **kwargs)
 
-        with patch.object(
-            CompositeRenderer,
-            "_draw_overlay_pdf_frame",
-            autospec=True,
-            side_effect=blocked,
-        ) as draw, patch.object(cache._in_flight_condition, "wait", side_effect=wait):
+        with (
+            patch.object(
+                CompositeRenderer,
+                "_draw_overlay_pdf_frame",
+                autospec=True,
+                side_effect=blocked,
+            ) as draw,
+            patch.object(cache._in_flight_condition, "wait", side_effect=wait),
+        ):
             threads = [
                 threading.Thread(
                     target=lambda renderer=renderer: results.append(
@@ -409,10 +413,16 @@ class CompositeRendererTests(unittest.TestCase):
             waiting.set()
             return wait(*args, **kwargs)
 
-        with patch.object(
-            CompositeRenderer, "_composite_images", autospec=True, side_effect=compose
-        ) as calls, patch.object(
-            cache._in_flight_condition, "wait", side_effect=wait_for_owner
+        with (
+            patch.object(
+                CompositeRenderer,
+                "_composite_images",
+                autospec=True,
+                side_effect=compose,
+            ) as calls,
+            patch.object(
+                cache._in_flight_condition, "wait", side_effect=wait_for_owner
+            ),
         ):
             threads = [
                 threading.Thread(
@@ -465,7 +475,7 @@ class CompositeRendererTests(unittest.TestCase):
                 old_results = []
                 original = old._composite_images
 
-                def blocked(*args):
+                def blocked(*args, entered=entered, original=original, release=release):
                     entered.set()
                     if not release.wait(2):
                         raise AssertionError("Composition was not released")
@@ -473,8 +483,10 @@ class CompositeRendererTests(unittest.TestCase):
 
                 with patch.object(old, "_composite_images", side_effect=blocked):
                     thread = threading.Thread(
-                        target=lambda: old_results.append(
-                            old.render_composite(_page(), None, 1.0, 0)
+                        target=lambda *, old=old, old_results=old_results: (
+                            old_results.append(
+                                old.render_composite(_page(), None, 1.0, 0)
+                            )
                         )
                     )
                     thread.start()
@@ -719,44 +731,50 @@ class CompositeRendererTests(unittest.TestCase):
 
     def test_full_composite_ends_painter_when_drawing_fails(self):
         renderer = CompositeRenderer(_FramePageCache())
-        with patch(
-            "ost_visualizer.presentation.visualization.pdf.services."
-            "composite_renderer.QPainter",
-            _ExplodingPainter,
+        with (
+            patch(
+                "ost_visualizer.presentation.visualization.pdf.services."
+                "composite_renderer.QPainter",
+                _ExplodingPainter,
+            ),
+            self.assertRaisesRegex(RuntimeError, "draw failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "draw failed"):
-                renderer._composite_images(_image(), _image(), _page())
+            renderer._composite_images(_image(), _image(), _page())
         self.assertTrue(_ExplodingPainter.last_instance.ended)
 
     def test_overlay_only_canvas_ends_painter_when_drawing_fails(self):
         cache = _PixelCache(images={"overlay.pdf": _solid(4, 4, (255, 0, 0))})
         renderer = CompositeRenderer(cache)
-        with patch(
-            "ost_visualizer.presentation.visualization.pdf.services."
-            "composite_renderer.QPainter",
-            _ExplodingPainter,
+        with (
+            patch(
+                "ost_visualizer.presentation.visualization.pdf.services."
+                "composite_renderer.QPainter",
+                _ExplodingPainter,
+            ),
+            self.assertRaisesRegex(RuntimeError, "draw failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "draw failed"):
-                renderer.render_overlay_only(_sheet(), 3.0)
+            renderer.render_overlay_only(_sheet(), 3.0)
         self.assertTrue(_ExplodingPainter.last_instance.ended)
 
     def test_composite_frame_ends_painter_when_drawing_fails(self):
         renderer = CompositeRenderer(_FramePageCache())
-        with patch(
-            "ost_visualizer.presentation.visualization.pdf.services."
-            "composite_renderer.QPainter",
-            _ExplodingPainter,
+        with (
+            patch(
+                "ost_visualizer.presentation.visualization.pdf.services."
+                "composite_renderer.QPainter",
+                _ExplodingPainter,
+            ),
+            self.assertRaisesRegex(RuntimeError, "draw failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "draw failed"):
-                renderer.render_composite_frame(
-                    _page(),
-                    scale=1.0,
-                    frame_x_pts=0.0,
-                    frame_y_pts=0.0,
-                    frame_w_pts=100.0,
-                    frame_h_pts=100.0,
-                    rotation=0,
-                )
+            renderer.render_composite_frame(
+                _page(),
+                scale=1.0,
+                frame_x_pts=0.0,
+                frame_y_pts=0.0,
+                frame_w_pts=100.0,
+                frame_h_pts=100.0,
+                rotation=0,
+            )
         self.assertTrue(_ExplodingPainter.last_instance.ended)
 
     def test_composite_key_separates_bid_source_identity_and_base_signature(self):
@@ -874,7 +892,7 @@ class CompositeRendererTests(unittest.TestCase):
         )
         for name, make_cache, render, minimum_checks, full_work, direct in scenarios:
 
-            def run(fire_at):
+            def run(fire_at, *, make_cache=make_cache, render=render):
                 events = []
 
                 class LoggingCache(make_cache):
@@ -906,23 +924,31 @@ class CompositeRendererTests(unittest.TestCase):
                         events.append("CANCELLED")
                     return fire_at is not None and checks[0] >= fire_at
 
-                with patch.object(
-                    CompositeRenderer,
-                    "_composite_images",
-                    logged("composite", CompositeRenderer._composite_images),
-                ), patch.object(
-                    CompositeRenderer,
-                    "_draw_overlay_pdf_frame",
-                    logged("pdf overlay", CompositeRenderer._draw_overlay_pdf_frame),
-                ), patch.object(
-                    CompositeRenderer,
-                    "_draw_overlay_raster_frame",
-                    logged(
-                        "raster overlay", CompositeRenderer._draw_overlay_raster_frame
+                with (
+                    patch.object(
+                        CompositeRenderer,
+                        "_composite_images",
+                        logged("composite", CompositeRenderer._composite_images),
                     ),
-                ), patch(
-                    f"{module}.tint_image",
-                    logged("tint", tint_image),
+                    patch.object(
+                        CompositeRenderer,
+                        "_draw_overlay_pdf_frame",
+                        logged(
+                            "pdf overlay", CompositeRenderer._draw_overlay_pdf_frame
+                        ),
+                    ),
+                    patch.object(
+                        CompositeRenderer,
+                        "_draw_overlay_raster_frame",
+                        logged(
+                            "raster overlay",
+                            CompositeRenderer._draw_overlay_raster_frame,
+                        ),
+                    ),
+                    patch(
+                        f"{module}.tint_image",
+                        logged("tint", tint_image),
+                    ),
                 ):
                     result = render(CompositeRenderer(cache), cancelled)
                 return result, checks[0], cache, events
@@ -1406,11 +1432,6 @@ class OverlayCoordinateContractTests(unittest.TestCase):
         )
 
 
-from ost_visualizer.presentation.visualization.pdf.services import (
-    composite_renderer as composite_module,
-)
-
-
 def _quadrants(width, height):
     """Top-left red, top-right green, bottom-left blue, bottom-right yellow."""
     image = QImage(width, height, QImage.Format.Format_ARGB32)
@@ -1493,17 +1514,17 @@ class _PixelCache(PageCache):
 
 def _sheet(**overrides):
     """72 pt square sheet calibrated at 64 overlay units per sheet inch."""
-    values = dict(
-        uid="p",
-        name="P",
-        image_path="base.pdf",
-        overlay_image_path="overlay.pdf",
-        width_pts=72.0,
-        height_pts=72.0,
-        scale_factor1=0.1875,
-        scale_factor2=12.0,
-        overlay_rect=(16.0, 16.0, 32.0, 16.0),
-    )
+    values = {
+        "uid": "p",
+        "name": "P",
+        "image_path": "base.pdf",
+        "overlay_image_path": "overlay.pdf",
+        "width_pts": 72.0,
+        "height_pts": 72.0,
+        "scale_factor1": 0.1875,
+        "scale_factor2": 12.0,
+        "overlay_rect": (16.0, 16.0, 32.0, 16.0),
+    }
     values.update(overrides)
     return Page(**values)
 
@@ -1662,7 +1683,7 @@ class CompositePixelTests(unittest.TestCase):
         self.assertIsNone(renderer.render_overlay_only(_sheet(), 3.0))
 
     def test_overlay_rotates_about_its_rect_origin_and_deskew_adds_to_it(self):
-        base = dict(overlay_rect=(40.0, 16.0, 32.0, 16.0))
+        base = {"overlay_rect": (40.0, 16.0, 32.0, 16.0)}
         expectations = {
             (130, 60): (255, 0, 0),
             (130, 150): (0, 255, 0),
@@ -3407,7 +3428,7 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
 
     def test_a_window_one_pixel_inside_the_decoded_image_is_still_cropped(self):
         # Frame x 36..36.18 pt is source x 100..101 px of a 101 px wide image.
-        renderer, painter, canvas, marker = self._drawing(
+        renderer, painter, _canvas, _marker = self._drawing(
             images={"overlay.tif": _quadrants(101, 200)},
             sizes={"overlay.tif": (200.0, 200.0)},
         )

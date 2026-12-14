@@ -4,6 +4,7 @@ import unittest
 import urllib.error
 import uuid
 from unittest.mock import call, patch
+
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,

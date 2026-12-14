@@ -1,6 +1,7 @@
 import hashlib
 import unittest
 from dataclasses import FrozenInstanceError
+
 from ost_visualizer.domain.entities.ai_takeoff import (
     FINGERPRINT_MISMATCH,
     FINGERPRINT_OK,
@@ -183,9 +184,8 @@ class SidecarSerializationTests(unittest.TestCase):
             ),
         }
         for label, data in bad_cases.items():
-            with self.subTest(label=label):
-                with self.assertRaises(ValueError):
-                    AiTakeoffSidecar.from_dict(data)
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                AiTakeoffSidecar.from_dict(data)
 
     def test_identifiers_are_short_tokens_never_free_text(self):
         level = _sidecar_dict()["levels"][0]
@@ -209,9 +209,8 @@ class SidecarSerializationTests(unittest.TestCase):
             ),
         }
         for label, data in bad_cases.items():
-            with self.subTest(label=label):
-                with self.assertRaises(ValueError):
-                    AiTakeoffSidecar.from_dict(data)
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                AiTakeoffSidecar.from_dict(data)
         guid = "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}"
         accepted = AiTakeoffSidecar.from_dict(
             _sidecar_dict(
@@ -229,9 +228,11 @@ class SidecarFieldTypeTests(unittest.TestCase):
     def test_list_fields_must_be_lists(self):
         for key in ("levels", "registrations", "assumptions"):
             for value in ({}, "", ()):
-                with self.subTest(key=key, value=value):
-                    with self.assertRaisesRegex(ValueError, f"^{key} must be a list$"):
-                        AiTakeoffSidecar.from_dict(_sidecar_dict(**{key: value}))
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(ValueError, f"^{key} must be a list$"),
+                ):
+                    AiTakeoffSidecar.from_dict(_sidecar_dict(**{key: value}))
 
     def test_text_fields_must_be_strings(self):
         level = _sidecar_dict()["levels"][0]
@@ -240,9 +241,11 @@ class SidecarFieldTypeTests(unittest.TestCase):
             "level name": _sidecar_dict(levels=[dict(level, name=None)]),
             "level uid": _sidecar_dict(levels=[dict(level, uid=1)]),
         }.items():
-            with self.subTest(label=label):
-                with self.assertRaisesRegex(ValueError, "must be text$"):
-                    AiTakeoffSidecar.from_dict(data)
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, "must be text$"),
+            ):
+                AiTakeoffSidecar.from_dict(data)
 
     def test_numbers_must_be_real_finite_numbers(self):
         level = _sidecar_dict()["levels"][0]
@@ -259,9 +262,11 @@ class SidecarFieldTypeTests(unittest.TestCase):
                 registrations=[dict(registration, transform=[1, 0, 0, 1, 0, "0"])]
             ),
         }.items():
-            with self.subTest(label=label):
-                with self.assertRaisesRegex(ValueError, "must be a number$"):
-                    AiTakeoffSidecar.from_dict(data)
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, "must be a number$"),
+            ):
+                AiTakeoffSidecar.from_dict(data)
         for label, data in {
             "infinite elevation": _sidecar_dict(
                 levels=[dict(level, top_elev_in=float("inf"))]
@@ -272,9 +277,11 @@ class SidecarFieldTypeTests(unittest.TestCase):
                 ]
             ),
         }.items():
-            with self.subTest(label=label):
-                with self.assertRaisesRegex(ValueError, "must be finite$"):
-                    AiTakeoffSidecar.from_dict(data)
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, "must be finite$"),
+            ):
+                AiTakeoffSidecar.from_dict(data)
 
     def test_identifier_length_and_characters(self):
         level = _sidecar_dict()["levels"][0]
@@ -285,11 +292,11 @@ class SidecarFieldTypeTests(unittest.TestCase):
                 )
                 self.assertEqual(sidecar.levels[0].uid, uid)
         for uid in ("", "L" * 129, "a b", "a/b", "a@b", "a,b", "\u00e9", "L1\n"):
-            with self.subTest(uid=uid):
-                with self.assertRaisesRegex(ValueError, "must be a short identifier$"):
-                    AiTakeoffSidecar.from_dict(
-                        _sidecar_dict(levels=[dict(level, uid=uid)])
-                    )
+            with (
+                self.subTest(uid=uid),
+                self.assertRaisesRegex(ValueError, "must be a short identifier$"),
+            ):
+                AiTakeoffSidecar.from_dict(_sidecar_dict(levels=[dict(level, uid=uid)]))
 
 
 class SidecarValueTests(unittest.TestCase):

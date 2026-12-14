@@ -1,10 +1,12 @@
 from __future__ import annotations
+
 import contextlib
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
@@ -167,6 +169,7 @@ class ProjectFileArgumentNormalizationTests(unittest.TestCase):
 class ProjectFileArgumentValueTests(unittest.TestCase):
     def test_rejection_text_and_immutability_of_the_parsed_values(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.application.dtos.file_import_args import (
             ParsedProjectFileArg,
             ProjectFileArgs,

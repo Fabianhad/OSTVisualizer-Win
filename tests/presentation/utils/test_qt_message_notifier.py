@@ -3,9 +3,10 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.utils.qt_message_notifier import QtMessageNotifier
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
+
+from ost_visualizer.presentation.utils.qt_message_notifier import QtMessageNotifier
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )

@@ -1,19 +1,16 @@
 import re
+from collections.abc import Callable
 from math import isfinite
-from typing import Callable, Dict, List, Optional
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.update_condition_dto import (
     MAX_CONDITION_NUMBER,
     UpdateConditionDto,
 )
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
-from ...domain.entities.tower_crane_spec import (
-    NOT_A_COUNT_CONDITION_WARNING,
-    TYPE_CHANGE_HIDES_CRANE_WARNING,
-    has_tower_crane_tag,
-)
 from ...domain.entities.layer import BidLayer, Layer
 from ...domain.entities.pattern import (
     BACKWARD_DIAG,
@@ -22,9 +19,11 @@ from ...domain.entities.pattern import (
     FORWARD_DIAG,
     HORIZONTAL,
     LINE_PATTERNS,
+    NONE as PAT_NONE,
+    SOLID,
+    TRANSPARENT,
+    VERTICAL,
 )
-from ...domain.entities.pattern import NONE as PAT_NONE
-from ...domain.entities.pattern import SOLID, TRANSPARENT, VERTICAL
 from ...domain.entities.shape import (
     CIRCLE,
     ELLIPSE,
@@ -35,12 +34,23 @@ from ...domain.entities.shape import (
     SQUARE,
     TRIANGLE,
 )
+from ...domain.entities.tower_crane_spec import (
+    NOT_A_COUNT_CONDITION_WARNING,
+    TYPE_CHANGE_HIDES_CRANE_WARNING,
+    has_tower_crane_tag,
+)
 from ...domain.services.dimension_format_service import mm_to_inches
 from ...domain.services.elevation import parse_elevation, reassemble_elevation
 from ...domain.services.elevation_text import (
     IMPERIAL_FEET_INCHES,
     elevation_text_inches,
     normalize_inch_marks,
+)
+from ...domain.services.file_error_reasons import user_failure_message
+from ...shared.texts import (
+    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
+    UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
 )
 from ..components.color_button import ColorButton
 from ..config import (
@@ -50,7 +60,6 @@ from ..config import (
     EDIT_CONDITION_WINDOW_WIDTH,
     NO_MARGINS,
 )
-from ...domain.services.file_error_reasons import user_failure_message
 from ..texts import (
     EDIT_CONDITION_DIALOG_BUTTON_APPLY,
     EDIT_CONDITION_DIALOG_BUTTON_BOTTOM,
@@ -138,8 +147,8 @@ from ..texts import (
     EDIT_CONDITION_DIALOG_OPTION_ROUND_QUANTITY,
     EDIT_CONDITION_DIALOG_OPTION_SET_AS_CURVED_SEGMENT,
     EDIT_CONDITION_DIALOG_OPTION_TRIM,
-    EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_10_6,
     EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_3_2_M,
+    EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_10_6,
     EDIT_CONDITION_DIALOG_TAB_ADVANCED,
     EDIT_CONDITION_DIALOG_TAB_GENERAL,
     EDIT_CONDITION_DIALOG_TITLE_AMBIGUOUS_CONDITION_TYPE,
@@ -156,22 +165,17 @@ from ..texts import (
     NOTES_TAG_WARNING_TITLE,
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
-from ..utils.dialog import delete_later_if_valid
 from ..utils.messagebox import (
     confirm_not_found,
     confirm_save_discard_cancel,
     confirm_save_with_warnings,
     show_warning,
 )
+from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.windows import remove_minimize_maximize
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
 from .condition_types_dialog import ConditionTypesDialog
 from .layers_dialog import LayersDialog
-from ...shared.texts import (
-    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
-    UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
-    UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10,
-)
 
 _ra = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
 _STYLE_ITEMS = [
@@ -303,12 +307,12 @@ class EditConditionDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget],
+        parent: QtWidgets.QWidget | None,
         condition: Condition,
-        condition_uids: List[str],
-        conditions_map: Dict[str, Condition],
-        cdn_types: Dict[str, CdnType],
-        layers: Dict[str, Layer],
+        condition_uids: list[str],
+        conditions_map: dict[str, Condition],
+        cdn_types: dict[str, CdnType],
+        layers: dict[str, Layer],
         has_takeoffs_fn: Callable[[str], bool],
         save_fn: Callable[[str, UpdateConditionDto], object],
         workspace_state_model,
@@ -349,10 +353,8 @@ class EditConditionDialog(QtWidgets.QDialog):
             value, metric
         )
         self._get_qty_options = read_service.get_quantity_options_for_type
-        self._get_valid_uoms = (
-            lambda calc_type: read_service.get_valid_uoms_for_calc_type(
-                calc_type, metric
-            )
+        self._get_valid_uoms = lambda calc_type: (
+            read_service.get_valid_uoms_for_calc_type(calc_type, metric)
         )
         self._icon_provider = icon_provider
         self._condition_uids = list(condition_uids)
@@ -392,31 +394,31 @@ class EditConditionDialog(QtWidgets.QDialog):
         self._allow_apply = True
         self._saved_form_state = ()
         self._saved_qty_rows: tuple = ()
-        self._active_sub_dialog: Optional[QtWidgets.QDialog] = None
+        self._active_sub_dialog: QtWidgets.QDialog | None = None
         self._closed = False
-        self._type_edit_identity_uid: Optional[str] = None
+        self._type_edit_identity_uid: str | None = None
         self._general_tab_built = False
-        self._height_edit: Optional[_DimensionLineEdit] = None
-        self._width_edit: Optional[_DimensionLineEdit] = None
-        self._depth_edit: Optional[_DimensionLineEdit] = None
-        self._depth_label: Optional[QtWidgets.QLabel] = None
-        self._thickness_edit: Optional[_DimensionLineEdit] = None
-        self._display_size_edit: Optional[QtWidgets.QLineEdit] = None
-        self._rise_edit: Optional[QtWidgets.QLineEdit] = None
-        self._run_edit: Optional[QtWidgets.QLineEdit] = None
-        self._round_qty_check: Optional[QtWidgets.QCheckBox] = None
-        self._round_to_edit: Optional[_DimensionLineEdit] = None
-        self._drop_run_check: Optional[QtWidgets.QCheckBox] = None
-        self._add_length_edit: Optional[_DimensionLineEdit] = None
-        self._trim_check: Optional[QtWidgets.QCheckBox] = None
-        self._curved_check: Optional[QtWidgets.QCheckBox] = None
-        self._grid_check: Optional[QtWidgets.QCheckBox] = None
-        self._tile1_edit: Optional[_DimensionLineEdit] = None
-        self._tile2_edit: Optional[_DimensionLineEdit] = None
-        self._gap_edit: Optional[_DimensionLineEdit] = None
-        self._display_pattern_check: Optional[QtWidgets.QCheckBox] = None
-        self._display_dim_check: Optional[QtWidgets.QCheckBox] = None
-        self._display_name_check: Optional[QtWidgets.QCheckBox] = None
+        self._height_edit: _DimensionLineEdit | None = None
+        self._width_edit: _DimensionLineEdit | None = None
+        self._depth_edit: _DimensionLineEdit | None = None
+        self._depth_label: QtWidgets.QLabel | None = None
+        self._thickness_edit: _DimensionLineEdit | None = None
+        self._display_size_edit: QtWidgets.QLineEdit | None = None
+        self._rise_edit: QtWidgets.QLineEdit | None = None
+        self._run_edit: QtWidgets.QLineEdit | None = None
+        self._round_qty_check: QtWidgets.QCheckBox | None = None
+        self._round_to_edit: _DimensionLineEdit | None = None
+        self._drop_run_check: QtWidgets.QCheckBox | None = None
+        self._add_length_edit: _DimensionLineEdit | None = None
+        self._trim_check: QtWidgets.QCheckBox | None = None
+        self._curved_check: QtWidgets.QCheckBox | None = None
+        self._grid_check: QtWidgets.QCheckBox | None = None
+        self._tile1_edit: _DimensionLineEdit | None = None
+        self._tile2_edit: _DimensionLineEdit | None = None
+        self._gap_edit: _DimensionLineEdit | None = None
+        self._display_pattern_check: QtWidgets.QCheckBox | None = None
+        self._display_dim_check: QtWidgets.QCheckBox | None = None
+        self._display_name_check: QtWidgets.QCheckBox | None = None
         self._setup_ui()
         self._ref_no_edit.setReadOnly(self._new_condition)
         self._load_condition(condition)
@@ -427,7 +429,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             return 0
         return self._condition_uids.index(self._current_uid)
 
-    def _current_condition(self) -> Optional[Condition]:
+    def _current_condition(self) -> Condition | None:
         return self._conditions_map.get(self._current_uid)
 
     def _setup_ui(self) -> None:
@@ -752,8 +754,8 @@ class EditConditionDialog(QtWidgets.QDialog):
             else condition_type
         )
         qty_options = self._get_qty_options(effective_type)
-        self._qty_combos: List[QtWidgets.QComboBox] = []
-        self._uom_combos: List[QtWidgets.QComboBox] = []
+        self._qty_combos: list[QtWidgets.QComboBox] = []
+        self._uom_combos: list[QtWidgets.QComboBox] = []
         for i in range(3):
             grid.addWidget(
                 _flbl(EDIT_CONDITION_DIALOG_LABEL_QUANTITY.format(number=i + 1)), i, 0
@@ -1068,7 +1070,9 @@ class EditConditionDialog(QtWidgets.QDialog):
     def _qty_rows(self) -> tuple:
         return tuple(
             (qty_combo.currentData(), uom_combo.currentData())
-            for qty_combo, uom_combo in zip(self._qty_combos, self._uom_combos)
+            for qty_combo, uom_combo in zip(
+                self._qty_combos, self._uom_combos, strict=False
+            )
         )
 
     def _show_stored_quantity(self, idx: int, calc_type: int) -> None:
@@ -1145,7 +1149,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         )
 
     @staticmethod
-    def _line_edit_text(edit: Optional[QtWidgets.QLineEdit]) -> Optional[str]:
+    def _line_edit_text(edit: QtWidgets.QLineEdit | None) -> str | None:
         return edit.text() if edit else None
 
     def _sync_unknown_style_item(self, condition_type: int) -> None:
@@ -1162,7 +1166,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         combo.model().item(combo.count() - 1).setEnabled(False)
 
     @staticmethod
-    def _checkbox_state(check: Optional[QtWidgets.QCheckBox]) -> Optional[bool]:
+    def _checkbox_state(check: QtWidgets.QCheckBox | None) -> bool | None:
         return check.isChecked() if check else None
 
     def _set_combo_by_data(self, combo: QtWidgets.QComboBox, data) -> None:
@@ -1182,12 +1186,12 @@ class EditConditionDialog(QtWidgets.QDialog):
             else cond.cdn_type_name
         )
 
-    def _reload_condition_types(self) -> List[CdnType]:
+    def _reload_condition_types(self) -> list[CdnType]:
         values = self._condition_type_reload_fn()
         self._cdn_types = {cdn.uid: cdn for cdn in values}
         return list(self._cdn_types.values())
 
-    def _nested_result_is_current(self, condition: Optional[Condition]) -> bool:
+    def _nested_result_is_current(self, condition: Condition | None) -> bool:
         return (
             isValid(self)
             and not self._closed
@@ -1233,7 +1237,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             finally:
                 delete_later_if_valid(dialog)
 
-    def _create_condition_type(self, name: str) -> Optional[str]:
+    def _create_condition_type(self, name: str) -> str | None:
         temp_uid = "new_condition_type"
         result = self._condition_type_save_fn(
             {
@@ -1295,7 +1299,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             return self._layers[cond.layer_uid].name
         return ""
 
-    def _find_layer_uid_by_name(self, name: str) -> Optional[str]:
+    def _find_layer_uid_by_name(self, name: str) -> str | None:
         target = name.strip().lower()
         if not target:
             return None
@@ -1308,7 +1312,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             None,
         )
 
-    def _reload_layers(self) -> List[BidLayer]:
+    def _reload_layers(self) -> list[BidLayer]:
         values = list(self._layer_reload_fn())
         self._layers = {
             layer.uid: Layer(uid=layer.uid, name=layer.name, visible=layer.show)
@@ -1426,8 +1430,8 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._restore_shared_options(new_type, carried)
         self._mark_dirty()
 
-    def _shared_options(self, condition_type: Optional[int]) -> Dict[str, object]:
-        carried: Dict[str, object] = {}
+    def _shared_options(self, condition_type: int | None) -> dict[str, object]:
+        carried: dict[str, object] = {}
         if condition_type in _DISPLAY_NAME_TYPES and self._display_name_check:
             carried["display_name"] = self._display_name_check.isChecked()
         if condition_type in _ROUNDING_TYPES and self._round_qty_check:
@@ -1436,7 +1440,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         return carried
 
     def _restore_shared_options(
-        self, condition_type: int, carried: Dict[str, object]
+        self, condition_type: int, carried: dict[str, object]
     ) -> None:
         self._building = True
         try:
@@ -1454,7 +1458,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         return type_defaults.get("thickness", 4.0)
 
     def _populate_defaults_for_type(
-        self, condition_type: int, previous_type: Optional[int] = None
+        self, condition_type: int, previous_type: int | None = None
     ) -> None:
         def shared(types) -> bool:
             return previous_type in types and condition_type in types
@@ -1611,7 +1615,7 @@ class EditConditionDialog(QtWidgets.QDialog):
 
     def _parse_dimension_field(
         self, edit: _DimensionLineEdit, label: str
-    ) -> Optional[float]:
+    ) -> float | None:
         text = edit.text().strip()
         if not text:
             return 0.0
@@ -1629,7 +1633,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             return None
         return val
 
-    def _validate_and_build_dto(self) -> Optional[UpdateConditionDto]:
+    def _validate_and_build_dto(self) -> UpdateConditionDto | None:
         cond = self._current_condition()
         if not cond:
             return None
@@ -2122,9 +2126,8 @@ class EditConditionDialog(QtWidgets.QDialog):
         return True
 
     def _on_ok(self) -> None:
-        if self._dirty:
-            if not self._apply_changes(after_success=self.accept):
-                return
+        if self._dirty and not self._apply_changes(after_success=self.accept):
+            return
         self.accept()
 
     def _untouched_new_condition(self) -> bool:
@@ -2194,7 +2197,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._load_condition(cond)
             self.condition_navigated.emit(new_uid)
 
-    def refresh_condition_data(self, conditions_map: Dict[str, Condition]) -> None:
+    def refresh_condition_data(self, conditions_map: dict[str, Condition]) -> None:
         self._conditions_map = dict(conditions_map)
 
     def set_interactive(self, enabled: bool) -> None:

@@ -2,6 +2,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
@@ -48,11 +49,11 @@ def _random_page_content(rng: random.Random) -> str:
             f"{x:.2f} {y:.2f} m {x + rng.uniform(-80, 80):.2f} "
             f"{y + rng.uniform(-80, 80):.2f} l S"
         )
-    for _index in range(rng.randint(0, 20)):
-        commands.append(
-            f"BT /F1 8 Tf {rng.uniform(0, 560):.1f} {rng.uniform(0, 390):.1f} Td "
-            f"(T{_index}) Tj ET"
-        )
+    commands.extend(
+        f"BT /F1 8 Tf {rng.uniform(0, 560):.1f} {rng.uniform(0, 390):.1f} Td "
+        f"(T{_index}) Tj ET"
+        for _index in range(rng.randint(0, 20))
+    )
     return "\n".join(commands) + "\n"
 
 

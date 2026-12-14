@@ -1,14 +1,16 @@
 from __future__ import annotations
+
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Mapping, Optional, Union
+
 from ...shared.texts import (
     DATABASE_DESCRIPTOR_MESSAGE_A_SQL_SERVER_SYSTEM_DATABASE_CANNOT,
-    DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
     DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAME_CANNOT_CONTAIN_THE_CHARACTER,
     DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAME_CONTAINS_A_CONTROL_CHARACTER,
+    DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO,
     DATABASE_DESCRIPTOR_MESSAGE_NEW_DATABASE_NAMES_MUST_FIT_WITHIN,
     DATABASE_DESCRIPTOR_MESSAGE_SQL_SERVER_CONNECTION_DETAILS_CANNOT_CONTAIN,
 )
@@ -36,7 +38,7 @@ class AccessDatabaseLocation:
         return {"file_path": self.file_path}
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> "AccessDatabaseLocation":
+    def from_dict(cls, data: Mapping[str, object]) -> AccessDatabaseLocation:
         _require_exact_keys(data, {"file_path"}, "Access database location")
         file_path = _saved_string(
             data,
@@ -87,7 +89,7 @@ class SqlServerDatabaseLocation:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> "SqlServerDatabaseLocation":
+    def from_dict(cls, data: Mapping[str, object]) -> SqlServerDatabaseLocation:
         _require_exact_keys(
             data,
             {
@@ -133,7 +135,7 @@ class SqlServerDatabaseLocation:
         )
 
 
-DatabaseLocation = Union[AccessDatabaseLocation, SqlServerDatabaseLocation]
+DatabaseLocation = AccessDatabaseLocation | SqlServerDatabaseLocation
 
 
 @dataclass(frozen=True, repr=False)
@@ -157,10 +159,10 @@ class DatabaseDescriptor:
         cls,
         file_path: str,
         *,
-        display_name: Optional[str] = None,
-        database_id: Optional[str] = None,
+        display_name: str | None = None,
+        database_id: str | None = None,
         schema_version: int = 0,
-    ) -> "DatabaseDescriptor":
+    ) -> DatabaseDescriptor:
         normalized = os.path.normcase(os.path.abspath(os.path.normpath(file_path)))
         stable_id = database_id or str(
             uuid.uuid5(_ACCESS_DATABASE_NAMESPACE, normalized)
@@ -180,10 +182,10 @@ class DatabaseDescriptor:
         cls,
         location: SqlServerDatabaseLocation,
         *,
-        display_name: Optional[str] = None,
-        database_id: Optional[str] = None,
+        display_name: str | None = None,
+        database_id: str | None = None,
         schema_version: int,
-    ) -> "DatabaseDescriptor":
+    ) -> DatabaseDescriptor:
         identity = location.database_guid.strip().lower()
         if not identity and not database_id:
             parts = (
@@ -232,7 +234,7 @@ class DatabaseDescriptor:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> "DatabaseDescriptor":
+    def from_dict(cls, data: Mapping[str, object]) -> DatabaseDescriptor:
         _require_exact_keys(
             data,
             {

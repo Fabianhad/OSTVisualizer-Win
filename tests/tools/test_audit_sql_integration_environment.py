@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from tools import audit_sql_integration_environment as audit
 
 # Written independently of the auditor: the healthy state of the guarded environment,
@@ -140,7 +141,7 @@ class AuditSqlIntegrationEnvironmentTests(unittest.TestCase):
         code, output, connection, _connect = self.run_audit()
         self.assertEqual(code, 0)
         self.assertEqual(output, json.dumps(json.loads(output), sort_keys=True) + "\n")
-        expected = {name: value for name, value in HEALTHY_COUNTS}
+        expected = dict(HEALTHY_COUNTS)
         expected.update(
             version="17.0.1000.7", edition="Developer Edition", backup_files=0
         )

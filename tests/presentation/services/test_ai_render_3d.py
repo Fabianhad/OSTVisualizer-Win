@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import create_autospec
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.application.interfaces.i_mesh_generator import MeshData
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.condition import Condition
@@ -20,7 +22,6 @@ from ost_visualizer.presentation.services.ai_render_3d import (
     render_top_view,
 )
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
-from PySide6 import QtGui, QtWidgets
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,

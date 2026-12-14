@@ -1,34 +1,29 @@
 import logging
 import os
+import random
+import traceback
 import unittest
 import uuid
+from dataclasses import dataclass
 from itertools import permutations, product
+from typing import ClassVar
+
+from PySide6 import QtWidgets
+from PySide6.QtTest import QTest
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    CollaborationShutdownState,
-    DatabaseMutationResult,
     MutationOutcomeStatus,
     PageSettingsPayload,
     QueuedMutationResult,
-)
-from ost_visualizer.application.services.project_write_service import (
-    ProjectWriteService,
-    WriteReloadResult,
 )
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceItem,
     DeferredPersistenceManager,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
 from tests.presentation.managers.deferred_persistence_support import (
     FakeProjectWriteService,
-    FakeSqlWorkspaceService,
     _workspace_service,
 )
-from PySide6 import QtWidgets
-import random
-import traceback
-from dataclasses import dataclass, field
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
@@ -205,7 +200,7 @@ class DeferredPersistenceChaosHarness:
         self.deleted_bid_uids: set[str] = set()
         self.last_failed_flush = False
         # What the Plan UI currently shows per layer (optimistic until settled).
-        self.layer_model = {uid: True for uid in self.LAYER_UIDS}
+        self.layer_model = dict.fromkeys(self.LAYER_UIDS, True)
         self.stale_completions: list = []
 
     def cleanup(self) -> None:
@@ -751,10 +746,9 @@ class DeferredPersistenceManagerSchedulePageViewStateTests(
         self.service.queue_sql_settings = True
         attempts = []
         self.service.queue_page_setting_if_sql = (
-            lambda _database_id, _page_uid, _setting_kind, _values, owning_surface="main-plan": attempts.append(
-                ("queue", owning_surface)
+            lambda _database_id, _page_uid, _setting_kind, _values, owning_surface="main-plan": (
+                attempts.append(("queue", owning_surface)) or False
             )
-            or False
         )
         logger = logging.getLogger("tests.deferred_sql_page_view_shutdown")
         manager = DeferredPersistenceManager(
@@ -775,10 +769,9 @@ class DeferredPersistenceManagerSchedulePageViewStateTests(
         self.service.queue_sql_settings = True
         attempts = []
         self.service.queue_page_setting_if_sql = (
-            lambda _database_id, _page_uid, _setting_kind, _values, owning_surface="main-plan": attempts.append(
-                ("queue", owning_surface)
+            lambda _database_id, _page_uid, _setting_kind, _values, owning_surface="main-plan": (
+                attempts.append(("queue", owning_surface)) or False
             )
-            or False
         )
         manager = DeferredPersistenceManager(
             self.service,
@@ -1315,10 +1308,12 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                         "7",
                         False,
                         ["layer-1"],
-                        restore_authoritative=lambda: visibility.update(
-                            {"layer-1": True}
+                        restore_authoritative=lambda *, visibility=visibility: (
+                            visibility.update({"layer-1": True})
                         ),
-                        project_value=lambda: visibility.update({"layer-1": False}),
+                        project_value=lambda *, visibility=visibility: (
+                            visibility.update({"layer-1": False})
+                        ),
                     )
                     visibility["layer-1"] = False
                     self.assertTrue(manager.flush())
@@ -1328,10 +1323,12 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                         "7",
                         False,
                         ["layer-2"],
-                        restore_authoritative=lambda: visibility.update(
-                            {"layer-2": True}
+                        restore_authoritative=lambda *, visibility=visibility: (
+                            visibility.update({"layer-2": True})
                         ),
-                        project_value=lambda: visibility.update({"layer-2": False}),
+                        project_value=lambda *, visibility=visibility: (
+                            visibility.update({"layer-2": False})
+                        ),
                     )
                     visibility["layer-2"] = False
                     self.assertTrue(manager.flush())
@@ -1430,7 +1427,7 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
         visible = {"layer-1": True, "layer-2": True}
 
         def set_all(show):
-            visible.update({layer_uid: show for layer_uid in visible})
+            visible.update(dict.fromkeys(visible, show))
 
         self.manager.schedule_all_layers_show(
             "sql-db",
@@ -1486,8 +1483,8 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                     )
                     visible = {"layer-1": True, "layer-2": True}
 
-                    def set_all(show):
-                        visible.update({layer_uid: show for layer_uid in visible})
+                    def set_all(show, *, visible=visible):
+                        visible.update(dict.fromkeys(visible, show))
 
                     try:
                         for show in commands:
@@ -1497,7 +1494,7 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                                 "7",
                                 show,
                                 list(visible),
-                                restore_authoritative=lambda previous=previous: (
+                                restore_authoritative=lambda previous=previous, *, visible=visible: (
                                     visible.update(previous)
                                 ),
                                 project_value=lambda show=show: set_all(show),
@@ -1515,7 +1512,7 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                                 )
                             )
                         expected = True
-                        for show, outcome in zip(commands, outcomes):
+                        for show, outcome in zip(commands, outcomes, strict=False):
                             if outcome == MutationOutcomeStatus.COMMITTED:
                                 expected = show
                         self.assertEqual(
@@ -1556,7 +1553,7 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
         visible = {"layer-1": True, "layer-2": True}
 
         def set_all(show):
-            visible.update({layer_uid: show for layer_uid in visible})
+            visible.update(dict.fromkeys(visible, show))
 
         self.manager.schedule_all_layers_show(
             "sql-db",
@@ -1637,19 +1634,19 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                                         show,
                                         list(visible),
                                         restore_authoritative=(
-                                            lambda previous=previous: visible.update(
-                                                previous
+                                            lambda previous=previous, *, visible=visible: (
+                                                visible.update(previous)
                                             )
                                         ),
                                         project_value=(
-                                            lambda show=show: visible.update(
-                                                {uid: show for uid in tuple(visible)}
+                                            lambda show=show, *, visible=visible: (
+                                                visible.update(
+                                                    dict.fromkeys(tuple(visible), show)
+                                                )
                                             )
                                         ),
                                     )
-                                    visible.update(
-                                        {uid: show for uid in tuple(visible)}
-                                    )
+                                    visible.update(dict.fromkeys(tuple(visible), show))
                                 else:
                                     previous = visible[layer_uid]
                                     manager.schedule_layer_show(
@@ -1657,12 +1654,12 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                                         layer_uid,
                                         show,
                                         restore_authoritative=(
-                                            lambda layer_uid=layer_uid, previous=previous: (
+                                            lambda layer_uid=layer_uid, previous=previous, *, visible=visible: (
                                                 visible.update({layer_uid: previous})
                                             )
                                         ),
                                         project_value=(
-                                            lambda layer_uid=layer_uid, show=show: (
+                                            lambda layer_uid=layer_uid, show=show, *, visible=visible: (
                                                 visible.update({layer_uid: show})
                                             )
                                         ),
@@ -1680,13 +1677,15 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                                     )
                                 )
                             expected = dict(original)
-                            for operation, outcome in zip(sequence, outcomes):
+                            for operation, outcome in zip(
+                                sequence, outcomes, strict=False
+                            ):
                                 if outcome != MutationOutcomeStatus.COMMITTED:
                                     continue
                                 kind, layer_uid, show = operation
                                 if kind == "bulk":
                                     expected.update(
-                                        {uid: show for uid in tuple(expected)}
+                                        dict.fromkeys(tuple(expected), show)
                                     )
                                 else:
                                     expected[layer_uid] = show
@@ -2245,24 +2244,24 @@ class DeferredPersistenceManagerSqlLayerVisibilityConvergenceTests(
         manager = DeferredPersistenceManager(
             service, _workspace_service(service), logger_=self.logger
         )
-        visible = {layer: True for layer in self.LAYERS}
+        visible = dict.fromkeys(self.LAYERS, True)
         submitted = []
         steps = []
         try:
             for kind, target, show in operations:
                 if kind == "bulk":
                     scope = list(target)
-                    visible.update({uid: show for uid in scope})
+                    visible.update(dict.fromkeys(scope, show))
                     manager.schedule_all_layers_show(
                         "sql-db",
                         "7",
                         show,
                         scope,
                         restore_authoritative=lambda scope=scope: visible.update(
-                            {uid: True for uid in scope}
+                            dict.fromkeys(scope, True)
                         ),
                         project_value=lambda scope=scope, show=show: visible.update(
-                            {uid: show for uid in scope}
+                            dict.fromkeys(scope, show)
                         ),
                     )
                 else:
@@ -2301,7 +2300,7 @@ class DeferredPersistenceManagerSqlLayerVisibilityConvergenceTests(
             manager.cleanup()
 
     def _authoritative_model(self, operations, completions):
-        model = {layer: True for layer in self.LAYERS}
+        model = dict.fromkeys(self.LAYERS, True)
         committed = {index for index, ok in completions if ok}
         for index, (kind, target, show) in enumerate(operations):
             if index not in committed:
@@ -3132,7 +3131,7 @@ class DeferredPersistenceManagerCancelPagesContractTests(
     DB = "db.mdb"
     OTHER = "other.mdb"
     # name -> the exact write the service sees when that item is flushed
-    CALLS = {
+    CALLS: ClassVar[dict] = {
         "selected b1": ("bid_selected_page", DB, "b1", "p1"),
         "selected b2": ("bid_selected_page", DB, "b2", "p1"),
         "view b1/p1": ("page_view_state", DB, "p1", 1.0, 1.0, 1.0),
@@ -3346,8 +3345,8 @@ class DeferredPersistenceManagerCancelPagesContractTests(
                 page,
                 value,
                 bid_uid=bid_uid,
-                restore_authoritative=lambda database=database, bid_uid=bid_uid, page=page: projections.append(
-                    ("restored", database, bid_uid, page)
+                restore_authoritative=lambda database=database, bid_uid=bid_uid, page=page: (
+                    projections.append(("restored", database, bid_uid, page))
                 ),
             )
             self.assertTrue(manager.flush())
@@ -3470,7 +3469,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
         manager = DeferredPersistenceManager(
             service, _workspace_service(service), logger_=self.logger
         )
-        original = {layer: True for layer in layers}
+        original = dict.fromkeys(layers, True)
         visible = dict(original)
         status = []
         # Intermediate displays are only asserted when no two bulk writes of different
@@ -3502,7 +3501,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
                 status.append(None)
                 if kind in ("bulk", "bulk_a"):
                     scope = list(layers) if kind == "bulk" else ["a"]
-                    visible.update({uid: show for uid in scope})
+                    visible.update(dict.fromkeys(scope, show))
                     manager.schedule_all_layers_show(
                         "db",
                         "7",
@@ -3512,7 +3511,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
                             {uid: original[uid] for uid in scope}
                         ),
                         project_value=lambda show=show, scope=scope: visible.update(
-                            {uid: show for uid in scope}
+                            dict.fromkeys(scope, show)
                         ),
                     )
                 else:
@@ -3616,7 +3615,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
         manager = DeferredPersistenceManager(
             service, _workspace_service(service), logger_=self.logger
         )
-        original = {layer: True for layer in layers}
+        original = dict.fromkeys(layers, True)
         visible = dict(original)
 
         def covers(operation, layer):
@@ -3631,7 +3630,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
         try:
             for kind, layer, show in sequence:
                 if kind == "bulk":
-                    visible.update({uid: show for uid in layers})
+                    visible.update(dict.fromkeys(layers, show))
                     manager.schedule_all_layers_show(
                         "db",
                         "7",
@@ -3639,7 +3638,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
                         list(layers),
                         restore_authoritative=lambda: visible.update(original),
                         project_value=lambda show=show: visible.update(
-                            {uid: show for uid in layers}
+                            dict.fromkeys(layers, show)
                         ),
                     )
                 else:
@@ -3659,7 +3658,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
             manager.flush()
             for uid in layers:
                 latest = None
-                for operation, outcome in zip(sequence, outcomes):
+                for operation, outcome in zip(sequence, outcomes, strict=False):
                     if covers(operation, uid) and outcome:
                         latest = operation[2]
                 expected = original[uid] if latest is None else latest
@@ -3683,7 +3682,7 @@ class DeferredPersistenceManagerLayerCompletionModelTests(
                 for shows in product((False, True), repeat=length):
                     sequence = tuple(
                         (kind, layer, show)
-                        for (kind, layer), show in zip(chosen, shows)
+                        for (kind, layer), show in zip(chosen, shows, strict=False)
                     )
                     for outcomes in product((True, False), repeat=length):
                         self._mdb_scenario(sequence, outcomes)
@@ -4384,7 +4383,7 @@ class DeferredPersistenceManagerLayerRevisionQueryTests(
         )
         self.manager.schedule_page_show_mode(self.DB, "l1", 1)
         self.manager.invalidate_layer_visual_revisions(self.DB, ["l1"])
-        kept = {key for key in self.manager._visual_states}
+        kept = set(self.manager._visual_states)
         self.assertEqual(
             kept,
             {
@@ -4582,7 +4581,6 @@ class DeferredPersistenceManagerVisualStateContractTests(
         self.assertIs(has(self.DB, "7", ["l1"]), False)
 
     def test_a_custom_pending_item_of_a_layer_kind_counts_by_its_key(self):
-        has = self.manager.has_all_layers_show_revision
         for key, layer_uids, expected in (
             (("layer_show", self.DB, "l1"), ["l1"], True),
             (("layer_show", self.DB, "l1"), ["l2"], False),
@@ -4941,8 +4939,12 @@ class DeferredPersistenceRefusedLayerAreaWriteTests(_DeferredPersistenceManagerF
                 self.service.queue_page_setting_if_sql = lambda *_args, **_kwargs: False
                 schedule(
                     self.manager,
-                    restore_authoritative=lambda: projections.append("original"),
-                    project_value=lambda: projections.append("projected"),
+                    restore_authoritative=lambda *, projections=projections: (
+                        projections.append("original")
+                    ),
+                    project_value=lambda *, projections=projections: projections.append(
+                        "projected"
+                    ),
                 )
                 self.assertTrue(self.manager.flush())
                 self.assertEqual(projections, ["original"])
@@ -4953,8 +4955,12 @@ class DeferredPersistenceRefusedLayerAreaWriteTests(_DeferredPersistenceManagerF
                 self.assertTrue(
                     schedule(
                         self.manager,
-                        restore_authoritative=lambda: projections.append("second"),
-                        project_value=lambda: projections.append("second projected"),
+                        restore_authoritative=lambda *, projections=projections: (
+                            projections.append("second")
+                        ),
+                        project_value=lambda *, projections=projections: (
+                            projections.append("second projected")
+                        ),
                     )
                 )
                 self.assertEqual(self.manager.pending_count, 1)
@@ -4998,15 +5004,19 @@ class DeferredPersistenceRefusedLayerAreaWriteTests(_DeferredPersistenceManagerF
                 requests = []
                 projections = []
 
-                def refuse(*args, **_kwargs):
-                    requests.append(args[2])
+                def refuse(*args, _requests=requests, **_kwargs):
+                    _requests.append(args[2])
                     return False
 
                 self.service.queue_page_setting_if_sql = refuse
                 schedule(
                     self.manager,
-                    restore_authoritative=lambda: projections.append("original"),
-                    project_value=lambda: projections.append("projected"),
+                    restore_authoritative=lambda *, projections=projections: (
+                        projections.append("original")
+                    ),
+                    project_value=lambda *, projections=projections: projections.append(
+                        "projected"
+                    ),
                 )
                 self.assertTrue(self.manager.flush())
                 self.assertEqual(len(requests), 1)
@@ -5017,8 +5027,12 @@ class DeferredPersistenceRefusedLayerAreaWriteTests(_DeferredPersistenceManagerF
                 self.assertTrue(
                     schedule(
                         self.manager,
-                        restore_authoritative=lambda: projections.append("second"),
-                        project_value=lambda: projections.append("second projected"),
+                        restore_authoritative=lambda *, projections=projections: (
+                            projections.append("second")
+                        ),
+                        project_value=lambda *, projections=projections: (
+                            projections.append("second projected")
+                        ),
                     )
                 )
                 self.assertEqual(self.manager.pending_count, 1)
@@ -5480,12 +5494,14 @@ class DeferredPersistenceManagerSecondPassContractTests(
             text = path.read_text(encoding="utf-8-sig")
             if "deferred_persistence.schedule_layer_show(" in text:
                 typed_callers += 1
-            for needle in (
-                "deferred_persistence.schedule(",
-                "deferred_persistence_manager.schedule(",
-            ):
-                if needle in text:
-                    offenders.append((str(path.relative_to(root)), needle))
+            offenders.extend(
+                (str(path.relative_to(root)), needle)
+                for needle in (
+                    "deferred_persistence.schedule(",
+                    "deferred_persistence_manager.schedule(",
+                )
+                if needle in text
+            )
         self.assertEqual(offenders, [])
         # Positive control: the scan really reads the callers of the typed entry points.
         self.assertGreaterEqual(typed_callers, 1)
@@ -5685,7 +5701,9 @@ class DeferredPersistenceManagerSecondPassContractTests(
                 projections = []
                 callbacks = []
 
-                def queue(_db, _uid, _kind, _values, *, callback=None):
+                def queue(
+                    _db, _uid, _kind, _values, *, callback=None, callbacks=callbacks
+                ):
                     callbacks.append(callback)
                     return len(callbacks) == 1
 
@@ -5694,9 +5712,11 @@ class DeferredPersistenceManagerSecondPassContractTests(
                     schedule(
                         self.manager,
                         show,
-                        restore_authoritative=lambda: projections.append("restore"),
-                        project_value=lambda show=show: projections.append(
-                            f"project {show}"
+                        restore_authoritative=lambda *, projections=projections: (
+                            projections.append("restore")
+                        ),
+                        project_value=lambda show=show, *, projections=projections: (
+                            projections.append(f"project {show}")
                         ),
                     )
                     self.assertTrue(self.manager.flush())
@@ -5792,7 +5812,7 @@ class DeferredPersistenceManagerSecondPassContractTests(
                 self.DB, "a", show, project_value=project(f"a {show}")
             )
             self.assertTrue(self.manager.flush())
-        first, bulk, _third, _fourth = self.service.queued_setting_callbacks
+        _first, bulk, _third, _fourth = self.service.queued_setting_callbacks
         bulk(self.ok())
         self.assertEqual(events, ["bulk False", "a False"])
 
@@ -5959,10 +5979,12 @@ class DeferredPersistenceManagerDatabaseIsolationTests(
                 requests = [
                     (setting[0], callback)
                     for setting, callback in zip(
-                        service.queued_settings, service.queued_setting_callbacks
+                        service.queued_settings,
+                        service.queued_setting_callbacks,
+                        strict=False,
                     )
                 ]
-                seen = {db: 0 for db in sequences}
+                seen = dict.fromkeys(sequences, 0)
                 deliveries = []
                 for db, callback in requests:
                     deliveries.append((db, seen[db], callback))
@@ -6103,11 +6125,11 @@ class DeferredPersistenceManagerRetrySupersessionTests(
                     for kind, layer, show in sequence:
                         scope = ["a", "b"] if kind == "bulk" else [layer]
                         options = {
-                            "restore_authoritative": lambda scope=scope: visible.update(
-                                {uid: original[uid] for uid in scope}
+                            "restore_authoritative": lambda scope=scope, *, original=original, visible=visible: (
+                                visible.update({uid: original[uid] for uid in scope})
                             ),
-                            "project_value": lambda scope=scope, show=show: (
-                                visible.update({uid: show for uid in scope})
+                            "project_value": lambda scope=scope, show=show, *, visible=visible: (
+                                visible.update(dict.fromkeys(scope, show))
                             ),
                         }
                         if kind == "bulk":
@@ -6116,19 +6138,31 @@ class DeferredPersistenceManagerRetrySupersessionTests(
                             )
                         else:
                             manager.schedule_layer_show("db", layer, show, **options)
-                        visible.update({uid: show for uid in scope})
-                        expected.update({uid: show for uid in scope})
+                        visible.update(dict.fromkeys(scope, show))
+                        expected.update(dict.fromkeys(scope, show))
                     shown = []
                     write_layer = service.update_layer_show
                     write_bulk = service.update_all_layers_show
 
-                    def layer_write(*args, **kwargs):
-                        shown.append(dict(visible))
-                        return write_layer(*args, **kwargs)
+                    def layer_write(
+                        *args,
+                        _shown=shown,
+                        _visible=visible,
+                        _write_layer=write_layer,
+                        **kwargs,
+                    ):
+                        _shown.append(dict(_visible))
+                        return _write_layer(*args, **kwargs)
 
-                    def bulk_write(*args, **kwargs):
-                        shown.append(dict(visible))
-                        return write_bulk(*args, **kwargs)
+                    def bulk_write(
+                        *args,
+                        _shown=shown,
+                        _visible=visible,
+                        _write_bulk=write_bulk,
+                        **kwargs,
+                    ):
+                        _shown.append(dict(_visible))
+                        return _write_bulk(*args, **kwargs)
 
                     service.update_layer_show = layer_write
                     service.update_all_layers_show = bulk_write
@@ -6501,10 +6535,10 @@ class DeferredPersistenceManagerUidTypeTests(_DeferredPersistenceManagerFixture)
             manager.schedule_layer_show(self.DB, s(4), False, **hooks("l4 F"))
             answers.append(manager.has_all_layers_show_revision(self.DB, q(7)))
             answers.append(manager.has_all_layers_show_revision(self.DB, q(8)))
-            for layers in ([q(1)], [q(3)], [q(4)], [q(2), q(3)], [q(3)]):
-                answers.append(
-                    manager.has_all_layers_show_revision(self.DB, q(99), layers)
-                )
+            answers.extend(
+                manager.has_all_layers_show_revision(self.DB, q(99), layers)
+                for layers in ([q(1)], [q(3)], [q(4)], [q(2), q(3)], [q(3)])
+            )
             manager.reproject_newer_layer_visual_revisions(self.DB, [q(1)])
             log.append("-- layer reproject")
             manager.reproject_newer_layer_visual_revisions(self.DB, [q(2)])
@@ -6558,7 +6592,7 @@ class DeferredPersistenceManagerUidTypeTests(_DeferredPersistenceManagerFixture)
 
     def test_numeric_uids_behave_exactly_like_text_uids_for_every_entry_point(self):
         baseline = self._run(str, str)
-        log, answers, requests, bulk = baseline
+        log, answers, requests, _ = baseline
         self.assertTrue(any(entry.startswith("project") for entry in log))
         self.assertTrue(any(entry.startswith("restore") for entry in log))
         for schedule_type, query_type, reverse, committed in (
@@ -6583,7 +6617,7 @@ class DeferredPersistenceManagerUidTypeTests(_DeferredPersistenceManagerFixture)
                     if not (reverse or committed)
                     else self._run(str, str, reverse, committed)
                 )
-                log, answers, requests, bulk = expected
+                log, answers, requests, _bulk = expected
                 self.assertEqual(result[0], log)
                 self.assertEqual(result[1], answers)
                 self.assertEqual(result[2], requests)
@@ -6716,8 +6750,8 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
                         schedule(
                             self.manager,
                             bid_uid=bid_uid,
-                            project_value=lambda number=number: projections.append(
-                                number
+                            project_value=lambda number=number, *, projections=projections: (
+                                projections.append(number)
                             ),
                         )
                         self.assertTrue(self.manager.flush())

@@ -1,9 +1,10 @@
 from PySide6 import QtCore, QtWidgets
-from ..utils.plan_tool_registry import TAKEOFF_TOOLBAR_ITEMS
-from .toolbar_overflow import ToolbarOverflowWidgetAction, set_widget_action_visible
+
 from ..texts import (
     TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION,
 )
+from ..utils.plan_tool_registry import TAKEOFF_TOOLBAR_ITEMS
+from .toolbar_overflow import ToolbarOverflowWidgetAction, set_widget_action_visible
 
 
 class TakeoffToolbarVisibilityController(QtCore.QObject):

@@ -4,6 +4,12 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
@@ -13,11 +19,6 @@ from ost_visualizer.presentation.modes.cursor import CURSOR_MODE_ROTATE
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtTest import QTest
-from shiboken6 import delete, isValid
 from tests.integration.annotations.dimension_support import _page_info
 from tests.presentation.components.plan_view.overlay_support import (
     FakeColorService,
@@ -92,7 +93,7 @@ class TextAnnotationRotationHandleTests(unittest.TestCase):
         for old in old_items:
             if old.scene() is self.view._scene:
                 self.view._scene.removeItem(old)
-        results, uid_to_items = self.renderer.create_all_annotation_items(
+        results, _uid_to_items = self.renderer.create_all_annotation_items(
             [(TEXT_UID, self.annotation)], _page_info(), "p1"
         )
         item = results[0][0]

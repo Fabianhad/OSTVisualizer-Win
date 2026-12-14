@@ -4,10 +4,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.presentation.managers.app_config_presentation_manager import (
     AppConfigPresentationManager,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )

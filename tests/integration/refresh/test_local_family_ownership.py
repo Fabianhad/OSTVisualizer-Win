@@ -1,36 +1,36 @@
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-    HierarchyPageInfo,
-    HierarchyFolderInfo,
-)
+import tests.integration.pages.test_set_scale_apply as scale_fixture
+from ost_visualizer.application.dtos.collaboration_dtos import ChangeOperation
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
     CoverSheetFolder,
     CoverSheetPage,
 )
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
+    HierarchyFolderInfo,
+    HierarchyPageInfo,
+)
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import CALC_LINEAR_LENGTH, UOM_INCHES
-from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
 )
-from ost_visualizer.application.dtos.collaboration_dtos import ChangeOperation
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-import tests.integration.pages.test_set_scale_apply as scale_fixture
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
 
 
 class RefreshScopeTests(unittest.TestCase):

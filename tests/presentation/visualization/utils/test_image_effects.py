@@ -1,4 +1,9 @@
 import unittest
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ost_visualizer.presentation.visualization.utils import ost_image
+from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
 from ost_visualizer.presentation.visualization.utils.image_effects import (
     apply_page_image_effects,
     bitonal_image,
@@ -6,9 +11,6 @@ from ost_visualizer.presentation.visualization.utils.image_effects import (
     page_effect_paper_color,
     tint_image,
 )
-from ost_visualizer.presentation.visualization.utils import ost_image
-from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,

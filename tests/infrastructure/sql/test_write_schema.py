@@ -1,5 +1,6 @@
 import os
 import unittest
+
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,

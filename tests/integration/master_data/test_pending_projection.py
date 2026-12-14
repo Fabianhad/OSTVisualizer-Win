@@ -1,5 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
@@ -9,13 +13,11 @@ from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
-from PySide6 import QtWidgets
-from shiboken6 import delete
+from tests.helpers.dialog_log import records_for_shown_box
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
 )
-from tests.helpers.dialog_log import records_for_shown_box
 
 
 class MasterDataPendingProjectionTests(unittest.TestCase):
@@ -29,7 +31,7 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
                 with self.subTest(kind=kind, outcome=outcome):
                     callbacks = []
 
-                    def queue(changes, completed):
+                    def queue(changes, completed, *, callbacks=callbacks):
                         callbacks.append(completed)
                         return True
 
@@ -133,9 +135,10 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
             child.accepted.connect(accepted)
             child.accept()
             parent.refresh_pay_classes([PayClass("p", "Remote class")])
-            with patch.object(
-                QtWidgets.QMessageBox, "warning"
-            ) as warning, self.assertLogs("ost_visualizer", "WARNING") as logs:
+            with (
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                self.assertLogs("ost_visualizer", "WARNING") as logs,
+            ):
                 callbacks[0](True, {})
                 accepted.assert_not_called()
                 warning.assert_called_once()
@@ -159,7 +162,7 @@ class MasterDataPendingProjectionTests(unittest.TestCase):
                 with self.subTest(kind=kind, cleaned_up=cleaned_up):
                     callbacks = []
 
-                    def queue(changes, completed):
+                    def queue(changes, completed, *, callbacks=callbacks):
                         callbacks.append(completed)
                         return True
 

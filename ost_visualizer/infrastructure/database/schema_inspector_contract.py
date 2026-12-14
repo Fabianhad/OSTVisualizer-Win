@@ -1,5 +1,6 @@
 from __future__ import annotations
-from typing import Optional, Protocol
+
+from typing import Protocol
 
 
 class IDatabaseSchemaInspector(Protocol):
@@ -14,7 +15,7 @@ class IDatabaseSchemaInspector(Protocol):
         table_name: str,
         column_name: str,
         default_sql: str,
-        alias: Optional[str] = None,
+        alias: str | None = None,
     ) -> str: ...
     def order_by_existing(
         self,

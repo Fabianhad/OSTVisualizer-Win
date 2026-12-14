@@ -1,6 +1,9 @@
 from __future__ import annotations
-from typing import Callable, Optional
+
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ..config import (
     VIEWER_OVERFLOW_COMBO_MIN_WIDTH,
     VIEWER_OVERFLOW_PAGE_SETTINGS_COMBO_MIN_WIDTH,
@@ -31,8 +34,8 @@ def add_overflow_widget(
     *,
     overflow_factory: OverflowWidgetFactory,
     text: str,
-    visibility_action: Optional[QtGui.QAction] = None,
-) -> "ToolbarOverflowWidgetAction":
+    visibility_action: QtGui.QAction | None = None,
+) -> ToolbarOverflowWidgetAction:
     action = ToolbarOverflowWidgetAction(
         widget,
         toolbar,
@@ -52,7 +55,7 @@ class ToolbarOverflowWidgetAction(QtWidgets.QWidgetAction):
         *,
         overflow_factory: OverflowWidgetFactory,
         text: str,
-        visibility_action: Optional[QtGui.QAction] = None,
+        visibility_action: QtGui.QAction | None = None,
     ) -> None:
         super().__init__(parent)
         self._toolbar_widget = toolbar_widget
@@ -78,7 +81,7 @@ class ToolbarOverflowWidgetAction(QtWidgets.QWidgetAction):
         self._toolbar_visible = visible
         self._sync_visibility()
 
-    def createWidget(self, parent: QtWidgets.QWidget) -> Optional[QtWidgets.QWidget]:
+    def createWidget(self, parent: QtWidgets.QWidget) -> QtWidgets.QWidget | None:
         if isinstance(parent, QtWidgets.QToolBar):
             return self._toolbar_widget
         widget = self._overflow_factory(parent)
@@ -92,9 +95,9 @@ class SyncedComboOverflowWidget(QtWidgets.QWidget):
         source: QtWidgets.QComboBox,
         label: str,
         on_activated: Callable[[int], None],
-        parent: Optional[QtWidgets.QWidget] = None,
+        parent: QtWidgets.QWidget | None = None,
         *,
-        on_text_submitted: Optional[Callable[[str], None]] = None,
+        on_text_submitted: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._source = source
@@ -176,7 +179,7 @@ class SyncedComboOverflowWidget(QtWidgets.QWidget):
 class PageSettingsOverflowWidget(QtWidgets.QWidget):
     _AREA_UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
-    def __init__(self, source, parent: Optional[QtWidgets.QWidget] = None) -> None:
+    def __init__(self, source, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._source = source
         layout = QtWidgets.QGridLayout(self)

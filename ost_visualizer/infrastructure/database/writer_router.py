@@ -1,8 +1,11 @@
 from __future__ import annotations
+
 import contextvars
 import logging
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
-from typing import Callable, Optional, Sequence, TypeVar
+from typing import TypeVar
+
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     DatabaseMutationRequest,
@@ -21,15 +24,15 @@ from ...application.interfaces.i_database_session_registry import (
 )
 from ...domain.dtos.raw_bid_data_dto import RawBidData
 from ...domain.entities.database_descriptor import DatabaseBackend
+from ...shared.texts import (
+    WRITER_ROUTER_MESSAGE_DATABASE_WRITER_OPERATION_HAS_NO_ACTIVE,
+)
 from ..mdb.connection_manager import MdbConnectionManager
 from ..mdb.mdb_writer import MdbWriter
 from ..sql.writer import SqlProjectWriter
 from .bid_owned_identity import MissingBidOwnedUidError
 from .descriptor_registry import resolve_database_backend
 from .schema_inspector_contract import IDatabaseSchemaInspector
-from ...shared.texts import (
-    WRITER_ROUTER_MESSAGE_DATABASE_WRITER_OPERATION_HAS_NO_ACTIVE,
-)
 
 T = TypeVar("T")
 
@@ -41,7 +44,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
         session_registry: IDatabaseSessionRegistry,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(
             descriptor_registry,
@@ -329,7 +332,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
             takeoff_ownership=takeoff_ownership,
         )
 
-    def create_project(self, db_path: str, name: str) -> Optional[str]:
+    def create_project(self, db_path: str, name: str) -> str | None:
         with self._backend_scope(db_path) as backend:
             if backend == DatabaseBackend.SQL_SERVER:
                 return SqlProjectWriter.create_project(self, db_path, name)
@@ -340,7 +343,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
         db_path: str,
         raw_data: RawBidData,
         transform_fn: Callable,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> bool:
         with self._backend_scope(db_path) as backend:
             if backend == DatabaseBackend.SQL_SERVER:

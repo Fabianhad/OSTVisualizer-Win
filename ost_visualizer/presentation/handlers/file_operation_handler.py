@@ -1,11 +1,13 @@
 import logging
 import threading
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.events.app_events import AppEvents
-from ...application.utils.failure_messages import maintenance_failure_message
 from ...application.interfaces.i_database_maintenance import DatabaseMaintenanceError
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
+from ...application.utils.failure_messages import maintenance_failure_message
 from ...domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
@@ -13,6 +15,9 @@ from ...domain.entities.database_descriptor import (
     credential_target_for,
 )
 from ...domain.entities.file_state import FileEntry
+from ...shared.texts import (
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE,
+)
 from ..components.progress_dialog import ProgressDialog
 from ..dialogs.open_files_dialog import OpenFilesDialog
 from ..dialogs.sql_database_dialog import (
@@ -20,15 +25,13 @@ from ..dialogs.sql_database_dialog import (
     SqlDatabasePropertiesMode,
 )
 from ..managers.ui_access_manager import Feature
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import confirm, show_info, show_warning
 from ..texts import (
-    FILE_OPERATION_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
     FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_2,
     FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_3,
     FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_4,
     FILE_OPERATION_HANDLER_MESSAGE_A_DATABASE_COULD_NOT_BE_LOADED,
+    FILE_OPERATION_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_CLOSE_OTHER_EDITORS_BEFORE_DATABASE_MAINTENANCE,
     FILE_OPERATION_HANDLER_MESSAGE_COMPACT_AND_REPAIR_THE_SELECTED_DATABASE,
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
@@ -37,7 +40,6 @@ from ..texts import (
     FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE,
     FILE_OPERATION_HANDLER_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
     FILE_OPERATION_HANDLER_MESSAGE_TEMPORARY_FILE_CLEANUP_FAILED,
-    FILE_OPERATION_HANDLER_MESSAGE_THERE_IS_NO_FILE_CURRENTLY_LOADED,
     FILE_OPERATION_HANDLER_MESSAGE_THE_CHECKED_SQL_STATE_COULD_NOT,
     FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_AND_CONNECTION_WERE_SAVED,
     FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_COULD_NOT_BE_UNLOADED,
@@ -51,6 +53,7 @@ from ..texts import (
     FILE_OPERATION_HANDLER_MESSAGE_THE_SAVED_DATABASE_ENTRY_WAS_REMOVED,
     FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE,
     FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE_2,
+    FILE_OPERATION_HANDLER_MESSAGE_THERE_IS_NO_FILE_CURRENTLY_LOADED,
     FILE_OPERATION_HANDLER_MESSAGE_THIS_SQL_SERVER_DATABASE_IS_ALREADY,
     FILE_OPERATION_HANDLER_MESSAGE_WAIT_FOR_THE_CURRENT_DATABASE_OPERATION,
     FILE_OPERATION_HANDLER_TITLE_COMPACT_REPAIR,
@@ -66,9 +69,8 @@ from ..texts import (
     PROGRESS_DIALOG_LABEL_COMPACTING_REPAIRING,
     PROGRESS_DIALOG_LABEL_OPENING_SQL_DATABASE,
 )
-from ...shared.texts import (
-    DATABASE_MAINTENANCE_SERVICE_MESSAGE_THE_DATABASE_DID_NOT_COMPLETE,
-)
+from ..utils.messagebox import confirm, show_info, show_warning
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
 
@@ -779,8 +781,10 @@ class FileOperationHandler:
             self._sql_collaboration.stop_database_async(
                 entry.database_id,
                 "connection-removed",
-                lambda success, message, removed_entry=entry: self._complete_sql_connection_removal(
-                    removed_entry, success, message
+                lambda success, message, removed_entry=entry: (
+                    self._complete_sql_connection_removal(
+                        removed_entry, success, message
+                    )
                 ),
             )
 
@@ -1011,18 +1015,17 @@ class FileOperationHandler:
                     exc,
                 )
                 return
-            if is_sql:
-                if not self._file_loading_service.is_loaded(file_path):
-                    self._deferred_persistence.cancel_for_file(file_path)
-                    self._sql_collaboration.stop_database_async(
-                        selected_entry.database_id,
-                        "unchecked",
+            if is_sql and not self._file_loading_service.is_loaded(file_path):
+                self._deferred_persistence.cancel_for_file(file_path)
+                self._sql_collaboration.stop_database_async(
+                    selected_entry.database_id,
+                    "unchecked",
+                )
+                if self._database_capability_service is not None:
+                    self._database_capability_service.mark_disconnected(
+                        selected_entry.database_id
                     )
-                    if self._database_capability_service is not None:
-                        self._database_capability_service.mark_disconnected(
-                            selected_entry.database_id
-                        )
-                    return
+                return
         success = self._unload_file_fn(file_path)
         if not success:
             if file_path:

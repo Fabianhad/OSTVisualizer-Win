@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.dtos.collaboration_dtos import ProjectImportPayload
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.import_service import ImportService
@@ -196,9 +197,10 @@ class ImportServiceRefreshTests(unittest.TestCase):
 
     def test_changed_or_removed_queued_source_rejects_before_import(self):
         for change in ("size", "mtime", "deleted"):
-            with self.subTest(
-                change=change
-            ), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(change=change),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 source = Path(directory) / "source.ost"
                 source.write_bytes(b"old")
                 self.service.queue_project_import(
@@ -272,9 +274,10 @@ class ImportServiceQueuedTargetTests(unittest.TestCase):
     def test_each_kind_and_target_project_reaches_only_its_own_importer(self):
         for kind in ("ost", "osp"):
             for project in ("project-1", None, ""):
-                with self.subTest(
-                    kind=kind, project=project
-                ), tempfile.TemporaryDirectory() as directory:
+                with (
+                    self.subTest(kind=kind, project=project),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
                     ost, osp = _Importer(), _Importer()
                     writes = _Writes()
                     service = ImportService(

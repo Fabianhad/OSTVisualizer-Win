@@ -1,6 +1,8 @@
 import logging
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.presentation.coordinators.navigation_state_machine import (
     NavigationStateMachine,
@@ -12,7 +14,6 @@ from ost_visualizer.presentation.coordinators.placement_coordinator import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
-    PlanSurfaceAccessState,
 )
 
 
@@ -239,7 +240,7 @@ class PlacementCoordinatorNavigationTests(unittest.TestCase):
     def test_placement_coordinator_keeps_active_condition_in_place_list(self):
         class UiState:
             active_page_uid = "p1"
-            selected_page_uids = ["p1"]
+            selected_page_uids: ClassVar[list] = ["p1"]
             place_condition_uid = None
             state = SimpleNamespace(
                 display_mode_2d="condition",
@@ -564,7 +565,7 @@ class PlacementCoordinatorNavigationTests(unittest.TestCase):
     def test_placement_coordinator_enters_with_active_2d_page_unchecked_for_3d(self):
         class UiState:
             active_page_uid = "p1"
-            selected_page_uids = []
+            selected_page_uids: ClassVar[list] = []
             place_condition_uid = None
             state = SimpleNamespace(
                 display_mode_2d="condition",

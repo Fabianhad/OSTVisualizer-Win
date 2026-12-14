@@ -1,7 +1,10 @@
 from __future__ import annotations
+
 from collections.abc import Sequence
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.aggregates.workspace_state_aggregate import WorkspaceStateAggregate
 from ...domain.entities.workspace_state import HeaderLayoutState
 

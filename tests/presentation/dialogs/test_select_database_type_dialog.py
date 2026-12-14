@@ -2,30 +2,22 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    credential_target_for,
 )
 from ost_visualizer.presentation.config import (
     COMPACT_MARGINS,
     COMPACT_SPACING,
-    NEW_DATABASE_TYPE_DIALOG_WIDTH,
-    RELAXED_MARGINS,
-    RELAXED_SPACING,
     SELECT_DATABASE_TYPE_DIALOG_WIDTH,
-    SQL_CONNECTION_DIALOG_WIDTH,
-    SQL_DATABASE_PROPERTIES_DIALOG_WIDTH,
 )
 from ost_visualizer.presentation.dialogs.select_database_type_dialog import (
     SelectDatabaseTypeDialog,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.helpers.sql.database_foundation_support import (
-    _IconProvider as _database_foundation_support__IconProvider,
     _app as _database_foundation_support__app,
+    _IconProvider as _database_foundation_support__IconProvider,
 )
 
 

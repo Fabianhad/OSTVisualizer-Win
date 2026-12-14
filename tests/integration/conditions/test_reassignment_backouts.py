@@ -2,8 +2,11 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from ost_visualizer.domain.entities.condition import Condition
+
+import tests.integration.history.test_property_lifetimes as history
+import tests.integration.persistence.test_plan_property_ownership as ownership
 from ost_visualizer.application.dtos.collaboration_dtos import MutationOutcomeStatus
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.services.takeoff_domain_service import (
     expand_takeoff_uids_with_descendants,
 )
@@ -17,8 +20,6 @@ from ost_visualizer.infrastructure.sql.errors import (
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
-import tests.integration.history.test_property_lifetimes as history
-import tests.integration.persistence.test_plan_property_ownership as ownership
 
 
 class ConditionReassignmentBackoutTests(unittest.TestCase):
@@ -80,8 +81,12 @@ class ConditionReassignmentBackoutTests(unittest.TestCase):
                 forward = [(uid, "32") for uid in sorted(targets)]
                 inverse = [(str(row[0]), str(row[3])) for row in before]
                 requests = []
-                fixture.service._sql_collaboration_provider = lambda: SimpleNamespace(
-                    queue_request=lambda *args: requests.append(args) or 1
+                fixture.service._sql_collaboration_provider = (
+                    lambda *, requests=requests: SimpleNamespace(
+                        queue_request=lambda *args, requests=requests: (
+                            requests.append(args) or 1
+                        )
+                    )
                 )
                 for updates in (forward, inverse, forward, inverse):
                     if queued:
@@ -131,8 +136,12 @@ class ConditionReassignmentBackoutTests(unittest.TestCase):
                     [(uid, "32") for uid in sorted(targets)],
                 )
                 queued = []
-                fixture.service._sql_collaboration_provider = lambda: SimpleNamespace(
-                    queue_request=lambda *args: queued.append(args) or 1
+                fixture.service._sql_collaboration_provider = lambda *, queued=queued: (
+                    SimpleNamespace(
+                        queue_request=lambda *args, queued=queued: (
+                            queued.append(args) or 1
+                        )
+                    )
                 )
                 fixture.service.queue_plan_properties(
                     "database.mdb",
@@ -172,7 +181,7 @@ class ConditionReassignmentBackoutTests(unittest.TestCase):
                     def fetchone(self):
                         return (0,)
 
-                    def fetchall(self):
+                    def fetchall(self, *, rows=rows):
                         return rows
 
                 @contextmanager
@@ -274,7 +283,7 @@ class ConditionReassignmentBackoutTests(unittest.TestCase):
                         self.assertEqual(len(updates), len(targets))
                         fixture.complete_property(data, write)
 
-                    def verify(restored):
+                    def verify(restored, *, before=before, data=data, targets=targets):
                         for uid, item in data.takeoffs.items():
                             expected = (
                                 before[uid].condition_uid

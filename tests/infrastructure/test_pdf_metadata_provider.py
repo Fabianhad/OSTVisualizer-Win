@@ -3,6 +3,8 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
+
 from ost_visualizer.infrastructure.pdf_metadata_provider import (
     NativePdfMetadataProvider,
 )
@@ -17,9 +19,9 @@ class FailingRenderer:
 
 
 class RecordingRenderer:
-    page_info_calls = []
-    text_run_calls = []
-    vector_calls = []
+    page_info_calls: ClassVar[list] = []
+    text_run_calls: ClassVar[list] = []
+    vector_calls: ClassVar[list] = []
 
     def open(self, _file_path):
         return True
@@ -52,7 +54,7 @@ class RecordingRenderer:
 
 
 class ScriptedRenderer:
-    instances = []
+    instances: ClassVar[list] = []
     page_total = 3
     fail_in = None
 
@@ -311,7 +313,7 @@ class PdfMetadataProviderTests(unittest.TestCase):
         provider.get_page_info("a.pdf", 0)
         provider.get_page_info("c.pdf", 0)
         self.assertEqual(
-            [key[0] for key in provider._page_info_cache.keys()],
+            [key[0] for key in provider._page_info_cache],
             ["a.pdf", "c.pdf"],
         )
         provider.get_text_runs("a.pdf", 0)
@@ -319,7 +321,7 @@ class PdfMetadataProviderTests(unittest.TestCase):
         provider.get_text_runs("a.pdf", 0)
         provider.get_text_runs("c.pdf", 0)
         self.assertEqual(
-            [key[0] for key in provider._text_runs_cache.keys()],
+            [key[0] for key in provider._text_runs_cache],
             ["a.pdf", "c.pdf"],
         )
         provider.get_vector_segments("a.pdf", 0)
@@ -327,7 +329,7 @@ class PdfMetadataProviderTests(unittest.TestCase):
         provider.get_vector_segments("a.pdf", 0)
         provider.get_vector_segments("c.pdf", 0)
         self.assertEqual(
-            [key[0] for key in provider._segments_cache.keys()],
+            [key[0] for key in provider._segments_cache],
             ["a.pdf", "c.pdf"],
         )
 
@@ -352,13 +354,13 @@ class PdfMetadataProviderTests(unittest.TestCase):
             provider.get_page_info(path_b, 0)
             self.assertEqual(len(RecordingRenderer.page_info_calls), 4)
             self.assertEqual(
-                [key[0] for key in provider._page_info_cache.keys()],
+                [key[0] for key in provider._page_info_cache],
                 [path_a, path_b],
             )
 
 
 class PdfMetadataVisibleBoxOriginTests(unittest.TestCase):
-    CASES = {
+    CASES: ClassVar[dict] = {
         "crop box offset": (
             "/MediaBox [0 0 612 792] /CropBox [100 100 512 692]",
             (100, 200, 300, 200),
@@ -383,6 +385,7 @@ class PdfMetadataVisibleBoxOriginTests(unittest.TestCase):
 
     def test_text_and_segments_are_relative_to_the_visible_box_origin(self):
         from pathlib import Path
+
         from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         with tempfile.TemporaryDirectory() as directory:
@@ -433,6 +436,7 @@ class EmptyGeometryReader:
 class PdfMetadataUnknownOriginTests(unittest.TestCase):
     def write_cropped_pdf(self, directory):
         from pathlib import Path
+
         from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         return str(
@@ -497,7 +501,6 @@ class _ClosedDocumentRenderer:
 class _NoPageInfoRenderer(ScriptedRenderer):
     def page_info(self, page_index):
         self.page_info_requests.append(page_index)
-        return None
 
 
 class _MalformedRunRenderer(ScriptedRenderer):

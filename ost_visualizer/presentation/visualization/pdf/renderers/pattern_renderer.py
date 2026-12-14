@@ -1,14 +1,16 @@
 import math
-from typing import Iterator, List, Optional, Tuple
+from collections.abc import Iterator
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem
+
 from .....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from .....domain.entities import pattern as pt
 
-Point = Tuple[float, float]
-Contour = List[Point]
-Contours = List[Contour]
+Point = tuple[float, float]
+Contour = list[Point]
+Contours = list[Contour]
 
 
 def get_pattern_fill_brush(
@@ -28,8 +30,8 @@ def create_pattern_items(
     spacing: float,
     line_width: float,
     coord_system: ICoordinateTransformer | None = None,
-    orientation_angle: Optional[float] = None,
-) -> List[QGraphicsPathItem]:
+    orientation_angle: float | None = None,
+) -> list[QGraphicsPathItem]:
     if pattern_type not in pt.LINE_PATTERNS:
         return []
     pattern_spacing = _convert_spacing(spacing, coord_system)
@@ -39,7 +41,7 @@ def create_pattern_items(
     contours = _extract_path_contours(base_path)
     if not contours:
         return []
-    items: List[QGraphicsPathItem] = []
+    items: list[QGraphicsPathItem] = []
     pen = QPen(color)
     pen.setWidthF(line_width)
     pen.setCosmetic(True)
@@ -128,8 +130,8 @@ def _create_oriented_pattern_lines(
     base_angle: float,
     pattern_spacing: float,
     pen: QPen,
-) -> List[QGraphicsPathItem]:
-    items: List[QGraphicsPathItem] = []
+) -> list[QGraphicsPathItem]:
+    items: list[QGraphicsPathItem] = []
     if pattern_type == pt.HORIZONTAL:
         items.extend(_create_parallel_lines(contours, base_angle, pattern_spacing, pen))
     elif pattern_type == pt.VERTICAL:
@@ -178,7 +180,7 @@ def create_grid_items(
     spacing_y: float,
     line_width: float,
     coord_system: ICoordinateTransformer | None = None,
-) -> List[QGraphicsPathItem]:
+) -> list[QGraphicsPathItem]:
     contours = _extract_path_contours(base_path)
     if not contours:
         return []
@@ -189,7 +191,7 @@ def create_grid_items(
     pen.setCapStyle(Qt.PenCapStyle.FlatCap)
     horizontal_spacing = _convert_spacing(spacing_y, coord_system)
     vertical_spacing = _convert_spacing(spacing_x, coord_system)
-    items: List[QGraphicsPathItem] = []
+    items: list[QGraphicsPathItem] = []
     items.extend(
         _create_horizontal_lines(
             contours,
@@ -275,7 +277,7 @@ def _create_horizontal_lines(
     max_y: float,
     spacing: float,
     pen: QPen,
-) -> List[QGraphicsPathItem]:
+) -> list[QGraphicsPathItem]:
     items = []
     y = min_y + spacing
     while y < max_y:
@@ -297,7 +299,7 @@ def _create_vertical_lines(
     max_x: float,
     spacing: float,
     pen: QPen,
-) -> List[QGraphicsPathItem]:
+) -> list[QGraphicsPathItem]:
     items = []
     x = min_x + spacing
     while x < max_x:
@@ -318,14 +320,14 @@ def _create_parallel_lines(
     angle: float,
     spacing: float,
     pen: QPen,
-) -> List[QGraphicsPathItem]:
+) -> list[QGraphicsPathItem]:
     ux, uy = math.cos(angle), math.sin(angle)
     nx, ny = -uy, ux
     normal_values = [px * nx + py * ny for contour in contours for px, py in contour]
     if not normal_values:
         return []
     min_n, max_n = min(normal_values), max(normal_values)
-    items: List[QGraphicsPathItem] = []
+    items: list[QGraphicsPathItem] = []
     c = min_n + spacing
     while c < max_n:
         intersections = _find_parallel_line_intersections(c, ux, uy, nx, ny, contours)
@@ -348,7 +350,7 @@ def _find_parallel_line_intersections(
     nx: float,
     ny: float,
     contours: Contours,
-) -> List[float]:
+) -> list[float]:
     intersections = []
     for (px, py), (qx, qy) in _iter_contour_edges(contours):
         p_normal = px * nx + py * ny
@@ -366,24 +368,22 @@ def _find_parallel_line_intersections(
     return intersections
 
 
-def _find_horizontal_line_intersections(y: float, contours: Contours) -> List[float]:
+def _find_horizontal_line_intersections(y: float, contours: Contours) -> list[float]:
     intersections = []
     for (x1, y1), (x2, y2) in _iter_contour_edges(contours):
-        if (y1 <= y < y2) or (y2 <= y < y1):
-            if y2 != y1:
-                x = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-                intersections.append(x)
+        if ((y1 <= y < y2) or (y2 <= y < y1)) and y2 != y1:
+            x = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            intersections.append(x)
     intersections.sort()
     return intersections
 
 
-def _find_vertical_line_intersections(x: float, contours: Contours) -> List[float]:
+def _find_vertical_line_intersections(x: float, contours: Contours) -> list[float]:
     intersections = []
     for (x1, y1), (x2, y2) in _iter_contour_edges(contours):
-        if (x1 <= x < x2) or (x2 <= x < x1):
-            if x2 != x1:
-                y = y1 + (x - x1) * (y2 - y1) / (x2 - x1)
-                intersections.append(y)
+        if ((x1 <= x < x2) or (x2 <= x < x1)) and x2 != x1:
+            y = y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+            intersections.append(y)
     intersections.sort()
     return intersections
 
@@ -397,7 +397,7 @@ def _create_diagonal_lines(
     spacing: float,
     pen: QPen,
     backward: bool = True,
-) -> List[QGraphicsPathItem]:
+) -> list[QGraphicsPathItem]:
     items = []
     width = max_x - min_x
     height = max_y - min_y

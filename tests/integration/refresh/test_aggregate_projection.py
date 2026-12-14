@@ -3,9 +3,11 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
-    CollaborationResourceType,
 )
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
@@ -14,33 +16,18 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.config import (
-    TAB_INDEX_PROJECTS,
-    TAB_INDEX_SUMMARY,
-    TAB_INDEX_TAKEOFF,
-)
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
-    _MeshScenePublication,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from PySide6 import QtWidgets
-from shiboken6 import delete
 from tests.presentation.coordinators.ui_event_coordinator_support import (
     FakeMainWindow,
-    FakeMenuController,
-    FakeMeshAccess,
     FakePageSettingsBar,
     FakeProjectData,
-    FakeProjectView,
     FakeSidebar,
-    FakeTabWidget,
     FakeTakeoffSidebar,
     FakeToolbar,
     FakeUiState,
-    FakeViewStack,
     FakeViewer,
-    FakeVisualization,
     configure_mesh_state,
 )
 
@@ -119,13 +106,13 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
             t.page_uid in pages for t in takeoffs
         )
         data.get_bid_conditions = lambda: conditions
-        data.get_bid_condition_folders = lambda: {}
+        data.get_bid_condition_folders = dict
         data.get_bid = lambda ref: Bid("bid-1", "Bid")
-        data.get_bid_layer_snapshot = lambda: []
-        data.get_cdn_types = lambda: {}
+        data.get_bid_layer_snapshot = list
+        data.get_cdn_types = dict
         data.get_all_takeoffs = lambda: takeoffs
         data.get_all_pages = lambda: [Page("page-1", "First"), Page("page-2", "Second")]
-        data.get_bid_area_snapshot = lambda: []
+        data.get_bid_area_snapshot = list
         state = coordinator.ui_state_manager
         state.highlighted_condition_uids = set()
         state.set_highlighted_conditions = lambda uids: None
@@ -152,9 +139,10 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
         area_loads = []
         data.get_area_uids_with_takeoff = lambda: scans.append(True) or {"area-new"}
         data.get_area_uids_with_takeoff_for_page = lambda uid: {"area-new"}
-        data.has_takeoffs_for_pages = lambda pages: page_scans.append(
-            tuple(pages)
-        ) or any(t.page_uid in pages for t in takeoffs)
+        data.has_takeoffs_for_pages = lambda pages: (
+            page_scans.append(tuple(pages))
+            or any(t.page_uid in pages for t in takeoffs)
+        )
         data.get_layer_uids_in_use = lambda: set()
         sidebar.bid_layers_sidebar = SimpleNamespace(
             load_layers=lambda *args, **kwargs: layer_loads.append(True)
@@ -167,8 +155,8 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
 
         sidebar.refresh_conditions_from_memory = rebuild
         coordinator._page_settings_bar.get_selected_area_uid = lambda: ""
-        coordinator._page_settings_bar.load_bid_areas = (
-            lambda *args, **kwargs: area_loads.append(kwargs["areas_with_takeoff"])
+        coordinator._page_settings_bar.load_bid_areas = lambda *args, **kwargs: (
+            area_loads.append(kwargs["areas_with_takeoff"])
         )
         coordinator._deferred_persistence = SimpleNamespace(
             reproject_newer_layer_visual_revisions=lambda *args: None,
@@ -328,13 +316,13 @@ class AggregateProjectionWorkflowTests(unittest.TestCase):
             t.page_uid in pages for t in takeoffs
         )
         data.get_bid_conditions = lambda: conditions
-        data.get_bid_condition_folders = lambda: {}
+        data.get_bid_condition_folders = dict
         data.get_bid = lambda ref: Bid("bid-1", "Bid")
-        data.get_bid_layer_snapshot = lambda: []
-        data.get_cdn_types = lambda: {}
+        data.get_bid_layer_snapshot = list
+        data.get_cdn_types = dict
         data.get_all_takeoffs = lambda: takeoffs
         data.get_all_pages = lambda: [Page("page-1", "First"), Page("page-2", "Second")]
-        data.get_bid_area_snapshot = lambda: []
+        data.get_bid_area_snapshot = list
         state = coordinator.ui_state_manager
         state.highlighted_condition_uids = set()
         state.set_highlighted_conditions = lambda uids: None

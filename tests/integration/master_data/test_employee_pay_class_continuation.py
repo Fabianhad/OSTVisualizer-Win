@@ -1,5 +1,10 @@
+import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.employee import PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
@@ -8,19 +13,11 @@ from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import make_workspace_state_model
-import os
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.employee import Employee, PayClass
 from PySide6.QtTest import QTest
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
+
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     _app as _master_data_support__app,
@@ -38,7 +35,7 @@ class EmployeeNestedContinuationTests(unittest.TestCase):
                 with self.subTest(transition=transition, success=success):
                     callbacks = []
 
-                    def queue(changes, completed):
+                    def queue(changes, completed, *, callbacks=callbacks):
                         callbacks.append(completed)
                         return True
 
@@ -67,7 +64,15 @@ class EmployeeNestedContinuationTests(unittest.TestCase):
                     )
                     executed = []
 
-                    def exercise(child):
+                    def exercise(
+                        child,
+                        *,
+                        callbacks=callbacks,
+                        executed=executed,
+                        parent=parent,
+                        success=success,
+                        transition=transition,
+                    ):
                         executed.append(child)
                         child.tree.setCurrentItem(child.tree.topLevelItem(0))
                         child.tree.currentItem().setText(0, "Saved")
@@ -130,7 +135,7 @@ class EmployeePayClassSaveWorkflowTests(unittest.TestCase):
             with self.subTest(asynchronous=asynchronous):
                 submissions = []
 
-                def save(changes):
+                def save(changes, *, submissions=submissions):
                     submissions.append(changes)
                     return False if len(submissions) == 1 else {"new_0": "pay-b"}
 
@@ -160,7 +165,7 @@ class EmployeePayClassSaveWorkflowTests(unittest.TestCase):
                 )
                 errors = []
 
-                def exercise_nested():
+                def exercise_nested(*, errors=errors, parent=parent):
                     child = parent._active_payroll_dialog
                     try:
                         original = child.tree.currentItem()
@@ -229,7 +234,13 @@ class EmployeePayClassSaveWorkflowTests(unittest.TestCase):
                     ]
                     writes = []
 
-                    def save(changes):
+                    def save(
+                        changes,
+                        *,
+                        deletion_succeeds=deletion_succeeds,
+                        persisted=persisted,
+                        writes=writes,
+                    ):
                         writes.append(changes)
                         if not deletion_succeeds:
                             return False
@@ -262,7 +273,7 @@ class EmployeePayClassSaveWorkflowTests(unittest.TestCase):
                     )
                     errors = []
 
-                    def exercise_nested():
+                    def exercise_nested(*, errors=errors, parent=parent):
                         child = parent._active_payroll_dialog
                         try:
                             retained = next(

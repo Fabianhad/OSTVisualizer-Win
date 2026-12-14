@@ -6,6 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
@@ -46,12 +49,6 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
     PlanSurfaceAccessState,
     UIAccessManager,
 )
-from PySide6 import QtWidgets
-from shiboken6 import delete, isValid
-from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
-    _ManualThreadPool,
-    _QueuedBridge,
-)
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -59,6 +56,10 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeLoadCoordinator,
     FakeRenderingService,
     RecordingPathTakeoffRenderer,
+)
+from tests.presentation.coordinators.test_remote_plan_update_pipeline import (
+    _ManualThreadPool,
+    _QueuedBridge,
 )
 
 
@@ -220,7 +221,7 @@ class ConditionObjectSelectionTests(unittest.TestCase):
                 page,
                 page.takeoffs,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
                 bid_ref=self.bid_ref,
                 annotations=annotations,
             )
@@ -423,7 +424,7 @@ class ConditionObjectSelectionTests(unittest.TestCase):
                 self.state.active_page_uid = "p1"
                 self.load_page(self.plan, self.page)
 
-                def invoke(action):
+                def invoke(action, *, replacement=replacement):
                     self.model.set_pages({replacement.uid: replacement})
                     self.state.active_page_uid = replacement.uid
                     self.load_page(self.plan, replacement)
@@ -449,7 +450,7 @@ class ConditionObjectSelectionTests(unittest.TestCase):
                 self.sidebar.load_conditions(self.conditions, {}, "Project")
                 self.sidebar.tree.expandAll()
 
-                def invoke(action):
+                def invoke(action, *, change=change):
                     if change == "delete":
                         self.conditions.pop("target")
                     else:
@@ -521,7 +522,7 @@ class ConditionObjectSelectionTests(unittest.TestCase):
             self.page,
             [self.page.takeoffs[-1]],
             self.conditions,
-            {uid: "#000000" for uid in self.conditions},
+            dict.fromkeys(self.conditions, "#000000"),
             bid_ref=self.bid_ref,
             annotations=[annotation],
         )
@@ -601,7 +602,7 @@ class ConditionObjectSelectionTests(unittest.TestCase):
                 self.page,
                 moved,
                 self.conditions,
-                {uid: "#000000" for uid in self.conditions},
+                dict.fromkeys(self.conditions, "#000000"),
                 bid_ref=self.bid_ref,
             )
         )

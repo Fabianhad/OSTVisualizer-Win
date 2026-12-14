@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Optional
+
 from .hierarchy_data import HierarchyBidInfo, HierarchyData
 from .identity_refs import BidRef
 
@@ -11,7 +11,7 @@ class Hierarchy:
     def set(self, hierarchy: HierarchyData) -> None:
         self.data = hierarchy if hierarchy is not None else HierarchyData()
 
-    def find_bid_info(self, bid_ref: BidRef) -> Optional[HierarchyBidInfo]:
+    def find_bid_info(self, bid_ref: BidRef) -> HierarchyBidInfo | None:
         return self.data.find_bid_info(bid_ref)
 
     def bid_exists(self, bid_ref: BidRef) -> bool:

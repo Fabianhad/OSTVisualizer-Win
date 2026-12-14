@@ -1,6 +1,7 @@
 """Stateful application-boundary fakes; no SQL connection or worker simulation."""
 
 from copy import deepcopy
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -153,14 +154,14 @@ class _ProjectData:
         used_employee_uids=None,
     ):
         self.settings_replacements.append(database_id)
-        values = dict(
-            default_layers=default_layers,
-            job_statuses=job_statuses,
-            employees=employees,
-            pay_classes=pay_classes,
-            used_job_status_uids=used_job_status_uids,
-            used_employee_uids=used_employee_uids,
-        )
+        values = {
+            "default_layers": default_layers,
+            "job_statuses": job_statuses,
+            "employees": employees,
+            "pay_classes": pay_classes,
+            "used_job_status_uids": used_job_status_uids,
+            "used_employee_uids": used_employee_uids,
+        }
         self.database_settings.setdefault(database_id, {}).update(
             {key: deepcopy(value) for key, value in values.items() if value is not None}
         )

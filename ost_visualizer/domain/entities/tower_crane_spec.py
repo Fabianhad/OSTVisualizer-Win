@@ -1,27 +1,29 @@
 from __future__ import annotations
+
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Mapping, Optional, Tuple
+
+from ...shared.texts import (
+    TOWER_CRANE_SPEC_MESSAGE_HOOK_AND_HOOKHEIGHT_ARE_BOTH_GIVEN,
+    TOWER_CRANE_SPEC_MESSAGE_HOOK_HEIGHT_IS_ABOVE_THE_HIGHEST_POSITION,
+    TOWER_CRANE_SPEC_MESSAGE_HOOK_ROPE_IS_LONGER_THAN_THE_CRANE,
+    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_LESS_THAN_USING_THE_HOOK_ROPE,
+    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE,
+    TOWER_CRANE_SPEC_MESSAGE_TROLLEY_DISTANCE_OUTSIDE_ITS_TRAVEL,
+    TOWER_CRANE_SPEC_MESSAGE_TROLLEY_POSITION_OUTSIDE_ITS_TRAVEL,
+)
 from ..services.notes_tags import (
     FEET_PER_METRE,
     Choice,
-    PercentOrLength,
     KeySpec,
     Length,
+    PercentOrLength,
     SectionsOrLength,
     TagFraction,
     TagSchema,
     parse_notes_tags,
-)
-from ...shared.texts import (
-    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_LESS_THAN_USING_THE_HOOK_ROPE,
-    TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE,
-    TOWER_CRANE_SPEC_MESSAGE_HOOK_AND_HOOKHEIGHT_ARE_BOTH_GIVEN,
-    TOWER_CRANE_SPEC_MESSAGE_HOOK_HEIGHT_IS_ABOVE_THE_HIGHEST_POSITION,
-    TOWER_CRANE_SPEC_MESSAGE_HOOK_ROPE_IS_LONGER_THAN_THE_CRANE,
-    TOWER_CRANE_SPEC_MESSAGE_TROLLEY_DISTANCE_OUTSIDE_ITS_TRAVEL,
-    TOWER_CRANE_SPEC_MESSAGE_TROLLEY_POSITION_OUTSIDE_ITS_TRAVEL,
 )
 
 TOWER_CRANE_TAG = "crane"
@@ -56,12 +58,12 @@ class TowerCraneModel:
     default_trolley_fraction: float
     default_hook_rope_ft: float
     min_hook_rope_ft: float
-    mast_range: Tuple[int, int]
-    jib_range: Tuple[int, int]
-    counterjib_range: Tuple[int, int]
+    mast_range: tuple[int, int]
+    jib_range: tuple[int, int]
+    counterjib_range: tuple[int, int]
 
     @classmethod
-    def from_kit_metadata(cls, kit: Mapping) -> "TowerCraneModel":
+    def from_kit_metadata(cls, kit: Mapping) -> TowerCraneModel:
         try:
             model, mast, jib = kit["model"], kit["mast"], kit["jib"]
             counterjib, hook, trolley = kit["counterjib"], kit["hook"], kit["trolley"]
@@ -145,7 +147,7 @@ class TowerCraneModel:
             self.jib_first_bay_m + (jib - 1) * self.jib_pitch_m + self.jib_tip_length_m
         ) * FEET_PER_METRE
 
-    def trolley_travel_ft(self, jib: int) -> Tuple[float, float]:
+    def trolley_travel_ft(self, jib: int) -> tuple[float, float]:
         return (
             self.trolley_travel_start_m * FEET_PER_METRE,
             self.jib_tip_ft(jib) - self.trolley_tip_clearance_m * FEET_PER_METRE,
@@ -154,7 +156,7 @@ class TowerCraneModel:
 
 @dataclass(frozen=True)
 class TowerCraneCatalog:
-    models: Tuple[TowerCraneModel, ...]
+    models: tuple[TowerCraneModel, ...]
 
     def __post_init__(self) -> None:
         ids = [model.id for model in self.models]
@@ -162,14 +164,14 @@ class TowerCraneCatalog:
             raise ValueError(f"tower crane model ids repeat: {', '.join(ids)}")
 
     @property
-    def ids(self) -> Tuple[str, ...]:
+    def ids(self) -> tuple[str, ...]:
         return tuple(model.id for model in self.models)
 
     @property
-    def default(self) -> Optional[TowerCraneModel]:
+    def default(self) -> TowerCraneModel | None:
         return self.models[0] if self.models else None
 
-    def get(self, model_id: str) -> Optional[TowerCraneModel]:
+    def get(self, model_id: str) -> TowerCraneModel | None:
         return next((model for model in self.models if model.id == model_id), None)
 
 
@@ -184,7 +186,7 @@ def _sections_key(name: str, pitch_ft: float, default: int, limits, reach_base_f
 
 
 @lru_cache(maxsize=64)
-def tower_crane_schema(model: TowerCraneModel, model_ids: Tuple[str, ...]) -> TagSchema:
+def tower_crane_schema(model: TowerCraneModel, model_ids: tuple[str, ...]) -> TagSchema:
     return TagSchema(
         TOWER_CRANE_TAG,
         (
@@ -253,9 +255,9 @@ class TowerCraneSpec:
 @dataclass(frozen=True)
 class TowerCraneTag:
     present: bool
-    spec: Optional[TowerCraneSpec]
-    warnings: Tuple[str, ...]
-    notes: Tuple[str, ...] = ()
+    spec: TowerCraneSpec | None
+    warnings: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
 
 def _trolley_ft(model: TowerCraneModel, value, jib: int, warnings: list) -> float:
@@ -348,5 +350,5 @@ def resolve_tower_crane(notes: str, catalog: TowerCraneCatalog) -> TowerCraneTag
     return TowerCraneTag(True, spec, tuple(warnings), tag.notes)
 
 
-def default_tower_crane_spec(catalog: TowerCraneCatalog) -> Optional[TowerCraneSpec]:
+def default_tower_crane_spec(catalog: TowerCraneCatalog) -> TowerCraneSpec | None:
     return resolve_tower_crane(f"[{TOWER_CRANE_TAG}]", catalog).spec

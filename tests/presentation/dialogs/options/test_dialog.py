@@ -1,29 +1,35 @@
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-    _apply_button as _preferences_support__apply_button,
-    _reset_all_button as _preferences_support__reset_all_button,
-    _visible_texts as _preferences_support__visible_texts,
-)
-from tests.helpers.call_recorder import SingleCallRecorder
-from shiboken6 import delete, isValid
+import os
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from ost_visualizer.presentation.utils.mcp_setup_config import (
-    build_claude_desktop_config,
-    build_codex_config_toml,
-    build_codex_mcp_add_command,
-    TAKEOFF_MCP_SERVER_NAME,
+from shiboken6 import delete, isValid
+
+from ost_visualizer.application.dtos.annotation_caption_dto import (
+    ANNOTATION_CAPTION_SPECS,
 )
-from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
-from ost_visualizer.presentation.dialogs.options.font_dialog import FontDialog
-from ost_visualizer.domain.entities.font_definition import FontDefinition
+from ost_visualizer.domain.entities.annotation_caption import (
+    ANNOTATION_CAPTION_ORDER,
+    AnnotationCaptionId,
+)
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.presentation.components import color_button as color_button_module
 from ost_visualizer.presentation.config import (
     COMPACT_SPACING,
     OPTIONS_WINDOW_WIDTH,
     RELAXED_SPACING,
-    TAB_INDEX_TAKEOFF,
+)
+from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
+from ost_visualizer.presentation.dialogs.options.font_dialog import FontDialog
+from ost_visualizer.presentation.dialogs.options.fonts_colors_tab import (
+    COLOR_CATEGORIES,
+    COLOR_CATEGORY_INACTIVE_OBJECTS,
+    FONT_CATEGORIES,
+    FONT_CATEGORY_TEXT,
 )
 from ost_visualizer.presentation.texts import (
-    OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
     OPTIONS_DEFERRED_CONFIRMATION_CHECKS,
     OPTIONS_DEFERRED_PREFERENCE_CHECKS,
     OPTIONS_DIALOG_MESSAGE_FAILED_TO_APPLY_SETTINGS_REOPEN_OPTIONS,
@@ -50,39 +56,29 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_TAB_MCP_SETUP,
     OPTIONS_TAB_OPTIONS,
     OPTIONS_TAB_TAKEOFF_TOOLBAR,
+    OPTIONS_TOOLTIP_PDF_PAGE_NAMING,
     OPTIONS_TOOLTIP_TOWER_CRANE,
     OPTIONS_WARNING_CSV_DROP_ELEVATION,
     OPTIONS_WARNING_OST_OSP_DROP_ELEVATION,
     OPTIONS_WARNING_TITLE_DROP_ELEVATION,
 )
-from ost_visualizer.presentation.components import color_button as color_button_module
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.annotation_caption import (
-    ANNOTATION_CAPTION_ORDER,
-    DEFAULT_ANNOTATION_CAPTION_IDS,
-    AnnotationCaptionId,
-)
-from ost_visualizer.application.dtos.annotation_caption_dto import (
-    ANNOTATION_CAPTION_SPECS,
-)
-from dataclasses import replace
-from unittest import mock
-from pathlib import Path
-import unittest
-import os
-from ost_visualizer.presentation.dialogs.options.fonts_colors_tab import (
-    COLOR_CATEGORIES,
-    COLOR_CATEGORY_INACTIVE_OBJECTS,
-    FONT_CATEGORIES,
-    FONT_CATEGORY_TEXT,
-    FontsColorsTab,
-)
 from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_styles_by_tool,
 )
+from ost_visualizer.presentation.utils.mcp_setup_config import (
+    TAKEOFF_MCP_SERVER_NAME,
+    build_claude_desktop_config,
+    build_codex_config_toml,
+    build_codex_mcp_add_command,
+)
+from tests.helpers.call_recorder import SingleCallRecorder
 from tests.helpers.raised import Raised
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
+    _apply_button as _preferences_support__apply_button,
+    _reset_all_button as _preferences_support__reset_all_button,
+    _visible_texts as _preferences_support__visible_texts,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1510,7 +1506,7 @@ class ExportTabSideBySideLayoutTests(unittest.TestCase):
         self.assert_nothing_clipped(export_tab)
 
     def test_tab_order_still_walks_the_controls_in_creation_order(self):
-        dialog, export_tab = self.make_shown_tab()
+        _dialog, export_tab = self.make_shown_tab()
         expected = [
             export_tab.captions_enabled_check,
             *(export_tab.caption_checks[cid] for cid in ANNOTATION_CAPTION_ORDER),
@@ -1596,7 +1592,10 @@ class OptionsTabPreferenceColumnLayoutTests(unittest.TestCase):
             for g in tab.findChildren(QtWidgets.QGroupBox)
             if g.title() == OPTIONS_GROUP_PREFERENCES
         )
-        rect = lambda widget: self.rect_in(widget, group)
+
+        def rect(widget):
+            return self.rect_in(widget, group)
+
         grayscale, edges, crane = (
             rect(tab.grayscale_check),
             rect(tab.edges_check),

@@ -9,6 +9,9 @@ from pathlib import Path
 
 # Never create native windows on the developer's real desktop and screens.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.workspace_state import (
     DetachedWindowState,
     WorkspaceState,
@@ -20,8 +23,6 @@ from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.view_window import ViewWindow
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete, isValid
 
 
 def run_monitor_probe():
@@ -385,75 +386,77 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
         root = str(REPO_ROOT)
         for second_x in (1920, -2560):
             for synchronous in (False, True):
-                with self.subTest(second_x=second_x, synchronous=synchronous):
-                    with tempfile.TemporaryDirectory() as directory:
-                        config = {
-                            "synchronousWindowSystemEvents": synchronous,
-                            "windowFrameMargins": False,
-                            "screens": [
-                                {
-                                    "name": "A",
-                                    "x": 0,
-                                    "y": 0,
-                                    "width": 1920,
-                                    "height": 1080,
-                                },
-                                {
-                                    "name": "B",
-                                    "x": second_x,
-                                    "y": -200,
-                                    "width": 2560,
-                                    "height": 1440,
-                                },
-                            ],
-                        }
-                        Path(directory, "screens.json").write_text(json.dumps(config))
-                        environment = dict(os.environ, PYTHONPATH=root)
+                with (
+                    self.subTest(second_x=second_x, synchronous=synchronous),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    config = {
+                        "synchronousWindowSystemEvents": synchronous,
+                        "windowFrameMargins": False,
+                        "screens": [
+                            {
+                                "name": "A",
+                                "x": 0,
+                                "y": 0,
+                                "width": 1920,
+                                "height": 1080,
+                            },
+                            {
+                                "name": "B",
+                                "x": second_x,
+                                "y": -200,
+                                "width": 2560,
+                                "height": 1440,
+                            },
+                        ],
+                    }
+                    Path(directory, "screens.json").write_text(json.dumps(config))
+                    environment = dict(os.environ, PYTHONPATH=root)
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            "-X",
+                            "faulthandler",
+                            "-c",
+                            "from tests.integration.workspace.test_detached_restore import run_monitor_probe; run_monitor_probe()",
+                        ],
+                        cwd=directory,
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                    for missing in (False, True):
+                        changed = dict(config)
+                        changed["screens"] = [
+                            dict(screen) for screen in config["screens"]
+                        ]
+                        if missing:
+                            changed["screens"] = changed["screens"][:1]
+                        else:
+                            changed["screens"][1].update(
+                                x=-2560 if second_x > 0 else 1920, y=100
+                            )
+                        Path(directory, "screens.json").write_text(json.dumps(changed))
                         result = subprocess.run(
                             [
                                 sys.executable,
                                 "-X",
                                 "faulthandler",
                                 "-c",
-                                "from tests.integration.workspace.test_detached_restore import run_monitor_probe; run_monitor_probe()",
+                                "from tests.integration.workspace.test_detached_restore import run_changed_screens_probe; run_changed_screens_probe()",
                             ],
                             cwd=directory,
                             env=environment,
                             capture_output=True,
                             text=True,
                             timeout=30,
+                            check=False,
                         )
                         self.assertEqual(
                             result.returncode, 0, result.stdout + result.stderr
                         )
-                        for missing in (False, True):
-                            changed = dict(config)
-                            changed["screens"] = [
-                                dict(screen) for screen in config["screens"]
-                            ]
-                            if missing:
-                                changed["screens"] = changed["screens"][:1]
-                            else:
-                                changed["screens"][1].update(
-                                    x=-2560 if second_x > 0 else 1920, y=100
-                                )
-                            Path(directory, "screens.json").write_text(
-                                json.dumps(changed)
-                            )
-                            result = subprocess.run(
-                                [
-                                    sys.executable,
-                                    "-X",
-                                    "faulthandler",
-                                    "-c",
-                                    "from tests.integration.workspace.test_detached_restore import run_changed_screens_probe; run_changed_screens_probe()",
-                                ],
-                                cwd=directory,
-                                env=environment,
-                                capture_output=True,
-                                text=True,
-                                timeout=30,
-                            )
-                            self.assertEqual(
-                                result.returncode, 0, result.stdout + result.stderr
-                            )

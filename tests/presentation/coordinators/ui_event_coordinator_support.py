@@ -1,85 +1,34 @@
 import os
-import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     CollaborationStatus,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-    ResourceRef,
     SynchronizationState,
-)
-from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-    CollaborationResourceFamily,
-    CollaborationResourceType,
-)
-from ost_visualizer.application.dtos.conflict_resolution_dtos import (
-    ConflictResolutionAction,
 )
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
     MeshSceneIdentity,
 )
-from ost_visualizer.application.dtos.remote_projection_dtos import (
-    RemoteProjectionBarrier,
-)
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
-)
-from ost_visualizer.application.services.project_write_service import WriteReloadResult
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.layer import BidLayer
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
-from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.config import (
     TAB_INDEX_PROJECTS,
-    TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
 )
 from ost_visualizer.presentation.coordinators.navigation_state_machine import (
     NavigationStateMachine,
     NavState,
 )
-from ost_visualizer.presentation.coordinators.placement_coordinator import (
-    PlacementCoordinator,
-)
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
     _MeshScenePublication,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_PLACE,
-    CURSOR_MODE_SELECT,
-)
-from ost_visualizer.presentation.services.bid_clipboard_service import (
-    BidClipboardService,
-)
-from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
-from PySide6 import QtWidgets
-from shiboken6 import delete
 
 
 class FakeUiState:

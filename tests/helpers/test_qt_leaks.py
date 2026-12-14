@@ -4,6 +4,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 from shiboken6 import delete
+
 from tests.helpers.qt_leaks import (
     guard_top_level_widgets,
     leaked_top_levels,

@@ -1,10 +1,10 @@
 import math
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
 
-Box = Tuple[float, float, float, float]
+Box = tuple[float, float, float, float]
 TITLE_BLOCK_X = 0.70
 TITLE_BLOCK_Y = 0.80
 CORNER_Y = 0.70
@@ -70,15 +70,15 @@ class SheetCandidate:
 @dataclass(frozen=True)
 class ScaleCandidate:
     label: str
-    sf1: Optional[float]
-    sf2: Optional[float]
+    sf1: float | None
+    sf2: float | None
     bbox: Box
     view_title: str
     view_kind: str
-    view_bbox: Optional[Box]
+    view_bbox: Box | None
 
     @property
-    def ost_per_point(self) -> Optional[float]:
+    def ost_per_point(self) -> float | None:
         if not self.sf1 or not self.sf2:
             return None
         return self.sf2 / (72.0 * self.sf1)
@@ -87,58 +87,56 @@ class ScaleCandidate:
 @dataclass(frozen=True)
 class PlanScale:
     status: str
-    candidate: Optional[ScaleCandidate]
+    candidate: ScaleCandidate | None
 
 
 def text_lines(
-    runs: Sequence[Tuple[str, float, float, float, float]],
-) -> List[TextLine]:
+    runs: Sequence[tuple[str, float, float, float, float]],
+) -> list[TextLine]:
     items = [
         (str(text), float(left), float(top), float(right), float(bottom))
         for text, left, top, right, bottom in runs
         if str(text).strip()
     ]
     items.sort(key=lambda item: ((item[2] + item[4]) / 2.0, item[1]))
-    groups: List[list] = []
+    groups: list[list] = []
     for item in items:
         middle = (item[2] + item[4]) / 2.0
         height = abs(item[4] - item[2])
         if groups:
             last = groups[-1]
             last_middle = sum((r[2] + r[4]) / 2.0 for r in last) / len(last)
-            reach = LINE_TOLERANCE * max(
-                max(abs(r[4] - r[2]) for r in last), height, 1e-6
-            )
+            tallest = max(abs(r[4] - r[2]) for r in last)
+            reach = LINE_TOLERANCE * max(tallest, height, 1e-6)
             if abs(middle - last_middle) <= reach:
                 last.append(item)
                 continue
         groups.append([item])
-    pieces: List[list] = []
+    pieces: list[list] = []
     for group in groups:
         group.sort(key=lambda item: item[1])
-        size = max(max(abs(item[4] - item[2]) for item in group), 1e-6)
+        tallest = max(abs(item[4] - item[2]) for item in group)
+        size = max(tallest, 1e-6)
         pieces.append([group[0]])
         for item in group[1:]:
             if item[1] - max(r[3] for r in pieces[-1]) > WORD_GAP * size:
                 pieces.append([item])
             else:
                 pieces[-1].append(item)
-    lines = []
-    for group in pieces:
-        lines.append(
-            TextLine(
-                " ".join(item[0].strip() for item in group),
-                min(item[1] for item in group),
-                min(item[2] for item in group),
-                max(item[3] for item in group),
-                max(item[4] for item in group),
-                max(abs(item[4] - item[2]) for item in group),
-            )
+    return [
+        TextLine(
+            " ".join(item[0].strip() for item in group),
+            min(item[1] for item in group),
+            min(item[2] for item in group),
+            max(item[3] for item in group),
+            max(item[4] for item in group),
+            max(abs(item[4] - item[2]) for item in group),
         )
-    return lines
+        for group in pieces
+    ]
 
 
-def _sheet_text(text: str) -> Optional[str]:
+def _sheet_text(text: str) -> str | None:
     candidate = text.strip().upper()
     match = _SHEET.match(candidate)
     if match is None:
@@ -171,7 +169,7 @@ def _near_label(line: TextLine, label: TextLine) -> bool:
 
 def sheet_number_candidates(
     lines: Sequence[TextLine], width: float, height: float
-) -> List[SheetCandidate]:
+) -> list[SheetCandidate]:
     if not lines or width <= 0.0 or height <= 0.0:
         return []
     tallest = max(line.height for line in lines) or 1.0
@@ -212,22 +210,22 @@ def sheet_number_candidates(
 
 def sheet_number(
     lines: Sequence[TextLine], width: float, height: float
-) -> Optional[SheetCandidate]:
+) -> SheetCandidate | None:
     candidates = sheet_number_candidates(lines, width, height)
     return candidates[0] if candidates else None
 
 
 def _center(
     candidate: SheetCandidate, width: float, height: float
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     left, top, right, bottom = candidate.bbox
     return ((left + right) / 2.0 / width, (top + bottom) / 2.0 / height)
 
 
 def consistent_sheet_numbers(
-    pages: Sequence[Tuple[float, float, Sequence[SheetCandidate]]],
-) -> List[Optional[SheetCandidate]]:
-    chosen: List[Optional[SheetCandidate]] = [
+    pages: Sequence[tuple[float, float, Sequence[SheetCandidate]]],
+) -> list[SheetCandidate | None]:
+    chosen: list[SheetCandidate | None] = [
         candidates[0] if candidates else None for _w, _h, candidates in pages
     ]
     with_number = [index for index, candidate in enumerate(chosen) if candidate]
@@ -271,7 +269,7 @@ def consistent_sheet_numbers(
     ]
 
 
-def _fraction(match) -> Tuple[Optional[float], str]:
+def _fraction(match) -> tuple[float | None, str]:
     whole, numerator, denominator, decimal = match.groups()[:4]
     if decimal is not None:
         return float(decimal), decimal
@@ -282,9 +280,9 @@ def _fraction(match) -> Tuple[Optional[float], str]:
     return value, f"{whole} {label}" if whole else label
 
 
-def parse_scale_label(text: str) -> List[Tuple[str, Optional[float], Optional[float]]]:
+def parse_scale_label(text: str) -> list[tuple[str, float | None, float | None]]:
     normalized = text.translate(_QUOTES)
-    hits: List[Tuple[str, Optional[float], Optional[float]]] = []
+    hits: list[tuple[str, float | None, float | None]] = []
     for match in _ARCH_SCALE.finditer(normalized):
         value, label = _fraction(match)
         if value and value > 0.0:
@@ -309,7 +307,7 @@ def view_kind(text: str) -> str:
     return ""
 
 
-def _view_above(line: TextLine, titles: Sequence[TextLine]) -> Optional[TextLine]:
+def _view_above(line: TextLine, titles: Sequence[TextLine]) -> TextLine | None:
     best = None
     best_gap = math.inf
     for title in titles:
@@ -324,7 +322,7 @@ def _view_above(line: TextLine, titles: Sequence[TextLine]) -> Optional[TextLine
     return best
 
 
-def scale_candidates(lines: Sequence[TextLine]) -> List[ScaleCandidate]:
+def scale_candidates(lines: Sequence[TextLine]) -> list[ScaleCandidate]:
     hits_by_line = [(line, parse_scale_label(line.text)) for line in lines]
     titles = [
         line
@@ -387,7 +385,7 @@ def plan_scale(candidates: Sequence[ScaleCandidate]) -> PlanScale:
     return PlanScale("none", None)
 
 
-def parse_dimension_in(text: str) -> Optional[float]:
+def parse_dimension_in(text: str) -> float | None:
     normalized = text.translate(_QUOTES).strip()
     match = _FEET_INCHES.match(normalized)
     if match is not None:
@@ -407,8 +405,8 @@ def parse_dimension_in(text: str) -> Optional[float]:
 
 
 def title_block_crop(
-    width: float, height: float, candidate: Optional[SheetCandidate]
-) -> List[float]:
+    width: float, height: float, candidate: SheetCandidate | None
+) -> list[float]:
     if candidate is None:
         if width >= height:
             return [0.78 * width, 0.0, 0.22 * width, height]

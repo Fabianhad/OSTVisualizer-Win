@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
-from tests.helpers.qt_leaks import flush_deferred_deletes
+
 from ost_visualizer.presentation.actions.action_ids import ACTION_KEYBOARD_SHORTCUTS
 from ost_visualizer.presentation.dialogs.keyboard_shortcuts_dialog import (
     KeyboardShortcutsDialog,
@@ -24,6 +24,7 @@ from ost_visualizer.presentation.texts import (
     MENU_BUILDER_ACTION_ABOUT_OST_VISUALIZER,
     MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
 )
+from tests.helpers.qt_leaks import flush_deferred_deletes
 
 _NATIVE = QtGui.QKeySequence.SequenceFormat.NativeText
 

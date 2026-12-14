@@ -4,23 +4,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
 )
 from ost_visualizer.presentation.texts import (
     LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
 )
-from tests.helpers.raised import Raised
 from tests.helpers.dialog_log import records_for_shown_box
+from tests.helpers.raised import Raised
+from tests.helpers.workspace_state import (
+    with_workspace_state,
+)
 
 EditConditionDialog = with_workspace_state(EditConditionDialog)
 
@@ -109,28 +108,29 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
             child.tree.setCurrentItem(row)
             # Content on another Page was removed after the nested editor opened.
             used.clear()
-            with patch.object(
-                QtWidgets.QMessageBox, "warning"
-            ) as warning, patch.object(
-                QtWidgets.QMessageBox,
-                "question",
-                return_value=QtWidgets.QMessageBox.StandardButton.No,
-            ) as question:
+            with (
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                patch.object(
+                    QtWidgets.QMessageBox,
+                    "question",
+                    return_value=QtWidgets.QMessageBox.StandardButton.No,
+                ) as question,
+            ):
                 child._on_delete()
             self.assertEqual(warning.call_count, 0)
             self.assertEqual(question.call_count, 1)
             self.assertEqual(len(queries), 1)
             # New authoritative content makes the same Layer used again.
             used.add("layer-1")
-            with patch.object(
-                QtWidgets.QMessageBox, "warning"
-            ) as warning, patch.object(
-                QtWidgets.QMessageBox,
-                "question",
-                return_value=QtWidgets.QMessageBox.StandardButton.No,
-            ) as question, self.assertLogs(
-                "ost_visualizer", "WARNING"
-            ) as logs:
+            with (
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                patch.object(
+                    QtWidgets.QMessageBox,
+                    "question",
+                    return_value=QtWidgets.QMessageBox.StandardButton.No,
+                ) as question,
+                self.assertLogs("ost_visualizer", "WARNING") as logs,
+            ):
                 child._on_delete()
             self.assertEqual(warning.call_count, 1)
             self.assertEqual(len(records_for_shown_box(logs, warning)), 1)
@@ -144,14 +144,18 @@ class NestedLayerEditorConditionBehaviorTests(unittest.TestCase):
                 raise RuntimeError("Usage read failed")
 
             parent._layer_used_uids_fn = fail_usage
-            with patch(
-                "ost_visualizer.presentation.dialogs.layers_dialog.show_warning"
-            ) as error, patch.object(
-                QtWidgets.QMessageBox, "question"
-            ) as question, patch(
-                "ost_visualizer.presentation.dialogs.layers_dialog."
-                "confirm_all_or_nothing_delete",
-                side_effect=AssertionError("usage failure reached the confirmation"),
+            with (
+                patch(
+                    "ost_visualizer.presentation.dialogs.layers_dialog.show_warning"
+                ) as error,
+                patch.object(QtWidgets.QMessageBox, "question") as question,
+                patch(
+                    "ost_visualizer.presentation.dialogs.layers_dialog."
+                    "confirm_all_or_nothing_delete",
+                    side_effect=AssertionError(
+                        "usage failure reached the confirmation"
+                    ),
+                ),
             ):
                 child._on_delete()
             error.assert_called_once_with(

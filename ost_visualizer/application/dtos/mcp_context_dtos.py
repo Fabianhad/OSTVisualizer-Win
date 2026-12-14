@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Optional
+
 from ...domain.entities.area import UNASSIGNED_AREA_UID
 from .ai_takeoff_dtos import pdf_pts_coordinate_space
 
@@ -56,15 +57,15 @@ class McpProjectDto:
 class McpBidDto:
     uid: str
     name: str
-    project_uid: Optional[str] = None
-    project_name: Optional[str] = None
+    project_uid: str | None = None
+    project_name: str | None = None
     bid_no: int = 0
     job_id: str = ""
     status: str = ""
     estimator: str = ""
     page_count: int = 0
     condition_count: int = 0
-    selected_page_uid: Optional[str] = None
+    selected_page_uid: str | None = None
 
 
 @dataclass
@@ -73,8 +74,8 @@ class McpPageDto:
     name: str
     sheet_no: str = ""
     sequence: int = 0
-    folder_uid: Optional[str] = None
-    image_basename: Optional[str] = None
+    folder_uid: str | None = None
+    image_basename: str | None = None
     image_path_status: str = MCP_STATUS_NOT_CONFIGURED
     is_pdf: bool = False
     page_index: int = 0
@@ -84,7 +85,7 @@ class McpPageDto:
     scale_factor2: float = 1.0
     rotation: int = 0
     layer_visible: bool = True
-    overlay_basename: Optional[str] = None
+    overlay_basename: str | None = None
     overlay_path_status: str = MCP_STATUS_NOT_CONFIGURED
     has_overlay: bool = False
     source_kind: str = MCP_PAGE_SOURCE_BLANK
@@ -114,10 +115,10 @@ class McpConditionDto:
     condition_type: int
     condition_type_name: str
     ref_no: int = 0
-    folder_uid: Optional[str] = None
-    layer_uid: Optional[str] = None
+    folder_uid: str | None = None
+    layer_uid: str | None = None
     layer_visible: bool = True
-    cdn_type_uid: Optional[str] = None
+    cdn_type_uid: str | None = None
     cdn_type_name: str = ""
     uom1: int = 0
     uom2: int = 0
@@ -136,7 +137,7 @@ class McpTakeoffDto:
     page_uid: str = ""
     page_name: str = ""
     area_uid: str = UNASSIGNED_AREA_UID
-    area_name: Optional[str] = None
+    area_name: str | None = None
     parent_uid: str = "0"
     is_hole: bool = False
     is_negative: bool = False
@@ -144,7 +145,7 @@ class McpTakeoffDto:
     rotation: float = 0.0
     curve: int = -1
     point_count: int = 0
-    position: Optional[List[float]] = None
+    position: list[float] | None = None
 
 
 @dataclass
@@ -204,7 +205,7 @@ class McpAreaDto:
     name: str = ""
     sequence: int = 0
     guid: str = ""
-    child_uids: List[str] = field(default_factory=list)
+    child_uids: list[str] = field(default_factory=list)
     takeoff_count: int = 0
     visible_takeoff_count: int = 0
     page_count: int = 0
@@ -217,15 +218,15 @@ class McpAreaSummaryDto:
     bid_uid: str
     area: McpAreaDto
     meta: "McpResultMetaDto"
-    pages: List[McpPageTakeoffSummaryDto] = field(default_factory=list)
-    children: List[McpAreaDto] = field(default_factory=list)
+    pages: list[McpPageTakeoffSummaryDto] = field(default_factory=list)
+    children: list[McpAreaDto] = field(default_factory=list)
 
 
 @dataclass
 class McpConditionQuantitySummaryDto:
     condition: McpConditionDto
-    quantities: List[McpQuantityDto] = field(default_factory=list)
-    pages: List[McpPageTakeoffSummaryDto] = field(default_factory=list)
+    quantities: list[McpQuantityDto] = field(default_factory=list)
+    pages: list[McpPageTakeoffSummaryDto] = field(default_factory=list)
     takeoff_count: int = 0
     hole_count: int = 0
     visible_takeoff_count: int = 0
@@ -267,12 +268,12 @@ class McpSummaryNodeDto:
     condition_uid: str = ""
     folder_uid: str = ""
     group_level: str = ""
-    folder_path: List[str] = field(default_factory=list)
+    folder_path: list[str] = field(default_factory=list)
     page: str = ""
     type_name: str = ""
     area: str = ""
     values: McpSummaryValuesDto = field(default_factory=McpSummaryValuesDto)
-    children: List["McpSummaryNodeDto"] = field(default_factory=list)
+    children: list["McpSummaryNodeDto"] = field(default_factory=list)
     child_count: int = 0
     copyable: bool = False
     deletable: bool = False
@@ -287,20 +288,20 @@ class McpSummaryDto:
     database_id: str
     bid_uid: str
     bid_name: str = ""
-    project_uid: Optional[str] = None
+    project_uid: str | None = None
     project_name: str = ""
     grouping: McpSummaryGroupingDto = field(default_factory=McpSummaryGroupingDto)
     meta: McpResultMetaDto = field(default_factory=McpResultMetaDto)
     root_label: str = ""
     total_node_count: int = 0
-    nodes: List[McpSummaryNodeDto] = field(default_factory=list)
+    nodes: list[McpSummaryNodeDto] = field(default_factory=list)
 
 
 @dataclass
 class McpConditionSummaryDto:
     condition: McpConditionDto
-    quantities: List[McpQuantityDto] = field(default_factory=list)
-    pages: List[McpPageTakeoffSummaryDto] = field(default_factory=list)
+    quantities: list[McpQuantityDto] = field(default_factory=list)
+    pages: list[McpPageTakeoffSummaryDto] = field(default_factory=list)
     takeoff_count: int = 0
     hole_count: int = 0
     visible_takeoff_count: int = 0
@@ -312,7 +313,7 @@ class McpBidQuantitySummaryDto:
     database_id: str
     bid_uid: str
     meta: McpResultMetaDto
-    conditions: List[McpConditionQuantitySummaryDto] = field(default_factory=list)
+    conditions: list[McpConditionQuantitySummaryDto] = field(default_factory=list)
 
 
 @dataclass
@@ -353,8 +354,8 @@ class McpBidComparisonGroupDto:
     qty3: McpBidComparisonQuantityDto = field(
         default_factory=McpBidComparisonQuantityDto
     )
-    takeoffs: Dict[str, int] = field(default_factory=lambda: {"old": 0, "new": 0})
-    affected_pages: List[str] = field(default_factory=list)
+    takeoffs: dict[str, int] = field(default_factory=lambda: {"old": 0, "new": 0})
+    affected_pages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -362,13 +363,13 @@ class McpBidComparisonDetailDto:
     ref_no: int
     classification: str
     cdn_type_name: str
-    old_condition_name: Optional[str] = None
-    new_condition_name: Optional[str] = None
+    old_condition_name: str | None = None
+    new_condition_name: str | None = None
     metadata_changed: bool = False
     quantity_changed: bool = False
     takeoff_count_changed: bool = False
     visible_takeoff_count_changed: bool = False
-    affected_pages: List[str] = field(default_factory=list)
+    affected_pages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -376,7 +377,7 @@ class McpDuplicateRefNoDto:
     bid: str
     ref_no: int
     condition_count: int
-    condition_names: List[str] = field(default_factory=list)
+    condition_names: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -385,11 +386,11 @@ class McpBidComparisonDto:
     new_bid: McpBidDto
     counts: McpBidComparisonCountsDto = field(default_factory=McpBidComparisonCountsDto)
     bid_metadata_changed: bool = False
-    bid_metadata_changes: List[McpBidMetadataChangeDto] = field(default_factory=list)
-    groups: List[McpBidComparisonGroupDto] = field(default_factory=list)
-    details: List[McpBidComparisonDetailDto] = field(default_factory=list)
-    duplicate_ref_nos: List[McpDuplicateRefNoDto] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    bid_metadata_changes: list[McpBidMetadataChangeDto] = field(default_factory=list)
+    groups: list[McpBidComparisonGroupDto] = field(default_factory=list)
+    details: list[McpBidComparisonDetailDto] = field(default_factory=list)
+    duplicate_ref_nos: list[McpDuplicateRefNoDto] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -408,16 +409,16 @@ class McpScopeGapSummaryDto:
     database_id: str
     bid_uid: str
     meta: McpResultMetaDto
-    pages_without_takeoffs: List[McpPageDto] = field(default_factory=list)
-    conditions_without_takeoffs: List[McpConditionDto] = field(default_factory=list)
-    takeoffs_missing_pages: List[McpTakeoffDto] = field(default_factory=list)
-    takeoffs_missing_conditions: List[McpTakeoffDto] = field(default_factory=list)
+    pages_without_takeoffs: list[McpPageDto] = field(default_factory=list)
+    conditions_without_takeoffs: list[McpConditionDto] = field(default_factory=list)
+    takeoffs_missing_pages: list[McpTakeoffDto] = field(default_factory=list)
+    takeoffs_missing_conditions: list[McpTakeoffDto] = field(default_factory=list)
 
 
 @dataclass
 class McpDuplicateConditionGroupDto:
     name: str
-    conditions: List[McpConditionDto] = field(default_factory=list)
+    conditions: list[McpConditionDto] = field(default_factory=list)
 
 
 @dataclass
@@ -426,7 +427,7 @@ class McpDuplicateConditionSummaryDto:
     database_id: str
     bid_uid: str
     meta: McpResultMetaDto
-    groups: List[McpDuplicateConditionGroupDto] = field(default_factory=list)
+    groups: list[McpDuplicateConditionGroupDto] = field(default_factory=list)
 
 
 @dataclass
@@ -435,7 +436,7 @@ class McpZeroQuantitySummaryDto:
     database_id: str
     bid_uid: str
     meta: McpResultMetaDto
-    conditions: List[McpConditionQuantitySummaryDto] = field(default_factory=list)
+    conditions: list[McpConditionQuantitySummaryDto] = field(default_factory=list)
 
 
 @dataclass
@@ -444,7 +445,7 @@ class McpUnplacedTakeoffSummaryDto:
     database_id: str
     bid_uid: str
     meta: McpResultMetaDto
-    takeoffs: List[McpTakeoffDto] = field(default_factory=list)
+    takeoffs: list[McpTakeoffDto] = field(default_factory=list)
 
 
 @dataclass
@@ -469,7 +470,7 @@ class McpPdfTextRunDto:
     right: float = 0.0
     bottom: float = 0.0
     character_count: int = 0
-    text: Optional[str] = None
+    text: str | None = None
 
 
 @dataclass
@@ -484,8 +485,8 @@ class McpPdfTextSummaryDto:
     text_run_count: int = 0
     character_count: int = 0
     returned_character_count: int = 0
-    runs: List[McpPdfTextRunDto] = field(default_factory=list)
-    coordinate_space: Dict[str, str] = field(
+    runs: list[McpPdfTextRunDto] = field(default_factory=list)
+    coordinate_space: dict[str, str] = field(
         default_factory=lambda: pdf_pts_coordinate_space(
             "runs", ("left", "top", "right", "bottom")
         )
@@ -513,8 +514,8 @@ class McpPdfVectorsSummaryDto:
     meta: McpResultMetaDto
     snap_line_count: int = 0
     snap_point_count: int = 0
-    segments: List[McpPdfVectorSegmentDto] = field(default_factory=list)
-    coordinate_space: Dict[str, str] = field(
+    segments: list[McpPdfVectorSegmentDto] = field(default_factory=list)
+    coordinate_space: dict[str, str] = field(
         default_factory=lambda: pdf_pts_coordinate_space(
             "segments", ("x1", "y1", "x2", "y2")
         )
@@ -525,16 +526,16 @@ class McpPdfVectorsSummaryDto:
 class McpMarkupSampleDto:
     uid: str
     annotation_type: str
-    layer_uid: Optional[str] = None
+    layer_uid: str | None = None
     visible: bool = True
     color: str = ""
     width: float = 0.0
     point_count: int = 0
-    bbox_left: Optional[float] = None
-    bbox_top: Optional[float] = None
-    bbox_right: Optional[float] = None
-    bbox_bottom: Optional[float] = None
-    length: Optional[float] = None
+    bbox_left: float | None = None
+    bbox_top: float | None = None
+    bbox_right: float | None = None
+    bbox_bottom: float | None = None
+    length: float | None = None
     text_snippet: str = ""
     text_character_count: int = 0
     linked_takeoff_count: int = 0
@@ -556,8 +557,8 @@ class McpPageMarkupsSummaryDto:
     callout_count: int = 0
     hotlink_count: int = 0
     named_view_count: int = 0
-    counts_by_type: Dict[str, int] = field(default_factory=dict)
-    samples: List[McpMarkupSampleDto] = field(default_factory=list)
+    counts_by_type: dict[str, int] = field(default_factory=dict)
+    samples: list[McpMarkupSampleDto] = field(default_factory=list)
 
 
 @dataclass
@@ -569,17 +570,17 @@ class McpPageOverlaySummaryDto:
     page_name: str
     sheet_no: str
     source_kind: str = MCP_PAGE_SOURCE_BLANK
-    image_basename: Optional[str] = None
+    image_basename: str | None = None
     image_path_status: str = MCP_STATUS_NOT_CONFIGURED
     is_pdf: bool = False
     has_overlay: bool = False
-    overlay_basename: Optional[str] = None
+    overlay_basename: str | None = None
     overlay_path_status: str = MCP_STATUS_NOT_CONFIGURED
     overlay_kind: str = MCP_STATUS_NOT_CONFIGURED
     show_mode: int = 0
     show_original: bool = True
     show_overlay: bool = False
-    overlay_transform_summary: Optional[McpPdfOverlayTransformDto] = None
+    overlay_transform_summary: McpPdfOverlayTransformDto | None = None
 
 
 @dataclass
@@ -607,8 +608,8 @@ class McpPdfTextSearchSummaryDto:
     source_status: str
     meta: McpResultMetaDto
     match_count: int = 0
-    matches: List[McpPdfTextSearchMatchDto] = field(default_factory=list)
-    coordinate_space: Dict[str, str] = field(
+    matches: list[McpPdfTextSearchMatchDto] = field(default_factory=list)
+    coordinate_space: dict[str, str] = field(
         default_factory=lambda: pdf_pts_coordinate_space(
             "matches", ("left", "top", "right", "bottom")
         )
@@ -649,11 +650,11 @@ class McpHotlinkDto:
     uid: str
     page_uid: str
     page_name: str = ""
-    layer_uid: Optional[str] = None
+    layer_uid: str | None = None
     visible: bool = True
-    target_named_view_uid: Optional[str] = None
+    target_named_view_uid: str | None = None
     target_named_view_name: str = ""
-    target_page_uid: Optional[str] = None
+    target_page_uid: str | None = None
     target_page_name: str = ""
 
 
@@ -661,29 +662,29 @@ class McpHotlinkDto:
 class McpSelectedTakeoffsSummaryDto:
     status: str
     message: str = ""
-    database_id: Optional[str] = None
-    bid_uid: Optional[str] = None
+    database_id: str | None = None
+    bid_uid: str | None = None
     meta: McpResultMetaDto = field(default_factory=McpResultMetaDto)
     selected_takeoff_count: int = 0
-    missing_takeoff_uids: List[str] = field(default_factory=list)
-    takeoffs: List[McpTakeoffDto] = field(default_factory=list)
-    quantities: List[McpQuantityDto] = field(default_factory=list)
-    pages: List[McpPageTakeoffSummaryDto] = field(default_factory=list)
-    condition_uids: List[str] = field(default_factory=list)
+    missing_takeoff_uids: list[str] = field(default_factory=list)
+    takeoffs: list[McpTakeoffDto] = field(default_factory=list)
+    quantities: list[McpQuantityDto] = field(default_factory=list)
+    pages: list[McpPageTakeoffSummaryDto] = field(default_factory=list)
+    condition_uids: list[str] = field(default_factory=list)
 
 
 @dataclass
 class McpSelectedPagesSummaryDto:
     status: str
     message: str = ""
-    database_id: Optional[str] = None
-    bid_uid: Optional[str] = None
+    database_id: str | None = None
+    bid_uid: str | None = None
     meta: McpResultMetaDto = field(default_factory=McpResultMetaDto)
     active_view: str = ""
-    active_page_uid: Optional[str] = None
-    selected_page_uids: List[str] = field(default_factory=list)
-    missing_page_uids: List[str] = field(default_factory=list)
-    pages: List[McpPageDto] = field(default_factory=list)
+    active_page_uid: str | None = None
+    selected_page_uids: list[str] = field(default_factory=list)
+    missing_page_uids: list[str] = field(default_factory=list)
+    pages: list[McpPageDto] = field(default_factory=list)
 
 
 @dataclass
@@ -691,5 +692,5 @@ class McpHierarchyDto:
     database: McpDatabaseDto
     status: str = MCP_STATUS_OK
     meta: McpResultMetaDto = field(default_factory=McpResultMetaDto)
-    projects: List[McpProjectDto] = field(default_factory=list)
-    orphan_bids: List[McpBidDto] = field(default_factory=list)
+    projects: list[McpProjectDto] = field(default_factory=list)
+    orphan_bids: list[McpBidDto] = field(default_factory=list)

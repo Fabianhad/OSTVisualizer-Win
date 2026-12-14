@@ -1,7 +1,9 @@
 import math
 import unittest
 from itertools import product
+
 from PySide6.QtGui import QTransform
+
 from ost_visualizer.presentation.visualization.exporters.overlay_composite import (
     COMPARE_BASE_LAYER_RGB,
     COMPARE_OVERLAY_BLEND_MODE,
@@ -59,7 +61,7 @@ class OverlayPlacementMatrixTests(unittest.TestCase):
         matrix = overlay_placement_matrix(
             (0.0, 0.0, 612.0, 792.0), 0.0, (1224.0, 1584.0), 792.0
         )
-        for got, expected in zip(matrix, (0.5, 0.0, 0.0, 0.5, 0.0, 0.0)):
+        for got, expected in zip(matrix, (0.5, 0.0, 0.0, 0.5, 0.0, 0.0), strict=False):
             self.assertAlmostEqual(got, expected, places=12)
 
     def test_the_top_left_of_the_overlay_is_the_rect_origin(self):

@@ -2,6 +2,7 @@ import threading
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     ExpectedResourceVersion,
@@ -469,7 +470,7 @@ class DatabaseConcurrencyTokenScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "without the lock"):
             tokens._tokens.get(("other", self.resource))
         with self.assertRaisesRegex(AssertionError, "without the lock"):
-            ("other", 8) in tokens._loaded_bids
+            _ = ("other", 8) in tokens._loaded_bids
         tokens.clear_database("database")
         self.assertEqual(tokens.tokens_for_resources("database", (self.resource,)), ())
         self.assertEqual(

@@ -1,6 +1,6 @@
 import logging
 from collections import defaultdict
-from typing import Dict, List, Optional, Set, Tuple
+
 from ..entities.condition import Condition
 from ..entities.takeoff import Takeoff
 from .uom_service import (
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def compute_takeoff_cubic_yards(
     condition: Condition,
     takeoff: Takeoff,
-    hole_takeoffs: Optional[List[Takeoff]] = None,
+    hole_takeoffs: list[Takeoff] | None = None,
 ) -> float:
     volume_calc_type = CALC_AREA_VOLUME if condition.is_area else CALC_VOLUME
     cubic_yards, _unused_q2, _unused_q3 = calculate_condition_quantities(
@@ -48,20 +48,20 @@ def compute_takeoff_cubic_yards(
 
 
 def compute_page_quantities(
-    conditions: Dict[str, Condition],
-    takeoffs: List[Takeoff],
-    only_condition_uids: Optional[Set[str]] = None,
-) -> Dict[str, Tuple[float, float, float]]:
-    by_condition: Dict[str, List[Takeoff]] = defaultdict(list)
+    conditions: dict[str, Condition],
+    takeoffs: list[Takeoff],
+    only_condition_uids: set[str] | None = None,
+) -> dict[str, tuple[float, float, float]]:
+    by_condition: dict[str, list[Takeoff]] = defaultdict(list)
     for t in takeoffs:
         if only_condition_uids and t.condition_uid not in only_condition_uids:
             continue
         by_condition[t.condition_uid].append(t)
-    holes_by_parent: Dict[str, List[Takeoff]] = defaultdict(list)
+    holes_by_parent: dict[str, list[Takeoff]] = defaultdict(list)
     for t in takeoffs:
         if t.parent_uid and t.parent_uid not in ("0", "None"):
             holes_by_parent[t.parent_uid].append(t)
-    result: Dict[str, Tuple[float, float, float]] = {}
+    result: dict[str, tuple[float, float, float]] = {}
     if only_condition_uids:
         for cond_uid in only_condition_uids:
             if cond_uid in conditions:

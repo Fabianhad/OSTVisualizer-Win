@@ -1,15 +1,17 @@
 import unittest
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.presentation.components.splash_screen import SplashScreen
-from ost_visualizer.presentation.utils.theme import (
-    get_splash_message_font,
-    get_splash_title_font,
-)
 from ost_visualizer.presentation.config import (
     SPLASH_MESSAGE_MARGIN,
     SPLASH_SCREEN_HEIGHT,
     SPLASH_SCREEN_WIDTH,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
+from ost_visualizer.presentation.utils.theme import (
+    get_splash_message_font,
+    get_splash_title_font,
+)
 
 
 def _app():

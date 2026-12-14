@@ -1,4 +1,6 @@
-from typing import Any, FrozenSet, Iterable, List, Union
+from collections.abc import Iterable
+from typing import Any
+
 from ....domain.services.annotation_text_storage import ANNOTATION_TEXT_ENCODING
 from ....domain.utils.position import parse_position
 from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
@@ -6,7 +8,7 @@ from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 POSITION_TEXT_ENCODING = "latin-1"
 TEXT_BLOB_ENCODING = "utf-8"
 ANNOTATION_TEXT_BLOB_TABLES = frozenset({"BidTexts", "BidCallOuts"})
-TEXT_POSITION_TABLES: FrozenSet[str] = frozenset(
+TEXT_POSITION_TABLES: frozenset[str] = frozenset(
     {
         "BidCallOuts",
         "BidComments",
@@ -33,7 +35,7 @@ def serialize_position_for_table(
     position: Iterable[float],
     *,
     preserve_indices: frozenset[int] = frozenset(),
-) -> Union[bytes, str]:
+) -> bytes | str:
     if table in ANNOTATION_TYPE_BY_TABLE:
         position = tuple(position)
         preserve_indices = frozenset(range(len(position)))
@@ -43,7 +45,7 @@ def serialize_position_for_table(
     return position_bytes
 
 
-def parse_position_storage(value: Any) -> List[float]:
+def parse_position_storage(value: Any) -> list[float]:
     if not value:
         return []
     if isinstance(value, (bytes, bytearray)):

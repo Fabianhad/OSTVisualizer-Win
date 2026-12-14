@@ -1,5 +1,6 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, List, Optional
+
 from ...domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 from ...domain.entities.identity_refs import BidRef
 
@@ -25,12 +26,12 @@ class MeshSceneIdentity:
 
 @dataclass(frozen=True)
 class MeshGeometry:
-    vertices: List[float]
-    normals: List[float]
-    indices: List[int]
+    vertices: list[float]
+    normals: list[float]
+    indices: list[int]
     color: str
     opacity: float
     page_uid: str
     condition_uid: str
     takeoff_uid: str
-    tower_crane: Optional[TowerCranePlacement] = None
+    tower_crane: TowerCranePlacement | None = None

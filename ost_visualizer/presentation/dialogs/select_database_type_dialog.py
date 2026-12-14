@@ -1,15 +1,17 @@
 from __future__ import annotations
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..config import COMPACT_MARGINS, COMPACT_SPACING, SELECT_DATABASE_TYPE_DIALOG_WIDTH
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     SELECT_DATABASE_TYPE_DIALOG_LABEL_SELECT_DATABASE_TYPE,
     SELECT_DATABASE_TYPE_DIALOG_OPTION_MICROSOFT_ACCESS,
     SELECT_DATABASE_TYPE_DIALOG_OPTION_MICROSOFT_SQL_SERVER,
     SELECT_DATABASE_TYPE_DIALOG_TITLE_SELECT_DATABASE_TYPE,
 )
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 
 class SelectDatabaseTypeDialog(QtWidgets.QDialog):

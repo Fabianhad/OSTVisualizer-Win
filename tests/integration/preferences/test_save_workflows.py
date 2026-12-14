@@ -5,24 +5,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.snap_preferences_dto import SnapPreferencesDto
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.annotation_caption import (
-    ANNOTATION_CAPTION_ORDER,
-    DEFAULT_ANNOTATION_CAPTION_IDS,
     AnnotationCaptionId,
 )
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.helpers.call_recorder import SingleCallRecorder
 from tests.presentation.dialogs.options.preference_support import (
+    SNAP_PREF_UPDATE as _preferences_support_SNAP_PREF_UPDATE,
     FakeConfigRepository as _preferences_support_FakeConfigRepository,
     FakeEventBus as _preferences_support_FakeEventBus,
-    SNAP_PREF_UPDATE as _preferences_support_SNAP_PREF_UPDATE,
     _app as _preferences_support__app,
     _app_config_event as _preferences_support__app_config_event,
     _apply_button as _preferences_support__apply_button,

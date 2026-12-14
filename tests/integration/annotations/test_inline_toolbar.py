@@ -1,27 +1,23 @@
 import os
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
-from ost_visualizer.application.services.page_load_strategy_service import (
-    LoadStrategy,
-    PageLoadStrategyService,
+from PySide6 import QtCore, QtTest
+from PySide6.QtGui import (
+    QColor,
+    QFont,
 )
+from PySide6.QtWidgets import (
+    QApplication,
+    QColorDialog,
+    QGraphicsTextItem,
+)
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
     BidAnnotation,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
@@ -33,50 +29,18 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
     PlanSurfaceAccessState,
 )
 from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_PASTE_BACKOUT,
-    CURSOR_MODE_PLACE,
     CURSOR_MODE_SELECT,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
+from ost_visualizer.presentation.texts import (
+    ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
 )
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
-    FakeCoordinateSystem,
     FakeLinearGeometry,
     FakeLoadCoordinator,
     FakeRenderingService,
     FakeTakeoffRenderer,
-)
-from ost_visualizer.presentation.texts import (
-    ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
 )
 
 
@@ -198,7 +162,7 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         class ToolbarUiState:
             selected_project_uid = None
             selected_file_path = "bid.mdb"
-            selected_page_uids = ["page-1"]
+            selected_page_uids: ClassVar[list] = ["page-1"]
             active_page_uid = "page-1"
             place_condition_uid = None
 

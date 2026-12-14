@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 from .annotation import BidAnnotation
 from .area import BidArea
 from .cdn_type import CdnType
@@ -17,24 +18,24 @@ from .takeoff import Takeoff
 class FileLoadResult:
     success: bool
     hierarchy: HierarchyData = field(default_factory=HierarchyData)
-    parsed_hierarchy: Optional[HierarchyFileEntry] = None
-    cdn_types: Dict[str, CdnType] = field(default_factory=dict)
-    error_message: Optional[str] = None
-    pages: Dict[str, Page] = field(default_factory=dict)
+    parsed_hierarchy: HierarchyFileEntry | None = None
+    cdn_types: dict[str, CdnType] = field(default_factory=dict)
+    error_message: str | None = None
+    pages: dict[str, Page] = field(default_factory=dict)
 
 
 @dataclass
 class BidLoadResult:
-    bid_conditions: Dict[str, Condition] = field(default_factory=dict)
-    bid_takeoffs: List[Takeoff] = field(default_factory=list)
-    bid_areas: Dict[str, BidArea] = field(default_factory=dict)
-    bid_pages: Dict[str, BidPageInfo] = field(default_factory=dict)
-    pages: Dict[str, Page] = field(default_factory=dict)
-    page_area_selections: Dict[str, Optional[str]] = field(default_factory=dict)
-    bid_annotations: List[BidAnnotation] = field(default_factory=list)
-    bid_layers: List[BidLayer] = field(default_factory=list)
-    bid_condition_folders: Dict[str, BidConditionFolder] = field(default_factory=dict)
-    selected_page_uid: Optional[str] = None
-    takeoff_extras: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    cover_sheet_data: Optional[CoverSheetData] = None
-    page_delete_content_uids: Optional[frozenset[str]] = None
+    bid_conditions: dict[str, Condition] = field(default_factory=dict)
+    bid_takeoffs: list[Takeoff] = field(default_factory=list)
+    bid_areas: dict[str, BidArea] = field(default_factory=dict)
+    bid_pages: dict[str, BidPageInfo] = field(default_factory=dict)
+    pages: dict[str, Page] = field(default_factory=dict)
+    page_area_selections: dict[str, str | None] = field(default_factory=dict)
+    bid_annotations: list[BidAnnotation] = field(default_factory=list)
+    bid_layers: list[BidLayer] = field(default_factory=list)
+    bid_condition_folders: dict[str, BidConditionFolder] = field(default_factory=dict)
+    selected_page_uid: str | None = None
+    takeoff_extras: dict[str, dict[str, Any]] = field(default_factory=dict)
+    cover_sheet_data: CoverSheetData | None = None
+    page_delete_content_uids: frozenset[str] | None = None

@@ -1,13 +1,14 @@
-import unittest
-from unittest.mock import Mock, patch, MagicMock
-from types import SimpleNamespace
 import logging
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import tests.integration.surfaces.test_presentation as surface_fixture
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
-import tests.integration.surfaces.test_presentation as surface_fixture
 
 
 class AreaProjectionFailureTests(unittest.TestCase):

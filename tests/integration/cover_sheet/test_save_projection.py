@@ -5,40 +5,28 @@ from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     DatabaseMutationResult,
-    EditLeaseHandle,
-    EditLeaseResult,
     MutationOutcomeStatus,
     QueuedMutationResult,
-    ResourceRef,
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
-from ost_visualizer.domain.entities.cover_sheet import (
-    CoverSheetData,
-    CoverSheetFolder,
-    CoverSheetPage,
-    JobStatus,
-)
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
 from tests.presentation.dialogs.cover_sheet.path_support import (
     CoverSheetDialog as _path_support_CoverSheetDialog,
-    _FakeCoverSheetDialog as _path_support__FakeCoverSheetDialog,
-    _FakeIconProvider as _path_support__FakeIconProvider,
     _app as _path_support__app,
     _cover_sheet_data as _path_support__cover_sheet_data,
+    _FakeCoverSheetDialog as _path_support__FakeCoverSheetDialog,
+    _FakeIconProvider as _path_support__FakeIconProvider,
     _first_page_update as _path_support__first_page_update,
     _path_editor as _path_support__path_editor,
 )
@@ -60,14 +48,13 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
         handler.window = None
         handler._write_service = SimpleNamespace(
-            queue_cover_sheet_save=lambda database_id, bid_uid, updates, callback: queued.append(
-                (updates, callback)
+            queue_cover_sheet_save=lambda database_id, bid_uid, updates, callback: (
+                queued.append((updates, callback)) or 1
             )
-            or 1
         )
         handler._ui_event_coordinator = SimpleNamespace(
-            present_queued_mutation_error=lambda database_id, title, result: errors.append(
-                (title, result.message)
+            present_queued_mutation_error=lambda database_id, title, result: (
+                errors.append((title, result.message))
             )
         )
         original = _path_support__cover_sheet_data(
@@ -77,8 +64,10 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
             _path_support__FakeIconProvider(),
             None,
             original,
-            save_cover_sheet_async_fn=lambda updates, completed: handler._save_cover_sheet_async(
-                BidRef("database", "7"), updates, completed
+            save_cover_sheet_async_fn=lambda updates, completed: (
+                handler._save_cover_sheet_async(
+                    BidRef("database", "7"), updates, completed
+                )
             ),
         )
         try:
@@ -192,8 +181,8 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         write_service.uses_sql_collaboration_mutations = lambda _database_id: False
         write_service._bid_write_guard = WriteGuard()
         write_service._save_cover_sheet = SaveCoverSheet()
-        write_service._reload_database = (
-            lambda file_path: calls.append(("reload", file_path)) or True
+        write_service._reload_database = lambda file_path: (
+            calls.append(("reload", file_path)) or True
         )
         write_service._event_bus = event_bus
         write_service.logger = mock.Mock()
@@ -203,7 +192,9 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
                 outcome_status=MutationOutcomeStatus.COMMITTED,
                 value=operation(
                     SimpleNamespace(
-                        record=lambda resource, change_operation, *, changed_fields=(), payload="": None
+                        record=lambda resource, change_operation, *, changed_fields=(), payload="": (
+                            None
+                        )
                     )
                 ),
             )
@@ -236,12 +227,13 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         )
         from ost_visualizer.presentation.handlers import cover_sheet_handler as module
 
-        with mock.patch.object(
-            module, "CoverSheetDialog", FakeDialog
-        ), mock.patch.object(
-            module,
-            "exec_with_ost_blocking",
-            return_value=QtWidgets.QDialog.DialogCode.Accepted,
+        with (
+            mock.patch.object(module, "CoverSheetDialog", FakeDialog),
+            mock.patch.object(
+                module,
+                "exec_with_ost_blocking",
+                return_value=QtWidgets.QDialog.DialogCode.Accepted,
+            ),
         ):
             handler.open_cover_sheet()
         self.assertEqual([call[0] for call in calls].count("save"), 1)

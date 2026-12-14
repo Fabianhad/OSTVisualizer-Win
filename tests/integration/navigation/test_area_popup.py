@@ -5,6 +5,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtTest import QTest
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
@@ -98,10 +99,8 @@ class AreaComboPopupSyncTests(unittest.TestCase):
         self.assertEqual(combo._tree.selectionModel().selectedIndexes(), [])
 
     def _available_target_styles(self) -> list[str]:
-        available = {
-            style_name.lower(): style_name
-            for style_name in QtWidgets.QStyleFactory.keys()
-        }
+        style_names = QtWidgets.QStyleFactory.keys()
+        available = {style_name.lower(): style_name for style_name in style_names}
         return [
             available[key]
             for key in ("fusion", "windowsvista", "windows", "windows11")

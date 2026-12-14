@@ -3,6 +3,7 @@ import os
 import re
 import uuid
 from pathlib import Path
+
 from ....domain.entities.ai_takeoff import (
     BID_KEY_LENGTH,
     SIDECAR_LOAD_CORRUPT,

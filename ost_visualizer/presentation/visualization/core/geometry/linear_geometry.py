@@ -1,4 +1,3 @@
-from typing import List, Tuple
 from . import ost_linear_geom as _native
 
 
@@ -8,14 +7,14 @@ class LinearGeometry:
 
     def proc_curved_pos(
         self,
-        pos: List[float],
+        pos: list[float],
         x1: float,
         y1: float,
         x2: float,
         y2: float,
         cx: float,
         cy: float,
-    ) -> Tuple[float, float, float, float, float, float]:
+    ) -> tuple[float, float, float, float, float, float]:
         return _native.proc_curved_pos(pos, x1, y1, x2, y2, cx, cy)
 
     def gen_curve_pts(
@@ -27,12 +26,12 @@ class LinearGeometry:
         cx: float,
         cy: float,
         num_pts: int,
-    ) -> List[float]:
+    ) -> list[float]:
         return _native.gen_curve_pts(x1, y1, x2, y2, cx, cy, num_pts)
 
     def gen_thick_curve_offsets(
         self,
-        curve_pts: List[float],
+        curve_pts: list[float],
         thickness: float,
-    ) -> Tuple[List[float], List[float]]:
+    ) -> tuple[list[float], list[float]]:
         return _native.gen_thick_curve_offsets(curve_pts, thickness)

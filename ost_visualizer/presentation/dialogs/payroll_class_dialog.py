@@ -1,5 +1,7 @@
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.events.app_events import AppEvents
 from ...domain.entities.employee import PayClass
 from ..config import (
@@ -8,10 +10,6 @@ from ..config import (
     PAYROLL_CLASS_WINDOW_WIDTH,
 )
 from ..dtos.picker_dialog_result_dto import PickerDialogResult
-from ..utils.dialog import BasePickerDialog, ItemRecord, authoritative_save_is_current
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
 from ..texts import (
     PAYROLL_CLASS_DIALOG_BUTTON_OK,
     PAYROLL_CLASS_DIALOG_BUTTON_SELECT,
@@ -19,6 +17,10 @@ from ..texts import (
     PAYROLL_CLASS_DIALOG_TITLE_DELETE_PAY_CLASS,
     PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
 )
+from ..utils.dialog import BasePickerDialog, ItemRecord, authoritative_save_is_current
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "payroll_classes"
 
@@ -35,11 +37,11 @@ class PayrollClassListDialog(BasePickerDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        pay_classes: Optional[List[PayClass]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        pay_classes: list[PayClass] | None = None,
         selected_uid: str = "",
-        used_pay_class_uids: Optional[Set[str]] = None,
-        initial_name: Optional[str] = None,
+        used_pay_class_uids: set[str] | None = None,
+        initial_name: str | None = None,
         save_fn=None,
         save_async_fn=None,
         menu_mode: bool = False,
@@ -215,7 +217,7 @@ class PayrollClassListDialog(BasePickerDialog):
                 pc["name"] = item.text(0)
                 break
 
-    def _post_save(self, result: Dict[str, Any]) -> None:
+    def _post_save(self, result: dict[str, Any]) -> None:
         for pc in self._items:
             real = result.get(str(pc["uid"]))
             if real:

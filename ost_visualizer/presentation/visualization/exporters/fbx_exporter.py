@@ -1,4 +1,3 @@
-from typing import Dict
 from .adapters.fbx_writer import FBXMeshWriter
 from .base_exporter import BaseExporter
 
@@ -15,15 +14,15 @@ class FBXExporter(BaseExporter):
     def _write_output(
         self,
         output_path: str,
-        takeoffs_by_group: Dict,
-        materials_info: Dict,
-        bid_conditions: Dict,
+        takeoffs_by_group: dict,
+        materials_info: dict,
+        bid_conditions: dict,
         display_mode: str,
     ):
         meshes_with_materials = []
         for key, pairs in takeoffs_by_group.items():
-            material_name, original_name, hex_color = materials_info[key]
-            for takeoff, condition in pairs:
+            material_name, original_name, _hex_color = materials_info[key]
+            for takeoff, _condition in pairs:
                 if takeoff.is_negative:
                     continue
                 mesh_data = self._exported_mesh_for_takeoff(takeoff)

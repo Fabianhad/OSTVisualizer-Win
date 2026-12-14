@@ -1,14 +1,15 @@
 import logging
 import os
 import threading
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Dict, Generator
+
 import pyodbc
+
 from ...application.interfaces.i_database_maintenance import DatabaseMaintenanceError
 from ...application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
-from ..database.connection_wrapper import ConnectionWrapper
 from ...shared.texts import (
     CONNECTION_MANAGER_LOG_THE_MDB_READ_LEASE_ON_THE,
     CONNECTION_MANAGER_MESSAGE_CLOSE_ON_SCREEN_TAKEOFF_BEFORE_DATABASE,
@@ -16,6 +17,7 @@ from ...shared.texts import (
     CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
     CONNECTION_MANAGER_MESSAGE_THE_DATABASE_IS_TEMPORARILY_CLOSED_FOR,
 )
+from ..database.connection_wrapper import ConnectionWrapper
 
 logger = logging.getLogger(__name__)
 ACCESS_CLIENT_TASK_EXHAUSTED_MESSAGE = (
@@ -30,10 +32,10 @@ class WriteBlockedError(Exception):
 class MdbConnectionManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._read_conns: Dict[str, pyodbc.Connection] = {}
-        self._write_conns: Dict[str, pyodbc.Connection] = {}
+        self._read_conns: dict[str, pyodbc.Connection] = {}
+        self._write_conns: dict[str, pyodbc.Connection] = {}
         self._path_locks = {}
-        self._active_leases: Dict[str, tuple[bool, int]] = {}
+        self._active_leases: dict[str, tuple[bool, int]] = {}
         self._unhealthy_connection_ids: set[int] = set()
         self._deferred_eviction_ids: set[int] = set()
         self._writer_read_paths: set[str] = set()
@@ -249,11 +251,10 @@ class MdbConnectionManager:
     def use_committed_writer_for_reads(self, db_path: str) -> None:
         abs_path = os.path.normcase(os.path.abspath(db_path))
         path_lock = self._get_path_lock(abs_path)
-        with path_lock:
-            with self._lock:
-                if abs_path in self._active_leases:
-                    return
-                self._writer_read_paths.add(abs_path)
+        with path_lock, self._lock:
+            if abs_path in self._active_leases:
+                return
+            self._writer_read_paths.add(abs_path)
 
     def close_write_connections(self) -> None:
         with self._lock:
@@ -269,16 +270,15 @@ class MdbConnectionManager:
     def close_database(self, db_path: str) -> None:
         abs_path = os.path.normcase(os.path.abspath(db_path))
         path_lock = self._get_path_lock(abs_path)
-        with path_lock:
-            with self._lock:
-                errors = []
-                for pool in (self._read_conns, self._write_conns):
-                    try:
-                        self._close_single(pool, abs_path)
-                    except pyodbc.Error as exc:
-                        errors.append(exc)
-                self._writer_read_paths.discard(abs_path)
-                self._raise_close_errors(errors)
+        with path_lock, self._lock:
+            errors = []
+            for pool in (self._read_conns, self._write_conns):
+                try:
+                    self._close_single(pool, abs_path)
+                except pyodbc.Error as exc:
+                    errors.append(exc)
+            self._writer_read_paths.discard(abs_path)
+            self._raise_close_errors(errors)
 
     def close(self) -> None:
         with self._lock:
@@ -301,9 +301,8 @@ class MdbConnectionManager:
 
     def _close_path_connection(self, pool: dict, abs_path: str) -> None:
         path_lock = self._get_path_lock(abs_path)
-        with path_lock:
-            with self._lock:
-                self._close_single(pool, abs_path)
+        with path_lock, self._lock:
+            self._close_single(pool, abs_path)
 
     def _close_single(self, pool: dict, abs_path: str) -> None:
         conn = pool.get(abs_path)

@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.page_selection_service import PageSelectionService
@@ -183,8 +184,10 @@ class PageSelectionAnnotationCollectionTests(unittest.TestCase):
     def test_page_annotations_compare_page_uids_as_text(self):
         service = PageSelectionService()
         service.set_annotations(
-            self.annotations()
-            + [BidAnnotation(uid="n", annotation_type="rect", page_uid=7)]
+            [
+                *self.annotations(),
+                BidAnnotation(uid="n", annotation_type="rect", page_uid=7),
+            ]
         )
         self.assertEqual(
             [a.uid for a in service.get_page_annotations("p1")], ["a1", "a2"]

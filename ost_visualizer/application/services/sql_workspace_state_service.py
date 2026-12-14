@@ -1,10 +1,12 @@
 from __future__ import annotations
+
 import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
+
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..dtos.user_workspace_state_dtos import UserBidWorkspaceState, UserPageViewState
 from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
@@ -23,7 +25,7 @@ class SqlWorkspaceStateService:
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         repository: ISqlWorkspaceStateRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._registry = descriptor_registry
         self._repository = repository
@@ -36,7 +38,7 @@ class SqlWorkspaceStateService:
         self._active_writes = 0
         self._accepting = True
         self._stopping = False
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
     def uses_sql_workspace(self, database_id: str) -> bool:
         descriptor = self._registry.resolve(database_id)

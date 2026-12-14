@@ -1,7 +1,9 @@
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Set
+from typing import ClassVar
+
 import pyodbc
+
 from ...shared.texts import (
     SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
     SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_2,
@@ -14,25 +16,25 @@ class UnsupportedMdbSchemaError(RuntimeError):
 
 @dataclass
 class MdbCompatibilityReport:
-    missing_optional_columns: Set[str] = field(default_factory=set)
-    missing_required_columns: Set[str] = field(default_factory=set)
-    detected_tables: Set[str] = field(default_factory=set)
-    detected_schema_notes: Set[str] = field(default_factory=set)
+    missing_optional_columns: set[str] = field(default_factory=set)
+    missing_required_columns: set[str] = field(default_factory=set)
+    detected_tables: set[str] = field(default_factory=set)
+    detected_schema_notes: set[str] = field(default_factory=set)
 
 
 class MdbSchemaInspector:
-    _logged_optional_write_skips: Set[str] = set()
+    _logged_optional_write_skips: ClassVar[set[str]] = set()
 
     def __init__(
         self,
         connection: "pyodbc.Connection",
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.connection = connection
         self.logger = logger or logging.getLogger(__name__)
         self.report = MdbCompatibilityReport()
-        self._table_columns: Dict[str, Set[str]] = {}
-        self._tables: Optional[Set[str]] = None
+        self._table_columns: dict[str, set[str]] = {}
+        self._tables: set[str] | None = None
 
     def table_exists(self, table_name: str) -> bool:
         return table_name in self._get_tables() or bool(self.get_columns(table_name))
@@ -40,7 +42,7 @@ class MdbSchemaInspector:
     def column_exists(self, table_name: str, column_name: str) -> bool:
         return column_name in self.get_columns(table_name)
 
-    def get_columns(self, table_name: str) -> Set[str]:
+    def get_columns(self, table_name: str) -> set[str]:
         if table_name not in self._table_columns:
             with self.connection.cursor() as cursor:
                 try:
@@ -78,7 +80,7 @@ class MdbSchemaInspector:
         table_name: str,
         column_name: str,
         default_sql: str,
-        alias: Optional[str] = None,
+        alias: str | None = None,
     ) -> str:
         alias_name = alias or column_name
         if self.column_exists(table_name, column_name):
@@ -123,7 +125,7 @@ class MdbSchemaInspector:
         ]
         return ", ".join(order_columns) if order_columns else fallback
 
-    def _get_tables(self) -> Set[str]:
+    def _get_tables(self) -> set[str]:
         if self._tables is None:
             with self.connection.cursor() as cursor:
                 try:

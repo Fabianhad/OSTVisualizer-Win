@@ -1,5 +1,8 @@
 from __future__ import annotations
-from typing import Callable, Optional, Protocol
+
+from collections.abc import Callable
+from typing import Protocol
+
 from ..dtos.collaboration_dtos import (
     DatabaseChangePollResult,
     DatabaseSession,
@@ -22,15 +25,15 @@ class ICollaborationStore(Protocol):
         machine_name: str,
         application_version: str,
         *,
-        stop_requested: Optional[Callable[[], bool]] = None,
-    ) -> Optional[DatabaseSession]: ...
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> DatabaseSession | None: ...
     def heartbeat(
         self,
         database_id: str,
         session_id: str,
         acknowledged_version: int,
-        bid_uid: Optional[int],
-        page_uid: Optional[int],
+        bid_uid: int | None,
+        page_uid: int | None,
         mode: PresenceMode,
     ) -> DatabaseSession: ...
     def close_session(self, database_id: str, session_id: str, reason: str) -> None: ...
@@ -41,7 +44,7 @@ class ICollaborationStore(Protocol):
         self,
         database_id: str,
         excluding_session_id: str,
-        bid_uid: Optional[int] = None,
+        bid_uid: int | None = None,
     ) -> tuple[ResourceLock, ...]: ...
     def acquire_locks(
         self,

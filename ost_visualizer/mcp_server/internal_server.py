@@ -2,9 +2,12 @@ import inspect
 import json
 import re
 import sys
+import types
+from collections.abc import Callable
 from dataclasses import dataclass
 from string import Formatter
-from typing import Any, Callable, Optional, Union, get_args, get_origin
+from typing import Any, Union, get_args, get_origin
+
 from .output_artifacts import McpOutputFormatter
 
 
@@ -29,7 +32,7 @@ class OstMcpServer:
     def __init__(
         self,
         name: str = "ost-visualizer",
-        output_formatter: Optional[McpOutputFormatter] = None,
+        output_formatter: McpOutputFormatter | None = None,
     ):
         self.name = name
         self._output_formatter = output_formatter
@@ -37,14 +40,14 @@ class OstMcpServer:
         self._prompts: dict[str, _Handler] = {}
         self._resources: dict[str, _ResourceHandler] = {}
 
-    def tool(self, fn: Optional[Callable] = None):
+    def tool(self, fn: Callable | None = None):
         def decorator(func: Callable):
             self.register_tool(func)
             return func
 
         return decorator(fn) if fn is not None else decorator
 
-    def prompt(self, fn: Optional[Callable] = None):
+    def prompt(self, fn: Callable | None = None):
         def decorator(func: Callable):
             self.register_prompt(func)
             return func
@@ -105,8 +108,8 @@ class OstMcpServer:
         return templates
 
     def run_stdio(self) -> None:
-        for line in sys.stdin:
-            line = line.strip()
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
             if not line:
                 continue
             try:
@@ -120,7 +123,7 @@ class OstMcpServer:
             sys.stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
             sys.stdout.flush()
 
-    def _handle_request(self, request: Any) -> Optional[dict]:
+    def _handle_request(self, request: Any) -> dict | None:
         if not isinstance(request, dict):
             return _error_response(None, -32600, "Invalid JSON-RPC request")
         if "id" not in request:
@@ -326,7 +329,7 @@ def _schema_for_annotation(annotation: Any) -> dict:
         return {}
     origin = get_origin(annotation)
     args = get_args(annotation)
-    if origin is Union and type(None) in args:
+    if origin in (Union, types.UnionType) and type(None) in args:
         non_none = [arg for arg in args if arg is not type(None)]
         schema = _schema_for_annotation(non_none[0]) if non_none else {}
         schema["nullable"] = True
@@ -359,7 +362,7 @@ def _prompt_arguments(input_schema: dict) -> list[dict]:
     ]
 
 
-def _match_uri_template(uri_template: str, uri: str) -> Optional[dict[str, str]]:
+def _match_uri_template(uri_template: str, uri: str) -> dict[str, str] | None:
     fields = [field for _, field, _, _ in Formatter().parse(uri_template) if field]
     pattern = re.escape(uri_template)
     for field in fields:

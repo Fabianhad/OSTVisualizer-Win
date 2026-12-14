@@ -78,14 +78,14 @@ _BASE = (
 )
 _SCENES = {
     "no negative": _BASE,
-    "other-type negative": _BASE
-    + (
+    "other-type negative": (
+        *_BASE,
         Takeoff(
             uid="n", condition_uid="block", position=[500.0, 500.0], is_negative=True
         ),
     ),
-    "same-type negative apart": _BASE
-    + (
+    "same-type negative apart": (
+        *_BASE,
         Takeoff(
             uid="n",
             condition_uid="hole",
@@ -198,7 +198,7 @@ def _html(takeoffs, folder):
         triangles = [tuple(indices[i : i + 3]) for i in range(0, len(indices), 3)]
         normals = geometry["normals"]
 
-        def lit(index):
+        def lit(index, *, normals=normals):
             return _HTML_AMBIENT + sum(
                 intensity
                 * max(sum(normals[3 * index + k] * direction[k] for k in range(3)), 0.0)
@@ -225,8 +225,11 @@ class UncutWindingWithNegativesTests(unittest.TestCase):
 
     def test_uncut_meshes_are_outward_in_the_3d_view_obj_and_html(self):
         results = {
-            name: (_view(takeoffs), _obj(takeoffs, self.folder))
-            + _html(takeoffs, self.folder)
+            name: (
+                _view(takeoffs),
+                _obj(takeoffs, self.folder),
+                *_html(takeoffs, self.folder),
+            )
             for name, takeoffs in _SCENES.items()
         }
         view, obj, html, lighting = results["no negative"]

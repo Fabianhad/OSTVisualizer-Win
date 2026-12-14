@@ -1,6 +1,6 @@
 import math
 import unittest
-from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
@@ -9,12 +9,9 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer
     calculate_dimension_geometry,
     format_dimension_distance,
 )
-import tests.integration.placement.test_annotation_keyboard as qt_fixtures
-from tests.integration.annotations.family_support import (
-    _PlanFixture as _family_support__PlanFixture,
-)
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
+    _PlanFixture as _family_support__PlanFixture,
 )
 
 
@@ -32,7 +29,10 @@ class DimensionLifecycleTests(_family_support__PlanFixture, unittest.TestCase):
                 ann = BidAnnotation("1", "dimension", position=position)
                 for factor in (0.1, 1, 8):
                     for flip in (-1, 1):
-                        transform = lambda points: [factor * flip * v for v in points]
+
+                        def transform(points, *, factor=factor, flip=flip):
+                            return [factor * flip * v for v in points]
+
                         geometry = calculate_dimension_geometry(
                             ann, position, transform
                         )

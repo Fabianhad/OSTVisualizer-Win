@@ -2,6 +2,8 @@ import ast
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
 from tests.paths import REPO_ROOT
 
 _PACKAGE = REPO_ROOT / "ost_visualizer"
@@ -25,9 +27,12 @@ def _is_qt_key_literal(node):
 def _registry_names(tree):
     names = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.split(".")[-1] == "shortcut_registry":
-                names.update(alias.asname or alias.name for alias in node.names)
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module.split(".")[-1] == "shortcut_registry"
+        ):
+            names.update(alias.asname or alias.name for alias in node.names)
     return names
 
 
@@ -89,9 +94,11 @@ def scan(root=_PACKAGE):
                 for operand in operands:
                     if _is_key_read(operand, in_handler):
                         continue
-                    for name in _operand_names(operand):
-                        if name not in declared:
-                            findings.append((relative, name, node.lineno))
+                    findings.extend(
+                        (relative, name, node.lineno)
+                        for name in _operand_names(operand)
+                        if name not in declared
+                    )
     return findings
 
 
@@ -160,14 +167,8 @@ class ShortcutKeyScanTests(unittest.TestCase):
                 "        return\n",
                 encoding="utf-8",
             )
-            import tests.architecture.test_shortcut_key_scan as module
-
-            original = module.REPO_ROOT
-            module.REPO_ROOT = Path(folder)
-            try:
+            with patch(f"{__name__}.REPO_ROOT", Path(folder)):
                 found = sorted(scan(Path(folder) / "ost_visualizer"))
-            finally:
-                module.REPO_ROOT = original
         self.assertEqual(
             found,
             [

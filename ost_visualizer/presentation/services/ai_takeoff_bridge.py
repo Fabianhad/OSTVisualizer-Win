@@ -1,3 +1,4 @@
+import contextlib
 import hmac
 import json
 import logging
@@ -5,11 +6,13 @@ import os
 import secrets
 import threading
 import warnings
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Callable, Iterable, Optional, Union
+
 from PySide6 import QtCore
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from shiboken6 import isValid
+
 from ...application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_BRIDGE_SERVER_NAME,
     AI_TAKEOFF_COMMAND_ARGUMENTS,
@@ -35,8 +38,6 @@ from ...application.dtos.ai_takeoff_dtos import (
     error_result,
     ok_result,
 )
-from .ai_takeoff_crop_renderer import render_crop_png
-from .ai_takeoff_write_commands import DeferredReply
 from ..texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_AI_TAKEOFF_IS_NOT_ENABLED_OR,
     AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST,
@@ -48,6 +49,8 @@ from ..texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_THIS_COMMAND_IS_NOT_AVAILABLE,
     AI_TAKEOFF_BRIDGE_MESSAGE_UNKNOWN_OR_MALFORMED_ARGUMENTS,
 )
+from .ai_takeoff_crop_renderer import render_crop_png
+from .ai_takeoff_write_commands import DeferredReply
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_BYTES = 64 * 1024
@@ -78,14 +81,14 @@ class TakeoffCommandBridge(QtCore.QObject):
         token_path: Path,
         server_name: str = AI_TAKEOFF_BRIDGE_SERVER_NAME,
         token_factory: Callable[[], str] = lambda: secrets.token_urlsafe(32),
-        parent: Optional[QtCore.QObject] = None,
+        parent: QtCore.QObject | None = None,
         max_workers: int = MAX_CONCURRENT_WORKERS,
         max_connections: int = MAX_OPEN_CONNECTIONS,
         idle_timeout_ms: int = IDLE_REQUEST_TIMEOUT_MS,
         write_commands=None,
-        audit: Callable[
-            [str, dict, str], None
-        ] = lambda _tool, _arguments, _outcome: None,
+        audit: Callable[[str, dict, str], None] = lambda _tool, _arguments, _outcome: (
+            None
+        ),
     ):
         super().__init__(parent)
         self._read_service = read_service
@@ -94,14 +97,14 @@ class TakeoffCommandBridge(QtCore.QObject):
         self._token_path = Path(token_path)
         self._server_name = server_name
         self._token_factory = token_factory
-        self._token: Optional[str] = None
+        self._token: str | None = None
         self._buffers: dict = {}
         self._open_sockets: set = set()
         self._active_workers = 0
         self._max_workers = max(1, int(max_workers))
         self._max_connections = max(1, int(max_connections))
         self._idle_timeout_ms = max(1, int(idle_timeout_ms))
-        self._server: Optional[QLocalServer] = QLocalServer(self)
+        self._server: QLocalServer | None = QLocalServer(self)
         self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self._server.newConnection.connect(self._on_new_connection)
         self._job_finished.connect(self._finish)
@@ -144,13 +147,13 @@ class TakeoffCommandBridge(QtCore.QObject):
             )
             error = self._abandon_start(listening, after=type(exc).__name__)
             if error is not None:
-                raise error
+                raise error from exc
             return False
         except BaseException as exc:
             error = self._abandon_start(listening, pending=exc)
             if error is exc:
                 raise
-            raise error
+            raise error from exc
         if failed_listen:
             logger.warning("Failed to start the AI takeoff bridge")
             error = self._abandon_start(False, after="a failed listen")
@@ -162,9 +165,9 @@ class TakeoffCommandBridge(QtCore.QObject):
     def _abandon_start(
         self,
         listening: bool,
-        after: Optional[str] = None,
-        pending: Optional[BaseException] = None,
-    ) -> Optional[BaseException]:
+        after: str | None = None,
+        pending: BaseException | None = None,
+    ) -> BaseException | None:
         steps = []
         if listening:
             steps.extend((self._server.close, self._remove_own_token))
@@ -204,10 +207,8 @@ class TakeoffCommandBridge(QtCore.QObject):
             raise error
 
     def _disconnect_new_connection(self, server: QLocalServer) -> None:
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             server.newConnection.disconnect(self._on_new_connection)
-        except (TypeError, RuntimeError):
-            pass
 
     def _abort_connections(self) -> None:
         steps = []
@@ -242,10 +243,8 @@ class TakeoffCommandBridge(QtCore.QObject):
     def _disconnect_signal(signal) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 signal.disconnect()
-            except (TypeError, RuntimeError):
-                pass
 
     def _remove_own_token(self) -> None:
         if self._token is None:
@@ -522,7 +521,7 @@ class TakeoffCommandBridge(QtCore.QObject):
             kinds=arguments.get("kinds"),
         )
 
-    def _render_sheet(self, arguments: dict) -> Union[dict, Callable[[], dict]]:
+    def _render_sheet(self, arguments: dict) -> dict | Callable[[], dict]:
         snapshot = self._read_service.page_snapshot(arguments.get("page_uid"))
         overlay_status = self._read_service.overlay_status(arguments.get("overlay_ids"))
         if not snapshot.is_pdf:
@@ -562,15 +561,15 @@ def _publish_token(path: Path) -> None:
     os.replace(_staged_token_path(path), path)
 
 
-def _is_interrupt(error: Optional[BaseException]) -> bool:
+def _is_interrupt(error: BaseException | None) -> bool:
     return error is not None and not isinstance(error, Exception)
 
 
 def _run_steps(
     steps: Iterable[Callable[[], object]],
-    after: Optional[str] = None,
-    pending: Optional[BaseException] = None,
-) -> Optional[BaseException]:
+    after: str | None = None,
+    pending: BaseException | None = None,
+) -> BaseException | None:
     leading = pending
     label = after if pending is None else type(pending).__name__
     for step in steps:

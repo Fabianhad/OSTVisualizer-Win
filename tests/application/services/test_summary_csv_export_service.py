@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_NODE_CONDITION,
     SUMMARY_NODE_FOLDER,
@@ -21,9 +22,9 @@ from ost_visualizer.application.use_cases.project.condition_summary_service impo
 )
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import (
@@ -34,7 +35,6 @@ from ost_visualizer.domain.services.uom_service import (
 )
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
     SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
 )
@@ -612,9 +612,10 @@ class SummaryCsvExportServiceTests(unittest.TestCase):
 
     def test_no_data_does_not_create_or_overwrite_destination(self):
         for missing_bid in (False, True):
-            with self.subTest(
-                missing_bid=missing_bid
-            ), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(missing_bid=missing_bid),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
                 self.takeoffs.clear()
                 self.project_read.calls.clear()
                 if missing_bid:
@@ -651,22 +652,24 @@ class SummaryCsvExportServiceTests(unittest.TestCase):
             kind=SUMMARY_NODE_ROOT,
             children=[ConditionSummaryNode(kind=SUMMARY_NODE_FOLDER, label="Empty")],
         )
-        with patch.object(self.summary_service, "build_summary", return_value=empty):
-            with tempfile.TemporaryDirectory() as temp_dir:
-                output = Path(temp_dir) / "empty.csv"
-                result = self.csv_service.export_current_summary(
-                    ConditionSummaryGrouping(), str(output)
-                )
-                self.assertEqual(
-                    result,
-                    ExportResultDto(
-                        False,
-                        format_name=SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
-                        error_message=SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
-                        error_code=ExportErrorCode.NO_DATA,
-                    ),
-                )
-                self.assertFalse(output.exists())
+        with (
+            patch.object(self.summary_service, "build_summary", return_value=empty),
+            tempfile.TemporaryDirectory() as temp_dir,
+        ):
+            output = Path(temp_dir) / "empty.csv"
+            result = self.csv_service.export_current_summary(
+                ConditionSummaryGrouping(), str(output)
+            )
+            self.assertEqual(
+                result,
+                ExportResultDto(
+                    False,
+                    format_name=SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
+                    error_message=SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
+                    error_code=ExportErrorCode.NO_DATA,
+                ),
+            )
+            self.assertFalse(output.exists())
 
     def test_destination_failure_is_reported_and_retry_writes_complete_summary(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -713,28 +716,30 @@ class SummaryCsvExportServiceTests(unittest.TestCase):
                 )
             ],
         )
-        with patch.object(self.summary_service, "build_summary", return_value=invalid):
-            with tempfile.TemporaryDirectory() as temp_dir:
-                output = Path(temp_dir) / "summary.csv"
-                output.write_bytes(b"previous export")
-                with self.assertLogs(
-                    "ost_visualizer.application.services.summary_csv_export_service",
-                    level="ERROR",
-                ):
-                    result = self.csv_service.export_current_summary(
-                        ConditionSummaryGrouping(), str(output)
-                    )
-                self.assertFalse(result.success)
-                self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
-                self.assertEqual(
-                    result.format_name, SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV
+        with (
+            patch.object(self.summary_service, "build_summary", return_value=invalid),
+            tempfile.TemporaryDirectory() as temp_dir,
+        ):
+            output = Path(temp_dir) / "summary.csv"
+            output.write_bytes(b"previous export")
+            with self.assertLogs(
+                "ost_visualizer.application.services.summary_csv_export_service",
+                level="ERROR",
+            ):
+                result = self.csv_service.export_current_summary(
+                    ConditionSummaryGrouping(), str(output)
                 )
-                self.assertEqual(result.page_count, 0)
-                self.assertEqual(
-                    result.error_message,
-                    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-                )
-                self.assertEqual(output.read_bytes(), b"previous export")
+            self.assertFalse(result.success)
+            self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
+            self.assertEqual(
+                result.format_name, SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV
+            )
+            self.assertEqual(result.page_count, 0)
+            self.assertEqual(
+                result.error_message,
+                EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+            )
+            self.assertEqual(output.read_bytes(), b"previous export")
 
 
 class SummaryCsvDropElevationTests(unittest.TestCase):
@@ -833,7 +838,7 @@ class SummaryCsvDropElevationTests(unittest.TestCase):
             ConditionSummaryGrouping(), strip_condition_elevations=True
         )
         self.assertEqual(len(on_rows), len(off_rows))
-        for off, on in zip(off_rows, on_rows):
+        for off, on in zip(off_rows, on_rows, strict=False):
             without_name_off = off[: self.NAME_CELL] + off[self.NAME_CELL + 1 :]
             without_name_on = on[: self.NAME_CELL] + on[self.NAME_CELL + 1 :]
             self.assertEqual(without_name_on, without_name_off)

@@ -1,12 +1,5 @@
 import unittest
-from types import SimpleNamespace
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-    HierarchyProjectInfo,
-)
-from ost_visualizer.domain.entities.identity_refs import BidRef
+
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
     ToolbarStateCoordinator,
@@ -15,8 +8,6 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
-    MAIN_PLAN_SURFACE_ID,
     Feature,
     UIAccessManager,
 )
@@ -25,7 +16,6 @@ from tests.application.services.write_permission_support import (
     _EventBus as _permissions__EventBus,
     _ProjectData as _permissions__ProjectData,
     _TransactionMonitor as _permissions__TransactionMonitor,
-    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
 )
 from tests.presentation.managers.permission_support import (
     _FakeAction as _permissions__FakeAction,

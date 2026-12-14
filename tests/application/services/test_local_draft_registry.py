@@ -1,6 +1,7 @@
 import threading
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     ResourceLock,
@@ -11,11 +12,11 @@ from ost_visualizer.application.dtos.local_draft_dtos import (
     LocalDraftState,
 )
 from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
-from tests.helpers.lock_guard import guard_mapping
-from tests.helpers.sql.collaboration import _change
 from ost_visualizer.shared.texts import (
     LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE,
 )
+from tests.helpers.lock_guard import guard_mapping
+from tests.helpers.sql.collaboration import _change
 
 
 class LocalDraftRegistryCollaborationTests(unittest.TestCase):
@@ -327,15 +328,15 @@ class LocalDraftLifecycleTests(unittest.TestCase):
         token = ConcurrencyToken(b"\x01" * 8)
         resources = [second, first, first]
         versions = [(first, token)]
-        options = dict(
-            draft_type="editor",
-            database_id="database",
-            bid_uid=8,
-            page_uid=None,
-            owning_surface="sidebar",
-            affected_resources=resources,
-            base_tokens=versions,
-        )
+        options = {
+            "draft_type": "editor",
+            "database_id": "database",
+            "bid_uid": 8,
+            "page_uid": None,
+            "owning_surface": "sidebar",
+            "affected_resources": resources,
+            "base_tokens": versions,
+        }
         with self.assertRaisesRegex(ValueError, "at least one resource"):
             registry.begin(**dict(options, affected_resources=()))
         draft = registry.begin(**options)
@@ -469,9 +470,11 @@ class LocalDraftRegistryOwnershipTests(unittest.TestCase):
             ("dependency vs affected", (page,), (b,)),
             ("dependency vs dependency", (page,), (d,)),
         ):
-            with self.subTest(overlap=name):
-                with self.assertRaisesRegex(ValueError, "already owns"):
-                    self._begin(registry, affected, dependencies)
+            with (
+                self.subTest(overlap=name),
+                self.assertRaisesRegex(ValueError, "already owns"),
+            ):
+                self._begin(registry, affected, dependencies)
         free = self._begin(registry, (page,))
         for draft in (first, second, elsewhere, free):
             self.assertIs(registry.get(draft.draft_id), draft)

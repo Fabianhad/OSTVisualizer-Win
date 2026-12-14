@@ -2,23 +2,19 @@ import os
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.presentation.dialogs.options.font_dialog import FontDialog
 from ost_visualizer.presentation.dialogs.options.fonts_colors_tab import (
-    COLOR_CATEGORIES,
-    COLOR_CATEGORY_INACTIVE_OBJECTS,
-    FONT_CATEGORIES,
-    FONT_CATEGORY_TEXT,
     FontsColorsTab,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_styles_by_tool,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete
 
 
 class FontsColorsTabTests(unittest.TestCase):
@@ -72,32 +68,39 @@ class FontsColorsTabTests(unittest.TestCase):
         try:
             original = tab.apply_to_config(Config()).inactive_object_color
             tab.color_list.setCurrentRow(5)
-            with mock.patch(
-                "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
-                "QtWidgets.QColorDialog",
-                side_effect=create_color_dialog,
-            ), mock.patch.object(
-                real_color_dialog,
-                "exec",
-                return_value=QtWidgets.QDialog.DialogCode.Rejected,
+            with (
+                mock.patch(
+                    "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
+                    "QtWidgets.QColorDialog",
+                    side_effect=create_color_dialog,
+                ),
+                mock.patch.object(
+                    real_color_dialog,
+                    "exec",
+                    return_value=QtWidgets.QDialog.DialogCode.Rejected,
+                ),
             ):
                 tab.change_color_button.click()
                 self.assertEqual(
                     tab.apply_to_config(Config()).inactive_object_color, original
                 )
                 self.assertEqual(changed_count, [])
-            with mock.patch(
-                "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
-                "QtWidgets.QColorDialog",
-                side_effect=create_color_dialog,
-            ), mock.patch.object(
-                real_color_dialog,
-                "exec",
-                return_value=QtWidgets.QDialog.DialogCode.Accepted,
-            ), mock.patch.object(
-                real_color_dialog,
-                "currentColor",
-                return_value=QtGui.QColor("#123456"),
+            with (
+                mock.patch(
+                    "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
+                    "QtWidgets.QColorDialog",
+                    side_effect=create_color_dialog,
+                ),
+                mock.patch.object(
+                    real_color_dialog,
+                    "exec",
+                    return_value=QtWidgets.QDialog.DialogCode.Accepted,
+                ),
+                mock.patch.object(
+                    real_color_dialog,
+                    "currentColor",
+                    return_value=QtGui.QColor("#123456"),
+                ),
             ):
                 tab.change_color_button.click()
             self.assertEqual(
@@ -212,8 +215,7 @@ class FontsColorsTabTests(unittest.TestCase):
                 raise AssertionError("destroyed font dialog must not be read")
 
         with mock.patch(
-            "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
-            "FontDialog",
+            "ost_visualizer.presentation.dialogs.options.fonts_colors_tab.FontDialog",
             DestroyingFontDialog,
         ):
             tab._change_font()
@@ -237,14 +239,17 @@ class FontsColorsTabTests(unittest.TestCase):
             return dialog
 
         try:
-            with mock.patch(
-                "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
-                "QtWidgets.QColorDialog",
-                side_effect=create_color_dialog,
-            ), mock.patch.object(
-                real_color_dialog,
-                "exec",
-                return_value=QtWidgets.QDialog.DialogCode.Rejected,
+            with (
+                mock.patch(
+                    "ost_visualizer.presentation.dialogs.options.fonts_colors_tab."
+                    "QtWidgets.QColorDialog",
+                    side_effect=create_color_dialog,
+                ),
+                mock.patch.object(
+                    real_color_dialog,
+                    "exec",
+                    return_value=QtWidgets.QDialog.DialogCode.Rejected,
+                ),
             ):
                 for _ in range(100):
                     tab._change_color()

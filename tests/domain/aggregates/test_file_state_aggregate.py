@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from tests.helpers import skips

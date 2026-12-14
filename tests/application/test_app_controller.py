@@ -1,39 +1,40 @@
 import logging
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 from ost_visualizer.application.app_controller import AppController
-from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.builders.orchestrator_builder import AppOrchestrators
+from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.service_container import ServiceContainer
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-import tempfile
-import threading
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
 def _make_controller(**overrides):
-    dependencies = dict(
-        container=ServiceContainer(),
-        event_bus=EventBus(),
-        logger=logging.getLogger(__name__),
-        orchestrators=None,
-        project_data_service=None,
-        file_loading_service=None,
-        load_files_from_config_use_case=None,
-        working_directory_service=None,
-        file_state_model=None,
-    )
+    dependencies = {
+        "container": ServiceContainer(),
+        "event_bus": EventBus(),
+        "logger": logging.getLogger(__name__),
+        "orchestrators": None,
+        "project_data_service": None,
+        "file_loading_service": None,
+        "load_files_from_config_use_case": None,
+        "working_directory_service": None,
+        "file_state_model": None,
+    }
     dependencies.update(overrides)
     return AppController(**dependencies)
 
@@ -220,7 +221,10 @@ class AppControllerLifecycleTests(unittest.TestCase):
             file_state_model=object(),
             cleanup_hooks=[lambda: hook_calls.append("hook")],
         )
-        callback = lambda **_call_options: None
+
+        def callback(**_call_options):
+            return None
+
         controller.subscribe_to_event(AppEvents.LICENSE_EXPIRED, callback)
         controller.cleanup()
         controller.cleanup()
@@ -294,7 +298,10 @@ class AppControllerLifecycleTests(unittest.TestCase):
                 lambda: cleanup_calls.append("successful-hook"),
             ],
         )
-        callback = lambda **_call_options: None
+
+        def callback(**_call_options):
+            return None
+
         controller.subscribe_to_event(AppEvents.LICENSE_EXPIRED, callback)
         with self.assertLogs(controller.logger, level="ERROR") as logs:
             controller.cleanup()
@@ -445,10 +452,12 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
                 bus = EventBus()
                 bus.subscribe(
                     AppEvents.FILE_UNLOADED,
-                    lambda **payload: order.append(("event", payload)),
+                    lambda *, _order=order, **payload: _order.append(
+                        ("event", payload)
+                    ),
                 )
 
-                def unload(file_path):
+                def unload(file_path, *, order=order, paths=paths):
                     order.append(("unload", file_path))
                     paths.clear()
                     return FileLoadResultDto(success=True)
@@ -456,13 +465,19 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
                 controller = _make_controller(
                     event_bus=bus,
                     project_data_service=SimpleNamespace(
-                        get_current_file_path=lambda: paths.get("current"),
-                        get_current_bid_file_path=lambda: paths.get("bid"),
+                        get_current_file_path=lambda *, paths=paths: paths.get(
+                            "current"
+                        ),
+                        get_current_bid_file_path=lambda *, paths=paths: paths.get(
+                            "bid"
+                        ),
                     ),
                     file_loading_service=SimpleNamespace(unload_file=unload),
                     orchestrators=SimpleNamespace(
                         visualization=SimpleNamespace(
-                            close_realtime_visualization=lambda: order.append("close")
+                            close_realtime_visualization=lambda *, order=order: (
+                                order.append("close")
+                            )
                         )
                     ),
                 )
@@ -493,8 +508,12 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
                 controller = _make_controller(
                     event_bus=bus,
                     project_data_service=SimpleNamespace(
-                        get_current_file_path=lambda: current_path,
-                        get_current_bid_file_path=lambda: current_path,
+                        get_current_file_path=lambda *, current_path=current_path: (
+                            current_path
+                        ),
+                        get_current_bid_file_path=lambda *, current_path=current_path: (
+                            current_path
+                        ),
                     ),
                     file_loading_service=loader,
                     orchestrators=SimpleNamespace(visualization=visualization),

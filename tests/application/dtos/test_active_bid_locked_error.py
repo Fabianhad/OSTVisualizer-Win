@@ -1,5 +1,6 @@
 import unittest
 import uuid
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
     locked_bid_refusal_result,

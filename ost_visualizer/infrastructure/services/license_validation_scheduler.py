@@ -1,22 +1,23 @@
 import logging
 import threading
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 
 class LicenseValidationScheduler:
     def __init__(
         self,
         interval_seconds: int,
-        task: Optional[Callable[[], Optional[Any]]] = None,
-        logger: Optional[logging.Logger] = None,
+        task: Callable[[], Any | None] | None = None,
+        logger: logging.Logger | None = None,
     ):
         self.interval_seconds = interval_seconds
         self._task = task
         self.logger = logger or logging.getLogger(__name__)
         self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
-    def set_task(self, task: Callable[[], Optional[Any]]) -> None:
+    def set_task(self, task: Callable[[], Any | None]) -> None:
         self._task = task
 
     def start(self) -> None:

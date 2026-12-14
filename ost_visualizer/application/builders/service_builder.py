@@ -1,4 +1,5 @@
 import logging
+
 from ..events.app_events import AppEvents
 from ..interfaces.i_color_service import IColorService
 from ..interfaces.i_infrastructure_service_provider import (

@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
@@ -23,7 +25,6 @@ from ost_visualizer.presentation.config import (
 )
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def view_menu_actions(window):
@@ -363,7 +364,7 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
         )
         with self.window() as win:
             self.show_like_startup_then_open_takeoff(win)
-            pan, top = win.get_left_column_splitter_sizes()
+            pan, _top = win.get_left_column_splitter_sizes()
             self.assertAlmostEqual(pan, 260, delta=4)
             win.resize(1300, 900)
             self.app.processEvents()
@@ -542,43 +543,40 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
 
     def test_dragging_the_top_handle_only_resizes_the_adjacent_panes(self):
         for delta in (-60, 60):
-            with self.subTest(delta=delta):
-                with self.window() as win:
-                    self.open_takeoff_with_pan(win)
-                    pan, conditions, layers = self.pane_heights(win)
-                    split = win.get_left_splitter_sizes()
-                    self.drag_top_handle(win, delta)
-                    new_pan, new_conditions, new_layers = self.pane_heights(win)
-                    self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                    self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
-                    self.assertEqual(new_layers, layers)
-                    self.assertEqual(win.get_left_splitter_sizes()[1], split[1])
+            with self.subTest(delta=delta), self.window() as win:
+                self.open_takeoff_with_pan(win)
+                pan, conditions, layers = self.pane_heights(win)
+                split = win.get_left_splitter_sizes()
+                self.drag_top_handle(win, delta)
+                new_pan, new_conditions, new_layers = self.pane_heights(win)
+                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
+                self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
+                self.assertEqual(new_layers, layers)
+                self.assertEqual(win.get_left_splitter_sizes()[1], split[1])
 
     def test_dragging_the_top_handle_with_conditions_hidden_resizes_only_layers(self):
         for delta in (-50, 50):
-            with self.subTest(delta=delta):
-                with self.window() as win:
-                    self.open_takeoff_with_pan(win)
-                    win.set_conditions_sidebar_visible(False)
-                    self.app.processEvents()
-                    pan, _conditions, layers = self.pane_heights(win)
-                    self.drag_top_handle(win, delta)
-                    new_pan, _new_conditions, new_layers = self.pane_heights(win)
-                    self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                    self.assertAlmostEqual(new_layers, layers - delta, delta=2)
+            with self.subTest(delta=delta), self.window() as win:
+                self.open_takeoff_with_pan(win)
+                win.set_conditions_sidebar_visible(False)
+                self.app.processEvents()
+                pan, _conditions, layers = self.pane_heights(win)
+                self.drag_top_handle(win, delta)
+                new_pan, _new_conditions, new_layers = self.pane_heights(win)
+                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
+                self.assertAlmostEqual(new_layers, layers - delta, delta=2)
 
     def test_dragging_the_top_handle_with_layers_hidden_resizes_only_conditions(self):
         for delta in (-50, 50):
-            with self.subTest(delta=delta):
-                with self.window() as win:
-                    self.open_takeoff_with_pan(win)
-                    win.set_layers_sidebar_visible(False)
-                    self.app.processEvents()
-                    pan, conditions, _layers = self.pane_heights(win)
-                    self.drag_top_handle(win, delta)
-                    new_pan, new_conditions, _new_layers = self.pane_heights(win)
-                    self.assertAlmostEqual(new_pan, pan + delta, delta=2)
-                    self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
+            with self.subTest(delta=delta), self.window() as win:
+                self.open_takeoff_with_pan(win)
+                win.set_layers_sidebar_visible(False)
+                self.app.processEvents()
+                pan, conditions, _layers = self.pane_heights(win)
+                self.drag_top_handle(win, delta)
+                new_pan, new_conditions, _new_layers = self.pane_heights(win)
+                self.assertAlmostEqual(new_pan, pan + delta, delta=2)
+                self.assertAlmostEqual(new_conditions, conditions - delta, delta=2)
 
     def test_showing_and_hiding_the_pan_sidebar_keeps_the_layers_height(self):
         with self.window() as win:

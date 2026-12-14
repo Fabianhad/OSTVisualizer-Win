@@ -1,11 +1,5 @@
-from .annotation_history import (
-    AnnotationHistoryBinding,
-    capture_annotation_targets,
-    capture_annotation_page_scales,
-    capture_hotlink_view_dependencies,
-)
-from .undo_redo_service import AnnotationHistoryTarget
-from typing import Callable, List, Optional
+from collections.abc import Callable
+
 from ...application.dtos.annotation_creation_factory import AnnotationCreationFactory
 from ...application.dtos.collaboration_dtos import (
     MutationExecutionResult,
@@ -26,6 +20,13 @@ from ...domain.entities.annotation import (
 )
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.named_view import normalize_named_view_position
+from .annotation_history import (
+    AnnotationHistoryBinding,
+    capture_annotation_page_scales,
+    capture_annotation_targets,
+    capture_hotlink_view_dependencies,
+)
+from .undo_redo_service import AnnotationHistoryTarget
 
 
 class AnnotationWriteCoordinator:
@@ -62,7 +63,7 @@ class AnnotationWriteCoordinator:
                 (str(uid), spec.annotation_type): AnnotationHistoryTarget(
                     bid_ref, str(spec.page_uid), spec.annotation_type, str(uid)
                 )
-                for uid, spec in zip(uids, specs)
+                for uid, spec in zip(uids, specs, strict=False)
             },
             captured_scales=captured_scales,
             view_dependencies=capture_hotlink_view_dependencies(
@@ -98,7 +99,7 @@ class AnnotationWriteCoordinator:
             ),
         )
 
-    def save_positions(self, db_path: str, positions: List[tuple]) -> bool:
+    def save_positions(self, db_path: str, positions: list[tuple]) -> bool:
         if not positions:
             return True
         if not self._write_svc.save_annotation_positions(
@@ -113,7 +114,7 @@ class AnnotationWriteCoordinator:
         )
         return True
 
-    def save_text_properties(self, db_path: str, updates: List[tuple]) -> bool:
+    def save_text_properties(self, db_path: str, updates: list[tuple]) -> bool:
         if not updates:
             return True
         if not self._write_svc.save_annotation_text_properties(
@@ -129,7 +130,7 @@ class AnnotationWriteCoordinator:
         )
         return True
 
-    def save_styles(self, db_path: str, updates: List[tuple]) -> bool:
+    def save_styles(self, db_path: str, updates: list[tuple]) -> bool:
         if not updates:
             return True
         if not self._write_svc.save_annotation_styles(
@@ -147,9 +148,9 @@ class AnnotationWriteCoordinator:
     def insert_annotations(
         self,
         bid_ref: BidRef,
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
+    ) -> list[str]:
         self.apply_default_annotation_layer(bid_ref, specs)
         new_uids = self._write_svc.insert_annotations(
             bid_ref.file_path,
@@ -172,7 +173,7 @@ class AnnotationWriteCoordinator:
         return list(new_uids)
 
     def delete_annotations(
-        self, db_path: str, uids: List[str], specs: List[InsertAnnotationSpec]
+        self, db_path: str, uids: list[str], specs: list[InsertAnnotationSpec]
     ) -> bool:
         if not uids:
             return True
@@ -190,7 +191,7 @@ class AnnotationWriteCoordinator:
         return True
 
     def delete_saved_annotations(
-        self, db_path: str, saved_annotations: List[BidAnnotation]
+        self, db_path: str, saved_annotations: list[BidAnnotation]
     ) -> bool:
         if not saved_annotations:
             return True
@@ -215,10 +216,10 @@ class AnnotationWriteCoordinator:
     def insert_saved_annotations(
         self,
         bid_ref: BidRef,
-        saved_annotations: List[BidAnnotation],
+        saved_annotations: list[BidAnnotation],
         *,
         execute_paste: Callable[..., MutationExecutionResult],
-    ) -> List[BidAnnotation]:
+    ) -> list[BidAnnotation]:
         if not saved_annotations:
             return []
         specs = self.annotation_specs_from_saved(saved_annotations)
@@ -247,20 +248,20 @@ class AnnotationWriteCoordinator:
         remap = PasteRefRemap(
             namedview_uids={
                 item.uid: uid
-                for item, uid in zip(saved_annotations, uids)
+                for item, uid in zip(saved_annotations, uids, strict=False)
                 if item.is_namedview
             }
         )
         self.project_inserted_annotations(uids, specs, ref_remap=remap)
         return [
             self.annotation_with_uid(item, uid, ref_remap=remap)
-            for item, uid in zip(saved_annotations, uids)
+            for item, uid in zip(saved_annotations, uids, strict=False)
         ]
 
     @staticmethod
     def _require_complete_identity_batch(
-        inserted_uids: List[str], expected_count: int
-    ) -> List[str]:
+        inserted_uids: list[str], expected_count: int
+    ) -> list[str]:
         result = list(inserted_uids)
         if not result:
             return []
@@ -273,9 +274,9 @@ class AnnotationWriteCoordinator:
 
     def filter_copyable_annotations(
         self,
-        source_annotations: List[BidAnnotation],
-        specs: List[InsertAnnotationSpec],
-    ) -> tuple[List[BidAnnotation], List[InsertAnnotationSpec]]:
+        source_annotations: list[BidAnnotation],
+        specs: list[InsertAnnotationSpec],
+    ) -> tuple[list[BidAnnotation], list[InsertAnnotationSpec]]:
         if len(source_annotations) != len(specs):
             raise ValueError("Copied annotation sources and specs must stay aligned")
         source_named_view_uids = {
@@ -297,7 +298,7 @@ class AnnotationWriteCoordinator:
         }
         pairs = [
             (annotation, spec)
-            for annotation, spec in zip(source_annotations, specs)
+            for annotation, spec in zip(source_annotations, specs, strict=False)
             if annotation.annotation_type != ANNOTATION_TYPE_HOTLINK
             or annotation.hotlink_target_view_uid is None
             or (
@@ -321,7 +322,7 @@ class AnnotationWriteCoordinator:
         self._data_svc.update_named_view_names(renames)
 
     def apply_default_annotation_layer(
-        self, bid_ref: BidRef, specs: List[InsertAnnotationSpec]
+        self, bid_ref: BidRef, specs: list[InsertAnnotationSpec]
     ) -> None:
         if not any(not spec.layer_uid for spec in specs):
             return
@@ -332,10 +333,10 @@ class AnnotationWriteCoordinator:
 
     def project_inserted_annotations(
         self,
-        new_uids: List[str],
-        specs: List[InsertAnnotationSpec],
+        new_uids: list[str],
+        specs: list[InsertAnnotationSpec],
         *,
-        ref_remap: Optional[PasteRefRemap] = None,
+        ref_remap: PasteRefRemap | None = None,
     ) -> None:
         if not new_uids:
             return
@@ -353,9 +354,9 @@ class AnnotationWriteCoordinator:
 
     def project_deleted_annotations(
         self,
-        annotation_keys: List[tuple[str, str]],
+        annotation_keys: list[tuple[str, str]],
         *,
-        page_uids: Optional[List[str]] = None,
+        page_uids: list[str] | None = None,
     ) -> None:
         if not annotation_keys:
             return
@@ -370,12 +371,12 @@ class AnnotationWriteCoordinator:
 
     def _add_inserted_annotations_to_model(
         self,
-        new_uids: List[str],
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
+        new_uids: list[str],
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
     ) -> None:
         annotations = []
-        for uid, spec in zip(new_uids, specs):
+        for uid, spec in zip(new_uids, specs, strict=False):
             position = (
                 normalize_named_view_position(spec.position)
                 if spec.annotation_type == ANNOTATION_TYPE_NAMED_VIEW
@@ -402,8 +403,8 @@ class AnnotationWriteCoordinator:
 
     @staticmethod
     def annotation_specs_from_saved(
-        annotations: List[BidAnnotation],
-    ) -> List[InsertAnnotationSpec]:
+        annotations: list[BidAnnotation],
+    ) -> list[InsertAnnotationSpec]:
         return [
             InsertAnnotationSpec(
                 page_uid=annotation.page_uid,
@@ -437,29 +438,29 @@ class AnnotationWriteCoordinator:
 
     @staticmethod
     def _annotation_page_uids_for_specs(
-        specs: List[InsertAnnotationSpec],
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+    ) -> list[str]:
         return AnnotationWriteCoordinator._unique_ordered(
             str(spec.page_uid) for spec in specs
         )
 
     @staticmethod
-    def _annotation_uids_from_changes(changes: List[tuple]) -> List[str]:
+    def _annotation_uids_from_changes(changes: list[tuple]) -> list[str]:
         return [str(uid) for uid, _annotation_type, _payload in changes]
 
     @staticmethod
-    def _annotation_types_from_changes(changes: List[tuple]) -> List[str]:
+    def _annotation_types_from_changes(changes: list[tuple]) -> list[str]:
         return [str(annotation_type) for _uid, annotation_type, _payload in changes]
 
     @staticmethod
     def _annotation_types_from_specs(
-        specs: List[InsertAnnotationSpec],
-    ) -> List[str]:
+        specs: list[InsertAnnotationSpec],
+    ) -> list[str]:
         return [str(spec.annotation_type) for spec in specs]
 
     @staticmethod
-    def _unique_ordered(values) -> List[str]:
-        result: List[str] = []
+    def _unique_ordered(values) -> list[str]:
+        result: list[str] = []
         seen = set()
         for value in values:
             if value and value not in seen:
@@ -469,9 +470,9 @@ class AnnotationWriteCoordinator:
 
     def publish_annotations_changed_for_pages(
         self,
-        page_uids: List[str],
-        annotation_uids: List[str],
-        annotation_types: List[str],
+        page_uids: list[str],
+        annotation_uids: list[str],
+        annotation_types: list[str],
     ) -> None:
         event_types = [str(annotation_type) for annotation_type in annotation_types]
         affected_page_uids = self._unique_ordered(page_uids)

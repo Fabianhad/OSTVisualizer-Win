@@ -1,6 +1,7 @@
 import logging
 import uuid
-from typing import Callable, Dict, Optional, Tuple
+from collections.abc import Callable
+
 from ...application.dtos.ai_changeset_write_dtos import (
     AiChangesetCommit,
     AiChangesetUndoPlan,
@@ -16,8 +17,6 @@ from ...application.dtos.collaboration_dtos import (
 )
 from ...application.dtos.create_condition_spec_dto import CreateConditionSpec
 from ...domain.entities.ai_changeset import (
-    AiChangeset,
-    ChangesetError,
     ERROR_INVALID_STATE,
     ERROR_SQL_APPLY_UNAVAILABLE,
     ERROR_STALE_CHANGESET,
@@ -33,6 +32,8 @@ from ...domain.entities.ai_changeset import (
     STATUS_REJECTED,
     STATUS_STALE,
     STATUS_UNDONE,
+    AiChangeset,
+    ChangesetError,
     resolved_condition_name,
 )
 from ...domain.entities.ai_takeoff import Assumption, SidecarWriteRefused
@@ -43,8 +44,6 @@ from ...domain.services.uom_service import (
     UOM_CUBIC_YARDS,
     UOM_SQUARE_FEET,
 )
-from .ai_changeset_approval import ApplyOutcome
-from .undo_redo_service import UndoRedoService
 from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
 )
@@ -52,8 +51,6 @@ from ..texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
     AI_CHANGESET_APPLIER_LABEL_AI_SUMMARY,
     AI_CHANGESET_APPLIER_LABEL_AI_TAKEOFFS,
-    AI_CHANGESET_APPLIER_MESSAGE_AI_CHANGESETS_CANNOT_BE_REDONE_ASK,
-    AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_BEING_APPLIED_CANNOT_BE,
     AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_WAITING_FOR_APPROVAL_CANNOT,
     AI_CHANGESET_APPLIER_MESSAGE_A_DISCARDED_CHANGESET_CANNOT_BE_UNDONE,
@@ -61,12 +58,16 @@ from ..texts import (
     AI_CHANGESET_APPLIER_MESSAGE_A_PROPOSED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_REJECTED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_STALE_CHANGESET_CANNOT_BE_UNDONE,
+    AI_CHANGESET_APPLIER_MESSAGE_AI_CHANGESETS_CANNOT_BE_REDONE_ASK,
+    AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_SOMETHING_THIS_CHANGESET_CREATED_WAS_EDITED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_APPLIED_CHANGESET_HAS_NO_RECORD,
-    AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGE_WAS_NOT_SAVED,
+    AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED,
 )
+from .ai_changeset_approval import ApplyOutcome
+from .undo_redo_service import UndoRedoService
 
 logger = logging.getLogger(__name__)
 ERROR_FEATURE_DENIED = "feature_denied"
@@ -102,13 +103,13 @@ class AiChangesetApplier:
         store,
         token_reader,
         access_check: Callable[[AiChangeset], str],
-        layer_uid: Callable[[], Optional[str]],
-        area_uid: Callable[[str], Optional[str]],
+        layer_uid: Callable[[], str | None],
+        area_uid: Callable[[str], str | None],
         session_folder_name: str,
         audit: Callable[[str, dict], None] = lambda _event, _details: None,
-        record_assumptions: Callable[
-            [Tuple[Assumption, ...]], None
-        ] = lambda _items: None,
+        record_assumptions: Callable[[tuple[Assumption, ...]], None] = lambda _items: (
+            None
+        ),
         apply_blocked: Callable[[str], str] = lambda _database_id: "",
         undo_refused: Callable[
             [str, str, Callable[[], bool]], None
@@ -127,8 +128,8 @@ class AiChangesetApplier:
         self._record_assumptions = record_assumptions
         self._apply_blocked = apply_blocked
         self._undo_refused = undo_refused
-        self._session_folders: Dict[Tuple[str, str], str] = {}
-        self._undo_entries: Dict[str, object] = {}
+        self._session_folders: dict[tuple[str, str], str] = {}
+        self._undo_entries: dict[str, object] = {}
 
     def apply(self, changeset: AiChangeset, done: Done) -> None:
         blocked = self._apply_blocked(changeset.database_id)
@@ -230,9 +231,7 @@ class AiChangesetApplier:
             takeoffs=tuple(
                 AiTakeoffWrite(
                     condition_key=(
-                        takeoff.condition_key[len(EXISTING_CONDITION_PREFIX) :]
-                        if takeoff.condition_key.startswith(EXISTING_CONDITION_PREFIX)
-                        else takeoff.condition_key
+                        takeoff.condition_key.removeprefix(EXISTING_CONDITION_PREFIX)
                     ),
                     page_uid=takeoff.page_uid,
                     position=tuple(takeoff.polygon),
@@ -503,7 +502,7 @@ class AiChangesetApplier:
 
     def _read_tokens(
         self, changeset: AiChangeset, resources
-    ) -> Tuple[Tuple[str, str], ...]:
+    ) -> tuple[tuple[str, str], ...]:
         tokens = self._tokens(
             changeset.database_id, changeset.bid_uid, tuple(resources)
         )
@@ -512,7 +511,7 @@ class AiChangesetApplier:
         )
 
     @staticmethod
-    def _slab_spec(condition, layer_uid: Optional[str]) -> CreateConditionSpec:
+    def _slab_spec(condition, layer_uid: str | None) -> CreateConditionSpec:
         return CreateConditionSpec(
             name=resolved_condition_name(condition),
             condition_type=Condition.TYPE_AREA,

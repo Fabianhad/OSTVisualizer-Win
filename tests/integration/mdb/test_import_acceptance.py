@@ -1,16 +1,16 @@
 import tempfile
 import unittest
 from pathlib import Path
+
 import pyodbc
+
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from tests.helpers import skips
 from tests.helpers.mdb.import_export_support import (
-    _ACCESS_DRIVER as _import_export_support__ACCESS_DRIVER,
-    _access_conn_str as _import_export_support__access_conn_str,
     _connect_access_or_skip as _import_export_support__connect_access_or_skip,
 )
-from tests.helpers import skips
 
 
 class ImportAcceptanceRelationshipTests(unittest.TestCase):
@@ -107,7 +107,9 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "relationship.mdb"
             self.assertTrue(
-                database_creator.DatabaseCreator().create_database(db_path, "Relationship")
+                database_creator.DatabaseCreator().create_database(
+                    db_path, "Relationship"
+                )
             )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()
@@ -155,7 +157,9 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "delete_cross_bid_selected_page.mdb"
             self.assertTrue(
-                database_creator.DatabaseCreator().create_database(db_path, "Delete Relationship")
+                database_creator.DatabaseCreator().create_database(
+                    db_path, "Delete Relationship"
+                )
             )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()
@@ -171,8 +175,7 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                     "Keep Me",
                 )
                 cursor.execute(
-                    "INSERT INTO [BidPages] ([UID], [BidUID], [Name]) "
-                    "VALUES (?, ?, ?)",
+                    "INSERT INTO [BidPages] ([UID], [BidUID], [Name]) VALUES (?, ?, ?)",
                     300,
                     100,
                     "Selected Elsewhere",
@@ -205,8 +208,7 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 cursor.execute("SELECT COUNT(*) FROM [BidPages] WHERE [UID]=300")
                 self.assertEqual(cursor.fetchone()[0], 0)
                 cursor.execute(
-                    "SELECT [BidPageSelectedUID] FROM [BidSettings] "
-                    "WHERE [BidUID]=200"
+                    "SELECT [BidPageSelectedUID] FROM [BidSettings] WHERE [BidUID]=200"
                 )
                 self.assertIsNone(cursor.fetchone()[0])
             finally:
@@ -248,7 +250,7 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
             if nested:
                 pages.append(
                     f'<BidPage UID="{page_uid}" BidUID="80" Name="P{page_uid}">'
-                    f'<BidPageSettings>{"".join(nested)}</BidPageSettings>'
+                    f"<BidPageSettings>{''.join(nested)}</BidPageSettings>"
                     f"</BidPage>"
                 )
             else:
@@ -263,7 +265,7 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
         xml = (
             '<XML_ROOT><Bid UID="80" JobName="Mini">'
             f"<BidAreas>{areas}</BidAreas>"
-            f'<BidPages>{"".join(pages)}</BidPages>'
+            f"<BidPages>{''.join(pages)}</BidPages>"
             "</Bid></XML_ROOT>"
         )
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
@@ -366,8 +368,8 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
 
         fake_connection = FakeConnection()
         original_connect = database_creator.pyodbc.connect
-        database_creator.pyodbc.connect = (
-            lambda _connection_string, *, autocommit: fake_connection
+        database_creator.pyodbc.connect = lambda _connection_string, *, autocommit: (
+            fake_connection
         )
         try:
             creator = database_creator.DatabaseCreator()
@@ -406,7 +408,9 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "duplicates.mdb"
             self.assertTrue(
-                database_creator.DatabaseCreator().create_database(db_path, "Duplicates")
+                database_creator.DatabaseCreator().create_database(
+                    db_path, "Duplicates"
+                )
             )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()

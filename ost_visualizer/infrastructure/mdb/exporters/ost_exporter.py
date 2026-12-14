@@ -1,43 +1,46 @@
+import contextlib
 import logging
 import os
 import tempfile
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
 from xml.etree.ElementTree import Element, SubElement
+
 from ....application.dtos.export_dto import (
     ExportErrorCode,
     ExportProgressCallback,
     ExportResultDto,
 )
 from ....application.interfaces.i_uom_service import IUOMService
-from ....domain.services.file_error_reasons import describe_write_failure
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.area import UNASSIGNED_AREA_UID
 from ....domain.entities.condition import Condition
+from ....domain.services.file_error_reasons import describe_write_failure
 from ....domain.services.uom_service import (
     convert_and_round_quantity,
     is_supported_condition_type,
     normalize_uoms_for_calculations,
 )
 from ....domain.utils.position import parse_position
-from ...parsers.ost_serializer import serialize_value
-from ..raw_bid_integrity import (
-    format_integrity_issues,
-    prepare_raw_bid_data_for_export,
-    validate_raw_bid_integrity,
-)
-from ..schema_contract import BID_SECTIONS as _BID_SECTIONS
-from ..schema_contract import BID_TAIL_SECTIONS as _BID_TAIL_SECTIONS
-from ..schema_contract import DATABASE_TO_OST_XML_COLUMN as _COLUMN_NAME_MAP
-from ..schema_contract import GLOBAL_SECTIONS as _GLOBAL_SECTIONS
-from ..schema_contract import PAGE_SECTIONS as _PAGE_SECTIONS
-from ..schema_contract import singular as _singular
 from ....shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
     OST_EXPORTER_LABEL_WRITING_OST,
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
+)
+from ...parsers.ost_serializer import serialize_value
+from ..raw_bid_integrity import (
+    format_integrity_issues,
+    prepare_raw_bid_data_for_export,
+    validate_raw_bid_integrity,
+)
+from ..schema_contract import (
+    BID_SECTIONS as _BID_SECTIONS,
+    BID_TAIL_SECTIONS as _BID_TAIL_SECTIONS,
+    DATABASE_TO_OST_XML_COLUMN as _COLUMN_NAME_MAP,
+    GLOBAL_SECTIONS as _GLOBAL_SECTIONS,
+    PAGE_SECTIONS as _PAGE_SECTIONS,
+    singular as _singular,
 )
 
 logger = logging.getLogger(__name__)
@@ -477,7 +480,7 @@ _OMIT_IF_EMPTY_BY_ELEMENT = {
 }
 _XML_NEWLINE = "\r\n"
 _ALWAYS_SELF_CLOSE_CHILD = frozenset({"BidAreas", "BidTypAreas", "BidTypAreaCounts"})
-_ATTR_ORDER_MAP: Dict[str, List[str]] = {
+_ATTR_ORDER_MAP: dict[str, list[str]] = {
     "BidCondition": _BID_CONDITION_ATTR_ORDER,
     "BidPage": _BID_PAGE_ATTR_ORDER,
     "BidTakeoff": _BID_TAKEOFF_ATTR_ORDER,
@@ -501,10 +504,10 @@ _ATTR_ORDER_MAP: Dict[str, List[str]] = {
 }
 
 
-def _sort_attrs(attrs: Dict[str, str], element_type: str = "") -> Dict[str, str]:
+def _sort_attrs(attrs: dict[str, str], element_type: str = "") -> dict[str, str]:
     attr_order = _ATTR_ORDER_MAP.get(element_type, _PRIORITY_ATTRS)
     seen: set = set()
-    ordered: Dict[str, str] = {}
+    ordered: dict[str, str] = {}
     for key in attr_order:
         if key in attrs:
             ordered[key] = attrs[key]
@@ -515,7 +518,7 @@ def _sort_attrs(attrs: Dict[str, str], element_type: str = "") -> Dict[str, str]
     return ordered
 
 
-def _normalize_nulls(row: Dict[str, str]) -> Dict[str, str]:
+def _normalize_nulls(row: dict[str, str]) -> dict[str, str]:
     result = {}
     for key, value in row.items():
         if value == "NULL":
@@ -527,7 +530,7 @@ def _normalize_nulls(row: Dict[str, str]) -> Dict[str, str]:
     return result
 
 
-def _normalize_table_rows(tables: Dict[str, List]) -> Dict[str, List]:
+def _normalize_table_rows(tables: dict[str, list]) -> dict[str, list]:
     return {
         table_name: [_normalize_nulls(row) for row in rows]
         for table_name, rows in tables.items()
@@ -535,7 +538,7 @@ def _normalize_table_rows(tables: Dict[str, List]) -> Dict[str, List]:
 
 
 def _normalize_condition_uoms_for_bid_system(
-    bid_row: Dict[str, str], bid_tables: Dict[str, List]
+    bid_row: dict[str, str], bid_tables: dict[str, list]
 ) -> None:
     metric = int(bid_row.get("MeasureBase", "0") or "0") == 1
     for condition_row in bid_tables.get("BidConditions", []):
@@ -553,7 +556,7 @@ def _normalize_condition_uoms_for_bid_system(
                 condition_row[key] = str(uom_code)
 
 
-def _filter_empty_attrs(row: Dict[str, str], element_type: str = "") -> Dict[str, str]:
+def _filter_empty_attrs(row: dict[str, str], element_type: str = "") -> dict[str, str]:
     element_omit_fields = _OMIT_IF_EMPTY_BY_ELEMENT.get(element_type, frozenset())
     return {
         key: value
@@ -565,14 +568,14 @@ def _filter_empty_attrs(row: Dict[str, str], element_type: str = "") -> Dict[str
     }
 
 
-def _normalize_column_names(row: Dict[str, str]) -> Dict[str, str]:
+def _normalize_column_names(row: dict[str, str]) -> dict[str, str]:
     return {_COLUMN_NAME_MAP.get(key, key): value for key, value in row.items()}
 
 
 def _build_section(
     parent: Element,
     table_name: str,
-    rows: List[Dict[str, str]],
+    rows: list[dict[str, str]],
 ) -> None:
     container = SubElement(parent, table_name)
     item_tag = _singular(table_name)
@@ -585,18 +588,18 @@ def _build_section(
 
 
 def _group_by_key(
-    rows: List[Dict[str, str]], key: str
-) -> Dict[str, List[Dict[str, str]]]:
-    grouped: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    rows: list[dict[str, str]], key: str
+) -> dict[str, list[dict[str, str]]]:
+    grouped: dict[str, list[dict[str, str]]] = defaultdict(list)
     for row in rows:
         grouped[row.get(key, "")].append(row)
     return grouped
 
 
 def _accumulate_raw_quantities(
-    area_totals: Dict[Tuple[str, str], List[float]],
-    area_key: Tuple[str, str],
-    quantities: Tuple[float, float, float],
+    area_totals: dict[tuple[str, str], list[float]],
+    area_key: tuple[str, str],
+    quantities: tuple[float, float, float],
 ) -> None:
     totals = area_totals.setdefault(area_key, [0.0, 0.0, 0.0])
     for index, quantity in enumerate(quantities):
@@ -612,8 +615,7 @@ def _escape_xml_attr(text: str) -> str:
     text = text.replace(">", "&gt;")
     text = text.replace('"', "&quot;")
     text = text.replace("\r", "&#xd;")
-    text = text.replace("\n", "&#xa;")
-    return text
+    return text.replace("\n", "&#xa;")
 
 
 def _write_element(file_obj, elem: Element) -> None:
@@ -655,7 +657,7 @@ class OstExporter:
         self,
         raw_data: RawBidData,
         output_path: str,
-        on_progress: Optional[ExportProgressCallback] = None,
+        on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         try:
             try:
@@ -705,10 +707,8 @@ class OstExporter:
                 temp_path = ""
             finally:
                 if temp_path:
-                    try:
+                    with contextlib.suppress(FileNotFoundError):
                         os.remove(temp_path)
-                    except FileNotFoundError:
-                        pass
             return ExportResultDto(success=True, format_name="OST")
         except Exception as exc:
             logger.exception("Failed to export OST file to %s", output_path)
@@ -730,8 +730,8 @@ class OstExporter:
     def _build_bid_sections(
         self,
         bid_elem: Element,
-        bid_tables: Dict[str, List],
-        page_tables: Dict[str, List],
+        bid_tables: dict[str, list],
+        page_tables: dict[str, list],
     ) -> None:
         for table_name in _BID_SECTIONS:
             rows = bid_tables.get(table_name, [])
@@ -746,8 +746,8 @@ class OstExporter:
                 _build_section(bid_elem, table_name, sorted_rows)
 
     def _sort_rows(
-        self, table_name: str, rows: List[Dict[str, str]]
-    ) -> List[Dict[str, str]]:
+        self, table_name: str, rows: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
         if not rows:
             return rows
         rows_copy = list(rows)
@@ -789,14 +789,14 @@ class OstExporter:
     def _build_conditions_section(
         self,
         bid_elem: Element,
-        condition_rows: List[Dict[str, str]],
-        bid_tables: Dict[str, List],
-        page_tables: Dict[str, List],
+        condition_rows: list[dict[str, str]],
+        bid_tables: dict[str, list],
+        page_tables: dict[str, list],
     ) -> None:
         container = SubElement(bid_elem, "BidConditions")
         all_takeoffs = page_tables.get("BidTakeoffs", [])
-        takeoffs_by_condition: Dict[str, List[Dict[str, str]]] = defaultdict(list)
-        takeoffs_by_parent: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+        takeoffs_by_condition: dict[str, list[dict[str, str]]] = defaultdict(list)
+        takeoffs_by_parent: dict[str, list[dict[str, str]]] = defaultdict(list)
         for _t in all_takeoffs:
             takeoffs_by_condition[_t.get("BidConditionUID", "")].append(_t)
             takeoffs_by_parent[_t.get("ParentUID", "")].append(_t)
@@ -853,7 +853,7 @@ class OstExporter:
                 )
                 condition_takeoffs = []
             area_container = SubElement(cdn_elem, "BidAreaConditions")
-            area_totals: Dict[Tuple[str, str], List[float]] = {}
+            area_totals: dict[tuple[str, str], list[float]] = {}
             if condition_takeoffs:
                 if condition_type == Condition.TYPE_AREA:
                     main_takeoffs = [
@@ -899,7 +899,7 @@ class OstExporter:
                             depth=depth,
                             thickness=thickness,
                             position=position,
-                            hole_positions=hole_positions if hole_positions else None,
+                            hole_positions=hole_positions or None,
                             attachment_footprint=att_footprint,
                             attachment_perimeter=att_perimeter,
                             rise=rise,
@@ -1014,13 +1014,13 @@ class OstExporter:
     def _build_pages_section(
         self,
         bid_elem: Element,
-        bid_tables: Dict[str, List],
-        page_tables: Dict[str, List],
+        bid_tables: dict[str, list],
+        page_tables: dict[str, list],
     ) -> None:
         pages_container = SubElement(bid_elem, "BidPages")
         page_rows = bid_tables.get("BidPages", [])
         page_rows = self._sort_rows("BidPages", page_rows)
-        grouped_page_data: Dict[str, Dict[str, List]] = {}
+        grouped_page_data: dict[str, dict[str, list]] = {}
         for table_name in _PAGE_SECTIONS:
             rows = page_tables.get(table_name, [])
             by_page = _group_by_key(rows, "BidPageUID")
@@ -1039,7 +1039,7 @@ class OstExporter:
                 _build_section(page_elem, table_name, rows)
 
     def _build_tail_sections(
-        self, bid_elem: Element, bid_tables: Dict[str, List]
+        self, bid_elem: Element, bid_tables: dict[str, list]
     ) -> None:
         for table_name in _BID_TAIL_SECTIONS:
             rows = bid_tables.get(table_name, [])
@@ -1049,9 +1049,9 @@ class OstExporter:
     def _build_global_sections(
         self,
         root: Element,
-        bid_tables: Dict[str, List],
-        global_tables: Dict[str, List],
-        bid_row: Dict[str, str],
+        bid_tables: dict[str, list],
+        global_tables: dict[str, list],
+        bid_row: dict[str, str],
     ) -> None:
         job_status_uid = bid_row.get("JobStatusUID", "")
         condition_rows = bid_tables.get("BidConditions", [])

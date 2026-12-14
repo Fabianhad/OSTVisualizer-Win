@@ -1,5 +1,6 @@
 from pathlib import PureWindowsPath
-from typing import Any, Optional
+from typing import Any
+
 from ..texts import (
     MAIN_WINDOW_TITLE,
     WINDOW_TITLE_TITLE_BID_AND_DATABASE,
@@ -8,10 +9,10 @@ from ..texts import (
 
 
 def format_main_window_title(
-    database_path: Optional[str],
+    database_path: str | None,
     *,
     bid_no: Any = None,
-    bid_name: Optional[str] = None,
+    bid_name: str | None = None,
 ) -> str:
     database_name = _database_filename(database_path)
     if not database_name:
@@ -28,14 +29,14 @@ def format_main_window_title(
     )
 
 
-def _database_filename(database_path: Optional[str]) -> str:
+def _database_filename(database_path: str | None) -> str:
     text = str(database_path or "").strip()
     if not text:
         return ""
     return PureWindowsPath(text).name
 
 
-def _format_bid_label(bid_no: Any, bid_name: Optional[str]) -> str:
+def _format_bid_label(bid_no: Any, bid_name: str | None) -> str:
     number = _format_bid_number(bid_no)
     name = str(bid_name or "").strip()
     if number and name:

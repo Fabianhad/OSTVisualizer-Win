@@ -263,20 +263,22 @@ def _assignments(scope):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     assigned.setdefault(target.id, []).append(node.value)
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            if isinstance(node.target, ast.Name):
-                assigned.setdefault(node.target.id, []).append(node.value)
-        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
-            if isinstance(node.target, ast.Name):
-                assigned.setdefault(node.target.id, []).append(node.value)
+        elif (
+            (isinstance(node, ast.AnnAssign) and node.value is not None)
+            or (isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add))
+        ) and isinstance(node.target, ast.Name):
+            assigned.setdefault(node.target.id, []).append(node.value)
     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
         positional = scope.args.posonlyargs + scope.args.args
         for argument, default in zip(
             positional[len(positional) - len(scope.args.defaults) :],
             scope.args.defaults,
+            strict=False,
         ):
             assigned.setdefault(argument.arg, []).append(default)
-        for argument, default in zip(scope.args.kwonlyargs, scope.args.kw_defaults):
+        for argument, default in zip(
+            scope.args.kwonlyargs, scope.args.kw_defaults, strict=False
+        ):
             if default is not None:
                 assigned.setdefault(argument.arg, []).append(default)
     return assigned
@@ -599,7 +601,7 @@ def _class_attribute_texts(tree, attributes):
 def _dict_text_values(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
+            for key, value in zip(node.keys, node.values, strict=False):
                 if isinstance(key, ast.Constant) and key.value in USER_TEXT_DICT_KEYS:
                     yield from _text_nodes(value)
 
@@ -846,11 +848,12 @@ def _text_defaults(tree):
                 zip(
                     positional[len(positional) - len(node.args.defaults) :],
                     node.args.defaults,
+                    strict=False,
                 )
             ) + [
                 (argument, default)
                 for argument, default in zip(
-                    node.args.kwonlyargs, node.args.kw_defaults
+                    node.args.kwonlyargs, node.args.kw_defaults, strict=False
                 )
                 if default is not None
             ]
@@ -873,22 +876,23 @@ def _text_defaults(tree):
                 ):
                     yield keyword.value
         elif isinstance(node, ast.Dict) and id(node) not in skipped:
-            for key, value in zip(node.keys, node.values):
+            for key, value in zip(node.keys, node.values, strict=False):
                 if not (
                     isinstance(key, ast.Constant)
                     and isinstance(key.value, str)
                     and _is_text_parameter(key.value.lower())
                 ):
                     continue
+                phrase = value
                 if (
                     isinstance(value, ast.Call)
                     and isinstance(value.func, ast.Attribute)
                     and value.func.attr == "get"
                     and len(value.args) > 1
                 ):
-                    value = value.args[1]
-                if _is_display_phrase(value):
-                    yield value
+                    phrase = value.args[1]
+                if _is_display_phrase(phrase):
+                    yield phrase
 
 
 HTML_TAGS = (
@@ -1259,9 +1263,9 @@ def _lower_free_positions(tree):
     for node in ast.walk(tree):
         if id(node) in skipped:
             continue
-        if isinstance(node, ast.Return) and node.value is not None:
-            yield node.value
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+        if (isinstance(node, ast.Return) and node.value is not None) or (
+            isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        ):
             yield node.value
         elif isinstance(node, ast.Dict):
             yield from (value for value in node.values if value is not None)

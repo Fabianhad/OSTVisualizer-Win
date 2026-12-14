@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.page_scale_transform import (
     position_rescale_factor_between_page_scales,
     rescale_position_between_page_scales,
@@ -38,7 +39,7 @@ class AnnotationSnapshotTransformTests(unittest.TestCase):
             rescale_annotation_position_between_page_scales,
         )
 
-        for kind, values, expected_scaled in (
+        for kind, start_values, expected_scaled in (
             (
                 "ink",
                 [0.123456789, 96.0, 48.0, 192.0, 96.0],
@@ -56,6 +57,7 @@ class AnnotationSnapshotTransformTests(unittest.TestCase):
             ),
         ):
             with self.subTest(kind=kind):
+                values = start_values
                 original = list(values)
                 for _ in range(20):
                     scaled = rescale_annotation_position_between_page_scales(

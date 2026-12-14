@@ -7,20 +7,11 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import patch
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
+
 import tests.helpers.mdb.schema_support as access
-from tests.helpers.qt_leaks import (
-    flush_deferred_deletes,
-    leaked_top_levels,
-    live_top_level_ids,
-)
-from tests.integration.ai_takeoff.access_app_support import (
-    CHILD_ENV,
-    in_access_child,
-    seed_access_bid,
-)
-from tests.presentation.windows.test_mesh_view_window import _native_renderer_off
 from ost_visualizer.application.app_controller import AppController
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
@@ -44,6 +35,17 @@ from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.main_window import TAB_INDEX_TAKEOFF, MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
+from tests.helpers.qt_leaks import (
+    flush_deferred_deletes,
+    leaked_top_levels,
+    live_top_level_ids,
+)
+from tests.integration.ai_takeoff.access_app_support import (
+    CHILD_ENV,
+    in_access_child,
+    seed_access_bid,
+)
+from tests.presentation.windows.test_mesh_view_window import _native_renderer_off
 
 
 def _refuse(*_args, **_kwargs):
@@ -343,3 +345,8 @@ class RealWindow:
         self.window.activateWindow()
         widget.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
         pump(0.2)
+
+
+__all__ = [
+    "in_access_child",
+]

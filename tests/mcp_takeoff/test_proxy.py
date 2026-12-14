@@ -12,7 +12,9 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import AI_TAKEOFF_COMMANDS
 from ost_visualizer.mcp_takeoff import main as main_module
 from ost_visualizer.mcp_takeoff.protocol import JsonRpcError
@@ -75,9 +77,8 @@ class TakeoffProxyTests(unittest.TestCase):
     def test_unknown_tools_never_reach_the_app(self):
         client, proxy = self.proxy({})
         for name in ("approve_changeset", "accept_assumption", "get_context", ""):
-            with self.subTest(name=name):
-                with self.assertRaises(JsonRpcError):
-                    proxy.call_tool(name, {})
+            with self.subTest(name=name), self.assertRaises(JsonRpcError):
+                proxy.call_tool(name, {})
         self.assertEqual(client.calls, [])
 
     def test_successful_results_become_text_and_structured_content(self):
@@ -469,6 +470,7 @@ class MainTests(unittest.TestCase):
                 cwd=REPO_ROOT,
                 env=environment,
                 timeout=60,
+                check=False,
             )
         self.assertEqual(
             completed.returncode, 0, completed.stderr.decode("utf-8", "replace")
@@ -497,9 +499,12 @@ class MainTests(unittest.TestCase):
         )
         output = io.BytesIO()
         stdout = io.TextIOWrapper(output, encoding="cp1252")
-        with tempfile.TemporaryDirectory() as directory, patch.object(
-            main_module, "app_data_dir", return_value=Path(directory)
-        ), patch.object(sys, "stdin", stdin), patch.object(sys, "stdout", stdout):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(main_module, "app_data_dir", return_value=Path(directory)),
+            patch.object(sys, "stdin", stdin),
+            patch.object(sys, "stdout", stdout),
+        ):
             self.assertEqual(main_module.main([]), 0)
             stdout.flush()
             main_module.LOGGER.handlers.clear()
@@ -617,9 +622,11 @@ class TakeoffMainLoggingContractTests(unittest.TestCase):
 
     def test_help_describes_the_proxy_and_its_only_option(self):
         stdout = io.StringIO()
-        with patch.dict(os.environ, {"COLUMNS": "300"}), contextlib.redirect_stdout(
-            stdout
-        ), self.assertRaises(SystemExit):
+        with (
+            patch.dict(os.environ, {"COLUMNS": "300"}),
+            contextlib.redirect_stdout(stdout),
+            self.assertRaises(SystemExit),
+        ):
             main_module.parse_args(["--help"])
         lines = [line.strip() for line in stdout.getvalue().splitlines()]
         self.assertIn("Run the OST Visualizer AI takeoff MCP stdio proxy.", lines)
@@ -649,23 +656,27 @@ class TakeoffMainLoggingContractTests(unittest.TestCase):
             recorded.extend(logger.handlers)
             return logger
 
-        with patch.object(main_module, "app_data_dir", return_value=self.directory):
-            with patch.object(main_module, "_configure_logging", configure):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    main_module.main([], stdin=io.StringIO(""), stdout=io.StringIO())
+        with (
+            patch.object(main_module, "app_data_dir", return_value=self.directory),
+            patch.object(main_module, "_configure_logging", configure),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            main_module.main([], stdin=io.StringIO(""), stdout=io.StringIO())
         file_handlers = [h for h in recorded if isinstance(h, logging.FileHandler)]
         self.assertEqual(len(file_handlers), 1)
         self.assertIsNone(file_handlers[0].stream)
         self.assertEqual(main_module.LOGGER.handlers, [])
 
     def test_a_run_logs_its_start_and_releases_its_handlers_when_it_ends(self):
-        with patch.object(main_module, "app_data_dir", return_value=self.directory):
-            with contextlib.redirect_stderr(io.StringIO()):
-                main_module.main(
-                    ["--log-level", "INFO"],
-                    stdin=io.StringIO(""),
-                    stdout=io.StringIO(),
-                )
+        with (
+            patch.object(main_module, "app_data_dir", return_value=self.directory),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            main_module.main(
+                ["--log-level", "INFO"],
+                stdin=io.StringIO(""),
+                stdout=io.StringIO(),
+            )
         self.assertEqual(main_module.LOGGER.handlers, [])
         written = (self.directory / "mcp_takeoff.log").read_text(encoding="utf-8")
         self.assertIn(
@@ -674,16 +685,17 @@ class TakeoffMainLoggingContractTests(unittest.TestCase):
 
     def test_a_real_stdin_is_read_as_utf8_with_a_bom_and_bad_bytes_replaced(self):
         class FakeStdin(io.StringIO):
-            calls = []
+            calls: ClassVar[list] = []
 
             def reconfigure(self, **options):
                 FakeStdin.calls.append(options)
 
-        with patch.object(main_module, "app_data_dir", return_value=self.directory):
-            with patch.object(sys, "stdin", FakeStdin("")), contextlib.redirect_stderr(
-                io.StringIO()
-            ):
-                main_module.main([], stdout=io.StringIO())
+        with (
+            patch.object(main_module, "app_data_dir", return_value=self.directory),
+            patch.object(sys, "stdin", FakeStdin("")),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            main_module.main([], stdout=io.StringIO())
         self.assertEqual(
             FakeStdin.calls, [{"encoding": "utf-8-sig", "errors": "replace"}]
         )
@@ -703,6 +715,7 @@ class EntryScriptTests(unittest.TestCase):
                 cwd=REPO_ROOT,
                 env=environment,
                 timeout=60,
+                check=False,
             )
         self.assertEqual(
             completed.returncode, 0, completed.stderr.decode("utf-8", "replace")
@@ -836,9 +849,11 @@ class ProxyContractTests(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 proxy = self.proxy(result, inline_max_bytes=2000)
-                with patch.object(Path, "open", side_effect=RuntimeError("boom")):
-                    with self.assertRaises(RuntimeError) as caught:
-                        proxy.call_tool(tool, {"page_uid": "p1"})
+                with (
+                    patch.object(Path, "open", side_effect=RuntimeError("boom")),
+                    self.assertRaises(RuntimeError) as caught,
+                ):
+                    proxy.call_tool(tool, {"page_uid": "p1"})
                 self.assertEqual(str(caught.exception), "boom")
 
     def test_the_inline_limit_is_stored_as_an_int_whatever_numeric_type_is_given(self):
@@ -893,11 +908,11 @@ class MainWiringTests(unittest.TestCase):
             handler.close()
 
     def test_the_app_data_folder_is_dot_ost_visualizer_under_the_home_folder(self):
-        with tempfile.TemporaryDirectory() as home:
-            with patch.object(Path, "home", return_value=Path(home)):
-                self.assertEqual(
-                    main_module.app_data_dir(), Path(home) / ".ost_visualizer"
-                )
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.object(Path, "home", return_value=Path(home)),
+        ):
+            self.assertEqual(main_module.app_data_dir(), Path(home) / ".ost_visualizer")
 
     def test_main_connects_the_token_file_and_spills_outputs_under_the_app_data_folder(
         self,
@@ -927,16 +942,18 @@ class MainWiringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             directory = Path(home) / "data"
             stdout = io.StringIO()
-            with patch.object(main_module, "app_data_dir", return_value=directory):
-                with patch.object(main_module, "TakeoffPipeClient", create_client):
-                    with contextlib.redirect_stderr(io.StringIO()):
-                        code = main_module.main(
-                            [],
-                            stdin=io.StringIO(
-                                "".join(json.dumps(item) + "\n" for item in requests)
-                            ),
-                            stdout=stdout,
-                        )
+            with (
+                patch.object(main_module, "app_data_dir", return_value=directory),
+                patch.object(main_module, "TakeoffPipeClient", create_client),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                code = main_module.main(
+                    [],
+                    stdin=io.StringIO(
+                        "".join(json.dumps(item) + "\n" for item in requests)
+                    ),
+                    stdout=stdout,
+                )
             self.assertEqual(code, 0)
             self.assertEqual(created, [directory / "ai_takeoff" / "session.token"])
             self.assertEqual(client.calls, [("list_text", {"page_uid": "p1"})])
@@ -953,17 +970,18 @@ class MainWiringTests(unittest.TestCase):
 
     def test_a_given_stdin_leaves_the_real_stdin_encoding_alone(self):
         class FakeStdin(io.StringIO):
-            calls = []
+            calls: ClassVar[list] = []
 
             def reconfigure(self, **options):
                 FakeStdin.calls.append(options)
 
-        with tempfile.TemporaryDirectory() as home:
-            with patch.object(
-                main_module, "app_data_dir", return_value=Path(home)
-            ), patch.object(sys, "stdin", FakeStdin("")):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    main_module.main([], stdin=io.StringIO(""), stdout=io.StringIO())
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.object(main_module, "app_data_dir", return_value=Path(home)),
+            patch.object(sys, "stdin", FakeStdin("")),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            main_module.main([], stdin=io.StringIO(""), stdout=io.StringIO())
         self.assertEqual(FakeStdin.calls, [])
 
 

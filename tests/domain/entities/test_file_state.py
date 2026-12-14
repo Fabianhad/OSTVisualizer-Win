@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
@@ -262,6 +263,7 @@ class FileStateContainsAndDeduplicateTests(unittest.TestCase):
 
     def test_normalize_path_collapses_segments_and_case(self):
         import os
+
         from ost_visualizer.domain.entities.file_state import normalize_path
 
         self.assertEqual(

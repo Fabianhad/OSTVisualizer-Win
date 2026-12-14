@@ -1,6 +1,6 @@
 from dataclasses import asdict, dataclass, fields
 from math import isfinite
-from typing import Optional
+
 from ...shared.texts import (
     CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
     CREATE_CONDITION_SPEC_DTO_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY,
@@ -17,8 +17,8 @@ class CreateConditionSpec:
     name: str = CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED
     condition_type: int = 0
     backout: bool = False
-    cdn_type_uid: Optional[str] = None
-    layer_uid: Optional[str] = None
+    cdn_type_uid: str | None = None
+    layer_uid: str | None = None
     height: float = 0.0
     width: float = 12.0
     depth: float = 0.0
@@ -50,7 +50,7 @@ class CreateConditionSpec:
     display_dimension: bool = False
     display_name: bool = False
     display_grid_while_drawing: bool = False
-    folder_uid: Optional[str] = None
+    folder_uid: str | None = None
 
 
 _FLOAT_FIELDS = frozenset(

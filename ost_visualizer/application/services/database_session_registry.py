@@ -1,10 +1,12 @@
 from __future__ import annotations
+
 import threading
-from ..dtos.collaboration_dtos import ResourceRef
+
 from ...shared.texts import (
     DATABASE_SESSION_REGISTRY_MESSAGE_DATABASE_AND_SESSION_IDS_ARE_REQUIRED,
     DATABASE_SESSION_REGISTRY_MESSAGE_THIS_SQL_DATABASE_HAS_NO_ACTIVE,
 )
+from ..dtos.collaboration_dtos import ResourceRef
 
 
 class DatabaseSessionRegistry:

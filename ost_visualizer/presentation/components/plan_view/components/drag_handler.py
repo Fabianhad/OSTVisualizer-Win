@@ -1,5 +1,5 @@
 import math
-from typing import List, Optional, Tuple
+
 from PySide6 import QtCore
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsTextItem,
 )
+
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -56,7 +57,7 @@ def _line_line_intersect(
     p2y: float,
     d2x: float,
     d2y: float,
-) -> Optional[Tuple[float, float]]:
+) -> tuple[float, float] | None:
     det = d1x * d2y - d1y * d2x
     if abs(det) < 1e-12:
         return None
@@ -66,7 +67,7 @@ def _line_line_intersect(
 
 class DragHandlerMixin:
     def _build_area_annotation_path(
-        self, annotation_type: str, area_pts: List[Tuple[float, float]]
+        self, annotation_type: str, area_pts: list[tuple[float, float]]
     ) -> QPainterPath:
         path = QPainterPath()
         if not area_pts:
@@ -87,7 +88,7 @@ class DragHandlerMixin:
         return path
 
     def _polygon_edit_geometry_valid(
-        self, new_pos: List[float], area_pts: List[Tuple[float, float]]
+        self, new_pos: list[float], area_pts: list[tuple[float, float]]
     ) -> bool:
         if len(area_pts) < 3 or not polygon_is_valid(area_pts):
             return False
@@ -170,8 +171,8 @@ class DragHandlerMixin:
             self._current_takeoffs[uid], condition
         )
         qcolor = QColor(color_hex)
-        pattern_type = condition.pattern if condition.pattern else 1
-        spacing = condition.spacing if condition.spacing else 4.0
+        pattern_type = condition.pattern or 1
+        spacing = condition.spacing or 4.0
         fill_brush, pattern_items = self._scene_builder.build_pattern_fill(
             path, pattern_type, qcolor, opacity, spacing, 2.0, pattern_angle
         )
@@ -183,7 +184,7 @@ class DragHandlerMixin:
             fill_brush if fill_brush is not None else QBrush(Qt.BrushStyle.NoBrush)
         )
         existing_items = list(self._uid_to_items.get(uid, []))
-        preserved_items: List = []
+        preserved_items: list = []
         for item in existing_items[1:]:
             is_pattern_line = (
                 isinstance(item, QGraphicsPathItem)
@@ -199,7 +200,7 @@ class DragHandlerMixin:
         transform = self._current_page_transform()
         if transform is None:
             transform = path_item.transform()
-        new_items: List = [path_item]
+        new_items: list = [path_item]
         for pattern_item in pattern_items:
             pattern_item.setData(0, uid)
             pattern_item.setData(1, condition.uid)
@@ -221,7 +222,7 @@ class DragHandlerMixin:
         path_item.setPen(QPen(Qt.PenStyle.NoPen))
         path_item.setBrush(QBrush(Qt.BrushStyle.NoBrush))
         existing_items = list(self._uid_to_items.get(uid, []))
-        preserved_items: List = []
+        preserved_items: list = []
         for item in existing_items[1:]:
             if isinstance(item, QGraphicsPathItem):
                 if item.scene() is self._scene:
@@ -232,7 +233,7 @@ class DragHandlerMixin:
                 preserved_items.append(item)
         self._uid_to_items[uid] = [path_item, *preserved_items]
 
-    def scene_to_ost_delta(self, dx: float, dy: float) -> Tuple[float, float]:
+    def scene_to_ost_delta(self, dx: float, dy: float) -> tuple[float, float]:
         cs = self._scene_builder.get_coordinate_system()
         factor = cs.scale_ratio / (72.0 * cs.view_scale)
         transform = self._current_page_transform()
@@ -245,7 +246,7 @@ class DragHandlerMixin:
                 dy = mapped.y() - origin.y()
         return dx * factor, dy * factor
 
-    def ost_to_scene_delta(self, ost_dx: float, ost_dy: float) -> Tuple[float, float]:
+    def ost_to_scene_delta(self, ost_dx: float, ost_dy: float) -> tuple[float, float]:
         cs = self._scene_builder.get_coordinate_system()
         inv_factor = 72.0 * cs.view_scale / cs.scale_ratio
         sdx = ost_dx * inv_factor
@@ -263,12 +264,12 @@ class DragHandlerMixin:
             return val
         return round(val / self._snap_increments) * self._snap_increments
 
-    def intelligent_paste_guided_axes(self) -> Tuple[bool, bool]:
+    def intelligent_paste_guided_axes(self) -> tuple[bool, bool]:
         return False, False
 
     def _snapped_anchor_move(
         self, anchor_x: float, anchor_y: float, ost_dx: float, ost_dy: float
-    ) -> Tuple[float, float]:
+    ) -> tuple[float, float]:
         guided_x, guided_y = self.intelligent_paste_guided_axes()
         return (
             ost_dx if guided_x else self.snap_ost(anchor_x + ost_dx) - anchor_x,
@@ -277,7 +278,7 @@ class DragHandlerMixin:
 
     @staticmethod
     def _positions_meaningfully_different(
-        original: List[float], candidate: List[float]
+        original: list[float], candidate: list[float]
     ) -> bool:
         if len(original) != len(candidate):
             return True
@@ -288,19 +289,21 @@ class DragHandlerMixin:
                 rel_tol=0.0,
                 abs_tol=1e-9,
             )
-            for original_value, candidate_value in zip(original, candidate)
+            for original_value, candidate_value in zip(
+                original, candidate, strict=False
+            )
         )
 
     def compute_new_position(
         self,
-        orig_pos: List[float],
+        orig_pos: list[float],
         ost_dx: float,
         ost_dy: float,
         handle_idx: int,
         corner_count: int,
         move_only_first_pair: bool = False,
         free_mode: bool = False,
-    ) -> List[float]:
+    ) -> list[float]:
         pos = list(orig_pos)
         n_pairs = len(pos) // 2
         if handle_idx == -1:
@@ -393,13 +396,13 @@ class DragHandlerMixin:
 
     def _constrained_edge_resize(
         self,
-        pos: List[float],
+        pos: list[float],
         ost_dx: float,
         ost_dy: float,
         ci0: int,
         ci1: int,
         corner_count: int,
-    ) -> List[float]:
+    ) -> list[float]:
         ex = pos[ci1 * 2] - pos[ci0 * 2]
         ey = pos[ci1 * 2 + 1] - pos[ci0 * 2 + 1]
         edge_len = math.hypot(ex, ey)
@@ -444,7 +447,7 @@ class DragHandlerMixin:
 
     def update_drag_handle_positions(
         self,
-        new_pos: List[float],
+        new_pos: list[float],
         uid: str,
         scene_dx: float = 0.0,
         scene_dy: float = 0.0,
@@ -498,7 +501,7 @@ class DragHandlerMixin:
                         self._pt_to_scene(ctrl_tx[4], ctrl_tx[5])
                     )
         elif condition.is_area:
-            area_pts: List[Tuple[float, float]] = [
+            area_pts: list[tuple[float, float]] = [
                 (tx[i], tx[i + 1]) for i in range(0, len(tx) - 1, 2)
             ]
             is_area_vertex_drag = self._drag_handle_index >= 0 and len(tx) >= 6
@@ -579,7 +582,7 @@ class DragHandlerMixin:
                         path_item.setPos(0.0, 0.0)
                         path_item.setPath(new_path)
                 elif condition.is_linear:
-                    thickness_ost = condition.thickness if condition.thickness else 1.0
+                    thickness_ost = condition.thickness or 1.0
                     thickness_px = max(
                         cs.ost_to_screen_pixels(thickness_ost),
                         MINIMUM_RENDERED_LINEAR_THICKNESS,
@@ -640,11 +643,7 @@ class DragHandlerMixin:
             and self._drag_handle_index >= 0
         )
         if self._drag_item_orig_positions and is_body_move:
-            use_pos = (
-                self._drag_last_valid_new_pos
-                if self._drag_last_valid_new_pos
-                else new_pos
-            )
+            use_pos = self._drag_last_valid_new_pos or new_pos
             if (
                 self._drag_orig_position
                 and len(use_pos) >= 2
@@ -883,10 +882,7 @@ class DragHandlerMixin:
                 break
 
     def _has_child_holes(self, parent_uid: str) -> bool:
-        for t in self._current_takeoffs.values():
-            if t.parent_uid == parent_uid:
-                return True
-        return False
+        return any(t.parent_uid == parent_uid for t in self._current_takeoffs.values())
 
     def _rebuild_parent_with_holes(
         self, parent_uid: str, parent_path: QPainterPath
@@ -926,7 +922,7 @@ class DragHandlerMixin:
     def _attachment_position_valid(
         self,
         takeoff,
-        position: List[float],
+        position: list[float],
         parent_position=None,
         takeoff_positions=None,
         rotation=None,
@@ -980,9 +976,10 @@ class DragHandlerMixin:
             condition = self._current_conditions.get(takeoff.condition_uid)
             if condition is None:
                 continue
-            if condition.is_attachment or (condition.is_area and takeoff.is_hole):
-                if takeoff.is_hole:
-                    affected_parent_uids.add(takeoff.parent_uid)
+            if (
+                condition.is_attachment or (condition.is_area and takeoff.is_hole)
+            ) and takeoff.is_hole:
+                affected_parent_uids.add(takeoff.parent_uid)
             if condition.is_area:
                 affected_parent_uids.add(takeoff.uid)
         if not affected_parent_uids:
@@ -1029,7 +1026,7 @@ class DragHandlerMixin:
         return True
 
     def _validate_parent_contains_holes(
-        self, parent_uid: str, new_parent_pos: List[float]
+        self, parent_uid: str, new_parent_pos: list[float]
     ) -> bool:
         cs = self._scene_builder.get_coordinate_system()
         parent_path = position_polygon_path(cs, new_parent_pos)
@@ -1056,7 +1053,7 @@ class DragHandlerMixin:
     def _validate_hole_position(
         self,
         takeoff,
-        new_pos: List[float],
+        new_pos: list[float],
     ) -> bool:
         cs = self._scene_builder.get_coordinate_system()
         parent = self._current_takeoffs.get(takeoff.parent_uid)

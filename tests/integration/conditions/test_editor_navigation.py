@@ -1,23 +1,12 @@
-from tests.helpers.workspace_state import make_workspace_state_model
-from ost_visualizer.shared.texts import (
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-)
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.handlers.condition_action_handler import (
-    ConditionActionHandler,
-)
-from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
-    EditConditionDialog,
-)
-from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
-from ost_visualizer.presentation.utils.ost_blocking import exec_with_ost_blocking
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.application.dtos.update_condition_dto import (
-    UpdateConditionResultDto,
-)
+import os
+import unittest
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     EditLeaseHandle,
@@ -26,23 +15,28 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceRef,
 )
-from shiboken6 import delete, isValid
-from PySide6 import QtCore, QtWidgets
-from unittest.mock import patch
-from types import SimpleNamespace
-from dataclasses import replace
-import unittest
-import os
-from unittest.mock import Mock, patch
+from ost_visualizer.application.dtos.update_condition_dto import (
+    UpdateConditionResultDto,
+)
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
+from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
+    EditConditionDialog,
+)
+from ost_visualizer.presentation.handlers.condition_action_handler import (
+    ConditionActionHandler,
+)
+from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.utils.ost_blocking import exec_with_ost_blocking
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
+from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    EditLeaseHandle,
-    EditLeaseResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-)
-from PySide6 import QtWidgets
 from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
 )
@@ -368,29 +362,37 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             self.widgets.append(dialog)
             return execute(dialog)
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            capture_dialog,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog."
-            "confirm_save_discard_cancel",
-            return_value=True,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                capture_dialog,
             ),
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog."
+                "confirm_save_discard_cancel",
+                return_value=True,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_edit_requested(["c1"])
         return warnings
 
     def _make_mdb_creation_harness(self, *, foldered):
+        import logging
+
+        from ost_visualizer.application.events.app_events import AppEvents
         from ost_visualizer.application.services.project_write_service import (
             ProjectWriteService,
         )
@@ -413,8 +415,6 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         from ost_visualizer.domain.services.project_data_service import (
             ProjectDataService,
         )
-        from ost_visualizer.application.events.app_events import AppEvents
-        import logging
 
         harness = self._make_harness(foldered=foldered)
         persisted = dict(harness.data.conditions)
@@ -460,8 +460,8 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         service._bid_write_guard = SimpleNamespace(
             blocks_active_locked_bid_write=lambda *_args: False,
         )
-        service._execute_database_mutation = (
-            lambda _db, _resources, operation: SimpleNamespace(
+        service._execute_database_mutation = lambda _db, _resources, operation: (
+            SimpleNamespace(
                 outcome_status=MutationOutcomeStatus.COMMITTED,
                 value=operation(SimpleNamespace(record=lambda *_a, **_k: None)),
             )
@@ -570,7 +570,14 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 original_bid = harness.data.get_bid(harness.bid_ref)
                 warnings = []
 
-                def execute(dialog, _events):
+                def execute(
+                    dialog,
+                    _events,
+                    *,
+                    harness=harness,
+                    original_bid=original_bid,
+                    warnings=warnings,
+                ):
                     self.widgets.append(dialog)
                     dialog._name_edit.setText("Created once")
                     dialog._ref_no_edit.setText("4")
@@ -584,13 +591,16 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                     )
                     return dialog.result()
 
-                with patch(
-                    "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-                    execute,
-                ), patch(
-                    "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                    side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                        message
+                with (
+                    patch(
+                        "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                        execute,
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                        side_effect=lambda _parent, _title, message, *_details, _warnings=warnings, **_options: (
+                            _warnings.append(message)
+                        ),
                     ),
                 ):
                     harness.handler.on_create_requested("f1" if foldered else "")
@@ -615,19 +625,23 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             self.assertFalse(dialog._dirty)
             return dialog.result()
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
             ),
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: dialog_warnings.append(
-                message
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    dialog_warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_create_requested("f1")
@@ -650,22 +664,22 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 harness = self._make_mdb_creation_harness(foldered=True)
                 warnings = []
 
-                def replace_owner(**_event):
-                    model = harness.data.model
-                    if target == "bid":
+                def replace_owner(*, _harness=harness, _target=target, **_event):
+                    model = _harness.data.model
+                    if _target == "bid":
                         model.current_bid = replace(model.current_bid)
-                    elif target == "condition":
+                    elif _target == "condition":
                         model.bid_conditions["4"] = replace(model.bid_conditions["4"])
-                    elif target == "folder":
+                    elif _target == "folder":
                         model.bid_condition_folders["f1"] = replace(
                             model.bid_condition_folders["f1"]
                         )
                     else:
-                        harness.active_bid[0] = BidRef("other.mdb", "7")
+                        _harness.active_bid[0] = BidRef("other.mdb", "7")
 
                 harness.event_bus.subscribe(AppEvents.CONDITIONS_CHANGED, replace_owner)
 
-                def execute(dialog, _events):
+                def execute(dialog, _events, *, harness=harness, warnings=warnings):
                     self.widgets.append(dialog)
                     dialog._name_edit.setText("Committed once")
                     dialog._ref_no_edit.setText("4")
@@ -677,13 +691,16 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                     self.assertEqual(len(harness.writes), 1)
                     return dialog.result()
 
-                with patch(
-                    "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-                    execute,
-                ), patch(
-                    "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                    side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                        message
+                with (
+                    patch(
+                        "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                        execute,
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                        side_effect=lambda _parent, _title, message, *_details, _warnings=warnings, **_options: (
+                            _warnings.append(message)
+                        ),
                     ),
                 ):
                     harness.handler.on_create_requested("f1")
@@ -719,13 +736,16 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             self.assertFalse(dialog._dirty)
             return dialog.result()
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_create_requested("f1")
@@ -744,10 +764,10 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 )
                 uid = "c4" if sql else "4"
 
-                def execute(dialog, _events):
+                def execute(dialog, _events, *, harness=harness, uid=uid):
                     self.widgets.append(dialog)
 
-                    def replace_created_condition():
+                    def replace_created_condition(*, harness=harness, uid=uid):
                         conditions = harness.data.get_bid_conditions()
                         conditions[uid] = replace(conditions[uid])
 
@@ -761,14 +781,17 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                     return dialog.result()
 
                 dialog_warnings = []
-                with patch(
-                    "ost_visualizer.presentation.handlers.condition_action_handler."
-                    "exec_with_ost_blocking",
-                    execute,
-                ), patch(
-                    "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                    side_effect=lambda _parent, _title, message, *_details, **_options: dialog_warnings.append(
-                        message
+                with (
+                    patch(
+                        "ost_visualizer.presentation.handlers.condition_action_handler."
+                        "exec_with_ost_blocking",
+                        execute,
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                        side_effect=lambda _parent, _title, message, *_details, _dialog_warnings=dialog_warnings, **_options: (
+                            _dialog_warnings.append(message)
+                        ),
                     ),
                 ):
                     harness.handler.on_create_requested("f1")
@@ -800,7 +823,9 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 harness = self._make_harness(sql=sql, foldered=True)
                 cleared_selections = []
 
-                def clear_projection_selection():
+                def clear_projection_selection(
+                    *, cleared_selections=cleared_selections, harness=harness
+                ):
                     harness.sidebar.highlight_conditions(set())
                     cleared_selections.append(
                         harness.sidebar.get_selected_condition_uids()
@@ -809,7 +834,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 harness.writer.after_reconstruct = clear_projection_selection
                 observed = []
 
-                def execute(dialog):
+                def execute(dialog, *, harness=harness, observed=observed):
                     dialog._name_edit.setText("First saved")
                     dialog._next_btn.click()
                     observed.append(
@@ -849,18 +874,21 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 if sql:
                     queue_update = harness.writer.queue_conditions_update
 
-                    def enqueue(*args, **kwargs):
+                    def enqueue(
+                        *args, _harness=harness, _queue_update=queue_update, **kwargs
+                    ):
                         QtCore.QTimer.singleShot(
-                            0, lambda: queue_update(*args, **kwargs)
+                            0,
+                            lambda: _queue_update(*args, **kwargs),
                         )
-                        return len(harness.writer.writes) + 1
+                        return len(_harness.writer.writes) + 1
 
                     harness.writer.queue_conditions_update = enqueue
                 errors = []
                 prompts = []
                 warnings = []
 
-                def answer_message_box():
+                def answer_message_box(*, prompts=prompts, warnings=warnings):
                     box = self.app.activeModalWidget()
                     if not isinstance(box, QtWidgets.QMessageBox):
                         return
@@ -871,7 +899,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                         warnings.append(box.text())
                         box.accept()
 
-                def interact():
+                def interact(*, errors=errors, harness=harness):
                     dialog = self.app.activeModalWidget()
                     try:
                         self.assertIsInstance(dialog, EditConditionDialog)
@@ -919,7 +947,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 watchdog = QtCore.QTimer(harness.sidebar)
                 watchdog.setSingleShot(True)
 
-                def close_stuck_modal():
+                def close_stuck_modal(*, errors=errors, watchdog=watchdog):
                     # Turns a modal that never closes (interact() failed before it
                     # could reject the editor) into a reported failure, not a hang.
                     stuck = self.app.activeModalWidget()
@@ -954,7 +982,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 with self.subTest(sql=sql, replaced_uid=replaced_uid):
                     harness = self._make_harness(sql=sql, foldered=True)
 
-                    def execute(dialog):
+                    def execute(dialog, *, harness=harness, replaced_uid=replaced_uid):
                         dialog._name_edit.setText("Saved draft")
                         dialog._next_btn.click()
                         self.assertEqual(dialog._current_uid, "c2")
@@ -1033,15 +1061,15 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         rejected = []
 
         def lose_lease(handle, **overrides):
-            fields = dict(
-                database_id=handle.database_id,
-                draft_id=handle.draft_id,
-                runtime_generation=handle.runtime_generation,
-                operation_id=handle.operation_id,
-                owning_surface=handle.owning_surface,
-                resources=handle.resources,
-                reason="test-lease-loss",
-            )
+            fields = {
+                "database_id": handle.database_id,
+                "draft_id": handle.draft_id,
+                "runtime_generation": handle.runtime_generation,
+                "operation_id": handle.operation_id,
+                "owning_surface": handle.owning_surface,
+                "resources": handle.resources,
+                "reason": "test-lease-loss",
+            }
             fields.update(overrides)
             harness.event_bus.publish(
                 AppEvents.EDIT_LEASE_LOST, loss=EditLeaseLoss(**fields)
@@ -1247,14 +1275,16 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 queue_update = harness.writer.queue_conditions_update
                 failures = [error]
 
-                def flaky(*args, **kwargs):
-                    if failures:
-                        raise failures.pop()
-                    return queue_update(*args, **kwargs)
+                def flaky(
+                    *args, _failures=failures, _queue_update=queue_update, **kwargs
+                ):
+                    if _failures:
+                        raise _failures.pop()
+                    return _queue_update(*args, **kwargs)
 
                 harness.writer.queue_conditions_update = flaky
 
-                def execute(dialog):
+                def execute(dialog, *, harness=harness):
                     dialog._name_edit.setText("Retry me")
                     dialog._on_apply()
                     self.assertEqual(harness.writer.writes, [])
@@ -1346,7 +1376,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             with self.subTest(sql=sql):
                 harness = self._make_harness(sql=sql, foldered=True)
 
-                def execute(dialog):
+                def execute(dialog, *, harness=harness):
                     dialog._next_btn.click()
                     self.assertEqual(dialog._current_uid, "c2")
                     self.assertEqual(
@@ -1409,7 +1439,7 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 with self.subTest(sql=sql, change=change):
                     harness = self._make_harness(sql=sql)
 
-                    def execute(dialog):
+                    def execute(dialog, *, change=change, harness=harness):
                         if change == "delete":
                             harness.data.conditions.pop("c2")
                         else:
@@ -1443,14 +1473,17 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             )
             return QtWidgets.QDialog.DialogCode.Accepted
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_create_requested("f1")
@@ -1475,8 +1508,9 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             {},
             {},
             lambda _uid: False,
-            lambda uid, dto: saves.append((uid, dto))
-            or UpdateConditionResultDto(success=True),
+            lambda uid, dto: (
+                saves.append((uid, dto)) or UpdateConditionResultDto(success=True)
+            ),
             make_workspace_state_model(),
             read_service=_ReadService(),
         )
@@ -1664,9 +1698,13 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 coordinator = harness.handler._coordinator
                 coordinator.placement = SimpleNamespace(
                     is_active=True,
-                    enter=lambda uid, uids: entered.append((uid, list(uids))),
+                    enter=lambda uid, uids, *, entered=entered: entered.append(
+                        (uid, list(uids))
+                    ),
                 )
-                coordinator._is_takeoff_2d_view_active = lambda: active_2d
+                coordinator._is_takeoff_2d_view_active = lambda *, active_2d=active_2d: (
+                    active_2d
+                )
 
                 def execute(dialog):
                     dialog._next_btn.click()
@@ -1697,8 +1735,8 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
                 request_lease = coordinator.request_collaboration_edit
                 pending_grants = []
                 coordinator.request_collaboration_edit = (
-                    lambda database_id, resources, callback, **options: (
-                        pending_grants.append(
+                    lambda database_id, resources, callback, *, _pending_grants=pending_grants, **options: (
+                        _pending_grants.append(
                             (database_id, resources, callback, options)
                         )
                     )
@@ -1741,19 +1779,23 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             harness.active_bid[0] = BidRef("other.mdb", "7")
             return dialog.result()
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
             ),
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: dialog_warnings.append(
-                message
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    dialog_warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_create_requested("f1")
@@ -1792,14 +1834,17 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
             dialog.reject()
             return dialog.result()
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-            side_effect=lambda _parent, _title, message, *_details, **_options: warnings.append(
-                message
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                side_effect=lambda _parent, _title, message, *_details, **_options: (
+                    warnings.append(message)
+                ),
             ),
         ):
             harness.handler.on_create_requested("f1")
@@ -1825,25 +1870,36 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                 bid_owner = SimpleNamespace(measure_base=0)
                 data = SimpleNamespace(
                     is_current_bid_locked=lambda: False,
-                    get_bid_conditions=lambda: conditions,
-                    get_all_takeoffs=lambda: [],
-                    get_current_bid=lambda: bid_owner,
-                    get_bid=lambda _bid_ref: bid_owner,
-                    get_cdn_types=lambda: {},
-                    get_bid_layer_snapshot=lambda: [],
+                    get_bid_conditions=lambda *, conditions=conditions: conditions,
+                    get_all_takeoffs=list,
+                    get_current_bid=lambda *, bid_owner=bid_owner: bid_owner,
+                    get_bid=lambda _bid_ref, *, bid_owner=bid_owner: bid_owner,
+                    get_cdn_types=dict,
+                    get_bid_layer_snapshot=list,
                     get_layer_uids_in_use=lambda: set(),
                 )
                 read = FakeReadService()
                 read.get_cdn_types = lambda _db: {}
                 read.get_merged_bid_layers = lambda _db, _bid: []
 
-                def update(_database, _bid, uid, dto):
+                def update(
+                    _database, _bid, uid, dto, *, conditions=conditions, saves=saves
+                ):
                     conditions[uid] = replace(conditions[uid], **dto.get_changes())
                     saves.append(conditions[uid])
                     return UpdateConditionResultDto(success=True)
 
                 def queue(
-                    database, _bid, uids, changes, completed, *, edit_lease_handle
+                    database,
+                    _bid,
+                    uids,
+                    changes,
+                    completed,
+                    *,
+                    edit_lease_handle,
+                    conditions=conditions,
+                    handles=handles,
+                    saves=saves,
                 ):
                     conditions[uids[0]] = replace(conditions[uids[0]], **changes)
                     saves.append(conditions[uids[0]])
@@ -1858,13 +1914,13 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     )
                     return len(saves)
 
-                def grant(database, resources, completed, **options):
+                def grant(database, resources, completed, *, _saves=saves, **options):
                     completed(
                         EditLeaseResult(
                             True,
                             handle=EditLeaseHandle(
                                 database,
-                                f"draft-{len(saves)}",
+                                f"draft-{len(_saves)}",
                                 1,
                                 options["operation_id"],
                                 options["owning_surface"],
@@ -1887,7 +1943,7 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     end_collaboration_edit=Mock(),
                 )
                 service = SimpleNamespace(
-                    uses_sql_collaboration_mutations=lambda _db: sql,
+                    uses_sql_collaboration_mutations=lambda _db, *, sql=sql: sql,
                     update_condition=update,
                     queue_conditions_update=queue,
                 )
@@ -1896,11 +1952,15 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     service,
                     read,
                     data,
-                    SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
+                    SimpleNamespace(
+                        get_selected_bid_ref=lambda *, bid_ref=bid_ref: bid_ref
+                    ),
                     make_workspace_state_model(),
                 )
 
-                def interact(dialog, _events):
+                def interact(
+                    dialog, _events, *, conditions=conditions, original=original
+                ):
                     dialog.show()
                     try:
                         self.assertIs(dialog._current_condition(), original)
@@ -1919,13 +1979,16 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
 
                 dialog_warnings = []
                 try:
-                    with patch(
-                        "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-                        side_effect=interact,
-                    ), patch(
-                        "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
-                        side_effect=lambda _parent, _title, message, *_details, **_options: dialog_warnings.append(
-                            message
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                            side_effect=interact,
+                        ),
+                        patch(
+                            "ost_visualizer.presentation.dialogs.edit_condition_dialog.show_warning",
+                            side_effect=lambda _parent, _title, message, *_details, _dialog_warnings=dialog_warnings, **_options: (
+                                _dialog_warnings.append(message)
+                            ),
                         ),
                     ):
                         handler.on_edit_requested(["1"])

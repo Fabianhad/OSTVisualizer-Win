@@ -5,6 +5,7 @@ import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.file_results import FileLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
@@ -19,7 +20,6 @@ from ost_visualizer.infrastructure.persistence.repositories import (
     file_project_repository,
 )
 from ost_visualizer.infrastructure.persistence.repositories.file_project_repository import (
-    FileProjectRepository,
     _LoadedFileCache,
 )
 from ost_visualizer.shared.texts import (
@@ -444,8 +444,7 @@ class MdbFileParserTests(unittest.TestCase):
             [record.getMessage() for record in logs.records],
             [
                 "File not loaded: missing.mdb (bid_uid=bid-1)",
-                "Discarding bid load for an unloaded file: missing.mdb "
-                "(bid_uid=bid-1)",
+                "Discarding bid load for an unloaded file: missing.mdb (bid_uid=bid-1)",
             ],
         )
         self.assertEqual(result.bid_pages, {})
@@ -660,8 +659,10 @@ class RepositoryDetailTests(unittest.TestCase):
             (
                 "unknown",
                 RuntimeError("[Microsoft][ODBC Driver] Unrecognized database format"),
-                "The file could not be read. It may be damaged or may not be an OST "
-                "database.",
+                (
+                    "The file could not be read. It may be damaged or may not be an OST "
+                    "database."
+                ),
             ),
             (
                 "missing",

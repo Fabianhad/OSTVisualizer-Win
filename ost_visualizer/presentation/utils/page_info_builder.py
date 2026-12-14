@@ -1,4 +1,3 @@
-from typing import Dict
 from ...domain.entities.page import Page
 
 
@@ -8,7 +7,7 @@ def build_page_info(
     pdf_height_pts: float,
     view_scale: float,
     rotation: int,
-) -> Dict:
+) -> dict:
     return {
         "scale_factor1": page.scale_factor1 or 1.0,
         "scale_factor2": page.scale_factor2 or 1.0,

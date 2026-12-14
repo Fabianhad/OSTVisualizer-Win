@@ -5,6 +5,9 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication
+
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -15,8 +18,6 @@ from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_servic
     PdfTextRequest,
     RenderRequest,
 )
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication
 
 _SERVICE_LOGGER = (
     "ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_service"
@@ -168,16 +169,16 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
             self.assertEqual(renderer.page_calls, [("page.pdf", 0, 1.75, 0)])
             renderer.release.clear()
             renderer.started.clear()
-            frame_args = dict(
-                file_path="page.pdf",
-                page_index=0,
-                scale=2.0,
-                rotation=0,
-                frame_x_pts=0.0,
-                frame_y_pts=0.0,
-                frame_w_pts=100.0,
-                frame_h_pts=100.0,
-            )
+            frame_args = {
+                "file_path": "page.pdf",
+                "page_index": 0,
+                "scale": 2.0,
+                "rotation": 0,
+                "frame_x_pts": 0.0,
+                "frame_y_pts": 0.0,
+                "frame_w_pts": 100.0,
+                "frame_h_pts": 100.0,
+            }
             service.render_frame_async(
                 callback=collector("frame-a"),
                 priority=RenderPriority.VISIBLE_FRAME,
@@ -434,7 +435,10 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
         page = Page(
             uid="p1", name="P1", image_path="page.pdf", overlay_image_path="o.pdf"
         )
-        noop = lambda _result: None
+
+        def noop(_result):
+            return None
+
         entry_points = {
             "page": lambda: service.render_page_async("page.pdf", 0, 1.0, 0, noop),
             "frame": lambda: service.render_frame_async(
@@ -450,9 +454,11 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
             "pdf_text": lambda: service.extract_pdf_text_async("page.pdf", 0, noop),
         }
         for name, submit in entry_points.items():
-            with self.subTest(entry_point=name):
-                with self.assertRaisesRegex(RuntimeError, "shut down"):
-                    submit()
+            with (
+                self.subTest(entry_point=name),
+                self.assertRaisesRegex(RuntimeError, "shut down"),
+            ):
+                submit()
         self.assertEqual(service._active_requests, {})
 
 
@@ -479,19 +485,21 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         renderer = SolidRenderer()
         service = self._service(renderer)
         cases = (
-            ("plain", dict(), "#ff0000"),
-            ("inverted", dict(invert=True), "#00ffff"),
+            ("plain", {}, "#ff0000"),
+            ("inverted", {"invert": True}, "#00ffff"),
             (
                 "inversion deferred downstream",
-                dict(invert=True, apply_invert_effect=False),
+                {"invert": True, "apply_invert_effect": False},
                 "#ff0000",
             ),
         )
         for index, (name, effects, expected) in enumerate(cases):
             with self.subTest(case=name):
                 result = self._run(
-                    lambda callback: service.render_page_async(
-                        f"page-{index}.pdf", 0, 1.0, 0, callback, **effects
+                    lambda callback, *, effects=effects, index=index: (
+                        service.render_page_async(
+                            f"page-{index}.pdf", 0, 1.0, 0, callback, **effects
+                        )
                     )
                 )
                 self.assertTrue(result.success)
@@ -694,21 +702,21 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         self.assertTrue(any("callback failed" in line for line in captured.output))
 
     def _bare_request(self, request_type, **overrides):
-        values = dict(
-            request_id="r1",
-            request_type=request_type,
-            file_path="page.pdf",
-            page_index=0,
-            scale=1.0,
-            rotation=0,
-            tint_rgb=None,
-            invert=False,
-            bitonal=False,
-            priority=0,
-            page_entity=None,
-            bid_ref=None,
-            callback=lambda _result: None,
-        )
+        values = {
+            "request_id": "r1",
+            "request_type": request_type,
+            "file_path": "page.pdf",
+            "page_index": 0,
+            "scale": 1.0,
+            "rotation": 0,
+            "tint_rgb": None,
+            "invert": False,
+            "bitonal": False,
+            "priority": 0,
+            "page_entity": None,
+            "bid_ref": None,
+            "callback": lambda _result: None,
+        }
         values.update(overrides)
         return RenderRequest(**values)
 
@@ -871,7 +879,10 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         self.assertTrue(request.wait_for_in_flight)
         service = self._service(SolidRenderer(), num_workers=0)
         page = Page(uid="p", name="P", overlay_image_path="o.pdf")
-        noop = lambda _result: None
+
+        def noop(_result):
+            return None
+
         defaults = {
             "page": service._active_requests[
                 service.render_page_async("a.pdf", 0, 1.0, 0, noop)
@@ -964,7 +975,10 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
 
     def test_entry_points_build_requests_with_documented_type_and_priority(self):
         service = self.service
-        noop = lambda _result: None
+
+        def noop(_result):
+            return None
+
         page = self._page()
         submitted = {
             "page": service.render_page_async("a.pdf", 1, 2.0, 90, noop),
@@ -1012,7 +1026,9 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
         )
 
     def test_overlay_request_is_blue_tinted_only_in_comparison_mode(self):
-        noop = lambda _result: None
+        def noop(_result):
+            return None
+
         page = self._page()
         comparison = self.service._active_requests[
             self.service.render_overlay_async(page, 2, 0, 1.0, noop)
@@ -1029,7 +1045,10 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
 
     def test_composite_requests_snapshot_the_page_at_submission_time(self):
         page = self._page()
-        noop = lambda _result: None
+
+        def noop(_result):
+            return None
+
         composite = self.service._active_requests[
             self.service.render_composite_async(page, None, 2.0, 0, noop)
         ]
@@ -1051,7 +1070,10 @@ class PdfRenderingRequestSchedulingTests(unittest.TestCase):
 
     def test_queue_orders_by_priority_then_submission_order(self):
         service = self.service
-        noop = lambda _result: None
+
+        def noop(_result):
+            return None
+
         prefetch = service.render_page_async(
             "a.pdf", 0, 1.0, 0, noop, RenderPriority.NEARBY_PREFETCH
         )

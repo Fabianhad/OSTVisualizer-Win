@@ -1,7 +1,12 @@
 import uuid
-from typing import List
+from typing import ClassVar
+
 from ....application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ....domain.entities.area import is_unassigned_area_uid
+from ....shared.texts import (
+    TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS,
+    TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_SAVING_FOR,
+)
 from ...database.bid_owned_identity import (
     require_existing_bid_scoped_uid_matches,
     require_existing_unique_bid_owned_uid_matches,
@@ -16,10 +21,6 @@ from .constants import (
 )
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_position
-from ....shared.texts import (
-    TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS,
-    TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_SAVING_FOR,
-)
 
 
 class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
@@ -47,7 +48,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             "TypGroupMarkerUID",
         }
     )
-    _TAKEOFF_TEXT_PROPERTY_COLUMNS = {
+    _TAKEOFF_TEXT_PROPERTY_COLUMNS: ClassVar[dict] = {
         "dimension_font_name": "FontName",
         "dimension_font_color": "FontColor",
         "dimension_font_size": "FontSize",
@@ -70,7 +71,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
     )
 
     def save_takeoffs_area(
-        self, db_path: str, takeoff_uids: List[str], area_uid: str
+        self, db_path: str, takeoff_uids: list[str], area_uid: str
     ) -> bool:
         try:
             area_val = None if is_unassigned_area_uid(area_uid) else int(area_uid)
@@ -88,7 +89,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
         )
 
     def save_takeoffs_condition(
-        self, db_path: str, takeoff_uids: List[str], condition_uid: str
+        self, db_path: str, takeoff_uids: list[str], condition_uid: str
     ) -> bool:
         try:
             condition_val = int(condition_uid)
@@ -110,7 +111,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
     def _update_selected_takeoffs_value(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         column: str,
         value,
         label: str,
@@ -201,7 +202,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             )
 
     def set_takeoffs_negative(
-        self, db_path: str, takeoff_uids: List[str], is_negative: bool
+        self, db_path: str, takeoff_uids: list[str], is_negative: bool
     ) -> bool:
         return self._update_selected_takeoffs_value(
             db_path,
@@ -215,7 +216,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
         self,
         db_path: str,
         takeoff_uid: str,
-        position: List[float],
+        position: list[float],
         curve: int,
     ) -> bool:
         try:
@@ -246,7 +247,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             self.logger.exception("Failed to set takeoff curve in %s", db_path)
             return False
 
-    def save_takeoff_positions(self, db_path: str, positions: List[tuple]) -> bool:
+    def save_takeoff_positions(self, db_path: str, positions: list[tuple]) -> bool:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -273,7 +274,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
-    def save_takeoff_rotations(self, db_path: str, rotations: List[tuple]) -> bool:
+    def save_takeoff_rotations(self, db_path: str, rotations: list[tuple]) -> bool:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -298,7 +299,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
-    def save_takeoff_text_properties(self, db_path: str, updates: List[tuple]) -> bool:
+    def save_takeoff_text_properties(self, db_path: str, updates: list[tuple]) -> bool:
         if not updates:
             return True
         try:
@@ -335,7 +336,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
-    def delete_takeoffs(self, db_path: str, takeoff_uids: List[str]) -> bool:
+    def delete_takeoffs(self, db_path: str, takeoff_uids: list[str]) -> bool:
         try:
             uids = self._normalize_int_uids(takeoff_uids, "takeoff")
         except ValueError as exc:
@@ -425,8 +426,8 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
         self,
         db_path: str,
         bid_uid: str,
-        takeoff_specs: List[InsertTakeoffSpec],
-    ) -> List[str]:
+        takeoff_specs: list[InsertTakeoffSpec],
+    ) -> list[str]:
         if not takeoff_specs:
             return []
         try:
@@ -507,7 +508,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 allocated_uids = self._next_uids_preserving_references(
                     cursor, schema, "BidTakeoffs", len(takeoff_specs)
                 )
-                for spec, new_uid in zip(takeoff_specs, allocated_uids):
+                for spec, new_uid in zip(takeoff_specs, allocated_uids, strict=False):
                     position_bytes = encode_position(
                         spec.position,
                         preserve_indices=frozenset(range(len(spec.position))),

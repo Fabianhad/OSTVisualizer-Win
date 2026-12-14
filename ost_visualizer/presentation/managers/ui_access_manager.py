@@ -1,6 +1,8 @@
+import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Callable, FrozenSet, List, Optional, Tuple
+
 from ...application.dtos.collaboration_dtos import ResourceRef
 from ...application.events.app_events import AppEvents
 from ...domain.entities.file_state import normalize_path
@@ -43,7 +45,7 @@ class Feature(Enum):
 class PlanSurfaceAccessContext:
     surface_id: str
     database_id: str
-    bid_ref: Optional[BidRef]
+    bid_ref: BidRef | None
     page_uid: str
     annotation_layer_visible: bool
 
@@ -66,7 +68,7 @@ class PlanSurfaceAccessState:
     can_edit_page_settings: bool = False
 
 
-_OST_BLOCKED: FrozenSet[Feature] = frozenset(
+_OST_BLOCKED: frozenset[Feature] = frozenset(
     {
         Feature.DELETE_BID,
         Feature.DUPLICATE_BID,
@@ -89,7 +91,7 @@ _OST_BLOCKED: FrozenSet[Feature] = frozenset(
         Feature.EDIT_ANNOTATION_TEXT,
     }
 )
-_LOCK_BLOCKED: FrozenSet[Feature] = frozenset(
+_LOCK_BLOCKED: frozenset[Feature] = frozenset(
     {
         Feature.EDIT_CONDITION_STRUCTURE,
         Feature.EDIT_PAGE_SETTINGS,
@@ -103,7 +105,7 @@ _LOCK_BLOCKED: FrozenSet[Feature] = frozenset(
         Feature.EDIT_ANNOTATION_TEXT,
     }
 )
-_LICENSE_REQUIRED: FrozenSet[Feature] = frozenset(
+_LICENSE_REQUIRED: frozenset[Feature] = frozenset(
     {
         Feature.VIEW_3D,
         Feature.SELECT_PLAN_ITEMS,
@@ -131,7 +133,7 @@ _LICENSE_REQUIRED: FrozenSet[Feature] = frozenset(
         Feature.AI_TAKEOFF,
     }
 )
-_REQUIRES_BID: FrozenSet[Feature] = frozenset(
+_REQUIRES_BID: frozenset[Feature] = frozenset(
     {
         Feature.COVER_SHEET,
         Feature.DUPLICATE_BID,
@@ -151,19 +153,19 @@ _REQUIRES_BID: FrozenSet[Feature] = frozenset(
         Feature.AI_TAKEOFF,
     }
 )
-_REQUIRES_ANY_SELECTION: FrozenSet[Feature] = frozenset(
+_REQUIRES_ANY_SELECTION: frozenset[Feature] = frozenset(
     {
         Feature.EDIT_PROJECT_TREE_STRUCTURE,
         Feature.EDIT_CONDITION_STRUCTURE,
         Feature.IMPORT,
     }
 )
-_REQUIRES_DATABASE: FrozenSet[Feature] = frozenset(
+_REQUIRES_DATABASE: frozenset[Feature] = frozenset(
     {
         Feature.UNLOAD_FILE,
     }
 )
-_PLACEMENT_BLOCKED: FrozenSet[Feature] = frozenset(
+_PLACEMENT_BLOCKED: frozenset[Feature] = frozenset(
     {
         Feature.DELETE_BID,
         Feature.DUPLICATE_BID,
@@ -189,7 +191,7 @@ _PLACEMENT_BLOCKED: FrozenSet[Feature] = frozenset(
         Feature.EDIT_ANNOTATION_TEXT,
     }
 )
-_TEXT_EDIT_BLOCKED: FrozenSet[Feature] = frozenset(
+_TEXT_EDIT_BLOCKED: frozenset[Feature] = frozenset(
     {
         Feature.DELETE_BID,
         Feature.DUPLICATE_BID,
@@ -213,7 +215,7 @@ _TEXT_EDIT_BLOCKED: FrozenSet[Feature] = frozenset(
         Feature.EDIT_MASTER_DATA,
     }
 )
-_DATABASE_EDIT_FEATURES: FrozenSet[Feature] = frozenset(
+_DATABASE_EDIT_FEATURES: frozenset[Feature] = frozenset(
     {
         Feature.DELETE_BID,
         Feature.DUPLICATE_BID,
@@ -254,9 +256,9 @@ class UIAccessManager:
         self._database_capability_service = database_capability_service
         self._ost_active: bool = False
         self._surface_interactions: dict[str, _PlanSurfaceInteractionState] = {}
-        self._access_state_listeners: List[Callable[[], None]] = []
+        self._access_state_listeners: list[Callable[[], None]] = []
         self._placement_coordinator = None
-        self._subscriptions: List[Tuple] = []
+        self._subscriptions: list[tuple] = []
         self._subscribe(AppEvents.OST_STATUS_CHANGED, self._on_ost_status_changed)
         self._subscribe(
             AppEvents.LICENSE_STATUS_CHANGED, self._on_license_status_changed
@@ -327,7 +329,7 @@ class UIAccessManager:
         )
 
     def _is_active_locked_bid_project(
-        self, database_id: str, project_uids: List[str]
+        self, database_id: str, project_uids: list[str]
     ) -> bool:
         if not self._bid_locked:
             return False
@@ -414,10 +416,8 @@ class UIAccessManager:
             self._access_state_listeners.append(callback)
 
     def unsubscribe_access_state_changed(self, callback: Callable[[], None]) -> None:
-        try:
+        with contextlib.suppress(ValueError):
             self._access_state_listeners.remove(callback)
-        except ValueError:
-            pass
 
     def current_plan_surface_context(self) -> PlanSurfaceAccessContext:
         bid_ref = (
@@ -521,14 +521,14 @@ class UIAccessManager:
     def can_edit_bid_job_status(self, bid_ref: BidRef) -> bool:
         return self._is_bid_action_allowed(Feature.EDIT_BID_JOB_STATUS, bid_ref)
 
-    def can_delete_bids(self, bid_refs: List[BidRef]) -> bool:
+    def can_delete_bids(self, bid_refs: list[BidRef]) -> bool:
         return bool(bid_refs) and all(
             not self._is_trashing_active_locked_bid(bid_ref)
             and self._is_bid_action_allowed(Feature.DELETE_BID, bid_ref)
             for bid_ref in bid_refs
         )
 
-    def can_edit_bid_structure(self, bid_refs: List[BidRef]) -> bool:
+    def can_edit_bid_structure(self, bid_refs: list[BidRef]) -> bool:
         return bool(bid_refs) and all(
             not self._is_active_locked_bid(bid_ref)
             and not self._feature_blocked(
@@ -557,7 +557,7 @@ class UIAccessManager:
             database_id=file_path,
         )
 
-    def can_delete_projects(self, database_id: str, project_uids: List[str]) -> bool:
+    def can_delete_projects(self, database_id: str, project_uids: list[str]) -> bool:
         if not database_id or not project_uids:
             return False
         if self._is_active_locked_bid_project(database_id, project_uids):
@@ -673,7 +673,7 @@ class UIAccessManager:
         self,
         feature: Feature,
         database_id: str,
-        bid_refs: List[BidRef],
+        bid_refs: list[BidRef],
         target_project_uid: str | None,
     ) -> bool:
         if feature not in (Feature.DELETE_BID, Feature.DUPLICATE_BID):
@@ -797,11 +797,12 @@ class UIAccessManager:
     def _cancel_place_if_blocked(self) -> None:
         if not self._ui_state_manager:
             return
-        if self._ui_state_manager.place_condition_uid and not self.is_allowed(
-            Feature.PLACE_PLAN_ITEMS
+        if (
+            self._ui_state_manager.place_condition_uid
+            and not self.is_allowed(Feature.PLACE_PLAN_ITEMS)
+            and self._placement_coordinator
         ):
-            if self._placement_coordinator:
-                self._placement_coordinator.force_exit()
+            self._placement_coordinator.force_exit()
 
     def _subscribe(self, event_type, callback) -> None:
         self._event_bus.subscribe(event_type, callback)
@@ -811,8 +812,8 @@ class UIAccessManager:
         self,
         surface_id: str,
         *,
-        area_placement_active: Optional[bool] = None,
-        inline_text_edit_active: Optional[bool] = None,
+        area_placement_active: bool | None = None,
+        inline_text_edit_active: bool | None = None,
     ) -> None:
         if not surface_id:
             return

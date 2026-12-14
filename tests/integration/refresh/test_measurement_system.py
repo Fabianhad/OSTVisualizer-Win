@@ -3,9 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
 from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
@@ -14,21 +12,12 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
-    CALC_LINEAR_BOTH_SIDES,
-    CALC_LINEAR_LENGTH,
-    CALC_VOLUME,
     UOM_CUBIC_FEET,
-    UOM_EACH,
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_M2,
     UOM_M3,
     UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
-    normalize_condition_uoms_for_system,
 )
 from tests.integration.quantities.uom_support import (
     _app as _uom_support__app,
@@ -77,7 +66,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
             bid_conditions={condition.uid: condition},
             find_bid_info=lambda _bid_ref: refreshed_info,
             set_hierarchy=lambda _hierarchy: None,
-            get_all_pages=lambda: [],
+            get_all_pages=list,
             projects=[],
         )
         service = ProjectDataService(model)

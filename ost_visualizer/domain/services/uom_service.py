@@ -1,7 +1,5 @@
 import math
-from typing import List, Optional, Tuple
-from ..entities.condition import Condition
-from .dimension_format_service import MM_PER_INCH
+
 from ...shared.texts import (
     UOM_SERVICE_LABEL_AREA,
     UOM_SERVICE_LABEL_AREA_COUNTS,
@@ -14,9 +12,9 @@ from ...shared.texts import (
     UOM_SERVICE_LABEL_PERIMETER_PLUS_ATTACHMENTS_PERIMETER,
     UOM_SERVICE_LABEL_PERIMETER_WITHOUT_BACKOUT_PERIMETERS,
     UOM_SERVICE_LABEL_SEGMENT_COUNT,
+    UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDE_DUCT,
     UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDES,
     UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDES_TOP_AND,
-    UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDE_DUCT,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_ENDS,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_SIDES,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_WIDTH_SIDES,
@@ -32,6 +30,8 @@ from ...shared.texts import (
     UOM_SERVICE_LABEL_VOLUME_IGNORE_BACKOUT_VOLUME,
     UOM_SERVICE_LABEL_VOLUME_MINUS_ATTACHMENTS,
 )
+from ..entities.condition import Condition
+from .dimension_format_service import MM_PER_INCH
 
 UOM_EACH = 0
 UOM_INCHES = 1
@@ -95,7 +95,7 @@ def is_metric_uom(code: int) -> bool:
     return code in _METRIC_UOMS
 
 
-COUNT_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
+COUNT_QUANTITY_OPTIONS: list[tuple[int, str]] = [
     (CALC_COUNT, UOM_SERVICE_LABEL_COUNT),
     (CALC_HEIGHT_OR_LENGTH, UOM_SERVICE_LABEL_TOTAL_HEIGHT),
     (13, UOM_SERVICE_LABEL_PERIMETER),
@@ -107,7 +107,7 @@ COUNT_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
     (CALC_ALL_SIDES_PLUS_TB, UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDES_TOP_AND),
     (CALC_VOLUME, UOM_SERVICE_LABEL_VOLUME),
 ]
-LINEAR_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
+LINEAR_QUANTITY_OPTIONS: list[tuple[int, str]] = [
     (CALC_LINEAR_LENGTH, UOM_SERVICE_LABEL_LENGTH),
     (2, UOM_SERVICE_LABEL_SEGMENT_COUNT),
     (3, UOM_SERVICE_LABEL_SURFACE_AREA_SINGLE_SIDE),
@@ -119,7 +119,7 @@ LINEAR_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
     (9, UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDE_DUCT),
     (CALC_VOLUME, UOM_SERVICE_LABEL_VOLUME),
 ]
-AREA_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
+AREA_QUANTITY_OPTIONS: list[tuple[int, str]] = [
     (CALC_AREA, UOM_SERVICE_LABEL_AREA),
     (34, UOM_SERVICE_LABEL_AREA_IGNORE_BACKOUT_AREAS),
     (12, UOM_SERVICE_LABEL_AREA_MINUS_ATTACHMENTS),
@@ -134,31 +134,31 @@ AREA_QUANTITY_OPTIONS: List[Tuple[int, str]] = [
     (35, UOM_SERVICE_LABEL_VOLUME_IGNORE_BACKOUT_VOLUME),
     (22, UOM_SERVICE_LABEL_VOLUME_MINUS_ATTACHMENTS),
 ]
-_COUNT_UOMS: List[Tuple[int, str]] = [(UOM_EACH, "EA")]
-_LENGTH_UOMS: List[Tuple[int, str]] = [
+_COUNT_UOMS: list[tuple[int, str]] = [(UOM_EACH, "EA")]
+_LENGTH_UOMS: list[tuple[int, str]] = [
     (UOM_LINEAR_FEET, "LF"),
     (UOM_LINEAR_YARDS, "LY"),
     (UOM_INCHES, "IN"),
 ]
-_AREA_UOMS: List[Tuple[int, str]] = [
+_AREA_UOMS: list[tuple[int, str]] = [
     (UOM_SQUARE_FEET, "SF"),
     (UOM_SQUARE_YARDS, "SY"),
     (UOM_SQUARE_ROOFING, "SQ"),
     (UOM_SQUARE_INCHES, "IN²"),
 ]
-_VOLUME_UOMS: List[Tuple[int, str]] = [
+_VOLUME_UOMS: list[tuple[int, str]] = [
     (UOM_CUBIC_FEET, "CF"),
     (UOM_CUBIC_YARDS, "CY"),
 ]
-_LENGTH_UOMS_METRIC: List[Tuple[int, str]] = [
+_LENGTH_UOMS_METRIC: list[tuple[int, str]] = [
     (UOM_M, "m"),
     (UOM_MM, "mm"),
 ]
-_AREA_UOMS_METRIC: List[Tuple[int, str]] = [
+_AREA_UOMS_METRIC: list[tuple[int, str]] = [
     (UOM_M2, "m²"),
     (UOM_MM2, "mm²"),
 ]
-_VOLUME_UOMS_METRIC: List[Tuple[int, str]] = [
+_VOLUME_UOMS_METRIC: list[tuple[int, str]] = [
     (UOM_M3, "m³"),
     (UOM_MM3, "mm³"),
 ]
@@ -195,7 +195,7 @@ _CALC_VOLUME = {CALC_VOLUME, CALC_AREA_VOLUME, 22, 35}
 
 def get_valid_uoms_for_calc_type(
     calc_type: int, metric: bool = False
-) -> List[Tuple[int, str]]:
+) -> list[tuple[int, str]]:
     if calc_type in _CALC_COUNT or calc_type == 0:
         return _COUNT_UOMS
     if calc_type in _CALC_LENGTH:
@@ -209,7 +209,7 @@ def get_valid_uoms_for_calc_type(
 
 def get_quantity_options_for_type(
     condition_type: int,
-) -> List[Tuple[int, str]]:
+) -> list[tuple[int, str]]:
     if condition_type == Condition.TYPE_COUNT:
         return COUNT_QUANTITY_OPTIONS
     if condition_type == Condition.TYPE_LINEAR:
@@ -242,8 +242,8 @@ _UOM_DIVISORS = {
 
 
 def calculate_net_area_sf(
-    position: List[float],
-    hole_positions: Optional[List[List[float]]] = None,
+    position: list[float],
+    hole_positions: list[list[float]] | None = None,
 ) -> float:
     area_sq_in = _calc_polygon_area_sq_inches(position)
     if hole_positions:
@@ -252,14 +252,11 @@ def calculate_net_area_sf(
     return convert_to_uom(max(0.0, area_sq_in), UOM_SQUARE_FEET)
 
 
-def vertices_from_position(position: List[float]) -> List[Tuple[float, float]]:
-    vertices = []
-    for i in range(0, len(position) - 1, 2):
-        vertices.append((position[i], position[i + 1]))
-    return vertices
+def vertices_from_position(position: list[float]) -> list[tuple[float, float]]:
+    return [(position[i], position[i + 1]) for i in range(0, len(position) - 1, 2)]
 
 
-def calculate_polygon_area(vertices: List[Tuple[float, float]]) -> float:
+def calculate_polygon_area(vertices: list[tuple[float, float]]) -> float:
     n = len(vertices)
     if n < 3:
         return 0.0
@@ -301,8 +298,8 @@ def normalize_uom_for_system(uom_code: int, metric: bool) -> int:
 
 
 def normalize_uoms_for_system(
-    uom_codes: Tuple[int, ...], metric: bool
-) -> Tuple[int, ...]:
+    uom_codes: tuple[int, ...], metric: bool
+) -> tuple[int, ...]:
     return tuple(normalize_uom_for_system(code, metric) for code in uom_codes)
 
 
@@ -317,13 +314,13 @@ def normalize_uom_for_calculation(calc_type: int, uom_code: int, metric: bool) -
 
 
 def normalize_uoms_for_calculations(
-    calc_types: Tuple[int, ...],
-    uom_codes: Tuple[int, ...],
+    calc_types: tuple[int, ...],
+    uom_codes: tuple[int, ...],
     metric: bool,
-) -> Tuple[int, ...]:
+) -> tuple[int, ...]:
     return tuple(
         normalize_uom_for_calculation(calc_type, uom_code, metric)
-        for calc_type, uom_code in zip(calc_types, uom_codes)
+        for calc_type, uom_code in zip(calc_types, uom_codes, strict=False)
     )
 
 
@@ -412,7 +409,7 @@ def _quadratic_curve_points(
     cx: float,
     cy: float,
     segments: int,
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     points = []
     for i in range(segments + 1):
         t = i / segments
@@ -426,7 +423,7 @@ def _quadratic_curve_points(
     return points
 
 
-def _process_curved_position(position: List[float]) -> Tuple[float, ...]:
+def _process_curved_position(position: list[float]) -> tuple[float, ...]:
     x1, y1, x2, y2, cx, cy = position[:6]
     if len(position) >= 7:
         offset = -position[6]
@@ -476,7 +473,7 @@ def _control_is_at_an_end(
 
 def _straight_chord_points(
     x1: float, y1: float, x2: float, y2: float, segments: int
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     points = []
     for i in range(segments + 1):
         t = i / segments
@@ -493,7 +490,7 @@ def _advanced_curve_points(
     cx: float,
     cy: float,
     segments: int,
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     if _control_is_at_an_end(x1, y1, x2, y2, cx, cy):
         return _straight_chord_points(x1, y1, x2, y2, segments)
     mid1_x = (x1 + cx) * 0.5
@@ -546,7 +543,7 @@ def _advanced_curve_points(
     return _quadratic_curve_points(x1, y1, x2, y2, cx, cy, segments)
 
 
-def _calc_curved_linear_length(position: List[float]) -> float:
+def _calc_curved_linear_length(position: list[float]) -> float:
     x1, y1, x2, y2, cx, cy = _process_curved_position(position)
     points = _advanced_curve_points(
         x1,
@@ -563,7 +560,7 @@ def _calc_curved_linear_length(position: List[float]) -> float:
     )
 
 
-def _calc_linear_length(position: List[float], curve: int = -1) -> float:
+def _calc_linear_length(position: list[float], curve: int = -1) -> float:
     if len(position) < 4:
         return 0.0
     if curve >= 0 and len(position) >= 6:
@@ -612,14 +609,14 @@ def _calc_raw_for_linear(
     return 0.0
 
 
-def _calc_polygon_area_sq_inches(position: List[float]) -> float:
+def _calc_polygon_area_sq_inches(position: list[float]) -> float:
     vertices = vertices_from_position(position)
     if len(vertices) < 3:
         return 0.0
     return calculate_polygon_area(vertices)
 
 
-def _calc_polygon_perimeter(position: List[float]) -> float:
+def _calc_polygon_perimeter(position: list[float]) -> float:
     vertices = vertices_from_position(position)
     n = len(vertices)
     if n < 2:
@@ -633,7 +630,7 @@ def _calc_polygon_perimeter(position: List[float]) -> float:
     return perimeter
 
 
-def calculate_bounding_box_inches(position: List[float]) -> Tuple[float, float]:
+def calculate_bounding_box_inches(position: list[float]) -> tuple[float, float]:
     vertices = vertices_from_position(position)
     if not vertices:
         return (0.0, 0.0)
@@ -740,8 +737,8 @@ def calculate_condition_quantities(
     height: float,
     depth: float,
     thickness: float,
-    position: Optional[List[float]] = None,
-    hole_positions: Optional[List[List[float]]] = None,
+    position: list[float] | None = None,
+    hole_positions: list[list[float]] | None = None,
     attachment_footprint: float = 0.0,
     attachment_perimeter: float = 0.0,
     rise: float = 0.0,
@@ -752,7 +749,7 @@ def calculate_condition_quantities(
     curve: int = -1,
     round_quantity: bool = False,
     round_up: float = 0.0,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     if not is_supported_condition_type(condition_type):
         raise UnsupportedConditionTypeError(
             f"Unsupported condition type {condition_type}"

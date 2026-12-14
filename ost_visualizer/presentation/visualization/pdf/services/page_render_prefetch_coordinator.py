@@ -1,6 +1,7 @@
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Optional
+
 from .....application.dtos.render_result_dto import RenderResult
 from .....application.interfaces.i_page_load_strategy_service import (
     IPageLoadStrategyService,
@@ -39,9 +40,9 @@ class PageRenderPrefetchCoordinator:
 
     def prefetch_nearby_pages(
         self,
-        current_page: Optional[Page],
+        current_page: Page | None,
         ordered_pages: Iterable[Page],
-        bid_ref: Optional[BidRef],
+        bid_ref: BidRef | None,
     ) -> None:
         self.cancel_pending()
         if current_page is None:
@@ -83,7 +84,7 @@ class PageRenderPrefetchCoordinator:
         return result
 
     def _schedule_page(
-        self, page: Page, bid_ref: Optional[BidRef], generation: int
+        self, page: Page, bid_ref: BidRef | None, generation: int
     ) -> None:
         strategy = self._load_coordinator.determine_load_strategy(page)
         if not strategy.needs_async_loading or not page.layer_visible:
@@ -186,7 +187,7 @@ class PageRenderPrefetchCoordinator:
         pdf_width_pts: float,
         pdf_height_pts: float,
         desired_scale: float,
-    ) -> Optional[float]:
+    ) -> float | None:
         render_scale = PageCache.cacheable_base_render_scale(
             pdf_width_pts,
             pdf_height_pts,
@@ -200,7 +201,7 @@ class PageRenderPrefetchCoordinator:
             return None
         return render_scale
 
-    def _native_raster_prefetch_scale(self, file_path: str) -> Optional[float]:
+    def _native_raster_prefetch_scale(self, file_path: str) -> float | None:
         width_px, height_px = self._page_cache.get_page_size(file_path, 0)
         if width_px <= 0.0 or height_px <= 0.0:
             return None

@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Optional, Sequence
 
 
 @dataclass(frozen=True)
@@ -10,7 +11,7 @@ class SchemaColumn:
     access_type: str
     required: bool = False
     primary_key: bool = False
-    default: Optional[str] = None
+    default: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ def schema_model_from_access_ddl(
     table_ddl: Iterable[str],
     *,
     required_uid_tables: Iterable[str] = (),
-    field_defaults: Optional[Mapping[tuple[str, str], str]] = None,
+    field_defaults: Mapping[tuple[str, str], str] | None = None,
     indexes: Sequence[tuple[str, str, bool, tuple[str, ...]]] = (),
     relationships: Sequence[tuple[str, str, str, str, str]] = (),
 ) -> DatabaseSchemaModel:
@@ -153,13 +154,13 @@ def render_sql_server_schema(model: DatabaseSchemaModel) -> tuple[str, ...]:
                 f"CREATE {unique}INDEX [{index.name}] ON "
                 f"[dbo].[{table.name}] ({columns})"
             )
-    for relationship in model.foreign_keys:
-        statements.append(
-            f"ALTER TABLE [dbo].[{relationship.child_table}] ADD CONSTRAINT "
-            f"[{relationship.name}] FOREIGN KEY ([{relationship.child_column}]) "
-            f"REFERENCES [dbo].[{relationship.parent_table}] "
-            f"([{relationship.parent_column}])"
-        )
+    statements.extend(
+        f"ALTER TABLE [dbo].[{relationship.child_table}] ADD CONSTRAINT "
+        f"[{relationship.name}] FOREIGN KEY ([{relationship.child_column}]) "
+        f"REFERENCES [dbo].[{relationship.parent_table}] "
+        f"([{relationship.parent_column}])"
+        for relationship in model.foreign_keys
+    )
     return tuple(statements)
 
 

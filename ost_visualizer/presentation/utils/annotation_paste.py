@@ -1,7 +1,4 @@
-from typing import Optional
-
-
-def position_paste_anchor(position, is_ink: bool) -> Optional[tuple]:
+def position_paste_anchor(position, is_ink: bool) -> tuple | None:
     pos = list(position)
     start = 1 if is_ink and len(pos) % 2 == 1 else 0
     if len(pos) >= start + 2:
@@ -9,17 +6,17 @@ def position_paste_anchor(position, is_ink: bool) -> Optional[tuple]:
     return None
 
 
-def annotation_paste_anchor(annotation) -> Optional[tuple]:
+def annotation_paste_anchor(annotation) -> tuple | None:
     return position_paste_anchor(annotation.position, annotation.is_ink)
 
 
-def offset_paste_anchor(anchor: Optional[tuple], dx: float, dy: float):
+def offset_paste_anchor(anchor: tuple | None, dx: float, dy: float):
     if anchor is None:
         return None
     return float(anchor[0]) + dx, float(anchor[1]) + dy
 
 
-def annotation_paste_source_anchor(annotations: list) -> Optional[tuple]:
+def annotation_paste_source_anchor(annotations: list) -> tuple | None:
     for annotation in annotations:
         anchor = annotation_paste_anchor(annotation)
         if anchor is not None:
@@ -29,7 +26,7 @@ def annotation_paste_source_anchor(annotations: list) -> Optional[tuple]:
 
 def annotation_paste_translation(
     plan_view, annotations: list
-) -> tuple[float, float, Optional[tuple]]:
+) -> tuple[float, float, tuple | None]:
     step = plan_view.snap_increments if plan_view.snap_increments > 0 else 1.0
     if not plan_view.intelligent_paste_enabled:
         return step, step, None

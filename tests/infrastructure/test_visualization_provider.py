@@ -1,13 +1,7 @@
-from ost_visualizer.infrastructure.visualization_provider import (
-    _prepare_export_filename,
-)
 import unittest
-from ost_visualizer.infrastructure.visualization_provider import (
-    _ExportStrategyAdapter,
-    _HtmlExportStrategyAdapter,
-)
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
+
 from ost_visualizer.application.interfaces.i_html_renderer import IHtmlRenderer
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
@@ -17,6 +11,7 @@ from ost_visualizer.infrastructure.visualization_provider import (
     _ExportStrategyAdapter,
     _HtmlExportStrategyAdapter,
     _HtmlRendererAdapter,
+    _prepare_export_filename,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
@@ -193,10 +188,13 @@ class ThreejsExportLayerTests(unittest.TestCase):
 
     def test_html_renderer_adapter_does_not_hide_rendering_errors(self):
         adapter = self._adapter()
-        with patch(
-            self._RENDERER,
-            side_effect=RuntimeError("render failed"),
-        ) as renderer, self.assertRaisesRegex(RuntimeError, "render failed"):
+        with (
+            patch(
+                self._RENDERER,
+                side_effect=RuntimeError("render failed"),
+            ) as renderer,
+            self.assertRaisesRegex(RuntimeError, "render failed"),
+        ):
             adapter.render(
                 {},
                 [],

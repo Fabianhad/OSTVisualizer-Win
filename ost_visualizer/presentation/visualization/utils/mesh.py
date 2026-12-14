@@ -1,15 +1,18 @@
 from __future__ import annotations
+
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from ....application.dtos.mesh_geometry_dto import MeshGeometry
-from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 from ....application.interfaces.i_color_service import IColorService
+from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 
 if TYPE_CHECKING:
     from ..core.mesh_generator import MeshData
 
 
-def get_box_edges() -> List[List[int]]:
+def get_box_edges() -> list[list[int]]:
     return [
         [0, 1],
         [1, 2],
@@ -26,7 +29,7 @@ def get_box_edges() -> List[List[int]]:
     ]
 
 
-def get_box_faces() -> List[List[int]]:
+def get_box_faces() -> list[list[int]]:
     return [
         [0, 1, 2],
         [0, 2, 3],
@@ -66,8 +69,8 @@ def outward_faces(vertices, faces):
 
 
 def get_slope_factor(
-    rise: Optional[float], run: Optional[float]
-) -> Tuple[Optional[float], Optional[float], float, bool]:
+    rise: float | None, run: float | None
+) -> tuple[float | None, float | None, float, bool]:
     has_slope = rise is not None and run is not None and run != 0
     if not has_slope:
         return rise, run, 1.0, False
@@ -75,21 +78,21 @@ def get_slope_factor(
     return rise, run, slope_factor, has_slope
 
 
-def _transform_vertex(vertex) -> Tuple[float, float, float]:
+def _transform_vertex(vertex) -> tuple[float, float, float]:
     x = float(vertex[0])
     y = float(vertex[1])
     z = float(vertex[2])
     return x, y, z
 
 
-def _transform_normal(normal) -> Tuple[float, float, float]:
+def _transform_normal(normal) -> tuple[float, float, float]:
     x = float(normal[0])
     y = float(normal[1])
     z = float(normal[2])
     return x, y, z
 
 
-def _normalize_vector(vector: Tuple[float, float, float]) -> Tuple[float, float, float]:
+def _normalize_vector(vector: tuple[float, float, float]) -> tuple[float, float, float]:
     nx, ny, nz = vector
     length = math.sqrt(nx * nx + ny * ny + nz * nz)
     if length == 0.0:
@@ -103,10 +106,10 @@ def _normalize_vector(vector: Tuple[float, float, float]) -> Tuple[float, float,
 
 
 def _compute_face_normals(
-    vertices: List[Tuple[float, float, float]],
-    faces: List[Tuple[int, int, int]],
-) -> List[Tuple[float, float, float]]:
-    normals: List[Tuple[float, float, float]] = []
+    vertices: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
+) -> list[tuple[float, float, float]]:
+    normals: list[tuple[float, float, float]] = []
     for face in faces:
         if len(face) < 3:
             normals.append((0.0, 1.0, 0.0))
@@ -135,33 +138,33 @@ def _compute_face_normals(
 
 
 def prepare_vertices_for_shading(
-    vertices: List[Tuple[float, float, float]],
-    faces: List[Tuple[int, int, int]],
+    vertices: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
     crease_angle_degrees: float = 60.0,
-) -> Tuple[
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
-    List[Tuple[int, int, int]],
+) -> tuple[
+    list[tuple[float, float, float]],
+    list[tuple[float, float, float]],
+    list[tuple[int, int, int]],
 ]:
     if not vertices or not faces:
         return vertices[:], [(0.0, 1.0, 0.0) for _ in vertices], faces[:]
     cos_threshold = math.cos(math.radians(crease_angle_degrees))
     face_normals = _compute_face_normals(vertices, faces)
-    vertex_faces: List[List[int]] = [[] for _ in vertices]
+    vertex_faces: list[list[int]] = [[] for _ in vertices]
     for face_idx, face in enumerate(faces):
         for vid in face:
             if 0 <= vid < len(vertices):
                 vertex_faces[vid].append(face_idx)
-    face_vertex_map: Dict[Tuple[int, int], int] = {}
-    new_vertices: List[Tuple[float, float, float]] = []
-    new_normals: List[Tuple[float, float, float]] = []
+    face_vertex_map: dict[tuple[int, int], int] = {}
+    new_vertices: list[tuple[float, float, float]] = []
+    new_normals: list[tuple[float, float, float]] = []
     for vid, adjacent_faces in enumerate(vertex_faces):
         if not adjacent_faces:
             new_index = len(new_vertices)
             new_vertices.append(vertices[vid])
             new_normals.append((0.0, 1.0, 0.0))
             continue
-        groups: List[Dict[str, object]] = []
+        groups: list[dict[str, object]] = []
         for face_idx in adjacent_faces:
             normal = face_normals[face_idx]
             assigned_group = None
@@ -204,7 +207,7 @@ def prepare_vertices_for_shading(
             new_normals.append(normal_vec)
             for face_idx in group["faces"]:
                 face_vertex_map[(face_idx, vid)] = new_index
-    remapped_faces: List[Tuple[int, int, int]] = []
+    remapped_faces: list[tuple[int, int, int]] = []
     for face_idx, face in enumerate(faces):
         remapped = []
         for vid in face:
@@ -223,18 +226,18 @@ def prepare_vertices_for_shading(
 
 def meshes_to_geometries(
     meshes: Sequence[MeshData],
-    mesh_colors: Dict[str, Union[str, Dict[str, object]]],
+    mesh_colors: dict[str, str | dict[str, object]],
     color_service: IColorService,
-) -> List[MeshGeometry]:
-    geometries: List[MeshGeometry] = []
+) -> list[MeshGeometry]:
+    geometries: list[MeshGeometry] = []
     for idx, mesh in enumerate(meshes):
         if not mesh or not mesh.vertices or not mesh.faces:
             continue
         vertices_raw = [tuple(v) for v in mesh.vertices]
         faces_raw = [tuple(face[:3]) for face in mesh.faces if len(face) >= 3]
         vertices, normals, faces = prepare_vertices_for_shading(vertices_raw, faces_raw)
-        vertex_buffer: List[float] = []
-        normal_buffer: List[float] = []
+        vertex_buffer: list[float] = []
+        normal_buffer: list[float] = []
         for i, vertex in enumerate(vertices):
             tx, ty, tz = _transform_vertex(vertex)
             vertex_buffer.extend([tx, ty, tz])
@@ -242,7 +245,7 @@ def meshes_to_geometries(
                 nn = normals[i]
                 tnx, tny, tnz = _transform_normal(nn)
                 normal_buffer.extend([tnx, tny, tnz])
-        index_buffer: List[int] = []
+        index_buffer: list[int] = []
         for face in faces:
             if not face:
                 continue
@@ -277,7 +280,7 @@ def meshes_to_geometries(
     return geometries
 
 
-def get_radial_mesh_edges(segments: int) -> List[List[int]]:
+def get_radial_mesh_edges(segments: int) -> list[list[int]]:
     edges = []
     for offset in [0, segments]:
         edges.extend(
@@ -287,7 +290,7 @@ def get_radial_mesh_edges(segments: int) -> List[List[int]]:
     return edges
 
 
-def get_radial_mesh_faces(segments: int) -> List[List[int]]:
+def get_radial_mesh_faces(segments: int) -> list[list[int]]:
     faces = []
     c_b, c_t = 2 * segments, 2 * segments + 1
     for i in range(segments):
@@ -300,8 +303,8 @@ def get_radial_mesh_faces(segments: int) -> List[List[int]]:
     return faces
 
 
-def get_rhombus_mesh_edges() -> List[List[int]]:
-    edges = [
+def get_rhombus_mesh_edges() -> list[list[int]]:
+    return [
         [0, 1],
         [1, 2],
         [2, 3],
@@ -315,11 +318,10 @@ def get_rhombus_mesh_edges() -> List[List[int]]:
         [2, 6],
         [3, 7],
     ]
-    return edges
 
 
-def get_rhombus_mesh_faces() -> List[List[int]]:
-    faces = [
+def get_rhombus_mesh_faces() -> list[list[int]]:
+    return [
         [0, 3, 2],
         [0, 2, 1],
         [4, 5, 6],
@@ -333,11 +335,10 @@ def get_rhombus_mesh_faces() -> List[List[int]]:
         [3, 0, 4],
         [3, 4, 7],
     ]
-    return faces
 
 
-def get_triangle_mesh_edges() -> List[List[int]]:
-    edges = [
+def get_triangle_mesh_edges() -> list[list[int]]:
+    return [
         [0, 1],
         [1, 2],
         [2, 0],
@@ -348,11 +349,10 @@ def get_triangle_mesh_edges() -> List[List[int]]:
         [1, 4],
         [2, 5],
     ]
-    return edges
 
 
-def get_triangle_mesh_faces() -> List[List[int]]:
-    faces = [
+def get_triangle_mesh_faces() -> list[list[int]]:
+    return [
         [0, 2, 1],
         [3, 4, 5],
         [0, 1, 4],
@@ -362,4 +362,3 @@ def get_triangle_mesh_faces() -> List[List[int]]:
         [2, 0, 3],
         [2, 3, 5],
     ]
-    return faces

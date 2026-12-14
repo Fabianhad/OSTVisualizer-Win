@@ -3,6 +3,7 @@ import threading
 import unittest
 import weakref
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.services.license_validation_scheduler import (
     LicenseValidationScheduler,
 )

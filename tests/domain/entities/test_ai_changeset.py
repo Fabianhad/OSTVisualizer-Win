@@ -1,11 +1,13 @@
 import math
 import unittest
 from dataclasses import FrozenInstanceError, replace
+
 from ost_visualizer.domain.entities.ai_changeset import (
     ASSUMPTION_ACCEPTED,
     ASSUMPTION_OPEN,
     ASSUMPTION_OVERRIDDEN,
     CHANGESET_EXPIRY_SECONDS,
+    DATABASE_UNRESOLVED_MESSAGE,
     HIGH_IMPACT_CLOSING_SEGMENT_IN,
     IMPACT_HIGH,
     IMPACT_NORMAL,
@@ -33,7 +35,6 @@ from ost_visualizer.domain.entities.ai_changeset import (
     _inside_or_on,
     _on_segment,
     _properly_cross,
-    DATABASE_UNRESOLVED_MESSAGE,
     apply_block_for,
     apply_blocked_reason,
     assumption_impact,
@@ -58,17 +59,17 @@ SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 
 
 def _changeset(**overrides):
-    values = dict(
-        uid="cs-1",
-        database_id="C:/jobs/a.mdb",
-        bid_uid="7",
-        bid_key="a" * 32,
-        kind=KIND_ELEMENTS,
-        created_at=1000.0,
-        status=STATUS_PROPOSED,
-        conditions=(ProposedCondition("c1", "Slab 8in", 8.0, 1200.0),),
-        takeoffs=(ProposedTakeoff("t1", "page-1", "c1", SQUARE),),
-    )
+    values = {
+        "uid": "cs-1",
+        "database_id": "C:/jobs/a.mdb",
+        "bid_uid": "7",
+        "bid_key": "a" * 32,
+        "kind": KIND_ELEMENTS,
+        "created_at": 1000.0,
+        "status": STATUS_PROPOSED,
+        "conditions": (ProposedCondition("c1", "Slab 8in", 8.0, 1200.0),),
+        "takeoffs": (ProposedTakeoff("t1", "page-1", "c1", SQUARE),),
+    }
     values.update(overrides)
     return AiChangeset(**values)
 
@@ -121,29 +122,29 @@ class ChangesetCapTests(unittest.TestCase):
         ).validate_caps()
         cases = {
             "takeoffs": _changeset(
-                takeoffs=takeoffs + (ProposedTakeoff("x", "page-1", "c1", polygon),)
+                takeoffs=(*takeoffs, ProposedTakeoff("x", "page-1", "c1", polygon))
             ),
             "conditions": _changeset(
-                conditions=conditions + (ProposedCondition("x", "Slab", 8.0, 0.0),)
+                conditions=(*conditions, ProposedCondition("x", "Slab", 8.0, 0.0))
             ),
             "polygon vertices.": _changeset(
                 takeoffs=(
-                    ProposedTakeoff("t1", "page-1", "c1", vertices_2000 + (1.0, 2.0)),
+                    ProposedTakeoff("t1", "page-1", "c1", (*vertices_2000, 1.0, 2.0)),
                 )
             ),
             "hole vertices.": _changeset(
                 takeoffs=(
                     ProposedTakeoff(
-                        "t1", "page-1", "c1", SQUARE, (vertices_2000 + (1.0, 2.0),)
+                        "t1", "page-1", "c1", SQUARE, ((*vertices_2000, 1.0, 2.0),)
                     ),
                 )
             ),
             "changeset vertices.": _changeset(
-                takeoffs=tuple(
-                    ProposedTakeoff(f"t{index}", "page-1", "c1", vertices_2000)
-                    for index in range(9)
-                )
-                + (
+                takeoffs=(
+                    *tuple(
+                        ProposedTakeoff(f"t{index}", "page-1", "c1", vertices_2000)
+                        for index in range(9)
+                    ),
                     ProposedTakeoff(
                         "t9", "page-1", "c1", vertices_2000[:3996], (SQUARE[:6],)
                     ),
@@ -752,9 +753,11 @@ class HoleContainmentTests(unittest.TestCase):
             ("top", top_notch, (-10.0, 30.0, 10.0, 30.0, 10.0, 21.0, -10.0, 21.0)),
             ("right", right_notch, (30.0, -10.0, 30.0, 10.0, 21.0, 10.0, 21.0, -10.0)),
         ):
-            with self.subTest(label=label):
-                with self.assertRaises(ChangesetError):
-                    _validate_hole(outline, hole)
+            with (
+                self.subTest(label=label),
+                self.assertRaises(ChangesetError),
+            ):
+                _validate_hole(outline, hole)
 
 
 class ResolutionTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
 from ost_visualizer.application.dtos.conflict_resolution_dtos import (
     ConflictResolutionAction,

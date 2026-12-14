@@ -1,5 +1,6 @@
-from typing import Any, Dict, List, Optional
 from copy import deepcopy
+from typing import Any
+
 from ...domain.entities.annotation import BidAnnotation
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.takeoff import Takeoff
@@ -7,20 +8,20 @@ from ...domain.entities.takeoff import Takeoff
 
 class SelectionClipboardService:
     def __init__(self) -> None:
-        self._takeoffs: List[Takeoff] = []
-        self._takeoff_extras: Dict[str, Dict[str, Any]] = {}
-        self._annotations: List[BidAnnotation] = []
-        self._source_bid_uid: Optional[str] = None
-        self._source_file_path: Optional[str] = None
+        self._takeoffs: list[Takeoff] = []
+        self._takeoff_extras: dict[str, dict[str, Any]] = {}
+        self._annotations: list[BidAnnotation] = []
+        self._source_bid_uid: str | None = None
+        self._source_file_path: str | None = None
         self._conditions = {}
 
     def copy(
         self,
-        takeoffs: List[Takeoff],
-        annotations: List[BidAnnotation] = None,
-        source_bid_uid: Optional[str] = None,
-        source_file_path: Optional[str] = None,
-        takeoff_extras: Optional[Dict[str, Dict[str, Any]]] = None,
+        takeoffs: list[Takeoff],
+        annotations: list[BidAnnotation] | None = None,
+        source_bid_uid: str | None = None,
+        source_file_path: str | None = None,
+        takeoff_extras: dict[str, dict[str, Any]] | None = None,
         conditions=None,
     ) -> None:
         self._source_bid_uid = source_bid_uid
@@ -92,29 +93,29 @@ class SelectionClipboardService:
         return bool(self._takeoffs or self._annotations)
 
     @property
-    def items(self) -> List[Takeoff]:
+    def items(self) -> list[Takeoff]:
         return self._takeoffs[:]
 
     @property
-    def annotations(self) -> List[BidAnnotation]:
+    def annotations(self) -> list[BidAnnotation]:
         return self._annotations[:]
 
     @property
-    def source_bid_uid(self) -> Optional[str]:
+    def source_bid_uid(self) -> str | None:
         return self._source_bid_uid
 
     @property
-    def source_file_path(self) -> Optional[str]:
+    def source_file_path(self) -> str | None:
         return self._source_file_path
 
-    def source_matches_database(self, file_path: Optional[str]) -> bool:
+    def source_matches_database(self, file_path: str | None) -> bool:
         return bool(
             self._source_file_path
             and file_path
             and normalize_path(self._source_file_path) == normalize_path(file_path)
         )
 
-    def get_extras(self, takeoff_uid: str) -> Dict[str, Any]:
+    def get_extras(self, takeoff_uid: str) -> dict[str, Any]:
         return self._takeoff_extras.get(str(takeoff_uid), {})
 
     @property

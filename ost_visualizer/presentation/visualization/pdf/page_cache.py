@@ -1,9 +1,11 @@
 import threading
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterator, List, Optional
+
 from PySide6.QtGui import QImage
+
 from ....application.render_quality import (
     quantize_constrained_render_scale,
     quantize_render_frame_coordinate,
@@ -102,13 +104,13 @@ class PageCache:
         self._cache: OrderedDict[CacheKey, QImage] = OrderedDict()
         self._frame_cache: OrderedDict[FrameCacheKey, QImage] = OrderedDict()
         self._tinted_cache: OrderedDict[TintedCacheKey, QImage] = OrderedDict()
-        self._page_info_cache: OrderedDict[_PageMetadataCacheKey, Dict] = OrderedDict()
+        self._page_info_cache: OrderedDict[_PageMetadataCacheKey, dict] = OrderedDict()
         self._page_count_cache: OrderedDict[_PageCountCacheKey, int] = OrderedDict()
         self._page_size_cache: OrderedDict[_PageMetadataCacheKey, tuple] = OrderedDict()
         self._text_runs_cache: OrderedDict[_PageMetadataCacheKey, list] = OrderedDict()
         self._lock = threading.Lock()
         self._local = threading.local()
-        self._renderers: List[PageRenderer] = []
+        self._renderers: list[PageRenderer] = []
         self._renderers_lock = threading.Lock()
         self._in_flight: set[CacheKey] = set()
         self._frame_in_flight: set[FrameCacheKey] = set()
@@ -120,12 +122,12 @@ class PageCache:
     def get_composite(
         self,
         key: tuple,
-        render: Callable[[], tuple[Optional[QImage], bool]],
+        render: Callable[[], tuple[QImage | None, bool]],
         *,
-        cancelled_check: Optional[Callable[[], bool]] = None,
+        cancelled_check: Callable[[], bool] | None = None,
         is_current: Callable[[], bool],
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         def cancelled():
             return cancelled_check is not None and cancelled_check()
 
@@ -250,7 +252,7 @@ class PageCache:
         scale: float,
         rotation: int,
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not file_path:
             return None
         quantized_scale = quantize_constrained_render_scale(scale)
@@ -360,7 +362,7 @@ class PageCache:
         height_pts: float,
         desired_scale: float,
         *,
-        max_pixels: Optional[int] = None,
+        max_pixels: int | None = None,
         tinted: bool = False,
     ) -> float:
         if width_pts <= 0.0 or height_pts <= 0.0 or desired_scale <= 0.0:
@@ -400,7 +402,7 @@ class PageCache:
         rotation: int,
         tint_rgb: tuple = (255, 80, 80),
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not file_path:
             return None
         quantized_scale = quantize_constrained_render_scale(scale)
@@ -454,7 +456,7 @@ class PageCache:
         frame_h_pts: float,
         rotation: int,
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not file_path or frame_w_pts <= 0.0 or frame_h_pts <= 0.0:
             return None
         key = self._build_frame_cache_key(
@@ -511,7 +513,7 @@ class PageCache:
                 self._in_flight_condition.notify_all()
         return image
 
-    def get_page_info(self, file_path: str, page_index: int = 0) -> Dict:
+    def get_page_info(self, file_path: str, page_index: int = 0) -> dict:
         file_signature = self._file_signature(file_path)
         normalized_page_index = self._normalize_page_index(
             file_path, page_index, file_signature

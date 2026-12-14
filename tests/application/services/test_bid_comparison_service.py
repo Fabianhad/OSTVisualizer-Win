@@ -1,13 +1,14 @@
-import unittest
 import math
+import unittest
 from copy import deepcopy
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.mcp_context_dtos import (
     MCP_BID_COMPARISON_DEFAULT_LIMIT,
     MCP_STATUS_DUPLICATE_REF_NO,
-    McpBidDto,
     McpBidComparisonCountsDto,
     McpBidComparisonMetaDto,
+    McpBidDto,
     McpBidMetadataChangeDto,
     McpDuplicateRefNoDto,
 )
@@ -342,7 +343,7 @@ class BidComparisonServiceTests(unittest.TestCase):
         self.assertTrue(result.data.details[0].quantity_changed)
 
     def test_bid_38647_to_36969_repro_has_expected_classification_counts(self):
-        unchanged_refs = list(range(1, 782)) + [818]
+        unchanged_refs = [*list(range(1, 782)), 818]
         changed_refs = list(range(783, 795))
         removed_refs = list(range(795, 802))
         added_ref = 802

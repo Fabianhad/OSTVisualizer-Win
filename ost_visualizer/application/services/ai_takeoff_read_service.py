@@ -1,6 +1,8 @@
 import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Iterable, List, Optional, Tuple
+from typing import Any
+
 from ...domain.entities.ai_takeoff import ASSUMPTION_STATUSES, FINGERPRINT_OK
 from ...domain.entities.condition import Condition
 from ...domain.entities.database_descriptor import DatabaseDescriptor
@@ -25,6 +27,10 @@ from ...domain.services.ai_sheet_text import (
 )
 from ...domain.services.condition_quantity_service import compute_page_quantities
 from ...domain.services.uom_service import get_uom_label
+from ...shared.texts import (
+    AI_TAKEOFF_READ_SERVICE_MESSAGE_ONLY_THE_BID_OPEN_IN_OST,
+    AI_TAKEOFF_READ_SERVICE_MESSAGE_OPEN_A_BID_IN_OST_VISUALIZER,
+)
 from ..dtos.ai_takeoff_dtos import (
     COORDINATE_SPACE_KEY,
     ERROR_BID_NOT_OPEN,
@@ -54,10 +60,6 @@ from ..dtos.ai_takeoff_dtos import (
 from ..interfaces.i_ai_takeoff_pdf_source import IAiTakeoffPdfSource
 from ..interfaces.i_ai_takeoff_sidecar_repository import IAiTakeoffSidecarRepository
 from .ai_takeoff_sidecar_service import load_sidecar_context
-from ...shared.texts import (
-    AI_TAKEOFF_READ_SERVICE_MESSAGE_ONLY_THE_BID_OPEN_IN_OST,
-    AI_TAKEOFF_READ_SERVICE_MESSAGE_OPEN_A_BID_IN_OST_VISUALIZER,
-)
 
 QUANTITY_DECIMALS = 4
 POINTS_PER_INCH = 72.0
@@ -89,7 +91,7 @@ class AiTakeoffReadService:
         project_data,
         pdf_source: IAiTakeoffPdfSource,
         sidecar_repository: IAiTakeoffSidecarRepository,
-        descriptor_resolver: Callable[[str], Optional[DatabaseDescriptor]],
+        descriptor_resolver: Callable[[str], DatabaseDescriptor | None],
     ):
         self._project_data = project_data
         self._pdf_source = pdf_source
@@ -98,8 +100,8 @@ class AiTakeoffReadService:
 
     def list_sheets(
         self,
-        bid_uid: Optional[str] = None,
-        cursor: Optional[str] = None,
+        bid_uid: str | None = None,
+        cursor: str | None = None,
         limit: Any = None,
         text_hints: Any = None,
     ) -> dict:
@@ -122,7 +124,7 @@ class AiTakeoffReadService:
             meta,
         )
 
-    def page_text_lines(self, snapshot: PageSnapshot) -> Tuple[str, List[TextLine]]:
+    def page_text_lines(self, snapshot: PageSnapshot) -> tuple[str, list[TextLine]]:
         frame = self._raw_frame(snapshot)
         if isinstance(frame, str):
             return frame, []
@@ -139,7 +141,7 @@ class AiTakeoffReadService:
             runs.append((str(run.text), left, top, right, bottom))
         return STATUS_OK, text_lines(runs)
 
-    def sheet_hint_snapshots(self, result: dict) -> List[PageSnapshot]:
+    def sheet_hint_snapshots(self, result: dict) -> list[PageSnapshot]:
         listed = [
             self.page_snapshot(sheet["page_uid"]) for sheet in result["data"]["sheets"]
         ]
@@ -152,7 +154,7 @@ class AiTakeoffReadService:
         ]
         return listed + [snapshot for snapshot in context if snapshot.is_pdf]
 
-    def sheet_text_hints(self, result: dict, snapshots: List[PageSnapshot]) -> dict:
+    def sheet_text_hints(self, result: dict, snapshots: list[PageSnapshot]) -> dict:
         pages = []
         for snapshot in snapshots:
             frame = self._raw_frame(snapshot)
@@ -183,7 +185,7 @@ class AiTakeoffReadService:
                     for _uid, width, height, candidates in members
                 ]
             )
-            for (uid, _w, _h, _c), pick in zip(members, picks):
+            for (uid, _w, _h, _c), pick in zip(members, picks, strict=False):
                 chosen[uid] = pick
         by_uid = {
             snapshot.uid: (size, reason, lines)
@@ -198,7 +200,7 @@ class AiTakeoffReadService:
         return result
 
     def get_quantities(
-        self, bid_uid: Optional[str] = None, group_by: str = "condition"
+        self, bid_uid: str | None = None, group_by: str = "condition"
     ) -> dict:
         if group_by not in _GROUPINGS:
             raise AiTakeoffRequestError(
@@ -222,7 +224,7 @@ class AiTakeoffReadService:
             STATUS_OK if rows else STATUS_EMPTY,
         )
 
-    def list_levels(self, bid_uid: Optional[str] = None) -> dict:
+    def list_levels(self, bid_uid: str | None = None) -> dict:
         status, sidecar = self._sidecar(self._open_bid(bid_uid))
         levels = []
         if sidecar is not None:
@@ -246,7 +248,7 @@ class AiTakeoffReadService:
         )
 
     def list_assumptions(
-        self, bid_uid: Optional[str] = None, status: Optional[str] = None
+        self, bid_uid: str | None = None, status: str | None = None
     ) -> dict:
         if status is not None and status not in ASSUMPTION_STATUSES:
             raise AiTakeoffRequestError(
@@ -294,7 +296,7 @@ class AiTakeoffReadService:
         snapshot: PageSnapshot,
         bbox_pts: Any = None,
         query: Any = None,
-        cursor: Optional[str] = None,
+        cursor: str | None = None,
         limit: Any = None,
     ) -> dict:
         box = _optional_box(bbox_pts)
@@ -346,7 +348,7 @@ class AiTakeoffReadService:
         self,
         snapshot: PageSnapshot,
         bbox_pts: Any = None,
-        cursor: Optional[str] = None,
+        cursor: str | None = None,
         limit: Any = None,
         kinds: Any = None,
     ) -> dict:
@@ -365,7 +367,7 @@ class AiTakeoffReadService:
         lines = [line for _segment_id, line in linework]
         line_kinds = classify_linework(lines)
         segments = []
-        for (segment_id, line), kind in zip(linework, line_kinds):
+        for (segment_id, line), kind in zip(linework, line_kinds, strict=False):
             p1 = (line.x1, line.y1)
             p2 = (line.x2, line.y2)
             if box is not None and not _intersects(_bounds((p1, p2)), box):
@@ -405,13 +407,13 @@ class AiTakeoffReadService:
 
     def page_linework(
         self, snapshot: PageSnapshot
-    ) -> Tuple[str, List[Tuple[str, LineSegment]], bool]:
+    ) -> tuple[str, list[tuple[str, LineSegment]], bool]:
         status, linework, truncated, _scope = self.page_linework_scoped(snapshot)
         return status, linework, truncated
 
     def page_linework_scoped(
-        self, snapshot: PageSnapshot, box: Optional[tuple] = None
-    ) -> Tuple[str, List[Tuple[str, LineSegment]], bool, str]:
+        self, snapshot: PageSnapshot, box: tuple | None = None
+    ) -> tuple[str, list[tuple[str, LineSegment]], bool, str]:
         frame = self._raw_frame(snapshot)
         if isinstance(frame, str):
             return frame, [], False, EXTRACTION_SCOPE_PAGE
@@ -456,7 +458,7 @@ class AiTakeoffReadService:
             raise AiTakeoffRequestError(ERROR_NOT_FOUND, "Unknown page_uid")
         return page
 
-    def page_segments_pts(self, snapshot: PageSnapshot, box: Optional[tuple]) -> tuple:
+    def page_segments_pts(self, snapshot: PageSnapshot, box: tuple | None) -> tuple:
         status, linework, _truncated = self.page_linework(snapshot)
         if status != STATUS_OK:
             return status, []
@@ -511,7 +513,7 @@ class AiTakeoffReadService:
         )
 
     @staticmethod
-    def overlay_status(overlay_ids: Any) -> Optional[str]:
+    def overlay_status(overlay_ids: Any) -> str | None:
         if overlay_ids is None:
             return None
         if not isinstance(overlay_ids, list) or not all(
@@ -522,7 +524,7 @@ class AiTakeoffReadService:
             )
         return OVERLAY_NOT_SUPPORTED_UNTIL_M1B
 
-    def _open_bid(self, bid_uid: Optional[str]) -> _OpenBid:
+    def _open_bid(self, bid_uid: str | None) -> _OpenBid:
         bid_ref = self._project_data.get_current_bid_ref()
         bid = self._project_data.get_current_bid()
         if bid_ref is None or bid is None:
@@ -585,6 +587,7 @@ class AiTakeoffReadService:
                 for value, uom in zip(
                     totals[condition_uid],
                     (condition.uom1, condition.uom2, condition.uom3),
+                    strict=False,
                 )
                 if uom is not None and uom >= 0
             ]
@@ -627,7 +630,7 @@ class AiTakeoffReadService:
         return float(raw_w), float(raw_h), int(info.intrinsic_rotation or 0) % 360
 
 
-def _ost_per_page_point(page) -> Optional[float]:
+def _ost_per_page_point(page) -> float | None:
     sf1 = float(page.scale_factor1 or 0.0)
     sf2 = float(page.scale_factor2 or 0.0)
     if sf1 <= 0.0 or sf2 <= 0.0:
@@ -676,7 +679,7 @@ def _line_segment(segment, p1: tuple, p2: tuple) -> LineSegment:
     )
 
 
-def _paint(line: LineSegment) -> Optional[str]:
+def _paint(line: LineSegment) -> str | None:
     if not line.color:
         return None
     if line.stroked and line.filled:
@@ -684,7 +687,7 @@ def _paint(line: LineSegment) -> Optional[str]:
     return "stroke" if line.stroked else "fill"
 
 
-def _kinds(kinds: Any) -> Optional[frozenset]:
+def _kinds(kinds: Any) -> frozenset | None:
     if kinds is None:
         return None
     if not isinstance(kinds, list) or any(kind not in LINE_KINDS for kind in kinds):
@@ -698,8 +701,8 @@ def _text_hint(
     width: float,
     height: float,
     reason: str,
-    lines: List[TextLine],
-    pick: Optional[SheetCandidate],
+    lines: list[TextLine],
+    pick: SheetCandidate | None,
 ) -> dict:
     scales = scale_candidates(lines)
     plan = plan_scale(scales)
@@ -730,7 +733,7 @@ def _text_hint(
     }
 
 
-def _sf_pair(candidate: ScaleCandidate) -> Optional[list]:
+def _sf_pair(candidate: ScaleCandidate) -> list | None:
     if not candidate.sf1 or not candidate.sf2:
         return None
     return [candidate.sf1, candidate.sf2]
@@ -787,7 +790,7 @@ def _intersects(bounds: list, box: tuple) -> bool:
     )
 
 
-def _scale_values(values: list, factor: Optional[float]) -> Optional[list]:
+def _scale_values(values: list, factor: float | None) -> list | None:
     if factor is None:
         return None
     return [value * factor for value in values]
@@ -813,7 +816,7 @@ def _numbers(values: Any, label: str) -> tuple:
     return tuple(numbers)
 
 
-def _optional_box(bbox_pts: Any) -> Optional[tuple]:
+def _optional_box(bbox_pts: Any) -> tuple | None:
     if bbox_pts is None:
         return None
     left, top, right, bottom = _numbers(bbox_pts, "bbox_pts")
@@ -837,9 +840,7 @@ def _dpi(dpi: Any) -> float:
     return value
 
 
-def _paginate(
-    items: list, cursor: Optional[str], limit: Any, cap: Optional[int] = None
-):
+def _paginate(items: list, cursor: str | None, limit: Any, cap: int | None = None):
     try:
         offset = decode_cursor(cursor)
         size = clamp_limit(limit)

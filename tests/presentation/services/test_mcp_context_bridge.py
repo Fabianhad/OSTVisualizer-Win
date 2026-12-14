@@ -5,11 +5,13 @@ import unittest
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.mcp_server.bridge_client import McpBridgeClient
 from ost_visualizer.presentation.services import mcp_context_bridge
 from ost_visualizer.presentation.services.mcp_context_bridge import McpContextBridge
-from PySide6 import QtWidgets
 
 
 class _FakePlanView:

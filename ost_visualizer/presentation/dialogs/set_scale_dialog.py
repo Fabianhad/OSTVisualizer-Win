@@ -1,13 +1,12 @@
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.page_write_errors import PageScaleRangeError
 from ..config import COMPACT_MARGINS, COMPACT_SPACING, SCALE_WINDOW_WIDTH
-from ..utils.messagebox import show_warning
-from ..utils.scales import SCALES_BY_STYLE
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     SET_SCALE_DIALOG_BUTTON_APPLY,
     SET_SCALE_DIALOG_BUTTON_CANCEL,
@@ -29,6 +28,9 @@ from ..texts import (
     SET_SCALE_DIALOG_TITLE_SAVE_FAILED,
     SET_SCALE_DIALOG_TITLE_SET_SCALE,
 )
+from ..utils.messagebox import show_warning
+from ..utils.scales import SCALES_BY_STYLE
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 _SCALE_STYLES = (
     (1, SET_SCALE_DIALOG_ITEM_ARCHITECTURAL),
@@ -49,7 +51,7 @@ class SetScaleDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget],
+        parent: QtWidgets.QWidget | None,
         scale_factor1: float,
         scale_factor2: float,
         save_fn: Callable[[ScaleSettings], bool],
@@ -242,7 +244,7 @@ class SetScaleDialog(QtWidgets.QDialog):
     def _update_apply_button(self) -> None:
         self._apply_btn.setEnabled(self._interactive_enabled and self._dirty)
 
-    def _validate_and_build_settings(self) -> Optional[ScaleSettings]:
+    def _validate_and_build_settings(self) -> ScaleSettings | None:
         if self._predefined_radio.isChecked():
             data = self._predefined_combo.currentData()
             if not data:
@@ -275,7 +277,7 @@ class SetScaleDialog(QtWidgets.QDialog):
 
     def _parse_custom_scale_value(
         self, edit: QtWidgets.QLineEdit, not_a_number_message: str
-    ) -> Optional[float]:
+    ) -> float | None:
         text = edit.text().strip()
         if not text:
             show_warning(
@@ -415,7 +417,7 @@ class SetScaleDialog(QtWidgets.QDialog):
     @staticmethod
     def _format_number(value: float) -> str:
         text = repr(float(value))
-        return text[:-2] if text.endswith(".0") else text
+        return text.removesuffix(".0")
 
     @staticmethod
     def _set_combo_by_data(combo: QtWidgets.QComboBox, value: int) -> None:

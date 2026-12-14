@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+
 from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,

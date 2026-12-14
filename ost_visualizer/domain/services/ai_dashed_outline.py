@@ -1,9 +1,11 @@
+import itertools
 import math
 import statistics
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+
 from .ai_linework import (
     DASH_GAP_MAX_PTS,
     DASH_GAP_MIN_PTS,
@@ -28,22 +30,22 @@ _JOIN_CELL_PTS = DASH_JOIN_PTS / math.sqrt(2.0) * 0.999
 _JOIN_REACH = math.ceil(DASH_JOIN_PTS / _JOIN_CELL_PTS)
 RUN_CELL_PTS = 2.0
 STYLE_WIDTH_DECIMALS = 2
-Segment = Tuple[float, float, float, float]
-Point = Tuple[float, float]
-StyleKey = Tuple[float, str, bool]
+Segment = tuple[float, float, float, float]
+Point = tuple[float, float]
+StyleKey = tuple[float, str, bool]
 
 
 @dataclass(frozen=True)
 class DashedBoundary:
-    pieces: Dict[int, float]
-    bridges: Tuple[Segment, ...]
+    pieces: dict[int, float]
+    bridges: tuple[Segment, ...]
 
 
 class DashedAnalysisTimeout(Exception):
     """The dashed outline analysis passed its deadline."""
 
 
-def _check(deadline: Optional[float]) -> None:
+def _check(deadline: float | None) -> None:
     if deadline is not None and time.monotonic() >= deadline:
         raise DashedAnalysisTimeout("The dashed outline analysis ran out of time")
 
@@ -70,7 +72,7 @@ def style_key(line: LineSegment) -> StyleKey:
 def dashed_boundary(
     lines: Sequence[LineSegment],
     kinds: Sequence[str],
-    deadline: Optional[float] = None,
+    deadline: float | None = None,
 ) -> DashedBoundary:
     pieces = dashed_pieces(lines, kinds, deadline)
     return DashedBoundary(pieces, tuple(dash_bridges(lines, pieces, deadline)))
@@ -79,13 +81,13 @@ def dashed_boundary(
 def dashed_pieces(
     lines: Sequence[LineSegment],
     kinds: Sequence[str],
-    deadline: Optional[float] = None,
-) -> Dict[int, float]:
-    pieces: Dict[int, float] = {}
+    deadline: float | None = None,
+) -> dict[int, float]:
+    pieces: dict[int, float] = {}
     for index, line in enumerate(lines):
         if line.has_dash and kinds[index] != KIND_SYMBOL:
             pieces[index] = dash_pattern_gap(line.dash)
-    groups: Dict[StyleKey, List[int]] = defaultdict(list)
+    groups: dict[StyleKey, list[int]] = defaultdict(list)
     for index, line in enumerate(lines):
         if (
             index not in pieces
@@ -104,14 +106,14 @@ def dashed_pieces(
 
 
 class _BoxHash:
-    def __init__(self, boxes: List[Tuple[float, float, float, float]], cell: float):
+    def __init__(self, boxes: list[tuple[float, float, float, float]], cell: float):
         self._cell = cell
-        self._cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+        self._cells: dict[tuple[int, int], list[int]] = defaultdict(list)
         for position, box in enumerate(boxes):
             for key in self._keys(box):
                 self._cells[key].append(position)
 
-    def _keys(self, box: Tuple[float, float, float, float]):
+    def _keys(self, box: tuple[float, float, float, float]):
         left, top, right, bottom = (
             int(math.floor(value / self._cell)) for value in box
         )
@@ -121,28 +123,28 @@ class _BoxHash:
             for row in range(top, bottom + 1)
         )
 
-    def query(self, box: Tuple[float, float, float, float]) -> Set[int]:
+    def query(self, box: tuple[float, float, float, float]) -> set[int]:
         return {
             position for key in self._keys(box) for position in self._cells.get(key, ())
         }
 
 
 class _EndHash:
-    def __init__(self, lines: List[LineSegment]):
-        self._cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    def __init__(self, lines: list[LineSegment]):
+        self._cells: dict[tuple[int, int], list[int]] = defaultdict(list)
         for position, line in enumerate(lines):
             for point in set(_ends(line)):
                 self._cells[self._key(point)].append(position)
 
     @staticmethod
-    def _key(point: Point) -> Tuple[int, int]:
+    def _key(point: Point) -> tuple[int, int]:
         return (
             int(math.floor(point[0] / DASH_JOIN_PTS)),
             int(math.floor(point[1] / DASH_JOIN_PTS)),
         )
 
-    def near(self, line: LineSegment) -> Set[int]:
-        found: Set[int] = set()
+    def near(self, line: LineSegment) -> set[int]:
+        found: set[int] = set()
         for point in _ends(line):
             column, row = self._key(point)
             for dx in (-1, 0, 1):
@@ -151,7 +153,7 @@ class _EndHash:
         return found
 
 
-def _meets(segment: Segment, box: Tuple[float, float, float, float]) -> bool:
+def _meets(segment: Segment, box: tuple[float, float, float, float]) -> bool:
     x1, y1, x2, y2 = segment
     return (
         min(x1, x2) <= box[2]
@@ -161,7 +163,7 @@ def _meets(segment: Segment, box: Tuple[float, float, float, float]) -> bool:
     )
 
 
-def _box(segment: Segment, padding: float) -> Tuple[float, float, float, float]:
+def _box(segment: Segment, padding: float) -> tuple[float, float, float, float]:
     x1, y1, x2, y2 = segment
     return (
         min(x1, x2) - padding,
@@ -184,14 +186,14 @@ class _Union:
     def join(self, first: int, second: int) -> None:
         self.parent[self.find(second)] = self.find(first)
 
-    def groups(self) -> List[List[int]]:
-        found: Dict[int, List[int]] = defaultdict(list)
+    def groups(self) -> list[list[int]]:
+        found: dict[int, list[int]] = defaultdict(list)
         for item in range(len(self.parent)):
             found[self.find(item)].append(item)
         return list(found.values())
 
 
-def _axis(segment: LineSegment) -> Tuple[float, float, float, float]:
+def _axis(segment: LineSegment) -> tuple[float, float, float, float]:
     length = segment.length
     return (
         segment.x1,
@@ -201,14 +203,14 @@ def _axis(segment: LineSegment) -> Tuple[float, float, float, float]:
     )
 
 
-def _extent(segment: LineSegment, axis) -> Tuple[float, float]:
+def _extent(segment: LineSegment, axis) -> tuple[float, float]:
     ox, oy, ux, uy = axis
     start = (segment.x1 - ox) * ux + (segment.y1 - oy) * uy
     end = (segment.x2 - ox) * ux + (segment.y2 - oy) * uy
     return min(start, end), max(start, end)
 
 
-def _run(lines: Sequence[LineSegment], members: List[int]) -> LineSegment:
+def _run(lines: Sequence[LineSegment], members: list[int]) -> LineSegment:
     axis = _axis(lines[members[0]])
     spans = [_extent(lines[index], axis) for index in members]
     low = min(span[0] for span in spans)
@@ -219,9 +221,9 @@ def _run(lines: Sequence[LineSegment], members: List[int]) -> LineSegment:
 
 def _exploded_runs(
     lines: Sequence[LineSegment],
-    members: List[int],
-    deadline: Optional[float] = None,
-) -> Dict[int, float]:
+    members: list[int],
+    deadline: float | None = None,
+) -> dict[int, float]:
     short = [index for index in members if lines[index].length <= DASH_PIECE_MAX_PTS]
     joined = _Union(len(short))
     reach = DASH_GAP_MIN_PTS + DASH_OFFSET_TOLERANCE_PTS
@@ -244,7 +246,7 @@ def _exploded_runs(
         return {}
     size = DASH_GAP_MAX_PTS + DASH_OFFSET_TOLERANCE_PTS
     cells = [_cell(run, size) for run, _indices in runs]
-    counts: Dict[Tuple[int, int], int] = defaultdict(int)
+    counts: dict[tuple[int, int], int] = defaultdict(int)
     for cell in cells:
         counts[cell] += 1
     crowded = {
@@ -274,7 +276,7 @@ def _exploded_runs(
             gap = collinear_gap(run, runs[other][0])
             if gap is not None and DASH_GAP_MIN_PTS <= gap <= DASH_GAP_MAX_PTS + 1e-9:
                 clusters.join(position, other)
-    found: Dict[int, float] = {}
+    found: dict[int, float] = {}
     for group in clusters.groups():
         if len(group) < DASH_MIN_PIECES:
             continue
@@ -285,19 +287,19 @@ def _exploded_runs(
     return found
 
 
-def _cell(run: LineSegment, size: float) -> Tuple[int, int]:
+def _cell(run: LineSegment, size: float) -> tuple[int, int]:
     return (
         int(math.floor((run.x1 + run.x2) / 2.0 / size)),
         int(math.floor((run.y1 + run.y2) / 2.0 / size)),
     )
 
 
-def _pattern_gap(runs: List[LineSegment]) -> float:
+def _pattern_gap(runs: list[LineSegment]) -> float:
     axis = _axis(runs[0])
     spans = sorted(_extent(run, axis) for run in runs)
     gaps = [
         following[0] - current[1]
-        for current, following in zip(spans, spans[1:])
+        for current, following in itertools.pairwise(spans)
         if DASH_GAP_MIN_PTS <= following[0] - current[1] <= DASH_GAP_MAX_PTS + 1e-9
     ]
     return statistics.median(gaps) if gaps else 0.0
@@ -306,16 +308,16 @@ def _pattern_gap(runs: List[LineSegment]) -> float:
 def _classified_gaps(
     lines: Sequence[LineSegment],
     kinds: Sequence[str],
-    pieces: Dict[int, float],
-    deadline: Optional[float] = None,
-) -> Dict[int, float]:
+    pieces: dict[int, float],
+    deadline: float | None = None,
+) -> dict[int, float]:
     classified = [
         index
         for index, kind in enumerate(kinds)
         if kind == KIND_DASHED and lines[index].length > 0.0
     ]
     grid = SegmentGrid([lines[index].points for index in classified])
-    found: Dict[int, float] = {}
+    found: dict[int, float] = {}
     for index in classified:
         _check(deadline)
         if index in pieces:
@@ -332,7 +334,7 @@ def _classified_gaps(
     return found
 
 
-def _ends(line: LineSegment) -> Tuple[Point, Point]:
+def _ends(line: LineSegment) -> tuple[Point, Point]:
     return (line.x1, line.y1), (line.x2, line.y2)
 
 
@@ -343,10 +345,10 @@ def _touches(first: LineSegment, second: LineSegment) -> bool:
 
 
 def _touching_chains(
-    segments: Sequence[LineSegment], deadline: Optional[float] = None
+    segments: Sequence[LineSegment], deadline: float | None = None
 ) -> _Union:
     chains = _Union(len(segments))
-    cells: Dict[Tuple[int, int], List[Tuple[Point, int]]] = defaultdict(list)
+    cells: dict[tuple[int, int], list[tuple[Point, int]]] = defaultdict(list)
     for position, segment in enumerate(segments):
         for point in _ends(segment):
             key = (
@@ -375,9 +377,9 @@ def _touching_chains(
 
 
 def _cells_touch(
-    members: List[Tuple[Point, int]],
-    other: List[Tuple[Point, int]],
-    deadline: Optional[float],
+    members: list[tuple[Point, int]],
+    other: list[tuple[Point, int]],
+    deadline: float | None,
 ) -> bool:
     for point, _position in members:
         _check(deadline)
@@ -389,10 +391,10 @@ def _cells_touch(
 
 def _corner_chains(
     lines: Sequence[LineSegment],
-    members: List[int],
-    pieces: Dict[int, float],
-    deadline: Optional[float] = None,
-) -> Dict[int, float]:
+    members: list[int],
+    pieces: dict[int, float],
+    deadline: float | None = None,
+) -> dict[int, float]:
     dashed = [index for index in members if index in pieces]
     loose = [
         index
@@ -403,7 +405,7 @@ def _corner_chains(
         return {}
     chains = _touching_chains([lines[index] for index in loose], deadline)
     dashed_ends = _EndHash([lines[index] for index in dashed])
-    found: Dict[int, float] = {}
+    found: dict[int, float] = {}
     for group in chains.groups():
         _check(deadline)
         indices = [loose[position] for position in group]
@@ -432,12 +434,12 @@ class _End:
 
 def dash_bridges(
     lines: Sequence[LineSegment],
-    pieces: Dict[int, float],
-    deadline: Optional[float] = None,
-) -> List[Segment]:
+    pieces: dict[int, float],
+    deadline: float | None = None,
+) -> list[Segment]:
     indices = sorted(index for index in pieces if lines[index].length > 0.0)
     grid = SegmentGrid([lines[index].points for index in indices])
-    ends: List[_End] = []
+    ends: list[_End] = []
     cosine = math.cos(math.radians(DASH_BRIDGE_ANGLE_DEG))
     for index in indices:
         _check(deadline)
@@ -481,7 +483,7 @@ def dash_bridges(
             ):
                 pairs.append((distance, position, other))
     pairs.sort()
-    used: Set[int] = set()
+    used: set[int] = set()
     bridges = []
     for _distance, first, second in pairs:
         if first in used or second in used:
@@ -494,12 +496,12 @@ def dash_bridges(
 def dashed_components(
     lines: Sequence[LineSegment],
     boundary: DashedBoundary,
-    deadline: Optional[float] = None,
-) -> List[List[Segment]]:
+    deadline: float | None = None,
+) -> list[list[Segment]]:
     indices = sorted(index for index in boundary.pieces if lines[index].length > 0.0)
     grid = SegmentGrid([lines[index].points for index in indices])
     joined = _Union(len(indices))
-    owner: Dict[Point, int] = {}
+    owner: dict[Point, int] = {}
     for position, index in enumerate(indices):
         _check(deadline)
         for point in _ends(lines[index]):
@@ -521,7 +523,7 @@ def dashed_components(
                     joined.join(position, other)
     for bridge in boundary.bridges:
         joined.join(owner[bridge[:2]], owner[bridge[2:]])
-    members: Dict[int, List[Segment]] = defaultdict(list)
+    members: dict[int, list[Segment]] = defaultdict(list)
     for position, index in enumerate(indices):
         members[joined.find(position)].append(lines[index].points)
     for bridge in boundary.bridges:
@@ -532,7 +534,7 @@ def dashed_components(
 def _continued(
     point: Point,
     outward: Point,
-    indices: List[int],
+    indices: list[int],
     lines: Sequence[LineSegment],
     grid: SegmentGrid,
     cosine: float,

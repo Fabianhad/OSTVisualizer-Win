@@ -1,4 +1,3 @@
-from typing import Dict, List, Optional, Tuple
 from .....application.dtos.scene_data_dto import (
     SceneElevationCalloutEntry,
     SceneTakeoff2DEntry,
@@ -16,6 +15,9 @@ from .....domain.entities.elevation_callout import (
 from .....domain.entities.takeoff import Takeoff
 from .....domain.services.coordinate_transformation_service import OSTCoordinateSystem
 from .....domain.services.elevation_callout_service import resolve_elevation_callout
+from ....texts import (
+    TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF,
+)
 from ...core.geometry.ost_linear_geom import (
     gen_curve_pts,
     gen_thick_curve_offsets,
@@ -31,17 +33,14 @@ from ...core.geometry.takeoff_geometry import (
     resolve_point_takeoff_shape,
 )
 from ...services.color_service import int_to_hex
-from ....texts import (
-    TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF,
-)
 
-Point = Tuple[float, float]
-Ring = List[List[float]]
+Point = tuple[float, float]
+Ring = list[list[float]]
 
 
 def process_takeoffs_2d_for_threejs(
-    bid_conditions: Dict[str, Condition],
-    bid_takeoffs: List[Takeoff],
+    bid_conditions: dict[str, Condition],
+    bid_takeoffs: list[Takeoff],
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
     page_info: PageRenderInfo,
@@ -50,12 +49,12 @@ def process_takeoffs_2d_for_threejs(
     inactive_object_color: str,
     display_mode: str = Config.DISPLAY_MODE_SOLID,
     grayscale_enabled: bool = True,
-    page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+    page_area_selections: dict[str, str | None] | None = None,
     elevation_callout_settings: ElevationCalloutSettings = (
         DEFAULT_ELEVATION_CALLOUT_SETTINGS
     ),
     elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
-) -> tuple[List[SceneTakeoff2DEntry], List[SceneElevationCalloutEntry]]:
+) -> tuple[list[SceneTakeoff2DEntry], list[SceneElevationCalloutEntry]]:
     _hierarchy_map, color_map = color_service.get_color_mapping(
         bid_conditions, bid_takeoffs, display_mode, grayscale_enabled
     )
@@ -63,8 +62,8 @@ def process_takeoffs_2d_for_threejs(
     exportable_takeoffs, area_holes_map = (
         takeoff_service.group_area_takeoffs_with_holes(bid_takeoffs, bid_conditions)
     )
-    entries: List[SceneTakeoff2DEntry] = []
-    callouts: List[SceneElevationCalloutEntry] = []
+    entries: list[SceneTakeoff2DEntry] = []
+    callouts: list[SceneElevationCalloutEntry] = []
     for takeoff in exportable_takeoffs:
         condition = bid_conditions.get(takeoff.condition_uid)
         if condition is None:
@@ -87,8 +86,7 @@ def process_takeoffs_2d_for_threejs(
             "layer_uid": str(condition.layer_uid or ""),
             "name": (
                 condition.name
-                if condition.name
-                else TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF.format(uid=takeoff.uid)
+                or TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF.format(uid=takeoff.uid)
             ),
             "visible": True,
             "kind": _condition_kind(condition),
@@ -127,9 +125,9 @@ def process_takeoffs_2d_for_threejs(
 def _build_takeoff_rings(
     takeoff: Takeoff,
     condition: Condition,
-    area_holes_map: Dict[str, List[Takeoff]],
+    area_holes_map: dict[str, list[Takeoff]],
     coord_system: OSTCoordinateSystem,
-) -> List[Ring]:
+) -> list[Ring]:
     position = OSTCoordinateSystem.parse_position(takeoff.position)
     if len(position) < 2:
         return []
@@ -153,7 +151,7 @@ def _build_takeoff_rings(
     return []
 
 
-def _area_ring(position: List[float], coord_system: OSTCoordinateSystem) -> Ring:
+def _area_ring(position: list[float], coord_system: OSTCoordinateSystem) -> Ring:
     if len(position) < 6:
         return []
     points = _transform_vertices_to_points(position, coord_system)
@@ -163,14 +161,12 @@ def _area_ring(position: List[float], coord_system: OSTCoordinateSystem) -> Ring
 def _linear_ring(
     takeoff: Takeoff,
     condition: Condition,
-    position: List[float],
+    position: list[float],
     coord_system: OSTCoordinateSystem,
 ) -> Ring:
     if len(position) < 4:
         return []
-    thickness = _ost_to_pdf_points(
-        condition.thickness if condition.thickness else 1.0, coord_system
-    )
+    thickness = _ost_to_pdf_points(condition.thickness or 1.0, coord_system)
     thickness = max(thickness, MINIMUM_RENDERED_LINEAR_THICKNESS)
     if takeoff.curve >= 0 and len(position) >= 6:
         rx1, ry1, rx2, ry2, rcx, rcy = position[:6]
@@ -206,7 +202,7 @@ def _linear_ring(
 def _count_ring(
     takeoff: Takeoff,
     condition: Condition,
-    position: List[float],
+    position: list[float],
     coord_system: OSTCoordinateSystem,
 ) -> Ring:
     center_points = _transform_vertices_to_points(position[:2], coord_system)
@@ -225,15 +221,15 @@ def _count_ring(
     return _points_to_ring(vertices)
 
 
-def _points_to_ring(points: List[Point]) -> Ring:
+def _points_to_ring(points: list[Point]) -> Ring:
     if len(points) < 3:
         return []
     return [[float(x), float(y)] for x, y in points]
 
 
 def _transform_vertices_to_points(
-    position: List[float], coord_system: OSTCoordinateSystem
-) -> List[Point]:
+    position: list[float], coord_system: OSTCoordinateSystem
+) -> list[Point]:
     transformed = coord_system.transform_vertices_to_2d(position)
     return [
         (float(transformed[index]), float(transformed[index + 1]))

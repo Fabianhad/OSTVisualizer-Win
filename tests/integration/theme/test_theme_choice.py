@@ -8,9 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtGui, QtWidgets
 from PySide6.QtCore import Qt
 from shiboken6 import delete
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
@@ -27,8 +28,8 @@ from ost_visualizer.presentation.managers.app_config_presentation_manager import
     AppConfigPresentationManager,
 )
 from ost_visualizer.presentation.utils import theme
-from tests.paths import REPO_ROOT
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 class _StyleHints:
@@ -153,7 +154,7 @@ class ThemeApplyTests(_Fixture):
             get_annotation_window=lambda: None,
             get_view_window=lambda: None,
             toolbar_manager=None,
-            native_3d_views=lambda: [],
+            native_3d_views=list,
         )
 
     def test_applying_the_options_applies_the_saved_theme(self):
@@ -168,12 +169,14 @@ class ThemeApplyTests(_Fixture):
                 config_model.theme = choice
                 config_model.snapshot.return_value = replace(Config(), theme=choice)
                 manager = AppConfigPresentationManager()
-                with patch.object(manager, "apply_toolbar_text"), patch.object(
-                    manager, "apply_native_3d_config"
-                ), patch(
-                    "ost_visualizer.presentation.managers."
-                    "app_config_presentation_manager."
-                    "apply_config_owned_annotation_defaults"
+                with (
+                    patch.object(manager, "apply_toolbar_text"),
+                    patch.object(manager, "apply_native_3d_config"),
+                    patch(
+                        "ost_visualizer.presentation.managers."
+                        "app_config_presentation_manager."
+                        "apply_config_owned_annotation_defaults"
+                    ),
                 ):
                     manager.apply(self._window(), config_model)
                 self.assertEqual(self.hints.calls, [call])
@@ -202,11 +205,13 @@ class StartupThemeTests(unittest.TestCase):
             (TypeError("theme must be text"), "system"),
             (OSError("locked"), "system"),
         ):
-            with self.subTest(outcome=outcome):
-                with self.assertNoLogs(level="WARNING"):
-                    self.assertEqual(
-                        read_startup_theme_choice(self._Repository(outcome)), expected
-                    )
+            with (
+                self.subTest(outcome=outcome),
+                self.assertNoLogs(level="WARNING"),
+            ):
+                self.assertEqual(
+                    read_startup_theme_choice(self._Repository(outcome)), expected
+                )
 
     def test_main_applies_the_saved_theme_before_the_splash_screen(self):
         source = (REPO_ROOT / "ost_visualizer" / "main.py").read_text(encoding="utf-8")
@@ -246,10 +251,10 @@ class LiveThemeSwitchTests(unittest.TestCase):
         self.app.processEvents()
 
     def test_an_open_dialog_and_a_detached_window_follow_a_switch(self):
+        from ost_visualizer.presentation.windows.view_window import ViewWindow
         from tests.presentation.windows.components.test_window import (
             _DetachedPageViewManagerLifecycleFixture,
         )
-        from ost_visualizer.presentation.windows.view_window import ViewWindow
 
         dialog = QtWidgets.QDialog()
         self.addCleanup(delete, dialog)
@@ -381,6 +386,7 @@ class NativeColorSchemeTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = {

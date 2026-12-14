@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 import uuid
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     MutationOutcomeStatus,

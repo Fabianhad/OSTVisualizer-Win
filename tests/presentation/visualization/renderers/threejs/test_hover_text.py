@@ -1,5 +1,6 @@
 import json
 import unittest
+
 from ost_visualizer.domain.services.elevation import format_structural_elevation
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
@@ -15,13 +16,13 @@ from ost_visualizer.presentation.visualization.renderers.threejs.threejs_rendere
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
+from tests.helpers import skips
 from tests.presentation.visualization.renderers.threejs.test_threejs_renderer import (
     _MINIMAL_SCENE,
     _compact_code,
     _extract_js_function,
     _run_node,
 )
-from tests.helpers import skips
 
 HINT = "Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan."
 _HOVER_FUNCTIONS = (

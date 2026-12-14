@@ -2,6 +2,7 @@
 
 import unittest
 from unittest.mock import create_autospec, patch
+
 from ost_visualizer.application.dtos.color_dtos import (
     ColorMappingResult,
     ColorWithOpacity,

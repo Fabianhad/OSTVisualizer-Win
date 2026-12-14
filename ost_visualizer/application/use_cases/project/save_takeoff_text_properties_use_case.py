@@ -1,4 +1,3 @@
-from typing import Dict, List, Tuple
 from ...interfaces.i_mdb_writer import IMdbWriter
 
 
@@ -7,6 +6,6 @@ class SaveTakeoffTextPropertiesUseCase:
         self._writer = mdb_writer
 
     def execute(
-        self, db_path: str, updates: List[Tuple[str, Dict[str, object]]]
+        self, db_path: str, updates: list[tuple[str, dict[str, object]]]
     ) -> bool:
         return self._writer.save_takeoff_text_properties(db_path, updates)

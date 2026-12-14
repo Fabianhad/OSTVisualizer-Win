@@ -1,6 +1,7 @@
 from PySide6 import QtCore, QtWidgets
-from ..managers.shortcut_registry import KEY_CLOSE_POPUP
+
 from ..config import NO_MARGINS, NO_SPACING
+from ..managers.shortcut_registry import KEY_CLOSE_POPUP
 
 _GRIP_SIZE = 14
 

@@ -35,12 +35,14 @@ code respects pyodbc/T-SQL protocol rules, not that the SQL text is correct.
 """
 
 from __future__ import annotations
+
 import json
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Optional
 from unittest.mock import patch
+
 import pyodbc
 
 MAX_PARAMETERS = 2100
@@ -60,13 +62,11 @@ CONNECT_PATCH_TARGET = (
 
 
 class StrictSqlViolation(AssertionError):
-    """The code under test broke a rule the strict fake enforces."""
-
     pass
 
 
 def sql_server_error(
-    state: str, message: str, native: Optional[int] = None, api: str = "SQLExecDirectW"
+    state: str, message: str, native: int | None = None, api: str = "SQLExecDirectW"
 ) -> pyodbc.Error:
     """Build a pyodbc.Error shaped like the ODBC Driver 18 diagnostics."""
     suffix = f" ({native})" if native is not None else ""
@@ -176,7 +176,7 @@ def canonical_catalog() -> dict[tuple[str, str], frozenset[str]]:
     return catalog
 
 
-def catalog_error(sql: str, catalog: dict) -> Optional[pyodbc.Error]:
+def catalog_error(sql: str, catalog: dict) -> pyodbc.Error | None:
     """Return the error SQL Server raises for unknown tables or INSERT columns.
     Identifier comparison is case-insensitive (default collation)."""
     known_tables = {(s.casefold(), t.casefold()) for s, t in catalog}
@@ -208,18 +208,18 @@ class Reply:
 
     result_sets: tuple = ()
     affected: int = -1
-    columns: Optional[tuple] = None
+    columns: tuple | None = None
 
     @staticmethod
-    def rows(*rows, columns=None) -> "Reply":
+    def rows(*rows, columns=None) -> Reply:
         return Reply((tuple(rows),), columns=columns)
 
     @staticmethod
-    def sets(*sets, columns=None) -> "Reply":
+    def sets(*sets, columns=None) -> Reply:
         return Reply(tuple(tuple(rows) for rows in sets), columns=columns)
 
     @staticmethod
-    def dml(affected: int) -> "Reply":
+    def dml(affected: int) -> Reply:
         return Reply((), affected)
 
 
@@ -227,9 +227,9 @@ class Reply:
 class Call:
     sql: str
     params: tuple
-    connection: "StrictRawConnection"
-    cursor: "StrictRawCursor"
-    server: "StrictSqlServer"
+    connection: StrictRawConnection
+    cursor: StrictRawCursor
+    server: StrictSqlServer
 
     def json(self, index: int = 0):
         return json.loads(self.params[index])
@@ -249,13 +249,13 @@ def _matcher(pattern) -> Matcher:
 class StrictRawCursor:
     """Stands in for ``pyodbc.Cursor``."""
 
-    def __init__(self, connection: "StrictRawConnection") -> None:
+    def __init__(self, connection: StrictRawConnection) -> None:
         self._connection = connection
         self.closed = False
         self.closed_explicitly = False
         self.timeout = 0
         self._sets: list[tuple] = []
-        self._columns: Optional[tuple] = None
+        self._columns: tuple | None = None
         self._position = 0
         self._set_index = 0
         self._rowcount = -1
@@ -390,9 +390,7 @@ class StrictRawCursor:
 class StrictRawConnection:
     """Stands in for ``pyodbc.Connection``."""
 
-    def __init__(
-        self, server: "StrictSqlServer", number: int, autocommit: bool
-    ) -> None:
+    def __init__(self, server: StrictSqlServer, number: int, autocommit: bool) -> None:
         self.server = server
         self.number = number
         self.autocommit = autocommit
@@ -458,20 +456,22 @@ class StrictRawConnection:
         database_ddl = re.search(
             r"\b(ALTER|CREATE)\s+DATABASE\b", without_literals, re.IGNORECASE
         )
-        if database_ddl:
-            if not self.autocommit or self.explicit_transaction:
-                raise sql_server_error(
-                    "25000",
-                    f"{database_ddl.group(1).upper()} DATABASE statement not allowed "
-                    "within multi-statement transaction.",
-                    226,
-                )
-        if re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE):
-            if self.autocommit and not self.explicit_transaction:
-                raise StrictSqlViolation(
-                    "sp_getapplock with @LockOwner=N'Transaction' needs an open "
-                    "transaction but the connection is in autocommit mode"
-                )
+        if database_ddl and (not self.autocommit or self.explicit_transaction):
+            raise sql_server_error(
+                "25000",
+                f"{database_ddl.group(1).upper()} DATABASE statement not allowed "
+                "within multi-statement transaction.",
+                226,
+            )
+        if (
+            re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE)
+            and self.autocommit
+            and not self.explicit_transaction
+        ):
+            raise StrictSqlViolation(
+                "sp_getapplock with @LockOwner=N'Transaction' needs an open "
+                "transaction but the connection is in autocommit mode"
+            )
         if self.snapshot_violation and not re.match(r"(SET|BEGIN)\b", stripped):
             raise sql_server_error(
                 "42000",
@@ -482,14 +482,17 @@ class StrictRawConnection:
                 "was originally started under snapshot isolation level.",
                 3951,
             )
-        if self.isolation == "SNAPSHOT" and not self.server.snapshot_enabled:
-            if not re.match(r"(SET|BEGIN)\b", stripped):
-                raise sql_server_error(
-                    "42000",
-                    "Snapshot isolation transaction failed accessing database "
-                    "because snapshot isolation is not allowed in this database.",
-                    3952,
-                )
+        if (
+            self.isolation == "SNAPSHOT"
+            and not self.server.snapshot_enabled
+            and not re.match(r"(SET|BEGIN)\b", stripped)
+        ):
+            raise sql_server_error(
+                "42000",
+                "Snapshot isolation transaction failed accessing database "
+                "because snapshot isolation is not allowed in this database.",
+                3952,
+            )
 
     @staticmethod
     def _accesses_data(sql: str) -> bool:
@@ -595,9 +598,11 @@ class ApplockTable:
                 a_order, b_order = orders[a], orders[b]
                 common = [item for item in a_order if item in b_order]
                 for index, first in enumerate(common):
-                    for second in common[index + 1 :]:
-                        if b_order.index(first) > b_order.index(second):
-                            found.append((first, second, a, b))
+                    found.extend(
+                        (first, second, a, b)
+                        for second in common[index + 1 :]
+                        if b_order.index(first) > b_order.index(second)
+                    )
         return found
 
 
@@ -605,7 +610,7 @@ class StrictSqlServer:
     """Routes statements through explicit rules; owns connections and faults."""
 
     def __init__(self, *, enforce_catalog: bool = True, snapshot_enabled: bool = True):
-        self.rules: list[tuple[Matcher, Callable[[Call], Optional[Reply]]]] = []
+        self.rules: list[tuple[Matcher, Callable[[Call], Reply | None]]] = []
         self.connections: list[StrictRawConnection] = []
         self.connect_calls: list[dict] = []
         self.events: list[tuple[int, str, str]] = []
@@ -614,20 +619,23 @@ class StrictSqlServer:
         self.enforce_catalog = enforce_catalog
         self.snapshot_enabled = snapshot_enabled
         self._faults: dict[str, list[dict]] = {}
-        self.connect_error: Optional[BaseException] = None
+        self.connect_error: BaseException | None = None
         # Source of CHANGE_TRACKING_MIN_VALID_VERSION for the CHANGETABLE rule;
         # None leaves CHANGETABLE unchecked (legacy tests that never poll).
-        self.change_tracking_minimum: Optional[Callable[[], int]] = None
+        self.change_tracking_minimum: Callable[[], int] | None = None
         # Opt-in protocol rule (see count_dml_result_sets): batches that leave
         # SET NOCOUNT OFF produce count-only result sets in front of their rows.
         self.model_result_counts = False
 
     # -- scripting ------------------------------------------------------
-    def on(self, pattern, responder) -> "StrictSqlServer":
+    def on(self, pattern, responder) -> StrictSqlServer:
         """Register a rule; the first matching rule answers the statement."""
         if not callable(responder):
             reply = responder
-            responder = lambda _call, _reply=reply: _reply  # noqa: E731
+
+            def responder(_call, _reply=reply):
+                return _reply
+
         self.rules.append((_matcher(pattern), responder))
         return self
 
@@ -737,7 +745,7 @@ class StrictSqlServer:
         return SqlConnectionManager(drivers=["ODBC Driver 18 for SQL Server"])
 
     # -- assertions -----------------------------------------------------
-    def statements(self, connection: Optional[int] = None) -> list[str]:
+    def statements(self, connection: int | None = None) -> list[str]:
         return [
             detail
             for number, kind, detail in self.events
@@ -786,9 +794,11 @@ def applock_rules(server: StrictSqlServer) -> StrictSqlServer:
 
     server.on(lambda sql: "DECLARE @RequestedLocks TABLE" in sql, batch)
     server.on(
-        lambda sql: "EXEC @result=sys.sp_getapplock" in sql
-        and "@LockOwner=N'Transaction'" in sql
-        and "@Result" not in sql,
+        lambda sql: (
+            "EXEC @result=sys.sp_getapplock" in sql
+            and "@LockOwner=N'Transaction'" in sql
+            and "@Result" not in sql
+        ),
         single,
     )
     return server
@@ -819,7 +829,7 @@ def collaboration_lock_batch_rule(server: StrictSqlServer) -> StrictSqlServer:
 class StrictCursorProxy:
     """Adds the protocol rules above to an existing canned cursor fake."""
 
-    def __init__(self, lease: "StrictLeaseProxy", inner, exit_hook=None) -> None:
+    def __init__(self, lease: StrictLeaseProxy, inner, exit_hook=None) -> None:
         self._lease = lease
         self._inner = inner
         self._exit_hook = exit_hook
@@ -848,20 +858,24 @@ class StrictCursorProxy:
         problem = catalog_error(sql, self._lease.catalog)
         if problem is not None:
             raise problem
-        if re.search(
-            r"\b(ALTER|CREATE)\s+DATABASE\b",
-            re.sub(r"'(?:[^']|'')*'", "''", sql),
-            re.IGNORECASE,
+        if (
+            re.search(
+                r"\b(ALTER|CREATE)\s+DATABASE\b",
+                re.sub(r"'(?:[^']|'')*'", "''", sql),
+                re.IGNORECASE,
+            )
+            and not self._lease.autocommit
         ):
-            if not self._lease.autocommit:
-                raise sql_server_error(
-                    "25000", "DATABASE statement not allowed within a transaction.", 226
-                )
-        if re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE):
-            if self._lease.autocommit:
-                raise StrictSqlViolation(
-                    "transaction-owned application lock requested in autocommit mode"
-                )
+            raise sql_server_error(
+                "25000", "DATABASE statement not allowed within a transaction.", 226
+            )
+        if (
+            re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE)
+            and self._lease.autocommit
+        ):
+            raise StrictSqlViolation(
+                "transaction-owned application lock requested in autocommit mode"
+            )
         self._lease.events.append(("execute", sql))
         self._lease.nocount = nocount_after(sql, self._lease.nocount)
         result = self._inner.execute(sql, *args)
@@ -935,7 +949,10 @@ class StrictLeaseProxy:
             # a context-manager style stub: the cursor is what it yields
             context = raw
             raw = context.__enter__()
-            exit_hook = lambda: context.__exit__(None, None, None)  # noqa: E731
+
+            def exit_hook():
+                return context.__exit__(None, None, None)
+
         proxy = StrictCursorProxy(self, raw, exit_hook)
         self.cursor_proxies.append(proxy)
         return proxy
@@ -1020,17 +1037,17 @@ class BidLockState:
     removing the check from the writer is observable."""
 
     def __init__(self) -> None:
-        self.bid_status: dict[int, Optional[int]] = {}
-        self.job_statuses: dict[int, Optional[int]] = {}
+        self.bid_status: dict[int, int | None] = {}
+        self.job_statuses: dict[int, int | None] = {}
 
-    def set_status(self, uid: int, locked: Optional[int]) -> "BidLockState":
+    def set_status(self, uid: int, locked: int | None) -> BidLockState:
         """A JobStatuses row; ``locked`` is the bit (0/1) or None for SQL NULL."""
         if locked not in (None, 0, 1):
             raise ValueError("JobStatuses.Locked is a nullable bit")
         self.job_statuses[int(uid)] = locked
         return self
 
-    def set_bid(self, bid_uid: int, job_status_uid: Optional[int]) -> "BidLockState":
+    def set_bid(self, bid_uid: int, job_status_uid: int | None) -> BidLockState:
         """A Bids row; ``job_status_uid`` None is NULL, a UID with no JobStatuses
         row is a dangling reference."""
         self.bid_status[int(bid_uid)] = job_status_uid
@@ -1085,7 +1102,7 @@ class BidLockState:
             database.close()
         return tuple((row[1], None, None, None) for row in selected)
 
-    def validation_cursor(self) -> "_BidLockValidationCursor":
+    def validation_cursor(self) -> _BidLockValidationCursor:
         """A cursor for ``SqlProjectWriter._validate_mutation_locks`` alone: it
         answers the lock-validation batch with this state's ``bid_locked`` rows and
         nothing else (every other Violations branch is out of scope here)."""
@@ -1105,7 +1122,7 @@ class _BidLockValidationCursor:
                 "The SQL parameter markers do not match the parameters", "HY000"
             )
         self.executed.append((sql, params))
-        call = Call(sql, params, None, None, None)  # type: ignore[arg-type]
+        call = Call(sql, params, None, None, None)
         self._rows = self._state.violation_rows(call)
         return self
 

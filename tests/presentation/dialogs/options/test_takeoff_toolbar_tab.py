@@ -4,6 +4,10 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
+import tests.presentation.components.test_toolbar_overflow as component_tests
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
@@ -14,15 +18,8 @@ from ost_visualizer.infrastructure.persistence.repositories.json_config_reposito
 from ost_visualizer.presentation.config import RELAXED_SPACING
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
 from ost_visualizer.presentation.utils.plan_tool_registry import (
-    PAGE_SELECTOR_ITEM,
-    PAGE_SETTINGS_ITEM,
-    PLAN_ANNOTATION_TOOL_SPECS,
     TAKEOFF_TOOLBAR_ITEMS,
-    ZOOM_SELECTOR_ITEM,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete, isValid
-import tests.presentation.components.test_toolbar_overflow as component_tests
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )

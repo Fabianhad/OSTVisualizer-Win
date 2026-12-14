@@ -1,4 +1,5 @@
-from typing import Optional, Protocol
+from typing import Protocol
+
 from ..dtos.import_result import ImportResult
 
 
@@ -7,12 +8,12 @@ class IOstImporter(Protocol):
         self,
         ost_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> ImportResult: ...
     def import_ost_mutation(
         self,
         ost_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         recorder,
     ) -> dict[str, object]: ...

@@ -2,6 +2,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+
 from ost_visualizer.presentation.utils.mcp_setup_config import (
     MCP_HELPER_EXE_NAME,
     MCP_SERVER_NAME,
@@ -155,7 +156,7 @@ class TakeoffMcpSetupConfigTests(unittest.TestCase):
         self.assertTrue(command.startswith("codex mcp add ost-takeoff -- "))
         for text in (json.dumps(claude), toml, command):
             lower_text = text.lower()
-            for marker in PRIVATE_MCP_SETUP_MARKERS + ("token",):
+            for marker in (*PRIVATE_MCP_SETUP_MARKERS, "token"):
                 self.assertNotIn(marker.lower(), lower_text)
 
     def test_read_server_entries_are_unchanged_by_default(self):

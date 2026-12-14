@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
     INTERACTIVE_PDF_RENDER_SCALE,

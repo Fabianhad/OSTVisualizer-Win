@@ -1,16 +1,18 @@
-from typing import Callable, List, Protocol
+from collections.abc import Callable
+from typing import Protocol
+
 from ..dtos.mesh_geometry_dto import MeshGeometry
 
 
 class IThreadSceneNotifier(Protocol):
     def set_handlers(
         self,
-        on_scene_ready: Callable[[List[MeshGeometry], int, bool], None],
+        on_scene_ready: Callable[[list[MeshGeometry], int, bool], None],
         on_full_refresh: Callable[[str], None],
     ) -> None: ...
     def notify_scene_ready(
         self,
-        geometries: List[MeshGeometry],
+        geometries: list[MeshGeometry],
         gen_id: int,
         scene_failed: bool,
     ) -> None: ...

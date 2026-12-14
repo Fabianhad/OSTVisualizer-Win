@@ -3,6 +3,8 @@ import re
 import unittest
 from copy import deepcopy
 from unittest.mock import MagicMock, Mock, create_autospec
+
+import tests.integration.navigation.test_token_overlap as test_navigation_token_overlap
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -40,7 +42,6 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _RecordedMutation
-import tests.integration.navigation.test_token_overlap as test_navigation_token_overlap
 from tests.helpers.sql.collaboration import _batch, _change
 
 
@@ -245,7 +246,7 @@ class StrictProjectReaderDoubleTests(unittest.TestCase):
         double = strict_project_reader_double()
         self.assertNotIsInstance(double, SqlProjectReader)
         with self.assertRaises(AttributeError):
-            double._parse_bid_conditions_for_bid_renamed
+            _ = double._parse_bid_conditions_for_bid_renamed
         with self.assertRaises(AttributeError):
             double.invented_method = lambda: None
         self.assertTrue(callable(double._parse_bid_conditions_for_bid))

@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
+
 import pyodbc
+
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from tests.infrastructure.mdb.components.takeoff_hydration_support import (
@@ -24,11 +26,13 @@ class TakeoffHydrationContractTests(unittest.TestCase):
                 ("4485", "20", "10"),
             )
             for message in ("HY109", "Record is deleted"):
-                with self.subTest(reader=type(reader).__name__, message=message):
-                    with patch.object(
+                with (
+                    self.subTest(reader=type(reader).__name__, message=message),
+                    patch.object(
                         _takeoff_hydration_support__Cursor,
                         "fetchall",
                         side_effect=pyodbc.Error(message),
-                    ):
-                        with self.assertRaisesRegex(pyodbc.Error, message):
-                            _takeoff_hydration_support__hydrate(reader)
+                    ),
+                    self.assertRaisesRegex(pyodbc.Error, message),
+                ):
+                    _takeoff_hydration_support__hydrate(reader)

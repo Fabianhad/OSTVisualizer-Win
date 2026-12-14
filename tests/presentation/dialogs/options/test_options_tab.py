@@ -5,6 +5,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
 from ost_visualizer.presentation.texts import (
@@ -26,9 +27,7 @@ class ViewTogglesRowTests(unittest.TestCase):
 
     def setUp(self):
         self.dialog = OptionsDialog(Config())
-        self.addCleanup(
-            lambda: delete(self.dialog) if isValid(self.dialog) else None
-        )
+        self.addCleanup(lambda: delete(self.dialog) if isValid(self.dialog) else None)
         self.dialog.show()
         self.app.processEvents()
         self.checks = [
@@ -52,7 +51,7 @@ class ViewTogglesRowTests(unittest.TestCase):
         lefts = [point.x() for point in tops]
         self.assertEqual(lefts, sorted(lefts))
         self.assertEqual(len(set(lefts)), 3)
-        for previous, following in zip(self.checks, self.checks[1:]):
+        for previous, following in zip(self.checks, self.checks[1:], strict=False):
             self.assertLessEqual(
                 previous.mapTo(parent, QtCore.QPoint(previous.width(), 0)).x(),
                 following.mapTo(parent, QtCore.QPoint(0, 0)).x(),

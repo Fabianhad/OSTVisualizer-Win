@@ -4,6 +4,7 @@ from collections import Counter
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.presentation.managers import shortcut_registry as registry
 from ost_visualizer.presentation.managers.shortcut_manager import (
     ShortcutId,
@@ -112,11 +113,12 @@ class ShortcutRegistryShapeTests(unittest.TestCase):
                 and node.func.id in ("_action", "_key", "_labelled")
             ):
                 continue
-            for argument in node.args[1:]:
-                if isinstance(argument, ast.Constant) and isinstance(
-                    argument.value, str
-                ):
-                    literals.append((node.lineno, argument.value))
+            literals.extend(
+                (node.lineno, argument.value)
+                for argument in node.args[1:]
+                if isinstance(argument, ast.Constant)
+                and isinstance(argument.value, str)
+            )
         self.assertEqual(literals, [])
 
     def test_the_overlay_alignment_keys_are_listed_for_the_align_tool(self):

@@ -1,6 +1,7 @@
 import unittest
 from copy import deepcopy
 from unittest.mock import Mock, create_autospec
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     MutationOutcomeStatus,
@@ -64,23 +65,23 @@ class _Harness:
         self.tokens = _ConcurrencyTokens()
         self.events = _EventBus()
         self.reload = Mock(return_value=True)
-        self.arguments = dict(
-            save_annotation_positions=SaveAnnotationPositionsUseCase(self.writer),
-            save_annotation_text_properties=SaveAnnotationTextPropertiesUseCase(
+        self.arguments = {
+            "save_annotation_positions": SaveAnnotationPositionsUseCase(self.writer),
+            "save_annotation_text_properties": SaveAnnotationTextPropertiesUseCase(
                 self.writer
             ),
-            save_annotation_styles=SaveAnnotationStylesUseCase(self.writer),
-            insert_annotations=InsertAnnotationsUseCase(self.writer),
-            delete_annotations=DeleteAnnotationsUseCase(self.writer),
-            mutation_executor=self.executor,
-            session_registry=_SessionRegistry(),
-            concurrency_tokens=self.tokens,
-            database_capability_service=_CapabilityService(True),
-            reload_database=self.reload,
-            event_bus=self.events,
-            bid_write_guard=self.guard,
-            project_data_service=self.data,
-        )
+            "save_annotation_styles": SaveAnnotationStylesUseCase(self.writer),
+            "insert_annotations": InsertAnnotationsUseCase(self.writer),
+            "delete_annotations": DeleteAnnotationsUseCase(self.writer),
+            "mutation_executor": self.executor,
+            "session_registry": _SessionRegistry(),
+            "concurrency_tokens": self.tokens,
+            "database_capability_service": _CapabilityService(True),
+            "reload_database": self.reload,
+            "event_bus": self.events,
+            "bid_write_guard": self.guard,
+            "project_data_service": self.data,
+        }
         self.service = AnnotationWriteService(**self.arguments)
 
     def operations(self):
@@ -124,12 +125,12 @@ class AnnotationWriteServiceTests(unittest.TestCase):
             [
                 (
                     AppEvents.DATABASE_REFRESHED,
-                    dict(
-                        file_path=DATABASE,
-                        image_sources_unchanged=False,
-                        mesh_scene_unchanged=False,
-                        page_scale_uids=(),
-                    ),
+                    {
+                        "file_path": DATABASE,
+                        "image_sources_unchanged": False,
+                        "mesh_scene_unchanged": False,
+                        "page_scale_uids": (),
+                    },
                 )
             ],
         )

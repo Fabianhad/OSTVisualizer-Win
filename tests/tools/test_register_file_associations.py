@@ -4,6 +4,7 @@ import io
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.windows.file_associations import (
     FileAssociationRegistryError,
 )
@@ -65,11 +66,11 @@ class FileAssociationCliTests(unittest.TestCase):
                         (
                             action.unregister if unregister else action.register
                         ).side_effect = error
-                        with patch("sys.stdout", new=io.StringIO()) as output:
-                            with patch(
-                                "sys.stderr", new_callable=io.StringIO
-                            ) as errors:
-                                self.assertEqual(cli.main(args), 1)
+                        with (
+                            patch("sys.stdout", new=io.StringIO()) as output,
+                            patch("sys.stderr", new_callable=io.StringIO) as errors,
+                        ):
+                            self.assertEqual(cli.main(args), 1)
                     self.assertEqual(output.getvalue(), "")
                     self.assertEqual(errors.getvalue(), message)
 
@@ -117,10 +118,12 @@ class FileAssociationCliTests(unittest.TestCase):
         )
 
     def test_unknown_options_are_rejected_before_any_registration(self):
-        with patch.object(cli, "FileAssociationRegistrar") as factory:
-            with patch("sys.stderr", new_callable=io.StringIO):
-                with self.assertRaises(SystemExit) as raised:
-                    cli.main(["--all-users"])
+        with (
+            patch.object(cli, "FileAssociationRegistrar") as factory,
+            patch("sys.stderr", new_callable=io.StringIO),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            cli.main(["--all-users"])
         self.assertEqual(raised.exception.code, 2)
         factory.assert_not_called()
 
@@ -135,12 +138,14 @@ class FileAssociationCliTests(unittest.TestCase):
                 self.assertEqual(cli._default_executable(), Path("python.exe"))
         with patch.object(cli.sys, "executable", "custom.exe"):
             self.assertEqual(cli._default_executable(), Path("custom.exe"))
-        with patch.object(cli.sys, "executable", "PYTHON.EXE"):
-            with patch.object(Path, "exists", return_value=True):
-                self.assertEqual(
-                    cli._default_executable(),
-                    cli.ROOT / "dist_visualizer" / "Visualizer.dist" / "Visualizer.exe",
-                )
+        with (
+            patch.object(cli.sys, "executable", "PYTHON.EXE"),
+            patch.object(Path, "exists", return_value=True),
+        ):
+            self.assertEqual(
+                cli._default_executable(),
+                cli.ROOT / "dist_visualizer" / "Visualizer.dist" / "Visualizer.exe",
+            )
 
     def test_script_default_belongs_only_to_development_python_invocation(self):
         with patch.object(Path, "exists", return_value=True):

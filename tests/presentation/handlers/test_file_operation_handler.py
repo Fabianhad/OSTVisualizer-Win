@@ -1,149 +1,30 @@
-from tests.presentation.managers.deferred_persistence_support import (
-    RecordingDeferredPersistence,
-    WorkspaceFileOperationHandler,
-)
-from ost_visualizer.presentation.main_window import MainWindow
-from ost_visualizer.domain.entities.file_state import FileEntry
-from unittest.mock import patch
-from types import SimpleNamespace
-import unittest
-import os
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-    credential_target_for,
-)
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from ost_visualizer.presentation.handlers.file_operation_handler import (
-    FileOperationHandler,
-)
-from PySide6 import QtWidgets
-from tests.helpers.sql.cleanup_support import (
-    FileOperationHandler as _cleanup_support_FileOperationHandler,
-    _CredentialStore as _cleanup_support__CredentialStore,
-)
-import secrets
-from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
-    SqlDatabaseCatalogEntry,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    credential_target_for,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import (
-    SQL_SCHEMA_V1,
-    schema_record_is_canonical,
-)
-from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
-    SqlDatabasePropertiesResult,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import with_workspace_state
-from tests.helpers.sql.database_foundation_support import (
-    FileOperationHandler as _database_foundation_support_FileOperationHandler,
-    _Catalog as _database_foundation_support__Catalog,
-    _CredentialStore as _database_foundation_support__CredentialStore,
-    _IconProvider as _database_foundation_support__IconProvider,
-    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
-    _app as _database_foundation_support__app,
-)
-from dataclasses import replace
-from unittest.mock import Mock, patch
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
-)
-from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
-)
-from tests.helpers.sql.creation_handoff_support import (
-    _CREATOR as _creation_handoff_support__CREATOR,
-    _GUID as _creation_handoff_support__GUID,
-)
-from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    validate_sql_database_creation_name,
-)
-from ost_visualizer.domain.entities.file_state import FileEntry, FileState
-from tests.helpers.sql.creation_handoff_support import (
-    _CLIENT,
-    _CREATOR,
-    _GUID,
-    _RUNTIME,
-    _Connections,
-    _error,
-    _snapshot,
-)
-from tests.helpers.sql.creation_release_readiness_support import (
-    _ImmediateProgress as _creation_release_readiness_support__ImmediateProgress,
-)
-import json
-import tempfile
-from pathlib import Path
-from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
-    JsonFileStateRepository,
-)
-from unittest import mock
-from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
-    WorkspaceStateAggregate,
-)
-from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
-    JsonWorkspaceStateRepository,
-)
-from tests.presentation.utils.header_support import (
-    _IconProvider as _header_support__IconProvider,
-    _app as _header_support__app,
-)
-import threading
-from unittest.mock import create_autospec
-from ost_visualizer.application.interfaces.i_credential_store import ICredentialStore
-from ost_visualizer.application.interfaces.i_database_catalog import IDatabaseCatalog
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    ISqlDatabaseCreator,
-)
-from ost_visualizer.application.services.sql_collaboration_coordinator import (
-    SqlCollaborationCoordinator,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.presentation.handlers.file_operation_handler import (
-    FileOperationHandler as StartupFileOperationHandler,
-)
-from shiboken6 import delete, isValid
-from tests.helpers.startup_database import (
-    StartupFileOperationHandler as _startup_database_StartupFileOperationHandler,
-    _OpenFilesDialogStub as _startup_database__OpenFilesDialogStub,
-)
 import inspect
+import json
+import os
+import secrets
+import tempfile
+import threading
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest import mock
+from unittest.mock import Mock, create_autospec, patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.application.services.file_loading_service import FileLoadingService
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.application.interfaces.i_credential_store import ICredentialStore
+from ost_visualizer.application.interfaces.i_database_catalog import IDatabaseCatalog
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
     DatabaseMaintenanceResult,
 )
-from ost_visualizer.shared.texts import (
-    CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
-    DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
+from ost_visualizer.application.interfaces.i_sql_database_creator import (
+    ISqlDatabaseCreator,
 )
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
@@ -151,12 +32,47 @@ from ost_visualizer.application.interfaces.i_window_icon_provider import (
 from ost_visualizer.application.services.database_maintenance_service import (
     DatabaseMaintenanceService,
 )
+from ost_visualizer.application.services.file_loading_service import FileLoadingService
+from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    SqlCollaborationCoordinator,
+)
+from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
+from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
+    WorkspaceStateAggregate,
+)
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlAuthenticationMode,
+    SqlServerDatabaseLocation,
+    credential_target_for,
+)
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
+    JsonFileStateRepository,
+)
+from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
+    JsonWorkspaceStateRepository,
+)
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.presentation.dialogs.sql_database_dialog import (
+    SqlDatabasePropertiesMode,
+    SqlDatabasePropertiesResult,
+)
+from ost_visualizer.presentation.handlers.file_operation_handler import (
+    FileOperationHandler,
+)
+from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
-from tests.helpers.workspace_state import make_workspace_state_model
+from ost_visualizer.presentation.managers.ui_access_manager import (
+    Feature,
+    UIAccessManager,
+)
 from ost_visualizer.presentation.texts import (
     FILE_OPERATION_HANDLER_MESSAGE_COMPACT_AND_REPAIR_THE_SELECTED_DATABASE,
     FILE_OPERATION_HANDLER_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
@@ -174,7 +90,46 @@ from ost_visualizer.presentation.texts import (
     PROGRESS_DIALOG_LABEL_COMPACTING_REPAIRING,
     PROGRESS_DIALOG_LABEL_OPENING_SQL_DATABASE,
 )
+from ost_visualizer.shared.texts import (
+    CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY,
+    DATABASE_MAINTENANCE_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_DATABASE,
+)
 from tests.helpers.raised import Raised
+from tests.helpers.sql.cleanup_support import (
+    FileOperationHandler as _cleanup_support_FileOperationHandler,
+    _CredentialStore as _cleanup_support__CredentialStore,
+)
+from tests.helpers.sql.creation_handoff_support import (
+    _CREATOR,
+    _CREATOR as _creation_handoff_support__CREATOR,
+    _GUID,
+    _GUID as _creation_handoff_support__GUID,
+    _RUNTIME,
+)
+from tests.helpers.sql.creation_release_readiness_support import (
+    _ImmediateProgress as _creation_release_readiness_support__ImmediateProgress,
+)
+from tests.helpers.sql.database_foundation_support import (
+    FileOperationHandler as _database_foundation_support_FileOperationHandler,
+    _app as _database_foundation_support__app,
+    _Catalog as _database_foundation_support__Catalog,
+    _CredentialStore as _database_foundation_support__CredentialStore,
+    _IconProvider as _database_foundation_support__IconProvider,
+    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
+)
+from tests.helpers.startup_database import (
+    StartupFileOperationHandler as _startup_database_StartupFileOperationHandler,
+    _OpenFilesDialogStub as _startup_database__OpenFilesDialogStub,
+)
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.managers.deferred_persistence_support import (
+    RecordingDeferredPersistence,
+    WorkspaceFileOperationHandler,
+)
+from tests.presentation.utils.header_support import (
+    _app as _header_support__app,
+    _IconProvider as _header_support__IconProvider,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -280,7 +235,7 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
         unload_calls = []
 
         class _FailingState:
-            file_entries = [FileEntry("a.mdb", is_checked=True)]
+            file_entries: ClassVar[list] = [FileEntry("a.mdb", is_checked=True)]
 
             def update_entries(self, _entries):
                 raise OSError("disk unavailable")
@@ -359,7 +314,7 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
         saves = []
 
         class _State:
-            file_entries = [FileEntry("a.mdb", is_checked=True)]
+            file_entries: ClassVar[list] = [FileEntry("a.mdb", is_checked=True)]
 
             def update_entries(self, entries):
                 saves.append([entry.is_checked for entry in entries])
@@ -476,8 +431,8 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             )(),
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason, callback=None: stops.append(
-                    (database_id, reason, callback)
+                stop_database_async=lambda database_id, reason, callback=None: (
+                    stops.append((database_id, reason, callback))
                 )
             ),
             credential_store=_cleanup_support__CredentialStore(),
@@ -512,7 +467,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         callbacks = []
 
         class _State:
-            file_entries = [entry]
+            file_entries: ClassVar[list] = [entry]
 
             def reload(self):
                 pass
@@ -580,8 +535,8 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 drain_database_mutations_async=lambda _database_id, callback: callback(
                     True, ""
                 ),
-                stop_database_async=lambda _database_id, _reason, callback: callbacks.append(
-                    callback
+                stop_database_async=lambda _database_id, _reason, callback: (
+                    callbacks.append(callback)
                 ),
             ),
             credential_store=credentials,
@@ -617,7 +572,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         starts = []
 
         class _State:
-            file_entries = [entry]
+            file_entries: ClassVar[list] = [entry]
 
             def reload(self):
                 pass
@@ -686,8 +641,8 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 drain_database_mutations_async=lambda _database_id, callback: callback(
                     True, ""
                 ),
-                stop_database_async=lambda _database_id, _reason, callback: callbacks.append(
-                    callback
+                stop_database_async=lambda _database_id, _reason, callback: (
+                    callbacks.append(callback)
                 ),
                 start_database=lambda database_id: starts.append(database_id),
             ),
@@ -718,7 +673,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         credentials = _cleanup_support__CredentialStore()
 
         class _State:
-            file_entries = []
+            file_entries: ClassVar[list] = []
 
             def update_entries(self, entries):
                 self.file_entries = list(entries)
@@ -758,7 +713,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         entry = FileEntry.for_descriptor(descriptor)
 
         class _State:
-            file_entries = [entry]
+            file_entries: ClassVar[list] = [entry]
 
             def reload(self):
                 pass
@@ -830,8 +785,8 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             deferred_persistence_manager=SimpleNamespace(),
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason, callback: stop_callbacks.append(
-                    (database_id, reason, callback)
+                stop_database_async=lambda database_id, reason, callback: (
+                    stop_callbacks.append((database_id, reason, callback))
                 ),
                 start_database=lambda database_id: starts.append(database_id),
             ),
@@ -881,7 +836,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 starts = []
 
                 class _State:
-                    file_entries = [original]
+                    file_entries: ClassVar[list] = [original]
 
                     def reload(self):
                         pass
@@ -890,7 +845,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                         self.file_entries = list(entries)
 
                 class _Dialog(_startup_database__OpenFilesDialogStub):
-                    def get_file_entries(self):
+                    def get_file_entries(self, *, selected=selected):
                         return [selected]
 
                     def commit_credential_changes(self):
@@ -912,7 +867,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                     deferred_persistence_manager=SimpleNamespace(),
                     ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
                     sql_collaboration_coordinator=SimpleNamespace(
-                        stop_database_async=lambda database_id, reason, callback: (
+                        stop_database_async=lambda database_id, reason, callback, *, stops=stops: (
                             stops.append((database_id, reason)),
                             callback(True, ""),
                         ),
@@ -1177,11 +1132,18 @@ class FileOperationHandlerCreationDialogIdentityTests(unittest.TestCase):
             handler.window = None
             delivered = []
 
-            def start(database_id, *, retry_initial_failure, on_initial_open):
+            def start(
+                database_id,
+                *,
+                retry_initial_failure,
+                on_initial_open,
+                delivered=delivered,
+                ready=ready,
+            ):
                 self.assertEqual(database_id, entry.database_id)
                 self.assertFalse(retry_initial_failure)
 
-                def deliver():
+                def deliver(*, delivered=delivered, ready=ready):
                     delivered.append(ready)
                     on_initial_open(
                         ready, "Connection interrupted" if not ready else ""
@@ -1559,7 +1521,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         cleanups = []
 
         class _State:
-            file_entries = []
+            file_entries: ClassVar[list] = []
 
             def __init__(self):
                 self.reloads = 0
@@ -1621,7 +1583,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         disconnected = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def reload(self):
                 pass
@@ -1659,8 +1621,8 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             ),
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             sql_collaboration_coordinator=SimpleNamespace(
-                stop_database_async=lambda database_id, reason="closed", callback=None: stopped.append(
-                    (database_id, reason)
+                stop_database_async=lambda database_id, reason="closed", callback=None: (
+                    stopped.append((database_id, reason))
                 )
             ),
             database_capability_service=SimpleNamespace(
@@ -1690,7 +1652,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         drain_callbacks = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def reload(self):
                 pass
@@ -1796,8 +1758,10 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 "drain raises",
                 True,
                 drain_raises,
-                "An unexpected error stopped the unload. The database is still open; "
-                "please try again, and if the problem continues, contact support.",
+                (
+                    "An unexpected error stopped the unload. The database is still open; "
+                    "please try again, and if the problem continues, contact support."
+                ),
             ),
         )
         for label, flush_result, drain, expected_message in cases:
@@ -1806,7 +1770,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 cancelled = []
 
                 class _State:
-                    file_entries = [original]
+                    file_entries: ClassVar[list] = [original]
 
                     def reload(self):
                         pass
@@ -1833,7 +1797,9 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                         is_loaded=lambda locator: locator == descriptor.database_id
                     ),
                     working_directory_service=None,
-                    unload_file_fn=lambda locator: unloads.append(locator) or True,
+                    unload_file_fn=lambda locator, *, unloads=unloads: (
+                        unloads.append(locator) or True
+                    ),
                     deferred_persistence_manager=SimpleNamespace(
                         flush_for_file=lambda _locator, result=flush_result: result,
                         cancel_for_file=cancelled.append,
@@ -1874,7 +1840,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unloads = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
                 self.file_entries = list(entries)
@@ -1929,7 +1895,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         original = FileEntry.for_descriptor(descriptor, is_checked=True)
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
                 self.file_entries = list(entries)
@@ -1985,7 +1951,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         drains = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def update_entries(self, _entries):
                 raise OSError("disk unavailable")
@@ -2043,7 +2009,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         cancelled = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
                 self.file_entries = list(entries)
@@ -2094,7 +2060,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         credential_commits = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def reload(self):
                 pass
@@ -2155,7 +2121,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unloads = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def reload(self):
                 pass
@@ -2213,7 +2179,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         saves = []
 
         class _State:
-            file_entries = [original]
+            file_entries: ClassVar[list] = [original]
 
             def reload(self):
                 pass
@@ -2272,7 +2238,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         checked = FileEntry("C:/projects/unavailable.mdb", is_checked=True)
 
         class _State:
-            file_entries = []
+            file_entries: ClassVar[list] = []
 
             def __init__(self):
                 self.update_count = 0
@@ -2341,8 +2307,10 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 ),
                 (
                     FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                    "A database could not be loaded and its checked state could "
-                    "not be cleared.",
+                    (
+                        "A database could not be loaded and its checked state could "
+                        "not be cleared."
+                    ),
                     Raised("OSError", "disk unavailable"),
                 ),
             ],
@@ -2352,7 +2320,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         checked = FileEntry("C:/projects/unavailable.mdb", is_checked=True)
 
         class _State:
-            file_entries = []
+            file_entries: ClassVar[list] = []
 
             def __init__(self):
                 self.saved = []
@@ -2472,7 +2440,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         starts = []
 
         class _State:
-            file_entries = [unchecked]
+            file_entries: ClassVar[list] = [unchecked]
 
             def reload(self):
                 pass
@@ -2696,7 +2664,7 @@ class _MaintenanceDialog(QtWidgets.QDialog):
 class _RecordingProgress:
     """ProgressDialog stand-in that runs the task synchronously on exec()."""
 
-    instances = []
+    instances: ClassVar[list] = []
     on_exec = None
 
     def __init__(self, name, task, **kwargs):
@@ -2739,12 +2707,12 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         self.prepared = object()
         self.maintenance = _shared_autospec(DatabaseMaintenanceService)
         self.maintenance.unavailable_reason.return_value = ""
-        self.maintenance.capture_target.side_effect = (
-            lambda locator: self.events.append(("capture", locator)) or self.target
+        self.maintenance.capture_target.side_effect = lambda locator: (
+            self.events.append(("capture", locator)) or self.target
         )
         self.maintenance.is_target_current.return_value = True
-        self.maintenance.prepare.side_effect = (
-            lambda target: self.events.append(("prepare", target)) or self.prepared
+        self.maintenance.prepare.side_effect = lambda target: (
+            self.events.append(("prepare", target)) or self.prepared
         )
         self.maintenance.finish.return_value = DatabaseMaintenanceResult(True, "Done.")
         self.deferred = _shared_autospec(DeferredPersistenceManager)
@@ -2780,8 +2748,8 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
             patch(f"{_FOH}.confirm", confirm),
             patch(
                 f"{_FOH}.show_warning",
-                lambda parent, title, message, *_details, **_options: self.warnings.append(
-                    (parent, title, message)
+                lambda parent, title, message, *_details, **_options: (
+                    self.warnings.append((parent, title, message))
                 ),
             ),
             patch(
@@ -3110,8 +3078,8 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
         for label, arrange in cases.items():
             with self.subTest(label):
                 self.setUp()
-                _RecordingProgress.on_exec = (
-                    lambda _progress, arrange=arrange: arrange()
+                _RecordingProgress.on_exec = lambda _progress, arrange=arrange: (
+                    arrange()
                 )
                 self.compact()
                 self.maintenance.prepare.assert_called_once_with(self.target)
@@ -3123,7 +3091,11 @@ class FileOperationHandlerCompactDatabaseTests(unittest.TestCase):
 
     def test_preparation_errors_are_reported_without_finishing(self):
         for label, error, expected in (
-            ("with a safe message", DatabaseMaintenanceError("Disk full."), "Disk full."),
+            (
+                "with a safe message",
+                DatabaseMaintenanceError("Disk full."),
+                "Disk full.",
+            ),
             (
                 "a developer message",
                 RuntimeError("Disk full."),
@@ -3354,7 +3326,7 @@ class _FlowState:
 def _flow_dialog(selected, *, credential_ids=frozenset(), on_exec=None, log=None):
     class _FlowDialog:
         maintenance_requested = SimpleNamespace(connect=lambda _callback: None)
-        instances = []
+        instances: ClassVar[list] = []
 
         def __init__(self, *args, **kwargs):
             self.args, self.kwargs = args, kwargs
@@ -3413,8 +3385,8 @@ class _FlowFixture(unittest.TestCase):
         self.window = QtWidgets.QWidget()
         self.addCleanup(lambda: isValid(self.window) and delete(self.window))
         self.deferred = _shared_autospec(DeferredPersistenceManager)
-        self.deferred.flush_for_file.side_effect = (
-            lambda locator: self.log.append(("flush", locator)) or True
+        self.deferred.flush_for_file.side_effect = lambda locator: (
+            self.log.append(("flush", locator)) or True
         )
         self.deferred.cancel_for_file.side_effect = lambda locator: self.log.append(
             ("cancel", locator)
@@ -3469,23 +3441,24 @@ class _FlowFixture(unittest.TestCase):
         super().tearDown()
 
     def handler(self, state, **overrides):
-        options = dict(
-            window=self.window,
-            icon_provider=_shared_autospec(IWindowIconProvider),
-            event_bus=self.events,
-            file_state_model=state,
-            cleanup_deleted_files_use_case=self.cleanup_uc,
-            file_loading_service=self.files,
-            working_directory_service=None,
-            unload_file_fn=lambda locator: self.unloads.append(locator)
-            or self.unload_ok,
-            deferred_persistence_manager=self.deferred,
-            ui_access_manager=self.access,
-            sql_collaboration_coordinator=self.collab,
-            workspace_state_model=make_workspace_state_model(),
-            database_descriptor_registry=self.registry,
-            database_capability_service=self.capability,
-        )
+        options = {
+            "window": self.window,
+            "icon_provider": _shared_autospec(IWindowIconProvider),
+            "event_bus": self.events,
+            "file_state_model": state,
+            "cleanup_deleted_files_use_case": self.cleanup_uc,
+            "file_loading_service": self.files,
+            "working_directory_service": None,
+            "unload_file_fn": lambda locator: (
+                self.unloads.append(locator) or self.unload_ok
+            ),
+            "deferred_persistence_manager": self.deferred,
+            "ui_access_manager": self.access,
+            "sql_collaboration_coordinator": self.collab,
+            "workspace_state_model": make_workspace_state_model(),
+            "database_descriptor_registry": self.registry,
+            "database_capability_service": self.capability,
+        }
         options.update(overrides)
         return FileOperationHandler(**options)
 
@@ -3540,7 +3513,7 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
         )
         self.open_files(handler, dialog_class)
         (dialog,) = dialog_class.instances
-        icon, parent, entries, working_directory = dialog.args
+        _icon, parent, entries, _working_directory = dialog.args
         self.assertIs(parent, self.window)
         self.assertEqual(entries, original)
         self.assertIs(
@@ -3568,10 +3541,14 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
                 access = _shared_autospec(UIAccessManager)
                 calls = []
                 access.subscribe_access_state_changed.side_effect = (
-                    lambda callback: calls.append(("subscribe", callback))
+                    lambda callback, *, calls=calls: calls.append(
+                        ("subscribe", callback)
+                    )
                 )
                 access.unsubscribe_access_state_changed.side_effect = (
-                    lambda callback: calls.append(("unsubscribe", callback))
+                    lambda callback, *, calls=calls: calls.append(
+                        ("unsubscribe", callback)
+                    )
                 )
                 dialog_class = _flow_dialog([])
                 handler = self.handler(
@@ -3620,11 +3597,11 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
                     def __init__(self, *args, **kwargs):
                         super().__init__(None)
 
-                    def exec(inner):
+                    def exec(inner, *, label=label):
                         delete(self.window if label == "window" else inner)
                         return QtWidgets.QDialog.DialogCode.Accepted
 
-                    def get_file_entries(self):
+                    def get_file_entries(self, *, reads=reads):
                         reads.append("get_file_entries")
                         return []
 
@@ -3751,8 +3728,10 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
             [
                 (
                     FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                    "The checked SQL state could not be preserved while critical "
-                    "writes drain, so no databases were unloaded.",
+                    (
+                        "The checked SQL state could not be preserved while critical "
+                        "writes drain, so no databases were unloaded."
+                    ),
                 )
             ],
         )
@@ -3858,8 +3837,10 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
             [
                 (
                     FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                    "The final checked database state could not be saved after "
-                    "applying Open Files changes.",
+                    (
+                        "The final checked database state could not be saved after "
+                        "applying Open Files changes."
+                    ),
                 )
             ],
         )
@@ -3992,8 +3973,10 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
             [
                 (
                     FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE,
-                    "A critical database setting could not be submitted before "
-                    "reconnecting.",
+                    (
+                        "A critical database setting could not be submitted before "
+                        "reconnecting."
+                    ),
                 )
             ],
         )
@@ -4024,8 +4007,9 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
         )
 
     def test_a_finished_restart_only_starts_entries_that_are_still_checked_sql(self):
-        checked, unchecked = _sql_entry("CHECKED"), _sql_entry(
-            "UNCHECKED", checked=False
+        checked, unchecked = (
+            _sql_entry("CHECKED"),
+            _sql_entry("UNCHECKED", checked=False),
         )
         access = FileEntry("C:/projects/a.mdb")
         handler = self.handler(_FlowState([unchecked, access, checked]))
@@ -4113,8 +4097,10 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
             [
                 (
                     FILE_OPERATION_HANDLER_TITLE_REMOVE_SQL_SERVER_CONNECTION,
-                    "The saved database entry was removed, but its Windows "
-                    "credential could not be deleted.",
+                    (
+                        "The saved database entry was removed, but its Windows "
+                        "credential could not be deleted."
+                    ),
                 )
             ],
         )
@@ -4269,11 +4255,11 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
 
 class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
     def creation_handler(self, state=None, **overrides):
-        options = dict(
-            database_catalog=_shared_autospec(IDatabaseCatalog),
-            credential_store=_shared_autospec(ICredentialStore),
-            sql_database_creator=_shared_autospec(ISqlDatabaseCreator),
-        )
+        options = {
+            "database_catalog": _shared_autospec(IDatabaseCatalog),
+            "credential_store": _shared_autospec(ICredentialStore),
+            "sql_database_creator": _shared_autospec(ISqlDatabaseCreator),
+        }
         options.update(overrides)
         return self.handler(state or _FlowState([]), **options)
 
@@ -4281,7 +4267,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
         outcome = SqlDatabasePropertiesResult(location, 1, password)
 
         class _Properties:
-            instances = []
+            instances: ClassVar[list] = []
 
             def __init__(inner, *args, **kwargs):
                 inner.args, inner.kwargs = args, kwargs
@@ -4306,7 +4292,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
         return _Properties
 
     def location(self, **overrides):
-        options = dict(server="localhost", database="CREATED", database_guid="g-1")
+        options = {"server": "localhost", "database": "CREATED", "database_guid": "g-1"}
         options.update(overrides)
         return SqlServerDatabaseLocation(**options)
 
@@ -4364,7 +4350,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
         ):
             handler.create_sql_database()
         (instance,) = dialog.instances
-        icon, mode, catalog, creator, parent = instance.args
+        _icon, mode, catalog, creator, parent = instance.args
         self.assertIs(mode, SqlDatabasePropertiesMode.CREATE)
         self.assertIs(catalog, handler._database_catalog)
         self.assertIs(creator, handler._sql_database_creator)
@@ -4383,7 +4369,7 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
                     def __init__(inner, *args, **kwargs):
                         super().__init__(None)
 
-                    def exec(inner):
+                    def exec(inner, *, label=label):
                         delete(self.window if label == "window" else inner)
                         return QtWidgets.QDialog.DialogCode.Accepted
 
@@ -4518,9 +4504,11 @@ class FileOperationHandlerSqlCreationContractTests(_FlowFixture):
             [
                 (
                     "SQL Server",
-                    "The database and connection were saved, but opening could "
-                    "not start. Reconnect through Open Files. The server database "
-                    "was retained.",
+                    (
+                        "The database and connection were saved, but opening could "
+                        "not start. Reconnect through Open Files. The server database "
+                        "was retained."
+                    ),
                 )
             ],
         )
@@ -4635,14 +4623,18 @@ class FileOperationHandlerWarningOwnerTests(_FlowFixture):
             (
                 "state restored",
                 set(),
-                "The SQL credentials could not be finalized, so no database changes "
-                "were applied.",
+                (
+                    "The SQL credentials could not be finalized, so no database changes "
+                    "were applied."
+                ),
             ),
             (
                 "state not restored",
                 {2},
-                "The SQL credentials could not be finalized and the previous Open "
-                "Files state could not be restored.",
+                (
+                    "The SQL credentials could not be finalized and the previous Open "
+                    "Files state could not be restored."
+                ),
             ),
         ):
             with self.subTest(label):
@@ -4670,8 +4662,10 @@ class FileOperationHandlerWarningOwnerTests(_FlowFixture):
             self.warnings[-1],
             (
                 FILE_OPERATION_HANDLER_TITLE_OPEN_FILES,
-                "A database could not be loaded and its checked state could not be "
-                "cleared.",
+                (
+                    "A database could not be loaded and its checked state could not be "
+                    "cleared."
+                ),
             ),
         )
         self.assertEqual(self.warning_parents, [self.window] * 2)
@@ -4692,15 +4686,19 @@ class FileOperationHandlerWarningOwnerTests(_FlowFixture):
                 "state not saved",
                 True,
                 {1},
-                "The Open Files state could not be saved, so the database was not "
-                "unloaded.",
+                (
+                    "The Open Files state could not be saved, so the database was not "
+                    "unloaded."
+                ),
             ),
             (
                 "unload failed and state not restored",
                 False,
                 {2},
-                "The database could not be unloaded and its saved Open Files state "
-                "could not be restored.",
+                (
+                    "The database could not be unloaded and its saved Open Files state "
+                    "could not be restored."
+                ),
             ),
         ):
             with self.subTest(label):
@@ -4753,10 +4751,10 @@ class FileOperationHandlerDialogReleaseTests(_FlowFixture):
                 access = _shared_autospec(UIAccessManager)
                 calls = []
                 access.subscribe_access_state_changed.side_effect = (
-                    lambda callback: calls.append("subscribe")
+                    lambda callback, *, calls=calls: calls.append("subscribe")
                 )
 
-                def unsubscribe(_callback, error=unsubscribe_error):
+                def unsubscribe(_callback, error=unsubscribe_error, *, calls=calls):
                     calls.append("unsubscribe")
                     if error is not None:
                         raise error
@@ -4790,19 +4788,21 @@ class FileOperationHandlerDialogReleaseTests(_FlowFixture):
                 )
 
                 class _Failing(dialog_class):
-                    def exec(inner):
+                    def exec(inner, *, exec_error=exec_error):
                         if exec_error is not None:
                             raise exec_error
                         return QtWidgets.QDialog.DialogCode.Rejected
 
-                    def cleanup(inner):
+                    def cleanup(inner, *, cleanup_error=cleanup_error):
                         inner.cleaned += 1
                         if cleanup_error is not None:
                             raise cleanup_error
 
-                with patch(f"{_FOH}.SqlDatabasePropertiesDialog", _Failing):
-                    with self.assertRaises(RuntimeError):
-                        handler.create_sql_database()
+                with (
+                    patch(f"{_FOH}.SqlDatabasePropertiesDialog", _Failing),
+                    self.assertRaises(RuntimeError),
+                ):
+                    handler.create_sql_database()
                 (instance,) = dialog_class.instances
                 self.assertEqual((instance.cleaned, instance.deleted), (1, 1))
                 self.assertFalse(handler.sql_creation_pending)
@@ -4823,13 +4823,13 @@ class FileOperationHandlerSqlCreationSecretAndIdentityTests(_FlowFixture):
         self.secret = "Sentinel-" + secrets.token_urlsafe(24)
 
     def location(self, **overrides):
-        options = dict(
-            server="localhost",
-            database="CREATED",
-            database_guid="00000000-0000-0000-0000-00000000aaa1",
-            authentication_mode=SqlAuthenticationMode.SQL_SERVER,
-            username="runtime-user",
-        )
+        options = {
+            "server": "localhost",
+            "database": "CREATED",
+            "database_guid": "00000000-0000-0000-0000-00000000aaa1",
+            "authentication_mode": SqlAuthenticationMode.SQL_SERVER,
+            "username": "runtime-user",
+        }
         options.update(overrides)
         return SqlServerDatabaseLocation(**options)
 
@@ -4981,8 +4981,8 @@ class FileOperationHandlerEveryEntryIsProcessedTests(_FlowFixture):
         first = FileEntry("C:/projects/a.mdb")
         second = FileEntry("C:/projects/b.mdb")
         self.loaded.update({first.runtime_locator, second.runtime_locator})
-        self.deferred.flush_for_file.side_effect = (
-            lambda locator: self.log.append(("flush", locator)) or False
+        self.deferred.flush_for_file.side_effect = lambda locator: (
+            self.log.append(("flush", locator)) or False
         )
         state = _FlowState([first, second])
         handler = self.handler(state)
@@ -5169,7 +5169,15 @@ class FileOperationHandlerOpenWaitWorkerTests(_FlowFixture):
                 self.setUp()
                 entry = self.created()
 
-                def start(database_id, *, retry_initial_failure, on_initial_open):
+                def start(
+                    database_id,
+                    *,
+                    retry_initial_failure,
+                    on_initial_open,
+                    entry=entry,
+                    message=message,
+                    ready=ready,
+                ):
                     self.assertEqual(database_id, entry.database_id)
                     self.assertIs(retry_initial_failure, False)
                     on_initial_open(ready, message)

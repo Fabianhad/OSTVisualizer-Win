@@ -1,4 +1,5 @@
 from pathlib import PureWindowsPath
+
 from ..entities.config import Config
 from ..entities.page import PAGE_NAME_MAX_LENGTH
 

@@ -1,9 +1,9 @@
-from .schema_inspector_contract import IDatabaseSchemaInspector
 from ...shared.texts import (
     SETTINGS_CARDINALITY_MESSAGE_SETTINGS_HAS_MULTIPLE_ROWS_EXPECTED_AT,
     SETTINGS_CARDINALITY_MESSAGE_THIS_DATABASE_CAN_BE_READ_BUT,
     SETTINGS_CARDINALITY_MESSAGE_THIS_DATABASE_CAN_BE_READ_BUT_2,
 )
+from .schema_inspector_contract import IDatabaseSchemaInspector
 
 
 class GlobalSettingsCardinalityError(RuntimeError):

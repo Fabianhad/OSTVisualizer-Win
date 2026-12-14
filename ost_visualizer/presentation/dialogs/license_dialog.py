@@ -1,5 +1,8 @@
+import contextlib
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.license_view_model_dto import LicenseViewModelDto
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
@@ -12,9 +15,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.messagebox import confirm, show_info, show_warning
-from ..utils.theme import get_dialog_header_font
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     LICENSE_DIALOG_BUTTON_ACTIVATE,
     LICENSE_DIALOG_BUTTON_CLOSE,
@@ -44,6 +44,9 @@ from ..texts import (
     LICENSE_DIALOG_TITLE_LICENSE_DEACTIVATED,
     LICENSE_DIALOG_TITLE_MISSING_LICENSE_KEY,
 )
+from ..utils.messagebox import confirm, show_info, show_warning
+from ..utils.theme import get_dialog_header_font
+from ..utils.windows import remove_minimize_maximize
 
 
 class LicenseDialog(QtWidgets.QDialog):
@@ -150,16 +153,12 @@ class LicenseDialog(QtWidgets.QDialog):
                 self.event_bus.unsubscribe(event_name, handler)
         self._subscriptions.clear()
         if self.action_button:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self.action_button.clicked.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             self.action_button = None
         if self.close_button:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self.close_button.clicked.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             self.close_button = None
         self.license_key_input = None
         self.status_label = None

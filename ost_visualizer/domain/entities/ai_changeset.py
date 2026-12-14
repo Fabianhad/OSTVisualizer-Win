@@ -1,22 +1,17 @@
 import math
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Callable, List, Optional, Tuple
-from .database_descriptor import DatabaseBackend
-from ..services.elevation import (
-    format_structural_elevation,
-    parse_elevation,
-    reassemble_elevation,
-)
+
 from ...shared.texts import (
     AI_CHANGESET_LABEL_AI_SLAB,
-    AI_CHANGESET_MESSAGE_AI_TAKEOFF_CHANGES_CANNOT_BE_APPLIED,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_CREATE_AT_MOST,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_2,
     AI_CHANGESET_MESSAGE_A_POLYGON_MAY_HAVE_AT_MOST,
     AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
+    AI_CHANGESET_MESSAGE_AI_TAKEOFF_CHANGES_CANNOT_BE_APPLIED,
     AI_CHANGESET_MESSAGE_EVERY_HOLE_MUST_LIE_INSIDE_ITS,
     AI_CHANGESET_MESSAGE_EVERY_SLAB_NEEDS_A_THICKNESS_ABOVE,
     AI_CHANGESET_MESSAGE_HIGH_IMPACT_ASSUMPTIONS_MUST_BE_ACCEPTED,
@@ -26,6 +21,12 @@ from ...shared.texts import (
     AI_CHANGESET_MESSAGE_THIS_CHANGESET_HAS_NO_SCALE,
     AI_CHANGESET_MESSAGE_TOP_ELEVATIONS_MUST_BE_WITHIN_IN,
 )
+from ..services.elevation import (
+    format_structural_elevation,
+    parse_elevation,
+    reassemble_elevation,
+)
+from .database_descriptor import DatabaseBackend
 
 MAX_CHANGESET_TAKEOFFS = 200
 MAX_CHANGESET_NEW_CONDITIONS = 25
@@ -122,7 +123,7 @@ class ChangesetError(Exception):
         self.message = message
 
 
-def assumption_impact(subject: str, closing_length_in: Optional[float] = None) -> str:
+def assumption_impact(subject: str, closing_length_in: float | None = None) -> str:
     if subject in _HIGH_IMPACT_SUBJECTS:
         return IMPACT_HIGH
     if (
@@ -154,8 +155,8 @@ def clean_condition_base_name(text: str) -> str:
 class ProposedCondition:
     key: str
     base_name: str
-    thickness_in: Optional[float]
-    top_elev_in: Optional[float]
+    thickness_in: float | None
+    top_elev_in: float | None
 
 
 def resolved_condition_name(condition: ProposedCondition) -> str:
@@ -172,8 +173,8 @@ class ProposedTakeoff:
     key: str
     page_uid: str
     condition_key: str
-    polygon: Tuple[float, ...]
-    holes: Tuple[Tuple[float, ...], ...] = ()
+    polygon: tuple[float, ...]
+    holes: tuple[tuple[float, ...], ...] = ()
 
     @property
     def vertex_count(self) -> int:
@@ -190,7 +191,7 @@ class ProposedTakeoff:
                 )
 
 
-def _ring_points(ring: Tuple[float, ...]) -> List[Tuple[float, float]]:
+def _ring_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:
     return [(ring[index], ring[index + 1]) for index in range(0, len(ring), 2)]
 
 
@@ -230,7 +231,7 @@ def _properly_cross(first_start, first_end, second_start, second_end) -> bool:
     return d1 * d2 < 0.0 and d3 * d4 < 0.0
 
 
-def ring_within(inner: Tuple[float, ...], outer: Tuple[float, ...]) -> bool:
+def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
     inner_points = _ring_points(inner)
     outer_points = _ring_points(outer)
     if abs(polygon_area(inner)) >= abs(polygon_area(outer)):
@@ -249,7 +250,7 @@ def ring_within(inner: Tuple[float, ...], outer: Tuple[float, ...]) -> bool:
     return True
 
 
-def _validate_ring(ring: Tuple[float, ...]) -> None:
+def _validate_ring(ring: tuple[float, ...]) -> None:
     if len(ring) % 2 or len(ring) < 6:
         raise ChangesetError(
             ERROR_INVALID_GEOMETRY, AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE
@@ -279,10 +280,10 @@ def _validate_ring(ring: Tuple[float, ...]) -> None:
         )
 
 
-def polygon_area(ring: Tuple[float, ...]) -> float:
-    points = list(zip(ring[0::2], ring[1::2]))
+def polygon_area(ring: tuple[float, ...]) -> float:
+    points = list(zip(ring[0::2], ring[1::2], strict=False))
     total = 0.0
-    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1], strict=False):
         total += x1 * y2 - x2 * y1
     return total / 2.0
 
@@ -294,7 +295,7 @@ class ProposedScale:
     sf2: float
     previous_sf1: float
     previous_sf2: float
-    error_pct: Optional[float] = None
+    error_pct: float | None = None
 
 
 @dataclass(frozen=True)
@@ -307,14 +308,14 @@ class ChangesetAssumption:
     sheet_ref: str
     impact: str
     status: str = ASSUMPTION_OPEN
-    override_value: Optional[str] = None
+    override_value: str | None = None
 
     @property
     def is_blocking(self) -> bool:
         return self.impact == IMPACT_HIGH and self.status == ASSUMPTION_OPEN
 
     @property
-    def effective_value(self) -> Optional[str]:
+    def effective_value(self) -> str | None:
         if self.status == ASSUMPTION_OVERRIDDEN:
             return self.override_value
         if self.status == ASSUMPTION_ACCEPTED:
@@ -331,11 +332,11 @@ class AiChangeset:
     kind: str
     created_at: float
     status: str = STATUS_PROPOSED
-    conditions: Tuple[ProposedCondition, ...] = ()
-    takeoffs: Tuple[ProposedTakeoff, ...] = ()
-    scale: Optional[ProposedScale] = None
-    assumptions: Tuple[ChangesetAssumption, ...] = ()
-    base_tokens: Tuple[Tuple[str, str], ...] = ()
+    conditions: tuple[ProposedCondition, ...] = ()
+    takeoffs: tuple[ProposedTakeoff, ...] = ()
+    scale: ProposedScale | None = None
+    assumptions: tuple[ChangesetAssumption, ...] = ()
+    base_tokens: tuple[tuple[str, str], ...] = ()
     summary: str = ""
     revision: int = 0
 
@@ -355,7 +356,7 @@ class AiChangeset:
         return now >= self.expires_at
 
     @property
-    def touched_resources(self) -> Tuple[str, ...]:
+    def touched_resources(self) -> tuple[str, ...]:
         resources = set()
         for takeoff in self.takeoffs:
             resources.add(f"page:{takeoff.page_uid}")
@@ -368,7 +369,7 @@ class AiChangeset:
         return tuple(sorted(resources))
 
     @property
-    def blocking_assumptions(self) -> Tuple[ChangesetAssumption, ...]:
+    def blocking_assumptions(self) -> tuple[ChangesetAssumption, ...]:
         return tuple(item for item in self.assumptions if item.is_blocking)
 
     def validate_caps(self) -> None:
@@ -403,7 +404,7 @@ class AiChangeset:
                 ),
             )
 
-    def resolved_conditions(self) -> Tuple[ProposedCondition, ...]:
+    def resolved_conditions(self) -> tuple[ProposedCondition, ...]:
         if self.blocking_assumptions:
             raise ChangesetError(
                 ERROR_ASSUMPTION_UNRESOLVED,
@@ -448,7 +449,7 @@ class AiChangeset:
             )
         return self.scale
 
-    def assumption_value(self, target_key: str, subject: str) -> Optional[str]:
+    def assumption_value(self, target_key: str, subject: str) -> str | None:
         for item in self.assumptions:
             if item.target_key == target_key and item.subject == subject:
                 value = item.effective_value
@@ -457,9 +458,7 @@ class AiChangeset:
         return None
 
 
-def _resolved_number(
-    proposed: Optional[float], assumed: Optional[str]
-) -> Optional[float]:
+def _resolved_number(proposed: float | None, assumed: str | None) -> float | None:
     if assumed is not None:
         try:
             value = float(assumed)
@@ -475,10 +474,10 @@ class ConditionQuantityDelta:
     name: str
     takeoff_count: int
     area_sf: float
-    volume_cy: Optional[float]
+    volume_cy: float | None
 
 
-def quantity_delta(changeset: AiChangeset) -> Tuple[ConditionQuantityDelta, ...]:
+def quantity_delta(changeset: AiChangeset) -> tuple[ConditionQuantityDelta, ...]:
     conditions = {condition.key: condition for condition in changeset.conditions}
     order = []
     totals = {}

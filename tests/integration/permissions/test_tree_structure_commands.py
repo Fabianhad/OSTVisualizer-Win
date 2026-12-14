@@ -1,14 +1,13 @@
 import unittest
 from types import SimpleNamespace
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.components.project_tree_view import _BidTreeWidget
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
-    MAIN_PLAN_SURFACE_ID,
     Feature,
-    UIAccessManager,
 )
-from PySide6 import QtWidgets
 from tests.presentation.managers.permission_support import (
     _FakeAccess as _permissions__FakeAccess,
 )

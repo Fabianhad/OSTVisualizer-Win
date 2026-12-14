@@ -4,7 +4,8 @@ import unittest
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
-import tests.helpers.sql.two_client_support as two_client_support
+
+from tests.helpers.sql import two_client_support
 from tests.helpers.sql.two_client_support import (
     ClientProcessConfiguration,
     ClientProcessResult,
@@ -163,7 +164,7 @@ class FakeQueue:
     def get(self, timeout):
         self.get_timeouts.append(timeout)
         if self.empty or not self.payloads:
-            raise queue.Empty()
+            raise queue.Empty
         return self.payloads.pop(0)
 
     def close(self):
@@ -227,9 +228,11 @@ class SqlTwoClientHarnessContractTests(unittest.TestCase):
 
     def test_timeout_must_be_positive_and_at_most_two_minutes(self):
         for timeout in (0, -1, 120.5, 1000):
-            with self.subTest(timeout=timeout):
-                with self.assertRaisesRegex(ValueError, "between 0 and 120"):
-                    TwoClientProcessHarness(timeout_seconds=timeout)
+            with (
+                self.subTest(timeout=timeout),
+                self.assertRaisesRegex(ValueError, "between 0 and 120"),
+            ):
+                TwoClientProcessHarness(timeout_seconds=timeout)
         self.assertEqual(
             TwoClientProcessHarness(timeout_seconds=120).start_method, "spawn"
         )
@@ -380,9 +383,8 @@ class SqlTwoClientChildEntryTests(unittest.TestCase):
             ClientProcessResult("client", 1, "stack", remaining_resources=("r" * 513,)),
         )
         for result in invalid:
-            with self.subTest(result=result):
-                with self.assertRaises(ValueError):
-                    result.to_payload()
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                result.to_payload()
         ClientProcessResult(
             "c" * 512, 0, "s" * 512, ("c",) * 64, ("r",) * 64, "e" * 512
         ).validate()

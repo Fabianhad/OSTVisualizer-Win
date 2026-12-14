@@ -3,11 +3,9 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
-    LICENSE_ACTIVATION_IDENTITY_VERSION,
-    LicenseActivationIdentityDto,
     LicenseActivationIdentityError,
-    WindowsJoinType,
 )
 from ost_visualizer.application.dtos.license_dto import LicenseOperationStatus
 from ost_visualizer.application.use_cases.license.activate_license_use_case import (
@@ -24,7 +22,6 @@ from ost_visualizer.domain.aggregates.license_aggregate import LicenseAggregate
 from ost_visualizer.domain.entities.license import License, LicenseStatus
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
-    HardwareIdentityError,
     HardwareIdentitySource,
     MachineIdentity,
     build_hwid,

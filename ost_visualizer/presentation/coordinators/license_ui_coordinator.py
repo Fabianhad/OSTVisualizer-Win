@@ -1,6 +1,6 @@
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ..dialogs.license_dialog import LicenseDialog
-from ..utils.dialog import delete_later_if_valid
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 
 class LicenseUICoordinator:

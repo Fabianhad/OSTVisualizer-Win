@@ -1,4 +1,5 @@
 import unittest
+
 from tests.helpers import skips
 
 _unless = skips.unless
@@ -96,9 +97,11 @@ class UnlessTests(unittest.TestCase):
 
     def test_an_unknown_reason_is_refused(self):
         for reason in ("", "set OSTV_X=1", skips.WINDOWS + " "):
-            with self.subTest(reason=reason):
-                with self.assertRaisesRegex(ValueError, "not a skip reason"):
-                    _unless(True, reason)
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(ValueError, "not a skip reason"),
+            ):
+                _unless(True, reason)
 
 
 class SkipNowTests(unittest.TestCase):
@@ -109,9 +112,11 @@ class SkipNowTests(unittest.TestCase):
 
     def test_a_reason_known_before_the_run_is_refused(self):
         for reason in (skips.SLOW_TESTS, skips.WINDOWS, "anything"):
-            with self.subTest(reason=reason):
-                with self.assertRaisesRegex(ValueError, "not a runtime skip reason"):
-                    _skip_now(reason)
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(ValueError, "not a runtime skip reason"),
+            ):
+                _skip_now(reason)
 
 
 class ReasonCatalogTests(unittest.TestCase):

@@ -9,6 +9,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
+
+import tests.integration.cursor.test_dialog_cursor_ownership as cursor_fixture
+import tests.integration.placement.test_annotation_keyboard as plan_fixture
+import tests.presentation.handlers.test_plan_view_action_handler as action_fixture
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.dialogs.select_named_view_dialog import (
     SelectNamedViewDialog,
@@ -18,9 +22,6 @@ from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_SELECT,
 )
 from ost_visualizer.presentation.utils import windows
-import tests.integration.cursor.test_dialog_cursor_ownership as cursor_fixture
-import tests.integration.placement.test_annotation_keyboard as plan_fixture
-import tests.presentation.handlers.test_plan_view_action_handler as action_fixture
 from tests.helpers import skips
 from tests.integration.cursor.cursor_trace_support import NativeCursor
 
@@ -118,7 +119,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         return create
 
     def test_real_plan_click_save_cancel_repeat_and_history(self):
-        host, plan, handler, writer, undo = self._workflow()
+        host, plan, _handler, writer, undo = self._workflow()
         window, tabs, projects, text, button = host
         tabs.setCurrentWidget(plan)
         self.app.processEvents()
@@ -154,8 +155,10 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                     self.assertTrue(undo.undo())
                     self.assertEqual(
                         writer.delete_calls,
-                        deletes_before
-                        + [("bid.mdb", [(f"hotlink-{index}", "hotlink")], False)],
+                        [
+                            *deletes_before,
+                            ("bid.mdb", [(f"hotlink-{index}", "hotlink")], False),
+                        ],
                     )
                     self.assertEqual(len(writer.insert_calls), previous_writes + 1)
                     self.assertTrue(undo.redo())
@@ -231,11 +234,14 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         def fail_build(_dialog):
             raise RuntimeError("injected initialization failure")
 
-        with patch.object(
-            SelectNamedViewDialog,
-            "_build_ui",
-            fail_build,
-        ), self.assertRaisesRegex(RuntimeError, "injected initialization failure"):
+        with (
+            patch.object(
+                SelectNamedViewDialog,
+                "_build_ui",
+                fail_build,
+            ),
+            self.assertRaisesRegex(RuntimeError, "injected initialization failure"),
+        ):
             handler.on_hotlink_placement_requested([10, 20], "p1")
         self.assertEqual(plan._cursor_mode, CURSOR_MODE_SELECT)
         self.assertIsNone(plan._annotation_place_type)
@@ -255,15 +261,18 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
             [
                 sys.executable,
                 "-c",
-                "from tests.integration.cursor.test_hotlink_lifecycle import HotlinkCursorLifecycleTests as T; "
-                "T.setUpClass(); t=T(); t.setUp(); "
-                "t._native_cycles(reconstruct_legacy=True); "
-                "raise SystemExit(not t.doCleanups())",
+                (
+                    "from tests.integration.cursor.test_hotlink_lifecycle import HotlinkCursorLifecycleTests as T; "
+                    "T.setUpClass(); t=T(); t.setUp(); "
+                    "t._native_cycles(reconstruct_legacy=True); "
+                    "raise SystemExit(not t.doCleanups())"
+                ),
             ],
             capture_output=True,
             text=True,
             timeout=60,
             env={**os.environ, "QT_QPA_PLATFORM": "windows"},
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -291,14 +300,15 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
             widget.winId()
             safe_native_update(widget, bits)
 
-        available = {name.lower(): name for name in QtWidgets.QStyleFactory.keys()}
+        style_names = QtWidgets.QStyleFactory.keys()
+        available = {name.lower(): name for name in style_names}
         for style in ("fusion", "windowsvista", "windows11"):
             if style not in available:
                 continue
             for legacy in (reconstruct_legacy,):
                 with self.subTest(style=style, legacy=legacy):
                     self.app.setStyle(available[style])
-                    host, plan, handler, writer, undo = self._workflow()
+                    host, plan, handler, _writer, _undo = self._workflow()
                     window, tabs, projects, text, button = host
                     QTest.qWait(150)
                     for ending in (
@@ -322,7 +332,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                             ),
                         )
 
-                        def create(choices, parent=None):
+                        def create(choices, parent=None, *, ending=ending, plan=plan):
                             self.assertEqual(plan._cursor_mode, CURSOR_MODE_SELECT)
                             time.sleep(0.025)
                             dialog = SelectNamedViewDialog(choices, parent)
@@ -333,14 +343,17 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                             )
                             return dialog
 
-                        with patch.object(
-                            windows,
-                            "_remove_windows_style_bits",
-                            legacy_native_update if legacy else safe_native_update,
-                        ), patch.object(
-                            action_fixture.handler_module,
-                            "SelectNamedViewDialog",
-                            create,
+                        with (
+                            patch.object(
+                                windows,
+                                "_remove_windows_style_bits",
+                                legacy_native_update if legacy else safe_native_update,
+                            ),
+                            patch.object(
+                                action_fixture.handler_module,
+                                "SelectNamedViewDialog",
+                                create,
+                            ),
                         ):
                             handler.on_hotlink_placement_requested([10, 20], "p1")
                         self.app.sendPostedEvents(
@@ -351,7 +364,10 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                         )
                         expected = ibeam if legacy else arrow
                         self.assertEqual(
-                            hover(button, lambda handle: handle == expected),
+                            hover(
+                                button,
+                                lambda handle, *, expected=expected: handle == expected,
+                            ),
                             expected,
                             list(self.host_fixture.trace.records),
                         )
@@ -362,7 +378,10 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                             legacy,
                         )
                         if not legacy:
-                            is_arrow = lambda handle: handle == arrow
+
+                            def is_arrow(handle):
+                                return handle == arrow
+
                             self.assertEqual(
                                 hover(projects.top_tree.viewport(), is_arrow), arrow
                             )

@@ -1,4 +1,3 @@
-from typing import Dict, List, Optional, Tuple
 from .....application.interfaces.i_color_service import IColorService
 from .....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from .....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
@@ -7,39 +6,39 @@ from .....domain.entities.area import BidArea, area_group_uid
 from .....domain.entities.condition import Condition
 from .....domain.entities.config import Config
 from .....domain.entities.takeoff import Takeoff
+from .....shared.texts import (
+    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+)
+from ....texts import (
+    MESH_PROCESSOR_LABEL_ELEMENT,
+)
 from ...core.boolean_operations import apply_boolean_operations
 from ...core.mesh_generator import MeshData
 from ...meshing.mesh_builder import calculate_mesh_bounds, get_holes_for_takeoff
 from ...meshing.mesh_factory import MeshFactory
 from ...meshing.tower_crane import tower_crane_placement
 from ...services.color_service import int_to_hex
-from ....texts import (
-    MESH_PROCESSOR_LABEL_ELEMENT,
-)
-from .....shared.texts import (
-    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
-)
 
-Bounds = Tuple[float, float, float, float, float, float]
+Bounds = tuple[float, float, float, float, float, float]
 
 
 def process_meshes_for_threejs(
-    bid_conditions: Dict[str, Condition],
-    bid_takeoffs: List[Takeoff],
+    bid_conditions: dict[str, Condition],
+    bid_takeoffs: list[Takeoff],
     coord_system: ICoordinateTransformer,
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
     display_mode: str = Config.DISPLAY_MODE_SOLID,
     grayscale_enabled: bool = True,
-    page_area_selections: Optional[Dict] = None,
-    areas: Optional[List[BidArea]] = None,
+    page_area_selections: dict | None = None,
+    areas: list[BidArea] | None = None,
     *,
     inactive_object_color: str,
-) -> Tuple[List[Tuple[MeshData, MeshMetadata]], Bounds]:
+) -> tuple[list[tuple[MeshData, MeshMetadata]], Bounds]:
     area_names_by_uid = {
         str(area.uid): str(area.name or area.uid) for area in (areas or []) if area.uid
     }
-    hierarchy_map, color_map = color_service.get_color_mapping(
+    _hierarchy_map, color_map = color_service.get_color_mapping(
         bid_conditions, bid_takeoffs, display_mode, grayscale_enabled
     )
     exportable_takeoffs, area_holes_map = (
@@ -49,7 +48,7 @@ def process_meshes_for_threejs(
         bid_conditions, exportable_takeoffs
     )
     mesh_factory = MeshFactory(coord_system)
-    meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]] = []
+    meshes_with_metadata: list[tuple[MeshData, MeshMetadata]] = []
     for type_id in [1, 0, 2, 3]:
         type_takeoffs = takeoffs_by_type.get(type_id, [])
         for takeoff in type_takeoffs:
@@ -83,8 +82,7 @@ def process_meshes_for_threejs(
                     "visible": True,
                     "name": (
                         condition.name
-                        if condition.name
-                        else MESH_PROCESSOR_LABEL_ELEMENT.format(uid=takeoff.uid)
+                        or MESH_PROCESSOR_LABEL_ELEMENT.format(uid=takeoff.uid)
                     ),
                     "cdn_type_uid": condition.cdn_type_uid or "",
                     "cdn_type_name": condition.cdn_type_name

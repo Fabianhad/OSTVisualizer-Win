@@ -1,138 +1,66 @@
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-)
+import math
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import patch
+
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QPainterPath,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsPathItem,
+    QGraphicsTextItem,
+)
+from shiboken6 import delete
+
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
+from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.domain.entities import shape as shapes
+from ost_visualizer.domain.entities.annotation import (
+    BidAnnotation,
+)
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components import placement_mode
 from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
     PlacementModeMixin,
 )
-from pathlib import Path
-from ost_visualizer.application.dtos.render_result_dto import RenderResult
-import unittest
-import os
-from unittest.mock import patch
-from shiboken6 import delete
-from ost_visualizer.presentation.components.plan_view.components import placement_mode
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     TAKEOFF_PREVIEW_BODY_Z,
-)
-import math
-from types import SimpleNamespace
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.config import Config
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainterPath
-from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsPathItem
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from tests.presentation.components.plan_view.components.snap_support import (
-    FakeColorService as _snap_support_FakeColorService,
-    FakeCoordinateSystem as _snap_support_FakeCoordinateSystem,
-    FakePDFRenderer as _snap_support_FakePDFRenderer,
-    FakeScene as _snap_support_FakeScene,
-    FakeSceneBuilder as _snap_support_FakeSceneBuilder,
-    DeferredJobService as _snap_support_DeferredJobService,
-    FakeSnapIndex as _snap_support_FakeSnapIndex,
-    PatternPreviewSceneBuilder as _snap_support_PatternPreviewSceneBuilder,
-    PlacementHarness as _snap_support_PlacementHarness,
-    PreviewHarness as _snap_support_PreviewHarness,
-    RecordingScene as _snap_support_RecordingScene,
-    SCREEN_PX_PER_OST as _snap_support_SCREEN_PX_PER_OST,
-    _area_preview_harness as _snap_support__area_preview_harness,
-    _indicator_lines as _snap_support__indicator_lines,
-)
-from PySide6.QtCore import QPointF
-from PySide6.QtWidgets import QApplication
-from tests.presentation.components.plan_view.components.snap_support import (
-    PreviewHarness,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
     annotation_default_style,
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
 )
-from PySide6 import QtCore
-from PySide6.QtGui import QAction, QBrush, QColor, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
-)
 from tests.presentation.components.plan_view.components.interaction_support import (
     AnnotationPlacementHarness as _interaction_support_AnnotationPlacementHarness,
     AreaPlacementHarness as _interaction_support_AreaPlacementHarness,
-    FakeLinearGeom as _interaction_support_FakeLinearGeom,
-    _FakeSignal as _interaction_support__FakeSignal,
-    _IdentityCoordinateSystem as _interaction_support__IdentityCoordinateSystem,
-    _PlacementMouseEvent as _interaction_support__PlacementMouseEvent,
-    _PlacementSceneBuilder as _interaction_support__PlacementSceneBuilder,
     _app as _interaction_support__app,
     _path_has_curve as _interaction_support__path_has_curve,
+    _PlacementMouseEvent as _interaction_support__PlacementMouseEvent,
     _preview_paths as _interaction_support__preview_paths,
 )
-from PySide6.QtCore import QPointF, Qt
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
+from tests.presentation.components.plan_view.components.snap_support import (
+    DeferredJobService as _snap_support_DeferredJobService,
+    FakePDFRenderer as _snap_support_FakePDFRenderer,
+    FakeSnapIndex as _snap_support_FakeSnapIndex,
+    PatternPreviewSceneBuilder as _snap_support_PatternPreviewSceneBuilder,
+    PlacementHarness as _snap_support_PlacementHarness,
+    PreviewHarness,
+    PreviewHarness as _snap_support_PreviewHarness,
+    RecordingScene as _snap_support_RecordingScene,
+    _area_preview_harness as _snap_support__area_preview_harness,
+    _indicator_lines as _snap_support__indicator_lines,
 )
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeCoordinateSystem,
-    FakeDebouncer,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakePageItem,
-    FakePageSizeProvider,
-    FakeRenderingService,
-    FakeScene,
-    FakeScrollBar,
-    FakeSignal,
-    FakeSizedViewport,
-    FakeTakeoffRenderer,
-    FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
-)
-from PySide6 import QtCore, QtWidgets
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -141,29 +69,11 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeRenderingService,
     FakeTakeoffRenderer,
 )
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_POLYGON,
-    BidAnnotation,
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -395,7 +305,7 @@ class PlacementPreviewContinuationTests(unittest.TestCase):
 
     def test_destroyed_preview_owner_ignores_queued_timer(self):
         view = PreviewSurface()
-        item = view.add_preview()
+        view.add_preview()
         callbacks = []
         with patch.object(
             QtCore.QTimer, "singleShot", lambda delay, fn: callbacks.append(fn)
@@ -2588,7 +2498,7 @@ class PlanViewInteractionTests(unittest.TestCase):
 
 
 class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
-    CASES = {
+    CASES: ClassVar[dict] = {
         "crop box offset": (
             "/MediaBox [0 0 612 792] /CropBox [100 100 512 692]",
             412.0,
@@ -2611,6 +2521,7 @@ class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
 
     def setUp(self):
         import tempfile
+
         from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
         directory = tempfile.TemporaryDirectory()
@@ -2675,5 +2586,5 @@ class PdfSnapVisibleBoxOriginTests(unittest.TestCase):
                     harness._pdf_snap_source()
                 )
                 self.assertEqual(len(segments), 1)
-                for actual, expected in zip(segments[0], expected_pts):
+                for actual, expected in zip(segments[0], expected_pts, strict=False):
                     self.assertAlmostEqual(actual, expected * 2.0, places=3)

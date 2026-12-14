@@ -5,15 +5,11 @@ import uuid
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    CollaborationShutdownState,
-    DatabaseMutationResult,
     MutationOutcomeStatus,
     QueuedMutationResult,
-)
-from ost_visualizer.application.services.project_write_service import (
-    ProjectWriteService,
-    WriteReloadResult,
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -27,11 +23,9 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.presentation.managers.deferred_persistence_support import (
     FakeIndexWidget,
     FakeProjectWriteService,
-    FakeSqlWorkspaceService,
     RecordingDeferredPersistence,
     RecordingPlanView,
     _workspace_service,
@@ -175,8 +169,8 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
         )
         coordinator._viewer = SimpleNamespace(update_viewers=lambda page_uids: None)
         coordinator._update_plan_view_calls = []
-        coordinator._update_plan_view = (
-            lambda page_uid: coordinator._update_plan_view_calls.append(page_uid)
+        coordinator._update_plan_view = lambda page_uid: (
+            coordinator._update_plan_view_calls.append(page_uid)
         )
         coordinator._update_export_menu_state = lambda: None
         coordinator.ui_access_manager = SimpleNamespace(
@@ -219,18 +213,18 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
                     ]
                     original = [layer.show for layer in layers]
                     for page_uid in ("p1", "p2"):
-                        coordinator.project_data.get_page(page_uid).layer_visible = (
-                            not requested
-                        )
+                        coordinator.project_data.get_page(
+                            page_uid
+                        ).layer_visible = not requested
                     sidebar = BidLayersSidebar(None)
                     sidebar.load_layers(layers)
                     sidebar.layers_show_all.connect(coordinator._on_layers_show_all)
                     coordinator._sidebar.bid_layers_sidebar = sidebar
-                    coordinator._sidebar.load_condition_summary_from_memory = (
-                        lambda: None
+                    coordinator._sidebar.load_condition_summary_from_memory = lambda: (
+                        None
                     )
                     coordinator._project_write_service.uses_sql_collaboration_mutations = (
-                        lambda _path: sql
+                        lambda _path, *, sql=sql: sql
                     )
                     service = FakeProjectWriteService()
                     service.queue_sql_settings = sql

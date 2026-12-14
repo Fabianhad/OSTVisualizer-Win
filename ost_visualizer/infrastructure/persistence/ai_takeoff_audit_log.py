@@ -3,9 +3,10 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Optional
+
 from ...application.dtos.ai_takeoff_audit_dtos import AuditEntry
 
 AUDIT_MAX_BYTES = 10 * 1024 * 1024
@@ -81,7 +82,7 @@ class AiTakeoffAuditLog:
         self._secure_directory = secure_directory
         self._lock = threading.Lock()
 
-    def record(self, bid_key: Optional[str], entry: AuditEntry) -> None:
+    def record(self, bid_key: str | None, entry: AuditEntry) -> None:
         name = UNKEYED_AUDIT_NAME if bid_key is None else str(bid_key)
         if name != UNKEYED_AUDIT_NAME and not _KEY_PATTERN.fullmatch(name):
             raise ValueError("Invalid audit key")
@@ -89,7 +90,7 @@ class AiTakeoffAuditLog:
         line = (
             json.dumps(
                 {
-                    "time": datetime.fromtimestamp(now, timezone.utc).strftime(
+                    "time": datetime.fromtimestamp(now, UTC).strftime(
                         "%Y-%m-%dT%H:%M:%SZ"
                     ),
                     "event": _clean(entry.event),

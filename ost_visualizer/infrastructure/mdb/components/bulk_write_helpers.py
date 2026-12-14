@@ -1,11 +1,13 @@
 from collections.abc import Iterable, Iterator, Sequence
+
 import pyodbc
-from ...database.bid_owned_identity import BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
-from .sql_helpers import placeholders
+
 from ....shared.texts import (
     BULK_WRITE_HELPERS_MESSAGE_NEW_CORRELATION_UID_MUST_BE_PRESENT,
     BULK_WRITE_HELPERS_MESSAGE_NO_VALUES_SUPPLIED_FOR_CHUNKED_UID,
 )
+from ...database.bid_owned_identity import BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
+from .sql_helpers import placeholders
 
 ACCESS_BULK_CHUNK_SIZE = BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
 

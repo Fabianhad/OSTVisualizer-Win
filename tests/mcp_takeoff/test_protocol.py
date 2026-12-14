@@ -4,6 +4,8 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from typing import ClassVar
+
 from ost_visualizer.mcp_takeoff import protocol
 from ost_visualizer.mcp_takeoff.protocol import JsonRpcStdioServer
 
@@ -126,8 +128,10 @@ class JsonRpcStdioServerTests(unittest.TestCase):
             [
                 b"",
                 b'{"jsonrpc":"2.0","id":1,"result":{}}\n',
-                b'{"jsonrpc":"2.0","id":1,"result":{}}\n'
-                b'{"jsonrpc":"2.0","id":2,"result":{}}\n',
+                (
+                    b'{"jsonrpc":"2.0","id":1,"result":{}}\n'
+                    b'{"jsonrpc":"2.0","id":2,"result":{}}\n'
+                ),
             ],
         )
 
@@ -233,7 +237,9 @@ class JsonRpcStdioServerTests(unittest.TestCase):
 
 
 class StdlibOnlyTests(unittest.TestCase):
-    ALLOWED_PROJECT_MODULES = {"ost_visualizer.application.dtos.ai_takeoff_dtos"}
+    ALLOWED_PROJECT_MODULES: ClassVar[set] = {
+        "ost_visualizer.application.dtos.ai_takeoff_dtos"
+    }
 
     def test_every_module_imports_only_stdlib_and_the_takeoff_dtos(self):
         modules = sorted(PACKAGE_DIR.glob("*.py"))
@@ -347,7 +353,7 @@ class JsonRpcWireContractTests(unittest.TestCase):
         self.assertEqual(info, {"name": "ost-takeoff", "version": "unknown"})
         versioned = JsonRpcStdioServer(
             name="ost-takeoff",
-            list_tools=lambda: [],
+            list_tools=list,
             call_tool=lambda name, arguments: {},
             version="1.4.2",
         )

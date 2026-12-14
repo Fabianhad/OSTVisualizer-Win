@@ -1,10 +1,11 @@
 import unittest
+
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
+import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
-import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
 
 
 class AttachmentMovementTests(unittest.TestCase):

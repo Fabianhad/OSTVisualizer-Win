@@ -1,11 +1,11 @@
-# Domain: domain.aggregates.license_aggregate
+# Domain, module domain.aggregates.license_aggregate
 LICENSE_AGGREGATE_MESSAGE_THE_HARDWARE_IDENTITY_PROVIDER_RETURNED_AN = (
     "The hardware identity provider returned an invalid HWID."
 )
 LICENSE_AGGREGATE_MESSAGE_THE_MACHINE_HWID_DOES_NOT_MATCH = (
     "The machine HWID does not match the cached license."
 )
-# Domain: domain.entities.ai_changeset
+# Domain, module domain.entities.ai_changeset
 AI_CHANGESET_LABEL_AI_SLAB = "AI Slab"
 AI_CHANGESET_MESSAGE_AI_TAKEOFF_CHANGES_CANNOT_BE_APPLIED = (
     "AI takeoff changes cannot be applied to SQL Server bids yet. Read tools and "
@@ -48,12 +48,12 @@ AI_CHANGESET_MESSAGE_EVERY_SLAB_NEEDS_A_THICKNESS_ABOVE = (
 AI_CHANGESET_MESSAGE_TOP_ELEVATIONS_MUST_BE_WITHIN_IN = (
     "Top elevations must be within {max_abs_top_elevation_in:g} in."
 )
-# Domain: domain.entities.page
+# Domain, module domain.entities.page
 PAGE_LABEL_PAGE = "Page {uid}"
 PAGE_LABEL_ITEMS_WITHOUT_PAGE = "Items Without Page"
-# Domain: domain.services.page_selection_service
+# Domain, module domain.services.page_selection_service
 PAGE_SELECTION_SERVICE_LABEL_ITEMS_WITHOUT_PAGE = "Items Without Page"
-# Domain: domain.services.file_error_reasons
+# Domain, module domain.services.file_error_reasons
 FILE_ERROR_REASONS_MESSAGE_THE_FILE_WAS_NOT_FOUND = (
     "The file was not found. It may have been moved, renamed or deleted."
 )
@@ -73,7 +73,7 @@ FILE_ERROR_REASONS_MESSAGE_THERE_IS_NOT_ENOUGH_SPACE = (
 FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE = (
     "The network location is not available. Check the network connection and try again."
 )
-# Domain: domain.services.uom_service
+# Domain, module domain.services.uom_service
 UOM_SERVICE_LABEL_AREA = "Area"
 UOM_SERVICE_LABEL_COUNT = "Count"
 UOM_SERVICE_LABEL_LENGTH = "Length"
@@ -108,9 +108,9 @@ UOM_SERVICE_LABEL_TILE_COUNT_VISIBLE = "Tile count (visible)"
 UOM_SERVICE_LABEL_AREA_COUNTS = "Area counts"
 UOM_SERVICE_LABEL_VOLUME_IGNORE_BACKOUT_VOLUME = "Volume (Ignore Backout Volume)"
 UOM_SERVICE_LABEL_VOLUME_MINUS_ATTACHMENTS = "Volume (minus Attachments)"
-# Application: application.dtos.annotation_caption_dto
+# Application, module application.dtos.annotation_caption_dto
 ANNOTATION_CAPTION_DTO_LABEL_WALL_AREA = "Wall Area"
-# Application: application.dtos.collaboration_dtos
+# Application, module application.dtos.collaboration_dtos
 COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED = "The active bid is locked."
 COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS = (
     "A granted edit lease requires its handle, and a denial cannot carry a handle."
@@ -118,18 +118,16 @@ COLLABORATION_DTOS_MESSAGE_A_GRANTED_EDIT_LEASE_REQUIRES_ITS = (
 COLLABORATION_DTOS_MESSAGE_OBSERVED_AND_HYDRATED_SQL_CHANGE_BATCHES = (
     "Observed and hydrated SQL change batches must match."
 )
-# Application: application.dtos.condition_summary_dtos
+# Application, module application.dtos.condition_summary_dtos
 CONDITION_SUMMARY_DTOS_LABEL_ITEMS_WITHOUT_PAGE = "Items Without Page"
 CONDITION_SUMMARY_DTOS_LABEL_MULTI_AREA_TOTAL = "Multi-Area Total"
 CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED = "(unassigned)"
-# Application: application.dtos.condition_takeoff_reassignment
+# Application, module application.dtos.condition_takeoff_reassignment
 CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_A_PAGE_AND = (
     "Condition reassignment requires a page and takeoffs."
 )
-CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_DISTINCT_TAKEOFF = (
-    "Condition reassignment requires distinct takeoff identities."
-)
-# Application: application.dtos.create_condition_spec_dto
+CONDITION_TAKEOFF_REASSIGNMENT_MESSAGE_CONDITION_REASSIGNMENT_REQUIRES_DISTINCT_TAKEOFF = "Condition reassignment requires distinct takeoff identities."
+# Application, module application.dtos.create_condition_spec_dto
 CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED = "Untitled"
 CREATE_CONDITION_SPEC_DTO_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY = (
     "Condition name cannot be empty."
@@ -137,16 +135,16 @@ CREATE_CONDITION_SPEC_DTO_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY = (
 CREATE_CONDITION_SPEC_DTO_MESSAGE_THE_CONDITION_WAS_NOT_CREATED_BECAUSE = (
     "The condition was not created because one of its values is not a finite number."
 )
-# Application: application.dtos.file_import_args
+# Application, module application.dtos.file_import_args
 FILE_IMPORT_ARGS_MESSAGE_UNSUPPORTED_FILE_TYPE_ONLY_OST_AND = (
     "Unsupported file type. Only .ost and .osp files can be imported."
 )
 FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST = "File does not exist."
-# Application: application.dtos.license_view_model_dto
+# Application, module application.dtos.license_view_model_dto
 LICENSE_VIEW_MODEL_DTO_LABEL_NO_ACTIVE_LICENSE = "No active license"
-# Application: application.interfaces.i_html_renderer
+# Application, module application.interfaces.i_html_renderer
 I_HTML_RENDERER_TITLE_3D_VISUALIZATION = "3D Visualization"
-# Application: application.orchestrators.license_orchestrator
+# Application, module application.orchestrators.license_orchestrator
 LICENSE_ORCHESTRATOR_MESSAGE_THIS_COMPUTER_S_HARDWARE_IDENTITY_IS = (
     "This computer's hardware identity is unavailable. Restart Windows and try "
     "again; if the problem continues, contact support."
@@ -167,7 +165,7 @@ LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_LICENSE_CHECK = (
     "An unexpected error stopped the license check. If the problem continues after "
     "restarting the application, contact support."
 )
-# Application: application.services.ai_changeset_store
+# Application, module application.services.ai_changeset_store
 AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_IS_STILL_A_PROPOSAL = (
     "The changeset is still a proposal and cannot do that."
 )
@@ -214,18 +212,18 @@ AI_CHANGESET_STORE_MESSAGE_UNKNOWN_CHANGESET_ID = "Unknown changeset_id."
 AI_CHANGESET_STORE_MESSAGE_THE_AI_HAS_NOT_ASKED_TO = (
     "The AI has not asked to apply this changeset."
 )
-# Application: application.services.ai_takeoff_read_service
+# Application, module application.services.ai_takeoff_read_service
 AI_TAKEOFF_READ_SERVICE_MESSAGE_OPEN_A_BID_IN_OST_VISUALIZER = (
     "Open a bid in OST Visualizer first."
 )
 AI_TAKEOFF_READ_SERVICE_MESSAGE_ONLY_THE_BID_OPEN_IN_OST = (
     "Only the bid open in OST Visualizer can be read."
 )
-# Application: application.services.annotation_caption_resolver
+# Application, module application.services.annotation_caption_resolver
 ANNOTATION_CAPTION_RESOLVER_LABEL_CU_YD = "cu yd"
 ANNOTATION_CAPTION_RESOLVER_LABEL_PITCH = "{rise}/{run} Pitch"
 ANNOTATION_CAPTION_RESOLVER_LABEL_MM = "{distance_mm} mm"
-# Application: application.services.database_maintenance_service
+# Application, module application.services.database_maintenance_service
 DATABASE_MAINTENANCE_SERVICE_MESSAGE_SELECT_A_DATABASE_FIRST = (
     "Select a database first."
 )
@@ -262,14 +260,14 @@ DATABASE_MAINTENANCE_SERVICE_MESSAGE_COMPACTION_COMPLETED_BUT_RELOAD_AND_UNLOAD 
     "Compaction completed, but the reload and unload failed. Close and reopen the "
     "application before continuing."
 )
-# Application: application.services.database_session_registry
+# Application, module application.services.database_session_registry
 DATABASE_SESSION_REGISTRY_MESSAGE_DATABASE_AND_SESSION_IDS_ARE_REQUIRED = (
     "Database and session IDs are required."
 )
 DATABASE_SESSION_REGISTRY_MESSAGE_THIS_SQL_DATABASE_HAS_NO_ACTIVE = (
     "This SQL database has no active collaboration session and is read-only."
 )
-# Application: application.services.export_service
+# Application, module application.services.export_service
 EXPORT_SERVICE_LABEL_UNKNOWN_FORMAT = "Unknown"
 EXPORT_SERVICE_MESSAGE_THE_SELECTED_EXPORT_FORMAT_IS_NOT_AVAILABLE = (
     "The selected export format is not available."
@@ -294,22 +292,22 @@ EXPORT_SERVICE_TITLE_3D_VIEW = "3D View"
 EXPORT_SERVICE_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF = (
     "No takeoffs found for any of the selected pages."
 )
-# Application: application.services.import_service
+# Application, module application.services.import_service
 IMPORT_SERVICE_MESSAGE_THE_IMPORT_SOURCE_CHANGED_AFTER_THE = (
     "The import source changed after the operation was queued."
 )
-# Application: application.services.local_draft_registry
+# Application, module application.services.local_draft_registry
 LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE = (
     "A local edit already owns one of the requested resources."
 )
-# Application: application.services.navigation_load_service
+# Application, module application.services.navigation_load_service
 NAVIGATION_LOAD_SERVICE_MESSAGE_A_NAVIGATION_READ_REQUIRES_A_DATABASE = (
     "A navigation read requires a database ID."
 )
 NAVIGATION_LOAD_SERVICE_MESSAGE_NAVIGATION_LOADING_HAS_STOPPED = (
     "Navigation loading has stopped."
 )
-# Application: application.services.project_operations_service
+# Application, module application.services.project_operations_service
 PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_SQL_BID_COULD_NOT_BE = (
     "The SQL bid could not be loaded."
 )
@@ -320,14 +318,13 @@ PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING = (
     "An unexpected error stopped opening the bid. Please try again; if the problem "
     "continues, contact support."
 )
-# Application: application.services.project_write_service
+# Application, module application.services.project_write_service
 PROJECT_WRITE_SERVICE_LOG_COULD_NOT_READ_THE_STORED_CONDITION = (
     "Could not read the stored condition folders of bid {bid_uid}; the folder "
     "check uses the loaded bid"
 )
 PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE = (
-    "Page {page_uid} was renamed in {db_path}, but the reload after the rename "
-    "failed"
+    "Page {page_uid} was renamed in {db_path}, but the reload after the rename failed"
 )
 PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION = (
     "Database reload failed after saving condition."
@@ -384,8 +381,7 @@ PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_DELETION_WAS_INCOMPLETE = (
     "The takeoff deletion was incomplete."
 )
 PROJECT_WRITE_SERVICE_MESSAGE_THE_DELETION_COMMITTED_BUT_THE_LOCAL = (
-    "The deletion committed, but the local database projection could not be "
-    "refreshed."
+    "The deletion committed, but the local database projection could not be refreshed."
 )
 PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE = (
     "The takeoff position update was incomplete."
@@ -573,7 +569,7 @@ PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROJECT_UPDATE = (
 PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_WAS_INCOMPLETE = (
     "The condition update was incomplete."
 )
-# Application: application.services.sql_collaboration_coordinator
+# Application, module application.services.sql_collaboration_coordinator
 SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE = (
     "An unexpected error stopped the change. Please try again; if the problem "
     "continues, contact support."
@@ -652,8 +648,7 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_A_DURABLE_SQL_OPERATION_DOES_NOT = (
     "A durable SQL operation does not match its local recovery record."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE = (
-    "Navigation replaced the loaded bid while SQL session-start hydration was "
-    "pending."
+    "Navigation replaced the loaded bid while SQL session-start hydration was pending."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_NAVIGATION_REPLACED_THE_LOADED_BID_WHILE_2 = (
     "Navigation replaced the loaded bid while a SQL snapshot was pending."
@@ -696,9 +691,7 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_DATABASE_COULD_NOT_BE = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_RECOVERED_SQL_OPERATION_RESULT_WAS = (
     "A recovered SQL operation result was malformed."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_A_MALFORMED_SQL_RECONCILIATION_PAYLOAD_REQUIRES = (
-    "A malformed SQL reconciliation payload requires a controlled database reload."
-)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_A_MALFORMED_SQL_RECONCILIATION_PAYLOAD_REQUIRES = "A malformed SQL reconciliation payload requires a controlled database reload."
 SQL_COLLABORATION_COORDINATOR_MESSAGE_A_REMOTE_SQL_CATCH_UP_CHANGE = (
     "A remote SQL catch-up change requires a controlled database reload."
 )
@@ -763,7 +756,7 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_MUTATION_COMMITTED_BUT_ITS_3 = (
     "The SQL mutation committed, but its authoritative result could not be loaded."
 )
-# Application: application.services.summary_csv_export_service
+# Application, module application.services.summary_csv_export_service
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_BID = "Bid"
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_FILE = "{bid_name} Summary{extension}"
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_TOTAL = "Total"
@@ -771,12 +764,12 @@ SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV = "Summary CSV"
 SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO = (
     "No summary rows are available to export."
 )
-# Application: application.services.visualization_service
+# Application, module application.services.visualization_service
 VISUALIZATION_SERVICE_MESSAGE_MESH_GENERATION_WORKER_DID_NOT_STOP = (
     "Mesh generation worker did not stop within 3 seconds; visualization "
     "dependencies were retained for worker safety."
 )
-# Application: application.use_cases.license.activate_license_use_case
+# Application, module application.use_cases.license.activate_license_use_case
 ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE = (
     "Cannot connect to license server. Please check your internet connection and "
     "try again."
@@ -801,7 +794,7 @@ ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD = (
     "Activation succeeded, but the license could not be saved or verified locally. "
     "Please contact support."
 )
-# Application: application.use_cases.license.deactivate_license_use_case
+# Application, module application.use_cases.license.deactivate_license_use_case
 DEACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONTACT_THE_LICENSE_SERVER_PLEASE = (
     "Cannot contact the license server.\n\nPlease check your internet connection "
     "and try again."
@@ -812,7 +805,7 @@ DEACTIVATE_LICENSE_USE_CASE_MESSAGE_NO_ACTIVE_LICENSE_TO_DEACTIVATE = (
 DEACTIVATE_LICENSE_USE_CASE_MESSAGE_STORED_LICENSE_DATA_IS_INVALID_PLEASE = (
     "Stored license data is invalid. Please contact support."
 )
-# Application: application.use_cases.license.utils.license_use_case
+# Application, module application.use_cases.license.utils.license_use_case
 LICENSE_USE_CASE_LOG_NETWORK_ERROR = "Network error"
 LICENSE_USE_CASE_LOG_ACTIVATION_FAILED = "Activation failed"
 LICENSE_USE_CASE_LOG_VALIDATION_FAILED = "Validation failed"
@@ -847,14 +840,13 @@ LICENSE_USE_CASE_MESSAGE_THIS_DEVICE_IS_NOT_CURRENTLY_ACTIVATED = (
     "This device is not currently activated for this license."
 )
 LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_REJECTED_THIS_COMPUTER = (
-    "The license server rejected this computer's hardware ID. Please contact "
-    "support."
+    "The license server rejected this computer's hardware ID. Please contact support."
 )
 LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_REJECTED_THE_WINDOWS = (
     "The license server rejected the Windows activation identity. Please contact "
     "support."
 )
-# Application: application.use_cases.license.validate_license_use_case
+# Application, module application.use_cases.license.validate_license_use_case
 VALIDATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_YOUR = (
     "Cannot connect to license server. Your license could not be validated. Please "
     "check your internet connection."
@@ -873,7 +865,7 @@ VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_ACCEPTED_BY_THE = (
     "The license was accepted by the server, but it could not be saved or verified "
     "locally. Please contact support."
 )
-# Application: application.use_cases.project.import_project_files_from_args_use_case
+# Application, module application.use_cases.project.import_project_files_from_args_use_case
 IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED = (
     "An unexpected error stopped the import. Please try again; if the problem "
     "continues, contact support."
@@ -882,9 +874,7 @@ IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_NO_ENABLED_DATABASE_IS_AVAILABLE
     "No enabled database is available. Enable or store a database before importing "
     ".ost or .osp files from Windows Explorer."
 )
-IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE = (
-    "Pending database changes could not be saved before import."
-)
+IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE = "Pending database changes could not be saved before import."
 IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_IMPORTED_SUCCESSFULLY = (
     "Imported successfully."
 )
@@ -901,9 +891,9 @@ IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_IMPORTED_BUT_THE_DATABASE_COULD_
     "Imported, but the database could not be reloaded. Reopen the database to see the "
     "imported project."
 )
-# Application: application.use_cases.project.load_file_use_case
+# Application, module application.use_cases.project.load_file_use_case
 LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE = "Failed to load file."
-# Application: application.use_cases.project.update_condition_use_case
+# Application, module application.use_cases.project.update_condition_use_case
 UPDATE_CONDITION_USE_CASE_MESSAGE_FAILED_TO_SAVE_CONDITION_TO_DATABASE = (
     "Failed to save condition to database."
 )
@@ -913,7 +903,7 @@ UPDATE_CONDITION_USE_CASE_MESSAGE_CONDITION_NAME_CANNOT_BE_EMPTY = (
 UPDATE_CONDITION_USE_CASE_MESSAGE_DISPLAY_SIZE_MUST_BE_BETWEEN_10 = (
     "Display Size must be between 10% and 500%."
 )
-# Infrastructure: infrastructure.database.bid_owned_identity
+# Infrastructure, module infrastructure.database.bid_owned_identity
 BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST = (
     "A takeoff and its parent must belong to the same page."
 )
@@ -941,11 +931,11 @@ BID_OWNED_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_BID_OWNED = (
     "{table} contains duplicate UID {canonical_uid}; authoritative bid-owned UIDs "
     "must be unique."
 )
-# Infrastructure: infrastructure.database.descriptor_registry
+# Infrastructure, module infrastructure.database.descriptor_registry
 DESCRIPTOR_REGISTRY_MESSAGE_THE_DATABASE_DESCRIPTOR_IS_NOT_REGISTERED = (
     "The database descriptor is not registered."
 )
-# Infrastructure: infrastructure.database.master_data_identity
+# Infrastructure, module infrastructure.database.master_data_identity
 MASTER_DATA_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE = (
     "{table} has no row for UID {uid}; the referenced authoritative master-data "
     "record does not exist."
@@ -958,7 +948,7 @@ MASTER_DATA_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_MASTER_DATA = 
     "{table} contains duplicate UID {uid}; authoritative master-data UIDs must be "
     "unique."
 )
-# Infrastructure: infrastructure.database.reader_router
+# Infrastructure, module infrastructure.database.reader_router
 READER_ROUTER_MESSAGE_DATABASE_READER_OPERATION_HAS_NO_ACTIVE = (
     "Database reader operation has no active backend scope."
 )
@@ -969,7 +959,7 @@ READER_ROUTER_MESSAGE_DATABASE_READER_ERROR_HANDLING_REQUIRES_AN = (
     "Database reader error handling requires an active backend scope or explicit "
     "locator."
 )
-# Infrastructure: infrastructure.database.settings_cardinality
+# Infrastructure, module infrastructure.database.settings_cardinality
 SETTINGS_CARDINALITY_MESSAGE_THIS_DATABASE_CAN_BE_READ_BUT = (
     "This database can be read but cannot create bids because the Settings table "
     "is unavailable."
@@ -981,11 +971,11 @@ SETTINGS_CARDINALITY_MESSAGE_THIS_DATABASE_CAN_BE_READ_BUT_2 = (
 SETTINGS_CARDINALITY_MESSAGE_SETTINGS_HAS_MULTIPLE_ROWS_EXPECTED_AT = (
     "Settings has multiple rows; expected at most one."
 )
-# Infrastructure: infrastructure.database.writer_router
+# Infrastructure, module infrastructure.database.writer_router
 WRITER_ROUTER_MESSAGE_DATABASE_WRITER_OPERATION_HAS_NO_ACTIVE = (
     "Database writer operation has no active backend scope."
 )
-# Infrastructure: infrastructure.hardware.hwid_generator
+# Infrastructure, module infrastructure.hardware.hwid_generator
 HWID_GENERATOR_MESSAGE_THE_PINNED_SMBIOS_SYSTEM_UUID_IS = (
     "The pinned SMBIOS System UUID is temporarily unavailable."
 )
@@ -995,18 +985,18 @@ HWID_GENERATOR_MESSAGE_THE_SMBIOS_SYSTEM_UUID_DOES_NOT = (
 HWID_GENERATOR_MESSAGE_THE_PINNED_MACHINE_IDENTITY_IS_UNAVAILABLE = (
     "The pinned machine identity is unavailable or invalid."
 )
-# Infrastructure: infrastructure.mdb.components.annotation_operations
+# Infrastructure, module infrastructure.mdb.components.annotation_operations
 ANNOTATION_OPERATIONS_MESSAGE_ANNOTATION_MUTATION_TARGETS_DO_NOT_BELONG = (
     "Annotation mutation targets do not belong to one authoritative bid."
 )
 ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY = (
     "Named View deletion must include every dependent hotlink."
 )
-# Infrastructure: infrastructure.mdb.components.bid_data_reader
+# Infrastructure, module infrastructure.mdb.components.bid_data_reader
 BID_DATA_READER_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST = (
     "A takeoff and its parent must belong to the same page."
 )
-# Infrastructure: infrastructure.mdb.components.bid_operations
+# Infrastructure, module infrastructure.mdb.components.bid_operations
 BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER = (
     "New bid contains duplicate page-folder identity {local_uid}."
 )
@@ -1022,7 +1012,7 @@ BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT = (
 BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2 = (
     "This OST database does not support page-folder hierarchy persistence."
 )
-# Infrastructure: infrastructure.mdb.components.bulk_write_helpers
+# Infrastructure, module infrastructure.mdb.components.bulk_write_helpers
 BULK_WRITE_HELPERS_MESSAGE_NO_VALUES_SUPPLIED_FOR_CHUNKED_UID = (
     "No values supplied for chunked UID update."
 )
@@ -1030,11 +1020,11 @@ BULK_WRITE_HELPERS_MESSAGE_NEW_CORRELATION_UID_MUST_BE_PRESENT = (
     "New {label} correlation UID {correlation_uid} must be present and unique within "
     "one save."
 )
-# Infrastructure: infrastructure.mdb.components.condition_folder_operations
+# Infrastructure, module infrastructure.mdb.components.condition_folder_operations
 CONDITION_FOLDER_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT = (
     "This OST database does not support condition folder hierarchy persistence."
 )
-# Infrastructure: infrastructure.mdb.components.condition_operations
+# Infrastructure, module infrastructure.mdb.components.condition_operations
 CONDITION_OPERATIONS_MESSAGE_CANNOT_ADD_ONE_CONDITION = (
     "Cannot add {count} condition: the new condition numbers would reach "
     "{last_ref_no}, past {max_condition_number}, the highest condition number."
@@ -1052,7 +1042,7 @@ CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY = (
     "Cannot renumber the conditions: no temporary numbers are free above or below "
     "the existing ones."
 )
-# Infrastructure: infrastructure.mdb.components.layer_operations
+# Infrastructure, module infrastructure.mdb.components.layer_operations
 LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_AFFECTED = (
     "The bulk layer visibility update affected {affected_rows} of {chunk_count} "
     "captured layers in a {normalized_uids_count}-layer operation."
@@ -1061,7 +1051,7 @@ LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_COULD = (
     "The bulk layer visibility update could verify only {verified_uid_rows_count} of "
     "{chunk_count} captured layers in a {normalized_uids_count}-layer operation."
 )
-# Infrastructure: infrastructure.mdb.components.page_operations
+# Infrastructure, module infrastructure.mdb.components.page_operations
 PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT = (
     "This OST database does not support page area settings."
 )
@@ -1069,7 +1059,7 @@ PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE = (
     "The scale was not changed because the takeoffs and annotations on the page "
     "cannot be stored at that scale."
 )
-# Infrastructure: infrastructure.mdb.components.settings_operations
+# Infrastructure, module infrastructure.mdb.components.settings_operations
 SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE = "New Condition Type"
 SETTINGS_OPERATIONS_LABEL_NEW_FOLDER = "New Folder"
 SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS = "New Pay Class"
@@ -1123,7 +1113,7 @@ SETTINGS_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_11 = (
 SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS = (
     "New page folder parent graph contains a cycle."
 )
-# Infrastructure: infrastructure.mdb.connection_manager
+# Infrastructure, module infrastructure.mdb.connection_manager
 CONNECTION_MANAGER_MESSAGE_MICROSOFT_ACCESS_CANNOT_OPEN_ANOTHER_DATABASE = (
     "Microsoft Access cannot open another database connection in this OST "
     "Visualizer session. Save any work in other applications, restart OST "
@@ -1138,7 +1128,7 @@ CONNECTION_MANAGER_MESSAGE_THE_DATABASE_HAS_ACTIVE_OPERATIONS_TRY = (
 CONNECTION_MANAGER_MESSAGE_THE_DATABASE_IS_TEMPORARILY_CLOSED_FOR = (
     "The database is temporarily closed for maintenance."
 )
-# Infrastructure: infrastructure.mdb.database_maintenance
+# Infrastructure, module infrastructure.mdb.database_maintenance
 DATABASE_MAINTENANCE_MESSAGE_SELECT_AN_EXISTING_MICROSOFT_ACCESS_MDB = (
     "Select an existing Microsoft Access MDB database."
 )
@@ -1158,8 +1148,7 @@ DATABASE_MAINTENANCE_MESSAGE_THIS_MAINTENANCE_RESULT_IS_NO_LONGER = (
     "This maintenance result is no longer pending."
 )
 DATABASE_MAINTENANCE_MESSAGE_MAINTENANCE_WAS_INTERRUPTED_BY_ON_SCREEN = (
-    "Maintenance was interrupted by On-Screen Takeoff; the original was not "
-    "replaced."
+    "Maintenance was interrupted by On-Screen Takeoff; the original was not replaced."
 )
 DATABASE_MAINTENANCE_MESSAGE_THE_SELECTED_DATABASE_CHANGED_START_MAINTENANCE = (
     "The selected database changed; start maintenance again."
@@ -1179,7 +1168,7 @@ DATABASE_MAINTENANCE_MESSAGE_REPLACEMENT_RECOVERY_FAILED_THE_ORIGINAL_DATABAS = 
 DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_CHANGED_DURING_REPLACEMENT_RECOVERY = (
     "The source changed during replacement. Recovery files are preserved at {work}."
 )
-# Infrastructure: infrastructure.mdb.importers.ost_importer
+# Infrastructure, module infrastructure.mdb.importers.ost_importer
 OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT = (
     "The SQL import writer did not return authoritative identities."
 )
@@ -1201,7 +1190,7 @@ OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED = (
 OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED = (
     "The OSP file is damaged or uses an unsupported format, so it cannot be imported."
 )
-# Infrastructure: infrastructure.mdb.mdb_writer
+# Infrastructure, module infrastructure.mdb.mdb_writer
 MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE = (
     "This OST database is missing columns this version needs, so the change was "
     "not saved. Contact support to update the database."
@@ -1225,14 +1214,14 @@ MDB_WRITER_MESSAGE_A_TAKEOFF_CHANGED_PAGE_OR_CONDITION = (
 MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE = (
     "The takeoff relationship graph changed before the Plan mutation started."
 )
-# Infrastructure: infrastructure.mdb.schema_compatibility
+# Infrastructure, module infrastructure.mdb.schema_compatibility
 SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED = (
     "This OST database is missing required table {table_name} and cannot be loaded."
 )
 SCHEMA_COMPATIBILITY_MESSAGE_THIS_OST_DATABASE_IS_MISSING_REQUIRED_2 = (
     "This OST database is missing required column {key} and cannot be loaded."
 )
-# Infrastructure: infrastructure.monitoring.transaction_monitor
+# Infrastructure, module infrastructure.monitoring.transaction_monitor
 TRANSACTION_MONITOR_LABEL_REALTIME_SERVICE_NOT_INSTALLED = (
     "Realtime Service Not Installed"
 )
@@ -1251,7 +1240,7 @@ TRANSACTION_MONITOR_LABEL_REALTIME_MONITORING_STOPPED = "Realtime Monitoring Sto
 TRANSACTION_MONITOR_MESSAGE_REALTIME_MONITORING_IS_DISABLED = (
     "Realtime monitoring is disabled."
 )
-# Infrastructure: infrastructure.persistence.repositories.file_project_repository
+# Infrastructure, module infrastructure.persistence.repositories.file_project_repository
 FILE_PROJECT_REPOSITORY_MESSAGE_THE_DATABASE_IS_NO_LONGER_OPEN = (
     "The database {file_path} is no longer open, so it could not be reloaded."
 )
@@ -1270,7 +1259,7 @@ FILE_PROJECT_REPOSITORY_MESSAGE_THE_NAVIGATION_DATABASE_WAS_UNLOADED_WHILE = (
 FILE_PROJECT_REPOSITORY_MESSAGE_THE_NAVIGATION_DATABASE_WAS_UNLOADED_REOPENED = (
     "The navigation database was unloaded, reopened, or reloaded again while reloading."
 )
-# Infrastructure: infrastructure.sql.catalog
+# Infrastructure, module infrastructure.sql.catalog
 CATALOG_MESSAGE_THE_SELECTED_DATABASE_IS_NO_LONGER = (
     "The selected database is no longer available to this login."
 )
@@ -1283,7 +1272,7 @@ CATALOG_MESSAGE_THE_CURRENT_LOGIN_DOES_NOT_HAVE = (
 CATALOG_MESSAGE_THIS_DATABASE_COULD_NOT_BE_INSPECTED = (
     "This database could not be inspected with the current login."
 )
-# Infrastructure: infrastructure.sql.client_permissions
+# Infrastructure, module infrastructure.sql.client_permissions
 CLIENT_PERMISSIONS_MESSAGE_THIS_SQL_DATABASE_IS_NOT_WRITABLE = (
     "This SQL database is not writable by this OST Visualizer version."
 )
@@ -1296,7 +1285,7 @@ CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CANONICAL_COLLABORATION = (
     "SQL editing requires the canonical collaboration permissions and workspace "
     "permissions."
 )
-# Infrastructure: infrastructure.sql.collaboration_store
+# Infrastructure, module infrastructure.sql.collaboration_store
 COLLABORATION_STORE_MESSAGE_SQL_COLLABORATION_METADATA_IS_MISSING_DUPLICATED = (
     "SQL collaboration metadata is missing, duplicated, or does not identify the "
     "current database."
@@ -1310,7 +1299,7 @@ COLLABORATION_STORE_MESSAGE_THE_SQL_DATABASE_WAS_REPLACED_SINCE = (
     "from Open Files and add the replacement database explicitly."
 )
 COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECTING = (
-    "The SQL collaboration session expired. Reconnecting is required before " "editing."
+    "The SQL collaboration session expired. Reconnecting is required before editing."
 )
 COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECT = (
     "The SQL collaboration session expired. Reconnect before editing."
@@ -1348,7 +1337,7 @@ COLLABORATION_STORE_MESSAGE_SQL_TRANSACTION_MARKER_HISTORY_CONTAINS_AN = (
 COLLABORATION_STORE_MESSAGE_SQL_TRANSACTION_MARKER_HISTORY_CONTAINS_A = (
     "SQL transaction-marker history contains a duplicate transaction identity."
 )
-# Infrastructure: infrastructure.sql.database_creator
+# Infrastructure, module infrastructure.sql.database_creator
 DATABASE_CREATOR_LABEL_CONNECTING_AND_CHECKING_CREATION_PERMISSIONS = (
     "Connecting and checking creation permissions"
 )
@@ -1382,8 +1371,7 @@ DATABASE_CREATOR_MESSAGE_A_DATABASE_WITH_THAT_NAME_ALREADY = (
     "A database with that name already exists."
 )
 DATABASE_CREATOR_MESSAGE_THE_SELECTED_DATABASE_IS_NOT_BLANK = (
-    "The selected database is not blank. Select an empty database or create a new "
-    "one."
+    "The selected database is not blank. Select an empty database or create a new one."
 )
 DATABASE_CREATOR_MESSAGE_SQL_SERVER_CHANGE_TRACKING_MUST_USE = (
     "SQL Server Change Tracking must use seven-day retention with automatic "
@@ -1418,13 +1406,13 @@ DATABASE_CREATOR_MESSAGE_INITIALIZATION_DID_NOT_FINISH = (
 DATABASE_CREATOR_MESSAGE_INITIALIZATION_VALIDATION_FAILED = (
     "SQL database initialization validation failed: {detail}"
 )
-# Infrastructure: infrastructure.sql.database_maintenance
+# Infrastructure, module infrastructure.sql.database_maintenance
 DATABASE_MAINTENANCE_MESSAGE_COMPACT_REPAIR_IS_NOT_AVAILABLE_FOR = (
     "Compact/Repair is not available for SQL Server. SQL Server manages space "
     "differently; OST Visualizer will not shrink databases or remove collaboration "
     "history."
 )
-# Infrastructure: infrastructure.sql.descriptor_connection
+# Infrastructure, module infrastructure.sql.descriptor_connection
 DESCRIPTOR_CONNECTION_MESSAGE_THE_SAVED_SQL_SERVER_DATABASE_CONNECTION = (
     "The saved SQL Server database connection was not found."
 )
@@ -1432,7 +1420,7 @@ DESCRIPTOR_CONNECTION_MESSAGE_THE_SAVED_SQL_SERVER_CREDENTIAL_IS = (
     "The saved SQL Server credential is missing. Reconnect to this database and "
     "enter the password again."
 )
-# Infrastructure: infrastructure.sql.errors
+# Infrastructure, module infrastructure.sql.errors
 SQL_ERRORS_MESSAGE_SQL_SERVER_RETURNED_AN_UNEXPECTED_ERROR = (
     "SQL Server returned an unexpected error."
 )
@@ -1462,11 +1450,11 @@ SQL_ERRORS_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE = (
     "The SQL Server could not be reached. Check the server name, network, and SQL "
     "Server service."
 )
-# Infrastructure: infrastructure.sql.reader
+# Infrastructure, module infrastructure.sql.reader
 READER_MESSAGE_THE_SQL_SERVER_DATABASE_DESCRIPTOR_IS = (
     "The SQL Server database descriptor is not registered."
 )
-# Infrastructure: infrastructure.sql.remote_change_reader
+# Infrastructure, module infrastructure.sql.remote_change_reader
 REMOTE_CHANGE_READER_MESSAGE_THE_SQL_HYDRATION_REPLAY_QUERY_ORDER = (
     "The SQL hydration replay query order changed."
 )
@@ -1488,7 +1476,7 @@ REMOTE_CHANGE_READER_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE = (
 REMOTE_CHANGE_READER_MESSAGE_THE_INITIAL_SQL_CHECKPOINT_IS_AHEAD = (
     "The initial SQL checkpoint is ahead of the database."
 )
-# Infrastructure: infrastructure.sql.schema_lock
+# Infrastructure, module infrastructure.sql.schema_lock
 SCHEMA_LOCK_MESSAGE_ANOTHER_CLIENT_IS_INITIALIZING_THIS_DATABASE = (
     "Another client is initializing this database schema."
 )
@@ -1499,9 +1487,9 @@ SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME = (
     "Another session is resolving the same SQL operation. Reconnect to the "
     "database to finish resolving it."
 )
-# Infrastructure: infrastructure.sql.schema_validator
+# Infrastructure, module infrastructure.sql.schema_validator
 SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH = "Schema mismatch: {problems}"
-# Infrastructure: infrastructure.sql.writer
+# Infrastructure, module infrastructure.sql.writer
 WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER = (
     "This SQL item changed in another session. Reload it before saving."
 )
@@ -1603,7 +1591,7 @@ WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED = (
 WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE = (
     "The takeoff relationship graph changed before the Plan mutation started."
 )
-# Infrastructure: infrastructure.visualization_provider
+# Infrastructure, module infrastructure.visualization_provider
 VISUALIZATION_PROVIDER_LABEL_EXPORT_PAGES = "Export_{page_count}_pages.{extension}"
 VISUALIZATION_PROVIDER_LABEL_ONE_PAGE_FILE_NAME = "{bid_name} - {page_name}.{extension}"
 VISUALIZATION_PROVIDER_LABEL_TWO_PAGES_FILE_NAME = (
@@ -1617,7 +1605,7 @@ VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGES_AS = (
     "Export {page_count} pages as {format_name}"
 )
 VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGE_AS = "Export page as {format_name}"
-# Domain: domain.entities.database_descriptor
+# Domain, module domain.entities.database_descriptor
 DATABASE_DESCRIPTOR_MESSAGE_DATABASE_NAMES_MUST_BE_1_TO = (
     "Database names must be 1 to 128 characters without leading or trailing spaces."
 )
@@ -1638,7 +1626,7 @@ DATABASE_DESCRIPTOR_MESSAGE_SQL_SERVER_CONNECTION_DETAILS_CANNOT_CONTAIN = (
     'SQL Server connection details cannot contain the "{identity_separator}" '
     "character without a database id."
 )
-# Application: application.services.mcp_read_service
+# Application, module application.services.mcp_read_service
 MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_TAKEOFF = (
     "The live selection contains {total_count} unique takeoff IDs; only the first "
     "{returned_count} were summarized."
@@ -1659,16 +1647,16 @@ MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_TAKEOFF_IDS_WERE = (
 MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_PAGE_IDS_WERE = (
     "The live selected page IDs were not found in the loaded bid."
 )
-# Application: application.services.remote_change_reconciliation_service
+# Application, module application.services.remote_change_reconciliation_service
 REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION = (
     "This item changed in another session while it was being edited. Reload it "
     "before saving again."
 )
-# Infrastructure: infrastructure.windows.file_associations
+# Infrastructure, module infrastructure.windows.file_associations
 FILE_ASSOCIATIONS_MESSAGE_WINDOWS_FILE_ASSOCIATIONS_CAN_ONLY_BE = (
     "Windows file associations can only be registered on Windows."
 )
-# Application: application.services.ai_takeoff_proposal_service
+# Application, module application.services.ai_takeoff_proposal_service
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED = "leak check skipped"
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_THIS_REGION_WAS_NOT_CHECKED_FOR = (
     "This region was not checked for openings into neighboring areas because "
@@ -1734,11 +1722,11 @@ AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_A_DIMENSION_NEAR_THE_MEASURED_POINTS = (
     "{reason} A dimension near the measured points reads {real_in:g} in, but this "
     "scale gives {scaled_in:.4g} in ({error_pct:.1f}% off)."
 )
-# Infrastructure: infrastructure.sql.connection_manager
+# Infrastructure, module infrastructure.sql.connection_manager
 CONNECTION_MANAGER_MESSAGE_MICROSOFT_ODBC_DRIVER_18_FOR = (
     "Microsoft ODBC Driver 18 for SQL Server is required."
 )
-# Infrastructure: infrastructure.sql.client_provisioning
+# Infrastructure, module infrastructure.sql.client_provisioning
 CLIENT_PROVISIONING_MESSAGE_NORMAL_DATABASE_ACCESS_REQUIRES_AN_EXISTING = (
     "Normal database access requires an existing individual SQL or Windows "
     "login. Ask your SQL administrator to provision that login first. Group-only "
@@ -1761,11 +1749,11 @@ CLIENT_PROVISIONING_MESSAGE_CHOOSE_A_SEPARATE_NORMAL_USE_LOGIN = (
     "rights, or server administration permissions. The creator's privileges will "
     "not be changed."
 )
-# Infrastructure: infrastructure.sql.write_schema
+# Infrastructure, module infrastructure.sql.write_schema
 WRITE_SCHEMA_MESSAGE_THE_CURRENT_SQL_SCHEMA_DOES_NOT = (
     "The current SQL schema does not support {resource}."
 )
-# Domain: domain.services.notes_tags
+# Domain, module domain.services.notes_tags
 NOTES_TAGS_MESSAGE_IS_NOT_A_KEY_VALUE_ARGUMENT = (
     '{label}: "{token}" is not a key=value argument and is ignored.'
 )
@@ -1861,7 +1849,7 @@ NOTES_TAGS_LABEL_ONE_SECTION_LENGTH = "{label}: {token} → 1 section ({length:.
 NOTES_TAGS_LABEL_SECTIONS_LENGTH = (
     "{label}: {token} → {count} sections ({length:.1f} ft)."
 )
-# Application: application.services.bid_comparison_service
+# Application, module application.services.bid_comparison_service
 BID_COMPARISON_SERVICE_MESSAGE_AFFECTED_PAGES_TRUNCATED_TO_OF_PAGES = (
     "{group_name} affected pages truncated to {page_limit} of {page_count} pages."
 )
@@ -1872,16 +1860,16 @@ BID_COMPARISON_SERVICE_MESSAGE_CONTAINS_MIXED_UOM_LABELS_REPORTING = (
 BID_COMPARISON_SERVICE_MESSAGE_ADDITIONAL_WARNINGS_OMITTED = (
     "{count} additional warnings omitted."
 )
-# Application: application.use_cases.project.condition_summary_service
+# Application, module application.use_cases.project.condition_summary_service
 CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS = "Conditions"
 CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT = "Conditions - {project_name}"
-# Domain: domain.services.project_data_service
+# Domain, module domain.services.project_data_service
 PROJECT_DATA_SERVICE_LABEL_UNKNOWN = "Unknown"
-# Application: application.services.file_loading_service
+# Application, module application.services.file_loading_service
 FILE_LOADING_SERVICE_MESSAGE_NO_FILE_PATH_PROVIDED = "No file path provided."
 FILE_LOADING_SERVICE_MESSAGE_FAILED_TO_UNLOAD_FILE = "Failed to unload file."
 FILE_LOADING_SERVICE_MESSAGE_FAILED_TO_RELOAD_DATABASE = "Failed to reload database."
-# Infrastructure: infrastructure.mdb.database_creator
+# Infrastructure, module infrastructure.mdb.database_creator
 ACCESS_DATABASE_CREATOR_LABEL_CREATING_DATABASE_FILE = "Creating database file"
 ACCESS_DATABASE_CREATOR_LABEL_CREATING_SCHEMA_TABLES = "Creating schema tables"
 ACCESS_DATABASE_CREATOR_LABEL_WRITING_SCHEMA_FIELD_METADATA = (
@@ -1893,19 +1881,19 @@ ACCESS_DATABASE_CREATOR_LABEL_CREATING_SCHEMA_RELATIONSHIPS = (
 )
 ACCESS_DATABASE_CREATOR_LABEL_ADDING_DEFAULT_DATA = "Adding default data"
 ACCESS_DATABASE_CREATOR_LABEL_FINALIZING_DATABASE = "Finalizing database"
-# Infrastructure: infrastructure.mdb.exporters.ost_exporter
+# Infrastructure, module infrastructure.mdb.exporters.ost_exporter
 OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID = (
     "Cannot export OST because some data in this bid has invalid references. Please "
     "contact support."
 )
 OST_EXPORTER_LABEL_WRITING_OST = "Writing OST"
-# Domain: domain.entities.employee
+# Domain, module domain.entities.employee
 EMPLOYEE_LABEL_EMPLOYEE = "Employee {uid}"
-# Domain: domain.entities.project_factory
+# Domain, module domain.entities.project_factory
 PROJECT_FACTORY_LABEL_PROJECT = "Project {uid}"
 PROJECT_FACTORY_LABEL_UNASSIGNED_BIDS = "Unassigned Bids"
 PROJECT_FACTORY_LABEL_BIDS_WITHOUT_A_PROJECT = "Bids without a project"
-# Domain: domain.entities.tower_crane_spec
+# Domain, module domain.entities.tower_crane_spec
 TOWER_CRANE_SPEC_MESSAGE_HOOKHEIGHT_IS_NOT_A_LENGTH_USING_THE_HOOK_ROPE = (
     "{label}: {token} is not a length in feet (a plain number, or a number with ft or "
     "m); using the hook rope length."
@@ -1932,7 +1920,7 @@ TOWER_CRANE_SPEC_MESSAGE_HOOK_ROPE_IS_LONGER_THAN_THE_CRANE = (
     "[crane]: a hook rope of {length_ft:.1f} ft is longer than the crane is tall "
     "({longest_ft:.1f} ft); the hook rests at the footing."
 )
-# Application: application.utils.path_probe
+# Application, module application.utils.path_probe
 PATH_PROBE_MESSAGE_ACCESS_IS_DENIED = "Cannot access the file: access is denied."
 PATH_PROBE_MESSAGE_THE_NETWORK_PATH_WAS_NOT_FOUND = (
     "Cannot access the file: the network path {location} was not found."

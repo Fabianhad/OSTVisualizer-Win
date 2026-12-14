@@ -1,34 +1,51 @@
 import math
 import os
 import unittest
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.components.plan_view.components.input_handler import (
-    InputHandlerMixin,
-)
-from unittest.mock import patch
-from ost_visualizer.presentation.components.plan_view.components import input_handler
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import isValid
-from types import SimpleNamespace
-from ost_visualizer.presentation.modes.cursor import CURSOR_MODE_PLACE
 from itertools import combinations
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QKeyEvent,
+    QMouseEvent,
+    QPainterPath,
+    QTextCursor,
+    QTransform,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QColorDialog,
+    QGraphicsPathItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsTextItem,
+    QMenu,
+)
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_CALLOUT,
     ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_NAMED_VIEW,
+    ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_POLYGON,
     BidAnnotation,
 )
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.presentation.config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.components import (
+    input_handler,
     input_handler as input_handler_module,
 )
 from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
@@ -36,14 +53,39 @@ from ost_visualizer.presentation.components.plan_view.components.drag_handler im
 )
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
+    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
+    ClippedTextGraphicsItem,
+)
+from ost_visualizer.presentation.components.plan_view.components.input_handler import (
+    InputHandlerMixin,
 )
 from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
     PlacementModeMixin,
 )
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
     PolygonControlPointTarget,
-    SelectionManagerMixin,
+)
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.config import RIGHT_CLICK_CONTEXT_MENU_MAX_MS
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_MOVE_OVERLAY,
+    CURSOR_MODE_MOVE_OVERLAY_HANDLE,
+    CURSOR_MODE_PAN,
+    CURSOR_MODE_PASTE_BACKOUT,
+    CURSOR_MODE_PLACE,
+    CURSOR_MODE_ROTATE,
+    CURSOR_MODE_SELECT,
+    CURSOR_MODE_SLOPE_ROTATE,
+    CURSOR_MODE_ZOOM,
+)
+from ost_visualizer.presentation.texts import (
+    INPUT_HANDLER_ACTION_ADD_CONTROL_POINT,
+    INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
+    INPUT_HANDLER_ACTION_COPY,
+    INPUT_HANDLER_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
+    INPUT_HANDLER_ACTION_SET_AS_CURVED_SEGMENT,
+    INPUT_HANDLER_ACTION_SUBTRACT_CONTROL_POINT,
 )
 from ost_visualizer.presentation.visualization.core.geometry.linear_geometry import (
     LinearGeometry,
@@ -53,20 +95,11 @@ from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry im
     MINIMUM_RENDERED_POINT_TAKEOFF_SIZE,
     compute_takeoff_footprint_vertices,
 )
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
+    NAMED_VIEW_LABEL_ITEM_KIND,
+)
 from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
     TakeoffRenderer,
-)
-from PySide6 import QtCore
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
 )
 from tests.presentation.components.plan_view.components.interaction_support import (
     AREA_CP_ADDED_POSITION,
@@ -77,10 +110,8 @@ from tests.presentation.components.plan_view.components.interaction_support impo
     AREA_CP_SUBTRACTED_FIRST_VERTEX_POSITION,
     AREA_CP_SUBTRACTED_SECOND_VERTEX_POSITION,
     AnnotationPlacementHarness,
-    BaseKeyHandler,
     CapturingMenu,
     FakeContextMenuEvent,
-    FakeCoordinateSystem,
     FakeCursorViewport,
     FakeItem,
     FakeKeyEvent,
@@ -92,89 +123,9 @@ from tests.presentation.components.plan_view.components.interaction_support impo
     FakeWheelEvent,
     IdentityCoordinateSystem,
     InputHandlerHarness,
-    _FakeSignal,
-    _IdentityCoordinateSystem,
-    _PlacementSceneBuilder,
     _app,
+    _FakeSignal,
 )
-from PySide6.QtCore import QPointF, Qt
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QPainterPath, QTransform
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_PASTE_BACKOUT,
-    CURSOR_MODE_PLACE,
-    CURSOR_MODE_SELECT,
-)
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeDebouncer,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakePageItem,
-    FakePageSizeProvider,
-    FakeRenderingService,
-    FakeScene,
-    FakeScrollBar,
-    FakeSizedViewport,
-    FakeTakeoffRenderer,
-    FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
-)
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    NAMED_VIEW_LABEL_ITEM_KIND,
-)
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -182,28 +133,9 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeLoadCoordinator,
     FakeRenderingService,
     FakeTakeoffRenderer,
-)
-from PySide6.QtWidgets import QApplication
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_SELECT,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -516,9 +448,7 @@ class PlanNativeContextMenuTests(unittest.TestCase):
         self.assertEqual(view.commands, [])
 
     def test_main_and_detached_plan_menu_flows_keep_their_own_window(self):
-        import tests.presentation.components.plan_view.components.test_input_handler as helpers
-
-        builder = helpers.CtrlDragTests()
+        builder = CtrlDragTests()
         for window_type in (QtWidgets.QMainWindow, QtWidgets.QWidget):
             window = window_type()
             self.addCleanup(window.deleteLater)
@@ -534,17 +464,17 @@ class PlanNativeContextMenuTests(unittest.TestCase):
                         view = builder._make_area_control_point_view(
                             {"area1", "linear1"} if selection == "takeoff" else set()
                         )
-                    view.window = lambda: window
+                    view.window = lambda *, window=window: window
                     menus = []
 
-                    def create_menu(parent):
+                    def create_menu(parent, *, menus=menus):
                         menu = QtWidgets.QMenu(parent)
                         menus.append(menu)
                         QtCore.QTimer.singleShot(0, menu.close)
                         return menu
 
                     with patch.object(input_handler, "QMenu", create_menu):
-                        view.contextMenuEvent(helpers.FakeContextMenuEvent(-100, -100))
+                        view.contextMenuEvent(FakeContextMenuEvent(-100, -100))
                     self.assertIs(menus[0].parentWidget(), window)
                     QtCore.QCoreApplication.sendPostedEvents(
                         menus[0], QtCore.QEvent.Type.DeferredDelete
@@ -847,7 +777,7 @@ class _CtrlDragFixture(unittest.TestCase):
         )
 
     def _assert_bounds_almost_equal(self, first, second):
-        for first_value, second_value in zip(first, second):
+        for first_value, second_value in zip(first, second, strict=False):
             self.assertAlmostEqual(first_value, second_value, places=9)
 
     def _assert_vertices_almost_equal(self, first, second):
@@ -988,10 +918,8 @@ class _CtrlDragFixture(unittest.TestCase):
         view._handle_infos = handles
         view._is_handle_info_at_viewport_pos = lambda info, _pos: info is handles[1]
         view.resize_previews = []
-        view.update_drag_handle_positions = (
-            lambda new_pos, uid, *_args: view.resize_previews.append(
-                (uid, list(new_pos))
-            )
+        view.update_drag_handle_positions = lambda new_pos, uid, *_args: (
+            view.resize_previews.append((uid, list(new_pos)))
         )
         view.positions_flushed = FakeSignal()
 
@@ -2348,7 +2276,9 @@ class InputHandlerMixinFlipSelectedTakeoffsTests(_CtrlDragFixture):
                 ):
                     view = self._make_transform_view(selected)
                     view._scene_builder.cs.ost_to_screen_pixels = (
-                        lambda value: float(value) * screen_units_per_ost
+                        lambda value, *, screen_units_per_ost=screen_units_per_ost: (
+                            float(value) * screen_units_per_ost
+                        )
                     )
                     view._current_conditions["count"].display_size = 10.0
                     before = self._rendered_takeoff_selection_bounds(view, selected)
@@ -2366,7 +2296,9 @@ class InputHandlerMixinFlipSelectedTakeoffsTests(_CtrlDragFixture):
                 ):
                     view = self._make_transform_view(selected)
                     view._scene_builder.cs.ost_to_screen_pixels = (
-                        lambda value: float(value) * screen_units_per_ost
+                        lambda value, *, screen_units_per_ost=screen_units_per_ost: (
+                            float(value) * screen_units_per_ost
+                        )
                     )
                     view._current_conditions["linear"].thickness = 0.1
                     before = self._rendered_takeoff_selection_bounds(view, selected)
@@ -2417,7 +2349,7 @@ class InputHandlerMixinFlipSelectedTakeoffsTests(_CtrlDragFixture):
                 view.flip_selected_takeoffs(horizontal)
                 for uid, takeoff in view._current_takeoffs.items():
                     for original, restored in zip(
-                        original_positions[uid], takeoff.position
+                        original_positions[uid], takeoff.position, strict=False
                     ):
                         self.assertAlmostEqual(original, restored, places=9)
                     self.assertAlmostEqual(
@@ -2435,7 +2367,9 @@ class InputHandlerMixinFlipSelectedTakeoffsTests(_CtrlDragFixture):
                 ):
                     view = self._make_transform_view(selected)
                     view._scene_builder.cs.ost_to_screen_pixels = (
-                        lambda value: float(value) * screen_units_per_ost
+                        lambda value, *, screen_units_per_ost=screen_units_per_ost: (
+                            float(value) * screen_units_per_ost
+                        )
                     )
                     view._current_conditions["linear"].thickness = 0.1
                     linear = view._current_takeoffs["linear"]
@@ -2561,8 +2495,9 @@ class InputHandlerMixinRotateSelectedTakeoffsTests(_CtrlDragFixture):
                                     selected = {"area", point_uid}
                                     view = self._make_transform_view(selected)
                                     view._scene_builder.cs.ost_to_screen_pixels = (
-                                        lambda value: float(value)
-                                        * screen_units_per_ost
+                                        lambda value, *, screen_units_per_ost=screen_units_per_ost: (
+                                            float(value) * screen_units_per_ost
+                                        )
                                     )
                                     condition = view._current_conditions[point_uid]
                                     condition.shape = shape_id
@@ -2596,7 +2531,9 @@ class InputHandlerMixinRotateSelectedTakeoffsTests(_CtrlDragFixture):
                     ):
                         view = self._make_transform_view(selected)
                         view._scene_builder.cs.ost_to_screen_pixels = (
-                            lambda value: float(value) * screen_units_per_ost
+                            lambda value, *, screen_units_per_ost=screen_units_per_ost: (
+                                float(value) * screen_units_per_ost
+                            )
                         )
                         view._current_conditions["linear"].thickness = 0.1
                         if curved:
@@ -2753,7 +2690,7 @@ class InputHandlerMixinToolbarTransformTests(_CtrlDragFixture):
                         hole_position, pivot[0], pivot[1], False
                     )
                 for actual, wanted in zip(
-                    view._current_takeoffs["hole"].position, expected
+                    view._current_takeoffs["hole"].position, expected, strict=False
                 ):
                     self.assertAlmostEqual(actual, wanted)
                 self.assertNotEqual(
@@ -3004,7 +2941,7 @@ class InputHandlerMixinApplyPolygonControlPointTargetTests(_CtrlDragFixture):
     def test_edge_insertion_accepts_the_closing_edge_and_rejects_bad_indices(self):
         square = list(AREA_CP_ORIGINAL_POSITION)
         for index, insert_point, expected in (
-            (3, (0.0, 50.0), square + [0.0, 50.0]),
+            (3, (0.0, 50.0), [*square, 0.0, 50.0]),
             (4, (0.0, 50.0), None),
             (-1, (50.0, 0.0), None),
         ):
@@ -3522,8 +3459,8 @@ class InputHandlerMixinKeypresseventTests(_CtrlDragFixture):
 
         view.place_exited = FakeSignal()
         view._exit_place_mode = exit_place_mode
-        view._create_rotate_handle = (
-            lambda uids: calls.append(("create", set(uids))) or True
+        view._create_rotate_handle = lambda uids: (
+            calls.append(("create", set(uids))) or True
         )
         view.clear_place_preview = lambda: None
         view._apply_cursor_mode = apply_cursor_mode
@@ -3668,8 +3605,8 @@ class InputHandlerMixinKeypresseventTests(_CtrlDragFixture):
     def test_takeoff_arrow_move_waits_for_geometry_edit_lease(self):
         view = self._make_view({"t1"})
         requested = []
-        view.request_geometry_edit_lease = (
-            lambda uids: requested.append(set(uids)) or False
+        view.request_geometry_edit_lease = lambda uids: (
+            requested.append(set(uids)) or False
         )
         event = FakeKeyEvent(Qt.Key.Key_Right)
         InputHandlerMixin.keyPressEvent(view, event)
@@ -3835,7 +3772,9 @@ class InputHandlerMixinFocusouteventTests(_CtrlDragFixture):
                 view._right_pan_active = right_pan
                 view._suppress_next_context_menu = False
                 finished = []
-                view._finish_pan_interaction = lambda: finished.append(1)
+                view._finish_pan_interaction = lambda *, finished=finished: (
+                    finished.append(1)
+                )
                 view.reset_ctrl_held = lambda: None
                 InputHandlerMixin.focusOutEvent(view, object())
                 self.assertEqual(finished, [1])
@@ -4071,13 +4010,13 @@ class InputHandlerMixinComputeAnnResizeTests(_CtrlDragFixture):
 class AttachmentMovementTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = fixtures._app()
+        cls.app = _app()
 
     def make_view(self):
-        view = fixtures.CtrlDragTests()._make_view({"attachment"})
-        view._scene_builder = fixtures.FakeSceneBuilder()
-        view._scene_builder.cs = fixtures.IdentityCoordinateSystem()
-        view._linear_geom = fixtures.FakeLinearGeom()
+        view = CtrlDragTests()._make_view({"attachment"})
+        view._scene_builder = FakeSceneBuilder()
+        view._scene_builder.cs = IdentityCoordinateSystem()
+        view._linear_geom = FakeLinearGeom()
         view._rotation_before_edit = {}
         view._dirty_rotations = {}
         view._current_conditions = {
@@ -4102,8 +4041,8 @@ class AttachmentMovementTests(unittest.TestCase):
                 area_uid="bid-area",
             ),
         }
-        view._uid_to_items = {"attachment": [fixtures.FakeItem()]}
-        view._handle_infos = [SimpleNamespace(item=fixtures.FakeItem(5.0, 5.0))]
+        view._uid_to_items = {"attachment": [FakeItem()]}
+        view._handle_infos = [SimpleNamespace(item=FakeItem(5.0, 5.0))]
         view._pt_to_scene = lambda x, y: QPointF(x, y)
         return view
 
@@ -4197,7 +4136,7 @@ class AttachmentMovementTests(unittest.TestCase):
             uid: list(view._current_takeoffs[uid].position)
             for uid in view._selected_uids
         }
-        view._rotation_drag_orig_rotations = {uid: 0 for uid in view._selected_uids}
+        view._rotation_drag_orig_rotations = dict.fromkeys(view._selected_uids, 0)
         view._rotate_ost_center = (0, 0)
         view._flush_rotation_group = lambda: None
         view._apply_multi_rotation(90)
@@ -4208,7 +4147,9 @@ class AttachmentMovementTests(unittest.TestCase):
         )
         self.assertAlmostEqual(view._current_takeoffs["count"].rotation, math.pi / 2)
         for actual, expected in zip(
-            view._current_takeoffs["backout"].position, [-1, 1, -1, 2, -2, 2, -2, 1]
+            view._current_takeoffs["backout"].position,
+            [-1, 1, -1, 2, -2, 2, -2, 1],
+            strict=False,
         ):
             self.assertAlmostEqual(actual, expected)
 
@@ -4242,7 +4183,7 @@ class AttachmentMovementTests(unittest.TestCase):
                     else:
                         view._transform_selected_takeoffs("rotate", degrees=90)
                     expected = [8, 2, 8, 3, 7, 3, 7, 2]
-                for actual, wanted in zip(attachment.position, expected):
+                for actual, wanted in zip(attachment.position, expected, strict=False):
                     self.assertAlmostEqual(actual, wanted)
 
     def test_single_area_rotation_rotates_legacy_count_child_orientation(self):
@@ -4279,7 +4220,7 @@ class AttachmentMovementTests(unittest.TestCase):
         view._rotate_center_scene = QPointF(5, 5)
         view._update_rotation_handle_preview = lambda _angle: None
         view.mapToScene = lambda point: QPointF(point)
-        view.mouseMoveEvent(fixtures.FakeMouseEvent(x=5, y=10))
+        view.mouseMoveEvent(FakeMouseEvent(x=5, y=10))
         self.assertEqual(view._rotation_drag_snapped_deg, 90)
 
     def test_legacy_parented_count_rotation_does_not_use_polygon_validation(self):
@@ -4298,7 +4239,7 @@ class AttachmentMovementTests(unittest.TestCase):
         view._rotate_center_scene = QPointF(5, 5)
         view._update_rotation_handle_preview = lambda _angle: None
         view.mapToScene = lambda point: QPointF(point)
-        view.mouseMoveEvent(fixtures.FakeMouseEvent(x=5, y=10))
+        view.mouseMoveEvent(FakeMouseEvent(x=5, y=10))
         self.assertEqual(view._rotation_drag_snapped_deg, 90)
 
     def test_legacy_parented_linear_rotation_commits_without_area_cutout_validation(
@@ -4313,7 +4254,7 @@ class AttachmentMovementTests(unittest.TestCase):
         view._flush_dirty_positions = lambda: None
         view._create_rotate_handle = lambda _uid: None
         view._apply_single_rotation(item.uid, 90)
-        for actual, expected in zip(item.position, [5, 2, 5, 8]):
+        for actual, expected in zip(item.position, [5, 2, 5, 8], strict=False):
             self.assertAlmostEqual(actual, expected)
 
     def test_attachment_full_footprint_must_remain_inside_area(self):
@@ -4358,7 +4299,7 @@ class AttachmentMovementTests(unittest.TestCase):
                 view.update_drag_handle_positions([8.0, 5.0], "attachment")
                 view.update_drag_handle_positions([20.0, 5.0], "attachment")
                 view.mouseReleaseEvent(
-                    fixtures.FakeMouseEvent(x=20, y=5, buttons=Qt.MouseButton.NoButton)
+                    FakeMouseEvent(x=20, y=5, buttons=Qt.MouseButton.NoButton)
                 )
                 self.assertEqual(
                     view._current_takeoffs["attachment"].position, [8.0, 5.0]
@@ -4369,7 +4310,7 @@ class AttachmentMovementTests(unittest.TestCase):
         view = self.make_view()
         view._current_takeoffs["attachment"].position = [9.0, 5.0]
         for _ in range(3):
-            event = fixtures.FakeKeyEvent(Qt.Key.Key_Right)
+            event = FakeKeyEvent(Qt.Key.Key_Right)
             view.keyPressEvent(event)
             self.assertTrue(event.accepted)
         self.assertEqual(view._current_takeoffs["attachment"].position, [9.0, 5.0])
@@ -4545,7 +4486,7 @@ class AttachmentMovementTests(unittest.TestCase):
                 view.mapToScene = lambda point: QPointF(point)
                 view.scene_to_ost_delta = lambda dx, dy: (dx, dy)
                 view.mouseReleaseEvent(
-                    fixtures.FakeMouseEvent(x=20, y=5, buttons=Qt.MouseButton.NoButton)
+                    FakeMouseEvent(x=20, y=5, buttons=Qt.MouseButton.NoButton)
                 )
                 self.assertEqual(
                     view._current_takeoffs["attachment"].position, [5.0, 5.0]
@@ -4573,10 +4514,10 @@ class AttachmentMovementTests(unittest.TestCase):
 class SmallSnappedDragTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = fixtures._app()
+        cls.app = _app()
 
     def make_view(self, **options):
-        view = fixtures.CtrlDragTests()._make_linear_resize_gesture_view(**options)
+        view = CtrlDragTests()._make_linear_resize_gesture_view(**options)
         view._current_conditions["c"].condition_type = Condition.TYPE_AREA
         view._current_takeoffs["t1"].position = [
             0.0,
@@ -4593,20 +4534,20 @@ class SmallSnappedDragTests(unittest.TestCase):
         view.ost_to_scene_delta = lambda dx, dy: DragHandlerMixin.ost_to_scene_delta(
             view, dx, dy
         )
-        view.update_drag_handle_positions = (
-            lambda *args: DragHandlerMixin.update_drag_handle_positions(view, *args)
+        view.update_drag_handle_positions = lambda *args: (
+            DragHandlerMixin.update_drag_handle_positions(view, *args)
         )
         return view
 
     @staticmethod
     def gesture(view, points):
-        view.mousePressEvent(fixtures.FakeMouseEvent(x=0, y=0))
+        view.mousePressEvent(FakeMouseEvent(x=0, y=0))
         for x, y in points:
-            view.mouseMoveEvent(fixtures.FakeMouseEvent(x=x, y=y))
+            view.mouseMoveEvent(FakeMouseEvent(x=x, y=y))
         candidate = list(view._drag_last_valid_new_pos)
         x, y = points[-1] if points else (0, 0)
         view.mouseReleaseEvent(
-            fixtures.FakeMouseEvent(x=x, y=y, buttons=Qt.MouseButton.NoButton)
+            FakeMouseEvent(x=x, y=y, buttons=Qt.MouseButton.NoButton)
         )
         return candidate
 
@@ -4679,7 +4620,9 @@ class SmallSnappedDragTests(unittest.TestCase):
                 with self.subTest(angle=angle, flip=flip):
                     view = self.make_view()
                     transform = QTransform().rotate(angle).scale(-1 if flip else 1, 1)
-                    view._current_page_transform = lambda: transform
+                    view._current_page_transform = lambda *, transform=transform: (
+                        transform
+                    )
                     candidate = self.gesture(view, [(3, 0)])
                     self.assertEqual(
                         candidate[:2],
@@ -4770,14 +4713,14 @@ class SmallSnappedDragTests(unittest.TestCase):
         original = list(view._current_takeoffs["t1"].position)
         item = view._uid_to_items["t1"][0]
         original_item_position = item.pos()
-        view.mousePressEvent(fixtures.FakeMouseEvent(x=0, y=0))
-        view.mouseMoveEvent(fixtures.FakeMouseEvent(x=3, y=0))
+        view.mousePressEvent(FakeMouseEvent(x=0, y=0))
+        view.mouseMoveEvent(FakeMouseEvent(x=3, y=0))
         candidate = list(view._drag_last_valid_new_pos)
         self.assertEqual(candidate[0] - original[0], 1.0)
         self.assertEqual(item.pos() - original_item_position, QPointF(3, 0))
         self.assertEqual(view._current_takeoffs["t1"].position, original)
         view.mouseReleaseEvent(
-            fixtures.FakeMouseEvent(x=3, y=0, buttons=Qt.MouseButton.NoButton)
+            FakeMouseEvent(x=3, y=0, buttons=Qt.MouseButton.NoButton)
         )
         self.assertEqual(view._current_takeoffs["t1"].position, candidate)
         self.assertEqual(
@@ -4788,11 +4731,11 @@ class SmallSnappedDragTests(unittest.TestCase):
         view = self.make_view()
         view._selected_uids = {"t1", "t2"}
         original = {uid: list(t.position) for uid, t in view._current_takeoffs.items()}
-        view.mousePressEvent(fixtures.FakeMouseEvent(x=0, y=0))
-        view.mouseMoveEvent(fixtures.FakeMouseEvent(x=3, y=0))
+        view.mousePressEvent(FakeMouseEvent(x=0, y=0))
+        view.mouseMoveEvent(FakeMouseEvent(x=3, y=0))
         self.assertEqual(view._uid_to_items["t1"][0].pos(), QPointF(4, 2))
         view.mouseReleaseEvent(
-            fixtures.FakeMouseEvent(x=3, y=0, buttons=Qt.MouseButton.NoButton)
+            FakeMouseEvent(x=3, y=0, buttons=Qt.MouseButton.NoButton)
         )
         for uid, before in original.items():
             self.assertEqual(
@@ -4887,7 +4830,9 @@ class PlanViewInteractionTests(unittest.TestCase):
                     selection_patch = patch.object(
                         view,
                         "_select_condition_text_label",
-                        side_effect=lambda item: selected.append(item),
+                        side_effect=lambda item, *, selected=selected: selected.append(
+                            item
+                        ),
                     )
                 else:
                     label.setData(2, DIMENSION_LABEL_ITEM_KIND)
@@ -4897,7 +4842,9 @@ class PlanViewInteractionTests(unittest.TestCase):
                     selection_patch = patch.object(
                         view,
                         "_select_dimension_text_label",
-                        side_effect=lambda item: selected.append(item) or True,
+                        side_effect=lambda item, *, selected=selected: (
+                            selected.append(item) or True
+                        ),
                     )
                 with lookup_patch, selection_patch:
                     press = self._left_press_event(80.0, 80.0)
@@ -6138,8 +6085,8 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
     def test_denied_geometry_lease_clears_tracking_and_band_origin(self):
         view = self._recording_view(selected=("t1",))
         leases = []
-        view.request_geometry_edit_lease = (
-            lambda uids: leases.append(set(uids)) or False
+        view.request_geometry_edit_lease = lambda uids: (
+            leases.append(set(uids)) or False
         )
         press = FakeMouseEvent()
         view.mousePressEvent(press)
@@ -6180,7 +6127,7 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
                     else self._recording_view(selected=())
                 )
                 view.pdf_begin_calls = []
-                view._begin_pdf_text_selection = lambda pos: (
+                view._begin_pdf_text_selection = lambda pos, *, view=view: (
                     view.pdf_begin_calls.append(pos) or True
                 )
                 if prepare is None:
@@ -6196,10 +6143,14 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
                 label = QGraphicsTextItem("dim")
                 selected, cleared = [], []
                 view._dimension_text_label_at = lambda _p, label=label: label
-                view._select_dimension_text_label = lambda item, ok=succeeds: (
-                    selected.append(item) or ok
+                view._select_dimension_text_label = (
+                    lambda item, ok=succeeds, *, selected=selected: (
+                        selected.append(item) or ok
+                    )
                 )
-                view._clear_pdf_text_selection = lambda: cleared.append(True)
+                view._clear_pdf_text_selection = lambda *, cleared=cleared: (
+                    cleared.append(True)
+                )
                 view.find_takeoff_at = lambda _p, cycle_from_uid=None: None
                 view.find_takeoffs_at = lambda _p: []
                 press = FakeMouseEvent()
@@ -6563,7 +6514,7 @@ class InputHandlerMixinRotationDragTests(_CtrlDragFixture):
                 view._rotation_drag_orig_rotations = {"t1": 0.0, "t2": 0.0}
                 checked = []
                 view._takeoff_children_valid_for_geometry_changes = (
-                    lambda positions, rotations=None, valid=valid: (
+                    lambda positions, rotations=None, valid=valid, *, checked=checked: (
                         checked.append((positions, rotations)) or valid
                     )
                 )
@@ -6594,11 +6545,13 @@ class InputHandlerMixinRotationDragTests(_CtrlDragFixture):
                 view._current_takeoffs = {"t1": hole}
                 view._rotation_drag_orig_positions = {"t1": list(hole.position)}
                 validated = []
-                view._validate_hole_position = lambda takeoff, position, valid=valid: (
-                    validated.append((takeoff.uid, position)) or valid
+                view._validate_hole_position = (
+                    lambda takeoff, position, valid=valid, *, validated=validated: (
+                        validated.append((takeoff.uid, position)) or valid
+                    )
                 )
                 view.hole_paths = []
-                view._update_parent_hole_path = lambda parent, uid, path: (
+                view._update_parent_hole_path = lambda parent, uid, path, *, view=view: (
                     view.hole_paths.append((parent, uid, path.boundingRect()))
                 )
                 self._move_to_angle(view, 90.0)
@@ -6629,7 +6582,7 @@ class InputHandlerMixinRotationDragTests(_CtrlDragFixture):
                 view._rotation_drag_orig_rotations = {"t1": 0.5}
                 checked = []
                 view._attachment_position_valid = (
-                    lambda takeoff, position, rotation=None, valid=valid: (
+                    lambda takeoff, position, rotation=None, valid=valid, *, checked=checked: (
                         checked.append((takeoff.uid, list(position), rotation)) or valid
                     )
                 )
@@ -6669,7 +6622,7 @@ class InputHandlerMixinRotationDragTests(_CtrlDragFixture):
                 release = FakeMouseEvent(buttons=Qt.MouseButton.NoButton)
                 view.mouseReleaseEvent(release)
                 self.assertTrue(release.accepted)
-                self.assertEqual(calls, expected + ["restore", "cursor"])
+                self.assertEqual(calls, [*expected, "restore", "cursor"])
                 self.assertFalse(view._rotation_drag_active)
                 self.assertIsNone(view._rotation_drag_uid)
                 self.assertEqual(view._rotation_drag_last_angle, 0.0)
@@ -6990,7 +6943,7 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
         hole_before = list(view._current_takeoffs["hole"].position)
         view.mousePressEvent(FakeMouseEvent(x=0, y=0))
         self.assertEqual(view._drag_handle_index, 0)
-        view.compute_new_position = lambda *a, **k: [3.0, 2.0] + a[0][2:]
+        view.compute_new_position = lambda *a, **k: [3.0, 2.0, *a[0][2:]]
         view.mouseMoveEvent(FakeMouseEvent(x=3, y=2))
         view.mouseReleaseEvent(
             FakeMouseEvent(x=3, y=2, buttons=Qt.MouseButton.NoButton)
@@ -7151,7 +7104,9 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                 view._right_pan_dragged = False
                 view._suppress_next_context_menu = False
                 pans = []
-                view._apply_pan_update = lambda point: pans.append(point) or True
+                view._apply_pan_update = lambda point, *, pans=pans: (
+                    pans.append(point) or True
+                )
                 view._uses_dynamic_tile_coverage = lambda: False
                 move = FakeMouseEvent(x=distance, y=0)
                 view.mouseMoveEvent(move)
@@ -7293,8 +7248,8 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                 view.zoom_calls = []
                 view._apply_zoom = view.zoom_calls.append
                 view.view_changes = []
-                view._mark_user_view_changed_during_load = (
-                    lambda: view.view_changes.append(1)
+                view._mark_user_view_changed_during_load = lambda *, view=view: (
+                    view.view_changes.append(1)
                 )
                 view._select_band_origin = QtCore.QPointF(1.0, 1.0)
                 view._zoom_press_ctrl = True
@@ -7392,7 +7347,9 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                     elapsed=lambda ms=held_ms: ms
                 )
                 view.finished_pans = []
-                view._finish_pan_interaction = lambda: view.finished_pans.append(1)
+                view._finish_pan_interaction = lambda *, view=view: (
+                    view.finished_pans.append(1)
+                )
                 release = _RightButtonMouseEvent(buttons=Qt.MouseButton.NoButton)
                 view.mouseReleaseEvent(release)
                 self.assertTrue(release.accepted)
@@ -7590,7 +7547,7 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                 view = self._click_view(("t1",), "t1", ["t1"])
                 view._cursor_mode = "rotate"
                 view.handle_requests = []
-                view._create_rotate_handle = lambda uid, created=created: (
+                view._create_rotate_handle = lambda uid, created=created, *, view=view: (
                     view.handle_requests.append(uid) or created
                 )
                 view.modes = []
@@ -7650,13 +7607,22 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                     item=FakeItem(), cursor=Qt.CursorShape.SizeAllCursor
                 )
                 view._handle_infos = [handle]
-                view._is_handle_info_at_viewport_pos = lambda info, _pos: info is handle
+                view._is_handle_info_at_viewport_pos = (
+                    lambda info, _pos, *, handle=handle: info is handle
+                )
                 requests = []
 
                 def compute_new_position(
-                    orig_pos, dx, dy, handle_idx, corners, **options
+                    orig_pos,
+                    dx,
+                    dy,
+                    handle_idx,
+                    corners,
+                    *,
+                    _requests=requests,
+                    **options,
                 ):
-                    requests.append((handle_idx, corners, options))
+                    _requests.append((handle_idx, corners, options))
                     return list(orig_pos)
 
                 view.compute_new_position = compute_new_position
@@ -7704,7 +7670,7 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
         view = self._area_parent_view()
         view._handle_infos = [handle]
         view._is_handle_info_at_viewport_pos = lambda info, _pos: info is handle
-        valid = [1.0, 1.0] + original[2:]
+        valid = [1.0, 1.0, *original[2:]]
         view.update_drag_handle_positions = lambda *args: setattr(
             view, "_drag_last_valid_new_pos", list(valid)
         )
@@ -7728,7 +7694,7 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
         self.assertEqual(view.flushes, [])
 
     def test_commit_keeps_the_earliest_pending_before_edit_snapshot(self):
-        view, annotation = self._annotation_gesture("rect", [0.0, 0.0, 10.0, 4.0])
+        view, _annotation = self._annotation_gesture("rect", [0.0, 0.0, 10.0, 4.0])
         view._position_before_edit = {"a1": [-9.0, -9.0, 1.0, 1.0]}
         view.mousePressEvent(FakeMouseEvent(x=0, y=0))
         view.mouseMoveEvent(FakeMouseEvent(x=3, y=2))
@@ -7855,8 +7821,12 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
         for name, disable in cases.items():
             with self.subTest(name):
                 view = self._key_view()
-                view.clear_place_preview = lambda: view.calls.append("clear_preview")
-                view._create_rotate_handle = lambda uids: view.calls.append("create")
+                view.clear_place_preview = lambda *, view=view: view.calls.append(
+                    "clear_preview"
+                )
+                view._create_rotate_handle = lambda uids, *, view=view: (
+                    view.calls.append("create")
+                )
                 disable(view)
                 event = self._press(view, Qt.Key.Key_R, ctrl)
                 self.assertFalse(event.accepted)
@@ -7951,10 +7921,8 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
             with self.subTest(mode=mode):
                 view = self._key_view()
                 view._cursor_mode = mode
-                view.cancel_overlay_move_mode = (
-                    lambda restore_preview: view.calls.append(
-                        ("cancel_overlay", restore_preview)
-                    )
+                view.cancel_overlay_move_mode = lambda restore_preview, *, view=view: (
+                    view.calls.append(("cancel_overlay", restore_preview))
                 )
                 event = self._press(view, Qt.Key.Key_Escape)
                 self.assertTrue(event.accepted)
@@ -8030,7 +7998,7 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
             with self.subTest(editing=editing, selected=selected):
                 view = self._key_view(selected)
                 view._editing_enabled = editing
-                view.delete_selected = lambda: view.calls.append("delete")
+                view.delete_selected = lambda *, view=view: view.calls.append("delete")
                 event = self._press(view, Qt.Key.Key_Delete)
                 self.assertEqual(event.accepted, deleted)
                 self.assertEqual(view.calls, ["delete"] if deleted else [])
@@ -8046,7 +8014,7 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
                 view = self._key_view()
                 view._cursor_mode = mode
                 view._selection_enabled = selection_enabled
-                view.select_all = lambda: view.calls.append("select_all")
+                view.select_all = lambda *, view=view: view.calls.append("select_all")
                 event = self._press(view, Qt.Key.Key_A, ctrl)
                 self.assertEqual(event.accepted, expected)
                 self.assertEqual(view.calls, ["select_all"] if expected else [])
@@ -8111,8 +8079,8 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
             with self.subTest(name):
                 view = self._key_view()
                 leases = []
-                view.request_geometry_edit_lease = (
-                    lambda uids: leases.append(uids) or True
+                view.request_geometry_edit_lease = lambda uids, *, leases=leases: (
+                    leases.append(uids) or True
                 )
                 disable(view)
                 event = self._press(view, Qt.Key.Key_Right)
@@ -8137,7 +8105,9 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
                 view = self._key_view()
                 view._keyboard_move_dirty = True
                 flushed = []
-                view._flush_dirty_positions = lambda: flushed.append(1)
+                view._flush_dirty_positions = lambda *, flushed=flushed: flushed.append(
+                    1
+                )
                 event = FakeKeyEvent(key)
                 view.keyReleaseEvent(event)
                 self.assertTrue(event.accepted)
@@ -8378,21 +8348,23 @@ class InputHandlerMixinCursorResolutionTests(_CtrlDragFixture):
             (QtCore.QPoint(250, 60), None),
             (QtCore.QPoint(50, 250), None),
         ):
-            with self.subTest(point=point):
-                with patch.object(
+            with (
+                self.subTest(point=point),
+                patch.object(
                     input_handler_module,
                     "QCursor",
                     SimpleNamespace(pos=lambda point=point: point),
-                ):
-                    self.assertEqual(view._current_viewport_cursor_pos(), expected)
+                ),
+            ):
+                self.assertEqual(view._current_viewport_cursor_pos(), expected)
 
     def test_update_cursor_prefers_explicit_then_live_then_last_pointer(self):
         view = self._cursor_view()
         viewport = FakeCursorViewport()
         view.viewport = lambda: viewport
         resolved = []
-        view._resolve_cursor = (
-            lambda pos: resolved.append(pos) or Qt.CursorShape.CrossCursor
+        view._resolve_cursor = lambda pos: (
+            resolved.append(pos) or Qt.CursorShape.CrossCursor
         )
         view._last_mouse_vp_pos = QtCore.QPoint(1, 1)
         with patch.object(
@@ -8457,7 +8429,7 @@ class AnnotationRotationHelperTests(unittest.TestCase):
 
     def assertSequenceAlmostEqual(self, actual, expected):
         self.assertEqual(len(actual), len(expected), (actual, expected))
-        for actual_value, expected_value in zip(actual, expected):
+        for actual_value, expected_value in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_value, expected_value, places=9)
 
     def test_ink_prefix_helpers_strip_and_accumulate_the_rotation_prefix(self):
@@ -8506,7 +8478,7 @@ class AnnotationRotationHelperTests(unittest.TestCase):
             expected = turn(turn(source, 30.0, (5.0, 2.0)), 90.0, (20.0, 20.0))
             self.assertAlmostEqual(rotated[index * 2], expected[0], places=9)
             self.assertAlmostEqual(rotated[index * 2 + 1], expected[1], places=9)
-        corners = list(zip(rotated[0:8:2], rotated[1:8:2]))
+        corners = list(zip(rotated[0:8:2], rotated[1:8:2], strict=False))
         self.assertAlmostEqual(sum(x for x, _y in corners) / 4.0, 38.0)
         self.assertAlmostEqual(sum(y for _x, y in corners) / 4.0, 5.0)
         ring = [corners[0], corners[3], corners[1], corners[2]]
@@ -8623,7 +8595,7 @@ class InputHandlerMixinApplyRotationTests(_CtrlDragFixture):
 
     def assertPositionAlmostEqual(self, actual, expected):
         self.assertEqual(len(actual), len(expected), (actual, expected))
-        for actual_value, expected_value in zip(actual, expected):
+        for actual_value, expected_value in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_value, expected_value, places=9)
 
     def _annotation_rotation_view(self, annotation_type, position):
@@ -8809,12 +8781,16 @@ class InputHandlerMixinApplyRotationTests(_CtrlDragFixture):
                 item.setTransformOriginPoint(3.0, 3.0)
                 view._uid_to_items = {"hole": [item]}
                 view._rotation_drag_orig_positions = {"hole": list(hole.position)}
-                view._validate_hole_position = (
-                    lambda takeoff, position, valid=valid: valid
+                view._validate_hole_position = lambda takeoff, position, valid=valid: (
+                    valid
                 )
                 calls = []
-                view.update_selection_visuals = lambda *a, **k: calls.append("visuals")
-                view._create_rotate_handle = lambda uid: calls.append(("handle", uid))
+                view.update_selection_visuals = lambda *a, _calls=calls, **k: (
+                    _calls.append("visuals")
+                )
+                view._create_rotate_handle = lambda uid, *, calls=calls: calls.append(
+                    ("handle", uid)
+                )
                 view._apply_single_rotation("hole", 90.0)
                 if valid:
                     self.assertEqual(calls, [])
@@ -8977,10 +8953,13 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
             "add_selected_annotation_style_actions",
             return_value=SimpleNamespace(color_action=None, width_actions={}),
         )
-        with patch.object(input_handler_module, "QMenu", CapturingMenu):
-            with reassign_patch, style_patch:
-                event = FakeContextMenuEvent(*event_pos)
-                InputHandlerMixin.contextMenuEvent(view, event)
+        with (
+            patch.object(input_handler_module, "QMenu", CapturingMenu),
+            reassign_patch,
+            style_patch,
+        ):
+            event = FakeContextMenuEvent(*event_pos)
+            InputHandlerMixin.contextMenuEvent(view, event)
         self.assertTrue(event.accepted)
         return {
             action.text(): action
@@ -9090,15 +9069,15 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
             def exec(self, _pos):
                 return reassign_action
 
-        with patch.object(input_handler_module, "QMenu", ReassignMenu):
-            with patch.object(
+        with (
+            patch.object(input_handler_module, "QMenu", ReassignMenu),
+            patch.object(
                 input_handler_module,
                 "add_reassign_condition_submenu",
                 return_value=submenu,
-            ) as add_submenu:
-                InputHandlerMixin.contextMenuEvent(
-                    view, FakeContextMenuEvent(-100, -100)
-                )
+            ) as add_submenu,
+        ):
+            InputHandlerMixin.contextMenuEvent(view, FakeContextMenuEvent(-100, -100))
         self.assertEqual(
             view.reassign_condition_requested.emitted,
             [(["linear1"], "other-condition")],
@@ -9126,15 +9105,15 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
                     and action.text() == "Set as Curved Segment"
                 )
 
-        with patch.object(input_handler_module, "QMenu", RevokingMenu):
-            with patch.object(
+        with (
+            patch.object(input_handler_module, "QMenu", RevokingMenu),
+            patch.object(
                 input_handler_module,
                 "add_reassign_condition_submenu",
                 return_value=None,
-            ):
-                InputHandlerMixin.contextMenuEvent(
-                    view, FakeContextMenuEvent(-100, -100)
-                )
+            ),
+        ):
+            InputHandlerMixin.contextMenuEvent(view, FakeContextMenuEvent(-100, -100))
         self.assertEqual(view.set_curved_requested.emitted, [])
 
     def test_takeoff_menu_choice_is_dropped_when_takeoff_object_is_replaced(self):
@@ -9156,15 +9135,15 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
                     and action.text() == "Count as Negative Quantity"
                 )
 
-        with patch.object(input_handler_module, "QMenu", ReplacingMenu):
-            with patch.object(
+        with (
+            patch.object(input_handler_module, "QMenu", ReplacingMenu),
+            patch.object(
                 input_handler_module,
                 "add_reassign_condition_submenu",
                 return_value=None,
-            ):
-                InputHandlerMixin.contextMenuEvent(
-                    view, FakeContextMenuEvent(-100, -100)
-                )
+            ),
+        ):
+            InputHandlerMixin.contextMenuEvent(view, FakeContextMenuEvent(-100, -100))
         self.assertEqual(view.set_negative_requested.emitted, [])
 
     def test_dismissed_takeoff_menu_emits_nothing_and_resets_ctrl_state(self):
@@ -9318,37 +9297,19 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
             with self.subTest(event_pos=event_pos):
                 view = self._menu_view({"area1", "linear1"})
                 view.selection_events = []
-                view._flush_dirty_positions = lambda: view.selection_events.append(
-                    "flush"
+                view._flush_dirty_positions = lambda *, view=view: (
+                    view.selection_events.append("flush")
                 )
-                view._on_selection_changed = lambda: view.selection_events.append(
-                    "changed"
+                view._on_selection_changed = lambda *, view=view: (
+                    view.selection_events.append("changed")
                 )
-                view.update_selection_visuals = (
-                    lambda *a, **k: view.selection_events.append("visuals")
+                view.update_selection_visuals = lambda *a, _view=view, **k: (
+                    _view.selection_events.append("visuals")
                 )
                 actions = self._run_menu(view, event_pos=event_pos)
                 self.assertEqual(view._selected_uids, {"area1", "linear1"})
                 self.assertEqual(view.selection_events, [])
                 self.assertIn(action_text, actions)
-
-
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_MOVE_OVERLAY,
-    CURSOR_MODE_MOVE_OVERLAY_HANDLE,
-    CURSOR_MODE_PAN,
-    CURSOR_MODE_ROTATE,
-    CURSOR_MODE_SLOPE_ROTATE,
-    CURSOR_MODE_ZOOM,
-)
-from ost_visualizer.presentation.texts import (
-    INPUT_HANDLER_ACTION_ADD_CONTROL_POINT,
-    INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
-    INPUT_HANDLER_ACTION_COPY,
-    INPUT_HANDLER_ACTION_COUNT_AS_NEGATIVE_QUANTITY,
-    INPUT_HANDLER_ACTION_SET_AS_CURVED_SEGMENT,
-    INPUT_HANDLER_ACTION_SUBTRACT_CONTROL_POINT,
-)
 
 
 class _RealViewGestureFixture(unittest.TestCase):
@@ -10505,7 +10466,7 @@ class InputHandlerMixinMoveDragDispatchTests(_CtrlDragFixture):
 
 
 class InputHandlerMixinRotationDragGapTests(_CtrlDragFixture):
-    TRIANGLE = [0.0, 0.0, 6.0, 0.0, 0.0, 3.0]
+    TRIANGLE: ClassVar[list] = [0.0, 0.0, 6.0, 0.0, 0.0, 3.0]
 
     def _helper(self):
         return InputHandlerMixinRotationDragTests(
@@ -10552,7 +10513,9 @@ class InputHandlerMixinRotationDragGapTests(_CtrlDragFixture):
         self.assertEqual(len(view.validated), 1)
         takeoff, candidate = view.validated[0]
         self.assertIs(takeoff, view._current_takeoffs["h"])
-        for actual, expected in zip(candidate, [3.0, -1.0, 3.0, 5.0, 0.0, -1.0]):
+        for actual, expected in zip(
+            candidate, [3.0, -1.0, 3.0, 5.0, 0.0, -1.0], strict=False
+        ):
             self.assertAlmostEqual(actual, expected, places=6)
         self.assertEqual(view._rotation_drag_snapped_deg, 90.0)
 
@@ -10585,7 +10548,7 @@ class InputHandlerMixinRotationDragGapTests(_CtrlDragFixture):
             (line, 3.0, -1.0),
         ]
         self.assertEqual(len(elements), len(expected))
-        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected):
+        for (kind, x, y), (e_kind, e_x, e_y) in zip(elements, expected, strict=False):
             self.assertEqual(kind, e_kind)
             self.assertAlmostEqual(x, e_x, places=6)
             self.assertAlmostEqual(y, e_y, places=6)
@@ -10863,7 +10826,7 @@ class MouseReleaseModeTests(_RealViewGestureFixture):
 class InputHandlerMixinReleaseCommitTests(_CtrlDragFixture):
     """mouseReleaseEvent: committing, discarding and click-selecting after a press."""
 
-    NEW = [2.0, 5.0, 12.0, 5.0]
+    NEW: ClassVar[list] = [2.0, 5.0, 12.0, 5.0]
 
     def _view(self, uid="t1", condition_type=Condition.TYPE_LINEAR):
         view = self._make_view({uid})
@@ -11133,10 +11096,13 @@ class InputHandlerMixinReleaseCommitTests(_CtrlDragFixture):
         view._drag_orig_position = [1.0, 1.0]
         view._current_takeoffs["t1"].position = [1.0, 1.0]
         view.compute_new_position = lambda *args, **kwargs: [50.0, 50.0]
-        view._attachment_position_valid = lambda takeoff, position: position == [
-            1.0,
-            1.0,
-        ]
+        view._attachment_position_valid = lambda takeoff, position: (
+            position
+            == [
+                1.0,
+                1.0,
+            ]
+        )
         self._release(view)
         self.assertEqual(view._current_takeoffs["t1"].position, [1.0, 1.0])
         self.assertEqual(view.flushed, [])
@@ -11346,8 +11312,10 @@ class InputHandlerMixinReleaseCommitTests(_CtrlDragFixture):
                 view._press_changed_selection = changed
                 view.hits = hits
                 requested = []
-                view.find_takeoff_at = lambda pos, cycle_from_uid=None: (
-                    requested.append(cycle_from_uid) or "t9"
+                view.find_takeoff_at = (
+                    lambda pos, cycle_from_uid=None, *, requested=requested: (
+                        requested.append(cycle_from_uid) or "t9"
+                    )
                 )
                 self._release(view, x=3, y=7, modifiers=modifiers)
                 self.assertEqual(requested, [expected])
@@ -11464,7 +11432,7 @@ class InputHandlerMixinHelperGapTests(_CtrlDragFixture):
         for label, text_uid, selected, hits, modifiers, expected in cases:
             with self.subTest(label):
                 view = self._helper_view(selected)
-                view.find_takeoffs_at = lambda pos: hits
+                view.find_takeoffs_at = lambda pos, *, hits=hits: hits
                 event = FakeMouseEvent(modifiers)
                 self.assertIs(
                     view._should_defer_text_annotation_press_side_effects(
@@ -11486,7 +11454,9 @@ class InputHandlerMixinHelperGapTests(_CtrlDragFixture):
         view = self._helper_view()
         annotation = self._annotation("rect", [0.0, 0.0, 10.0, 4.0, math.pi / 2])
         view._unrotate_annotation_for_resize(annotation, "a")
-        for actual, expected in zip(annotation.position, [3.0, 7.0, 7.0, -3.0]):
+        for actual, expected in zip(
+            annotation.position, [3.0, 7.0, 7.0, -3.0], strict=False
+        ):
             self.assertAlmostEqual(actual, expected, places=9)
         self.assertEqual(len(annotation.position), 4)
         self.assertEqual(view._drag_orig_position, annotation.position)
@@ -11502,10 +11472,10 @@ class InputHandlerMixinHelperGapTests(_CtrlDragFixture):
     def test_unrotating_averages_every_point_of_a_four_corner_box(self):
         view = self._helper_view()
         corners = [0.0, 0.0, 10.0, 0.0, 10.0, 4.0, 0.0, 4.0]
-        annotation = self._annotation("oval", corners + [math.pi])
+        annotation = self._annotation("oval", [*corners, math.pi])
         view._unrotate_annotation_for_resize(annotation, "a")
         expected = [10.0, 4.0, 0.0, 4.0, 0.0, 0.0, 10.0, 0.0]
-        for actual, wanted in zip(annotation.position, expected):
+        for actual, wanted in zip(annotation.position, expected, strict=False):
             self.assertAlmostEqual(actual, wanted, places=9)
 
     def test_unrotating_keeps_an_existing_before_edit_snapshot(self):
@@ -12236,8 +12206,10 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
                 view = self._keyed_view()
                 view._cursor_mode = mode
                 overlay = []
-                view.cancel_overlay_move_mode = lambda restore_preview: overlay.append(
-                    restore_preview
+                view.cancel_overlay_move_mode = (
+                    lambda restore_preview, *, overlay=overlay: overlay.append(
+                        restore_preview
+                    )
                 )
                 event = self._press(view, Qt.Key.Key_Escape)
                 self.assertTrue(event.isAccepted())
@@ -12326,7 +12298,7 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
                 view._selected_uids = set(selected)
                 view._editing_enabled = editing
                 calls = []
-                view.delete_selected = lambda: calls.append("delete")
+                view.delete_selected = lambda *, calls=calls: calls.append("delete")
                 event = self._press(view, Qt.Key.Key_Delete)
                 self.assertEqual(calls, expected)
                 self.assertEqual(event.isAccepted(), bool(expected))
@@ -12342,7 +12314,7 @@ class KeyboardRoutingTests(_RealViewGestureFixture):
                 view._selection_enabled = selection_enabled
                 view._cursor_mode = mode
                 calls = []
-                view.select_all = lambda: calls.append("all")
+                view.select_all = lambda *, calls=calls: calls.append("all")
                 event = self._press(
                     view, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
                 )
@@ -12723,26 +12695,26 @@ class InputHandlerStateSweepTests(_CtrlDragFixture):
         cases = (
             (
                 "active select band without a band",
-                dict(
-                    _select_band_active=True,
-                    _select_band_origin=QtCore.QPointF(5.0, 6.0),
-                    _rubber_band=None,
-                ),
+                {
+                    "_select_band_active": True,
+                    "_select_band_origin": QtCore.QPointF(5.0, 6.0),
+                    "_rubber_band": None,
+                },
             ),
             (
                 "active select band without an origin",
-                dict(_select_band_active=True, _select_band_origin=None),
+                {"_select_band_active": True, "_select_band_origin": None},
             ),
             (
                 "inactive select band with an origin",
-                dict(
-                    _select_band_active=False,
-                    _select_band_origin=QtCore.QPointF(5.0, 6.0),
-                ),
+                {
+                    "_select_band_active": False,
+                    "_select_band_origin": QtCore.QPointF(5.0, 6.0),
+                },
             ),
             (
                 "zoom band origin without a band",
-                dict(_rubber_band_origin=QtCore.QPointF(5.0, 6.0), _rubber_band=None),
+                {"_rubber_band_origin": QtCore.QPointF(5.0, 6.0), "_rubber_band": None},
             ),
         )
         for label, attributes in cases:
@@ -12862,7 +12834,7 @@ class InputHandlerSelectPressSweepTests(_CtrlDragFixture):
         )
 
     def test_press_on_a_handle_begins_the_drag_even_when_no_takeoff_is_hit(self):
-        view, _path, _text, far_handle, edge_handle, _border = (
+        view, _path, _text, _far_handle, _edge_handle, _border = (
             self._helper()._baseline_view()
         )
         view.find_selected_movable_at = lambda _p: None
@@ -13320,7 +13292,9 @@ class InputHandlerReleaseButtonSweepTests(_RealViewGestureFixture):
                 view._rotation_drag_active = True
                 view._rotation_drag_snapped_deg = snapped
                 applied = []
-                view._apply_single_rotation = lambda uid, degrees: applied.append(uid)
+                view._apply_single_rotation = lambda uid, degrees, *, applied=applied: (
+                    applied.append(uid)
+                )
                 view._restore_rotation_handles_if_needed = lambda: None
                 self._release(view)
                 self.assertEqual(applied, ["t1"] if applies else [])
@@ -13418,7 +13392,7 @@ class InputHandlerReleaseGestureSweepTests(_CtrlDragFixture):
                 view = self._gesture()._click_view(("t1",), "t1", ["t1"])
                 view.hidden = []
                 view._rubber_band = (
-                    SimpleNamespace(hide=lambda: view.hidden.append(True))
+                    SimpleNamespace(hide=lambda *, view=view: view.hidden.append(True))
                     if band
                     else None
                 )
@@ -13613,7 +13587,9 @@ class InputHandlerFirstHalfSweepTests(_RealViewGestureFixture):
         # Three values are not a text box (anchor + corner): the trailing 0.5 is the stored
         # angle of the generic path, so it accumulates instead of gaining a new angle slot.
         self.assertEqual(len(rotated), 3)
-        for actual, expected in zip(rotated, [-10.0, 10.0, 0.5 + math.pi / 2.0]):
+        for actual, expected in zip(
+            rotated, [-10.0, 10.0, 0.5 + math.pi / 2.0], strict=False
+        ):
             self.assertAlmostEqual(actual, expected, places=9)
 
     def test_resize_corner_count_is_recorded_for_text_only_when_it_has_a_box(self):
@@ -13977,7 +13953,7 @@ class InputHandlerRotationSweepTests(_CtrlDragFixture):
 
     def assertPositionAlmostEqual(self, actual, expected):
         self.assertEqual(len(actual), len(expected), (actual, expected))
-        for actual_value, expected_value in zip(actual, expected):
+        for actual_value, expected_value in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_value, expected_value, places=9)
 
     def test_rotation_handle_preview_places_the_handle_on_the_snapped_angle(self):
@@ -14152,8 +14128,8 @@ class InputHandlerRotationSweepTests(_CtrlDragFixture):
         view._current_takeoffs["loose"] = loose
         view._rotation_drag_orig_positions = {"loose": list(loose.position)}
         checked = []
-        view._validate_hole_position = (
-            lambda takeoff, position: checked.append(1) or False
+        view._validate_hole_position = lambda takeoff, position: (
+            checked.append(1) or False
         )
         view._apply_single_rotation("loose", 90.0)
         self.assertEqual(checked, [])
@@ -14269,7 +14245,7 @@ class InputHandlerTransformSweepTests(_CtrlDragFixture):
 
     def assertPositionAlmostEqual(self, actual, expected):
         self.assertEqual(len(actual), len(expected), (actual, expected))
-        for actual_value, expected_value in zip(actual, expected):
+        for actual_value, expected_value in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_value, expected_value, places=9)
 
     def test_transform_selection_keeps_only_positioned_takeoffs(self):
@@ -14341,7 +14317,7 @@ class InputHandlerTransformSweepTests(_CtrlDragFixture):
         self,
     ):
         view, seen = self._area_with_children()
-        left, top, right, bottom = self._rendered_takeoff_selection_bounds(
+        left, _top, right, _bottom = self._rendered_takeoff_selection_bounds(
             view, {"area"}
         )
         pivot_x = (left + right) / 2.0
@@ -14379,7 +14355,7 @@ class InputHandlerTransformSweepTests(_CtrlDragFixture):
             position=list(square),
             curve=Takeoff.CURVE_ENABLED,
         )
-        left, top, right, bottom = self._rendered_takeoff_selection_bounds(
+        left, _top, right, _bottom = self._rendered_takeoff_selection_bounds(
             view, {"area"}
         )
         pivot_x = (left + right) / 2.0
@@ -14414,7 +14390,9 @@ class InputHandlerKeyboardSweepTests(_RealViewGestureFixture):
                 view = self._keyed_view()
                 view._selected_uids = set()
                 copies = []
-                view.copy_selected_pdf_text = lambda: copies.append("pdf") or True
+                view.copy_selected_pdf_text = lambda *, copies=copies: (
+                    copies.append("pdf") or True
+                )
                 event = self._press(view, key, Qt.KeyboardModifier.ControlModifier)
                 self.assertEqual(copies, [])
                 self.assertFalse(event.isAccepted())
@@ -14452,7 +14430,11 @@ class InputHandlerKeyboardSweepTests(_RealViewGestureFixture):
                     view._cursor_mode = mode
                     cancelled = []
                     setattr(
-                        view, attribute, lambda *args, **kwargs: cancelled.append(True)
+                        view,
+                        attribute,
+                        lambda *args, _cancelled=cancelled, **kwargs: _cancelled.append(
+                            True
+                        ),
                     )
                     event = self._press(view, key)
                     self.assertEqual(cancelled, [True] if cancels else [])
@@ -14495,9 +14477,9 @@ class InputHandlerKeyboardSweepTests(_RealViewGestureFixture):
             event = self._press(view, Qt.Key.Key_Left)
             self.assertTrue(event.isAccepted())
             self.assertEqual(base.call_count, 0)
-            view._current_conditions["attachment"].condition_type = (
-                Condition.TYPE_LINEAR
-            )
+            view._current_conditions[
+                "attachment"
+            ].condition_type = Condition.TYPE_LINEAR
             event = self._press(view, Qt.Key.Key_Left)
             self.assertFalse(event.isAccepted())
             self.assertEqual(base.call_count, 1)
@@ -14634,7 +14616,7 @@ class InputHandlerCursorSweepTests(_CtrlDragFixture):
 class _RecordingMenu(CapturingMenu):
     """Menu double that logs action texts and separators in the order they are added."""
 
-    log = []
+    log: ClassVar[list] = []
     chooser = None
 
     def addAction(self, text):
@@ -14681,11 +14663,13 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
             log.append("reassign")
             return reassign
 
-        with patch.object(input_handler_module, "QMenu", _RecordingMenu):
-            with patch.object(
+        with (
+            patch.object(input_handler_module, "QMenu", _RecordingMenu),
+            patch.object(
                 input_handler_module, "add_reassign_condition_submenu", add_reassign
-            ):
-                view.contextMenuEvent(event)
+            ),
+        ):
+            view.contextMenuEvent(event)
         return event
 
     @staticmethod
@@ -14754,21 +14738,21 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
             with self.subTest(label):
                 _RecordingMenu.log.clear()
                 view, log = self._logged_view({"linear1"})
-                state = dict(
-                    takeoff_uids=["linear1"],
-                    show_curved=False,
-                    all_curved=False,
-                    show_assign=False,
-                    show_negative=False,
-                    all_negative=False,
-                    reassign_geometry_type=None,
-                )
+                state = {
+                    "takeoff_uids": ["linear1"],
+                    "show_curved": False,
+                    "all_curved": False,
+                    "show_assign": False,
+                    "show_negative": False,
+                    "all_negative": False,
+                    "reassign_geometry_type": None,
+                }
                 state.update(flags)
-                view._selected_takeoff_context_state = (
-                    lambda state=state: SimpleNamespace(**state)
+                view._selected_takeoff_context_state = lambda state=state: (
+                    SimpleNamespace(**state)
                 )
                 view._add_polygon_control_point_context_action = (
-                    lambda menu, target, cp=control_points: (
+                    lambda menu, target, cp=control_points, *, log=log: (
                         log.append("control_point"),
                         cp,
                     )[1]
@@ -14805,7 +14789,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         self.assertTrue(event.accepted)
 
     def test_pdf_text_menu_is_shown_once_and_accepted(self):
-        view, log = self._logged_view(set())
+        view, _log = self._logged_view(set())
         view.has_selected_pdf_text = lambda: True
         shown = []
         view._show_pdf_text_context_menu = lambda event: shown.append("pdf")
@@ -14815,7 +14799,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         self.assertTrue(event.accepted)
 
     def test_background_menu_is_shown_once_and_accepted(self):
-        view, log = self._logged_view(set())
+        view, _log = self._logged_view(set())
         view.has_selected_pdf_text = lambda: False
         shown = []
         view._show_pdf_text_context_menu = lambda event: shown.append("pdf")
@@ -14827,7 +14811,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
     def test_a_choice_made_after_the_page_changed_is_dropped_and_the_event_accepted(
         self,
     ):
-        view, log = self._logged_view({"linear1"})
+        view, _log = self._logged_view({"linear1"})
 
         def replace_page_then_pick(menu):
             view._current_page = Page(uid="page-1", name="Replacement")
@@ -14840,7 +14824,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
     def test_a_choice_made_after_edit_access_was_lost_is_dropped_and_the_event_accepted(
         self,
     ):
-        view, log = self._logged_view({"linear1"})
+        view, _log = self._logged_view({"linear1"})
         access = {"enabled": True}
         view._context_menu_action_state = lambda _key: {"enabled": access["enabled"]}
 
@@ -14853,7 +14837,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         self.assertTrue(event.accepted)
 
     def test_replacing_any_one_selected_takeoff_drops_the_choice(self):
-        view, log = self._logged_view({"area1", "linear1"})
+        view, _log = self._logged_view({"area1", "linear1"})
 
         def replace_one_then_pick(menu):
             original = view._current_takeoffs["linear1"]
@@ -14869,12 +14853,12 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         self.assertEqual(view.assign_to_area_requested.emitted, [])
 
     def test_overlay_choice_is_accepted_without_reaching_the_property_actions(self):
-        view, log = self._logged_view({"linear1"})
+        view, _log = self._logged_view({"linear1"})
         overlay_action = QAction("Show Overlay Image")
         view._add_common_context_submenus = lambda menu: (0, overlay_action, None)
         resolved = []
-        view._resolve_context_overlay_action = (
-            lambda *args: resolved.append(args) or True
+        view._resolve_context_overlay_action = lambda *args: (
+            resolved.append(args) or True
         )
         event = self._show(view, choose=lambda menu: overlay_action)
         self.assertEqual(len(resolved), 1)
@@ -14884,7 +14868,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
             self.assertEqual(getattr(view, name).emitted, [])
 
     def test_an_unrelated_action_triggers_no_takeoff_request(self):
-        view, log = self._logged_view({"linear1"})
+        view, _log = self._logged_view({"linear1"})
         view._add_context_clipboard_actions = lambda menu: menu.addAction("Copy")
         reassign = SimpleNamespace(actions={QAction("Other Condition"): "other"})
         event = self._show(view, reassign=reassign, choose=self._pick("Copy"))
@@ -14893,7 +14877,7 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         self.assertTrue(event.accepted)
 
     def test_property_choices_are_not_taken_for_a_reassign_submenu_choice(self):
-        view, log = self._logged_view({"linear1"})
+        view, _log = self._logged_view({"linear1"})
         reassign = SimpleNamespace(actions={QAction("Other Condition"): "other"})
         self._show(view, reassign=reassign, choose=self._pick("Assign to Current Area"))
         self.assertEqual(view.assign_to_area_requested.emitted, [(["linear1"],)])
@@ -14907,10 +14891,10 @@ class InputHandlerTakeoffContextMenuSweepTests(_CtrlDragFixture):
         ):
             with self.subTest(kind=kind):
                 _RecordingMenu.log.clear()
-                view, log = self._logged_view({"linear1"})
+                view, _log = self._logged_view({"linear1"})
                 applied = []
                 view._apply_polygon_control_point_target = (
-                    lambda t: applied.append(t) or True
+                    lambda t, *, applied=applied: applied.append(t) or True
                 )
                 view.polygon_control_point_target_at = lambda pos: target
                 view._selected_uids = {"linear1"}
@@ -14983,11 +14967,11 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
             log.append("control_point"),
             control_points,
         )[1]
-        view._apply_polygon_control_point_target = (
-            lambda target: self.applied.append(target) or True
+        view._apply_polygon_control_point_target = lambda target: (
+            self.applied.append(target) or True
         )
-        view._resolve_context_overlay_action = (
-            lambda *args: self.resolved.append(args) or True
+        view._resolve_context_overlay_action = lambda *args: (
+            self.resolved.append(args) or True
         )
 
         def add_style_actions(menu, state, **kwargs):
@@ -15001,13 +14985,15 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
         event = FakeContextMenuEvent(-100, -100)
         state = SimpleNamespace(annotation_uids=["a1"])
         self.target = SimpleNamespace(plan_item_uid="a1", kind="edge")
-        with patch.object(input_handler_module, "QMenu", _RecordingMenu):
-            with patch.object(
+        with (
+            patch.object(input_handler_module, "QMenu", _RecordingMenu),
+            patch.object(
                 input_handler_module,
                 "add_selected_annotation_style_actions",
                 add_style_actions,
-            ):
-                view._show_annotation_context_menu(event, state, self.target)
+            ),
+        ):
+            view._show_annotation_context_menu(event, state, self.target)
         return event
 
     def test_annotation_menu_separates_control_points_style_and_common_sections(self):
@@ -15049,15 +15035,15 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
                 _RecordingMenu.log.clear()
-                view, log = self._annotation_view(edit_enabled=enabled)
+                view, _log = self._annotation_view(edit_enabled=enabled)
                 calls = []
                 view._select_context_annotation_color = (
-                    lambda owner, annotations: calls.append(
+                    lambda owner, annotations, *, calls=calls: calls.append(
                         ("color", owner, dict(annotations))
                     )
                 )
                 view._apply_context_annotation_width = (
-                    lambda owner, annotations, width: calls.append(
+                    lambda owner, annotations, width, *, calls=calls: calls.append(
                         ("width", owner, dict(annotations), width)
                     )
                 )
@@ -15076,7 +15062,7 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
                 )
 
     def test_dismissed_annotation_menu_accepts_the_event_without_dispatching(self):
-        view, log = self._annotation_view()
+        view, _log = self._annotation_view()
         event = self._show(view, control_points=("add", None), choose=lambda menu: None)
         self.assertTrue(event.accepted)
         self.assertEqual((self.applied, self.resolved), ([], []))
@@ -15101,7 +15087,7 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
         ):
             with self.subTest(label):
                 _RecordingMenu.log.clear()
-                view, log = self._annotation_view()
+                view, _log = self._annotation_view()
 
                 def change_then_choose(menu, view=view, change=change):
                     change(view)
@@ -15123,7 +15109,7 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
             for enabled, applied in ((True, True), (False, False)):
                 with self.subTest(choice=label, enabled=enabled):
                     _RecordingMenu.log.clear()
-                    view, log = self._annotation_view()
+                    view, _log = self._annotation_view()
                     access = {"enabled": True}
                     view._context_menu_action_state = lambda _key, access=access: {
                         "enabled": access["enabled"]
@@ -15146,7 +15132,7 @@ class InputHandlerAnnotationContextMenuSweepTests(_CtrlDragFixture):
         for control_points in (("add", None), (None, "sub"), (None, None)):
             with self.subTest(control_points=control_points):
                 _RecordingMenu.log.clear()
-                view, log = self._annotation_view()
+                view, _log = self._annotation_view()
                 event = self._show(
                     view, control_points=control_points, choose=lambda menu: "other"
                 )
@@ -15470,7 +15456,7 @@ class InputHandlerContextMenuHelperSweepTests(_CtrlDragFixture):
                 with patch.object(
                     input_handler_module,
                     "resolve_overlay_menu_action",
-                    lambda *args: resolved,
+                    lambda *args, resolved=resolved: resolved,
                 ):
                     result = InputHandlerMixin._resolve_context_overlay_action(
                         view, action, 2, overlay_action, original_action
@@ -15489,8 +15475,8 @@ class InputHandlerContextMenuHelperSweepTests(_CtrlDragFixture):
         view._add_context_page_actions = lambda menu, **kw: log.append(("page", kw))
         view.reset_ctrl_held = lambda: log.append("reset_ctrl")
         resolved = []
-        view._resolve_context_overlay_action = (
-            lambda *args: resolved.append(args) or True
+        view._resolve_context_overlay_action = lambda *args: (
+            resolved.append(args) or True
         )
         _RecordingMenu.chooser = None
         event = FakeContextMenuEvent(0, 0)
@@ -15587,19 +15573,19 @@ class InputHandlerPolygonControlPointPositionSweepTests(_CtrlDragFixture):
     def test_hole_containment_is_checked_only_for_parents_that_have_child_holes(self):
         view = self._make_area_control_point_view()
         checked = []
-        view._validate_parent_contains_holes = (
-            lambda uid, position: checked.append(uid) or False
+        view._validate_parent_contains_holes = lambda uid, position: (
+            checked.append(uid) or False
         )
         self.assertIsNotNone(view._polygon_control_point_position(self._edge()))
         self.assertEqual(checked, [])
         view = self._make_area_control_point_view(include_hole=True)
-        view._validate_parent_contains_holes = (
-            lambda uid, position: checked.append(uid) or False
+        view._validate_parent_contains_holes = lambda uid, position: (
+            checked.append(uid) or False
         )
         self.assertIsNone(view._polygon_control_point_position(self._edge()))
         self.assertEqual(checked, ["area1"])
-        view._validate_parent_contains_holes = (
-            lambda uid, position: checked.append(uid) or True
+        view._validate_parent_contains_holes = lambda uid, position: (
+            checked.append(uid) or True
         )
         self.assertIsNotNone(view._polygon_control_point_position(self._edge()))
 
@@ -15607,8 +15593,8 @@ class InputHandlerPolygonControlPointPositionSweepTests(_CtrlDragFixture):
         view, _annotation = self._make_annotation_control_point_view("polygon")
         view._has_child_holes = lambda uid: True
         checked = []
-        view._validate_parent_contains_holes = (
-            lambda uid, position: checked.append(uid) or False
+        view._validate_parent_contains_holes = lambda uid, position: (
+            checked.append(uid) or False
         )
         self.assertIsNotNone(
             view._polygon_control_point_position(
@@ -15715,11 +15701,15 @@ class InputHandlerWidgetEventSweepTests(_RealViewGestureFixture):
                 updates = []
                 cursors = []
                 view._cancel_active_drag_interaction = (
-                    lambda restore_preview: cancelled.append(restore_preview)
+                    lambda restore_preview, *, cancelled=cancelled: cancelled.append(
+                        restore_preview
+                    )
                 )
-                view.viewport = lambda: SimpleNamespace(
-                    update=lambda: updates.append(1),
-                    unsetCursor=lambda: cursors.append(1),
+                view.viewport = lambda *, cursors=cursors, updates=updates: (
+                    SimpleNamespace(
+                        update=lambda *, updates=updates: updates.append(1),
+                        unsetCursor=lambda *, cursors=cursors: cursors.append(1),
+                    )
                 )
                 view._cursor_mode = CURSOR_MODE_SELECT
                 view._selection_enabled = True
@@ -15754,7 +15744,9 @@ class InputHandlerWidgetEventSweepTests(_RealViewGestureFixture):
             with self.subTest(event_type=event_type):
                 view = self._real_view()
                 refreshed = []
-                view._set_palette_background = lambda: refreshed.append(1)
+                view._set_palette_background = lambda *, refreshed=refreshed: (
+                    refreshed.append(1)
+                )
                 view.changeEvent(QtCore.QEvent(event_type))
                 self.assertEqual(len(refreshed), refreshes)
 
@@ -15781,3 +15773,9 @@ class InputHandlerReleaseTextMoveSweepTests(_CtrlDragFixture):
                 self.assertIs(
                     view.compute_calls[0][1]["move_only_first_pair"], only_first_pair
                 )
+
+
+__all__ = [
+    "AnnotationPlacementHarness",
+    "FakeLinearGeom",
+]

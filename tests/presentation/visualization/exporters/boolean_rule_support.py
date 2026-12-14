@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
@@ -132,7 +133,7 @@ def dxf_x_span(path):
     lines = [line.strip() for line in Path(path).read_text().splitlines()]
     xs = []
     in_line = False
-    for code, value in zip(lines[0::2], lines[1::2]):
+    for code, value in zip(lines[0::2], lines[1::2], strict=False):
         if code == "0":
             in_line = value == "LINE"
         elif in_line and code in ("10", "11"):

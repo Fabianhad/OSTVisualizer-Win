@@ -1,11 +1,13 @@
 import unittest
+
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QPainterPath, QTransform
+from PySide6.QtGui import QMouseEvent, QPainterPath
 from PySide6.QtWidgets import QApplication, QGraphicsPathItem
+
+import tests.integration.placement.test_annotation_keyboard as keyboard_fixtures
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
-import tests.integration.placement.test_annotation_keyboard as keyboard_fixtures
 
 
 class SmallSnappedDragTests(unittest.TestCase):

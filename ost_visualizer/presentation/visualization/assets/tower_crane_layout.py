@@ -1,29 +1,31 @@
 from __future__ import annotations
+
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import List, Mapping, Sequence, Tuple
+
 from ....domain.entities.tower_crane_spec import TowerCraneSpec
 from ....domain.services.notes_tags import FEET_PER_METRE
 from .tower_crane_asset import Bounds3
 
-Matrix = Tuple[float, ...]
-Point = Tuple[float, float, float]
-LayoutItem = Tuple[str, Matrix]
+Matrix = tuple[float, ...]
+Point = tuple[float, float, float]
+LayoutItem = tuple[str, Matrix]
 ROPE_PART = "rope"
 MIN_ROPE_M = 0.05
 
 
 @dataclass(frozen=True)
 class TowerCraneLayout:
-    items: Tuple[LayoutItem, ...]
+    items: tuple[LayoutItem, ...]
     bounds: Bounds3
 
     @property
-    def parts(self) -> Tuple[str, ...]:
+    def parts(self) -> tuple[str, ...]:
         return tuple(part for part, _matrix in self.items)
 
     @property
-    def flat_matrices(self) -> Tuple[float, ...]:
+    def flat_matrices(self) -> tuple[float, ...]:
         return tuple(value for _part, matrix in self.items for value in matrix)
 
 
@@ -108,7 +110,7 @@ def build_tower_crane_layout(spec: TowerCraneSpec, kit: Mapping) -> TowerCraneLa
     )
     trolley_kit = kit["trolley"]
     pendant_thickness = kit["pendant_thickness"]
-    items: List[LayoutItem] = []
+    items: list[LayoutItem] = []
 
     def place(part: str, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> None:
         items.append((part, _translation(x, y, z)))

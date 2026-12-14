@@ -5,16 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
+import tests.integration.surfaces.test_presentation as presentation_tests
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     _RemotePlanIdentity,
 )
-from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-    UIEventCoordinator,
-)
-from PySide6 import QtCore, QtWidgets
-import tests.integration.surfaces.test_presentation as presentation_tests
 
 VIEW_SIZE = (500, 400)
 CENTER_TOLERANCE = 1.5
@@ -98,12 +96,12 @@ class ViewportHarness(unittest.TestCase):
         return page
 
     def publish_scale_event(self, *, main_first=True):
-        event = dict(
-            database_id=self.bid_ref.file_path,
-            bid_uid=self.bid_ref.bid_uid,
-            page_uids=(self.data.page.uid,),
-            changed_fields=("scale",),
-        )
+        event = {
+            "database_id": self.bid_ref.file_path,
+            "bid_uid": self.bid_ref.bid_uid,
+            "page_uids": (self.data.page.uid,),
+            "changed_fields": ("scale",),
+        }
         if main_first:
             self.coordinator._on_page_metadata_changed(**event)
             self.bus.publish(AppEvents.PAGE_METADATA_CHANGED, **event)

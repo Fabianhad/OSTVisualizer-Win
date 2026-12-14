@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 
 

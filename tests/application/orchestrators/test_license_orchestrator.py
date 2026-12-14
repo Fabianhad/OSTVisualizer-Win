@@ -1,7 +1,9 @@
 import logging
 import threading
 import unittest
+from datetime import UTC
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.license_dto import (
     LicenseOperationResultDto,
     LicenseOperationStatus,
@@ -192,14 +194,16 @@ class LicenseActivationContractTests(unittest.TestCase):
                 )
                 outcomes = []
 
-                def submit():
-                    callback = lambda success, message: outcomes.append(
-                        (success, message)
-                    )
+                def submit(
+                    *, operation=operation, orchestrator=orchestrator, outcomes=outcomes
+                ):
+                    def record(succeeded, text):
+                        return outcomes.append((succeeded, text))
+
                     if operation == "activate":
-                        orchestrator.activate_license_async("LIC-new", callback)
+                        orchestrator.activate_license_async("LIC-new", record)
                     else:
-                        orchestrator.deactivate_license_async(callback)
+                        orchestrator.deactivate_license_async(record)
 
                 with self.assertLogs("test", level="ERROR"):
                     submit()
@@ -254,18 +258,25 @@ class LicenseActivationContractTests(unittest.TestCase):
                 )
                 outcomes = []
 
-                def submit():
-                    callback = lambda *args: outcomes.append(args)
-                    if operation == "activate":
-                        orchestrator.activate_license_async("LIC-new", callback)
-                    else:
-                        orchestrator.deactivate_license_async(callback)
-
-                with patch(
-                    "threading.Thread.start", side_effect=RuntimeError("cannot start")
+                def submit(
+                    *, operation=operation, orchestrator=orchestrator, outcomes=outcomes
                 ):
-                    with self.assertRaisesRegex(RuntimeError, "cannot start"):
-                        submit()
+                    def record(*args):
+                        return outcomes.append(args)
+
+                    if operation == "activate":
+                        orchestrator.activate_license_async("LIC-new", record)
+                    else:
+                        orchestrator.deactivate_license_async(record)
+
+                with (
+                    patch(
+                        "threading.Thread.start",
+                        side_effect=RuntimeError("cannot start"),
+                    ),
+                    self.assertRaisesRegex(RuntimeError, "cannot start"),
+                ):
+                    submit()
                 self.assertEqual(use_case.calls, [])
                 self.assertEqual(outcomes, [])
                 submit()
@@ -661,7 +672,10 @@ class LicenseActivationContractTests(unittest.TestCase):
             deactivate=deactivate,
         )
         outcomes = []
-        callback = lambda *args: outcomes.append(args)
+
+        def callback(*args):
+            return outcomes.append(args)
+
         orchestrator.activate_license_async("LIC-first", callback)
         manager.drain(self)
         orchestrator.activate_license_async("LIC-second", callback)
@@ -712,11 +726,12 @@ class LicenseActivationContractTests(unittest.TestCase):
                 outcomes = []
                 if operation == "activate":
                     orchestrator.activate_license_async(
-                        "LIC-new", lambda *args: outcomes.append(args)
+                        "LIC-new",
+                        lambda *args, outcomes=outcomes: outcomes.append(args),
                     )
                 else:
                     orchestrator.deactivate_license_async(
-                        lambda *args: outcomes.append(args)
+                        lambda *args, outcomes=outcomes: outcomes.append(args)
                     )
                 manager.drain(self)
                 self.assertEqual(len(bridge.worker_callbacks), 1)
@@ -918,7 +933,7 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
         bridge = QueuedCallbackBridge()
         manager = RecordingThreadManager()
         self.addCleanup(manager.cleanup)
-        orchestrator, validate, _a, publisher = self.build(
+        orchestrator, _validate, _a, publisher = self.build(
             model=model, thread_manager=manager, callback_bridge=bridge
         )
         orchestrator.initialize()
@@ -1028,7 +1043,7 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
 
     def test_deactivation_applies_success_or_no_license_and_reports_the_loss(self):
         manager = _SpyingThreadManager()
-        for status, success, applied in (
+        for status, success, _applied in (
             (OK, True, True),
             (LicenseOperationStatus.NO_LICENSE, False, True),
         ):
@@ -1039,7 +1054,7 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                 orchestrator._current_license_status = LicenseStatus.VALID
                 outcomes = []
                 orchestrator.deactivate_license_async(
-                    lambda ok, msg: outcomes.append((ok, msg))
+                    lambda ok, msg, *, outcomes=outcomes: outcomes.append((ok, msg))
                 )
                 self.assertEqual(outcomes, [(success, "done")])
                 self.assertEqual(publisher.lost_calls, int(success))
@@ -1194,10 +1209,10 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                 self.assertIs(orchestrator.has_valid_license(), expected)
 
     def test_license_info_and_view_model_expose_the_expiry_key_and_status_text(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         model = FakeModel()
-        model.expiry_date = datetime(2030, 1, 2, tzinfo=timezone.utc)
+        model.expiry_date = datetime(2030, 1, 2, tzinfo=UTC)
         model.valid = True
         orchestrator, *_ = self.build(model=model)
         orchestrator._current_license_status = LicenseStatus.VALID
@@ -1345,8 +1360,10 @@ class LicenseOrchestratorAsyncOrderingTests(unittest.TestCase):
         self.assertEqual(
             manager.failure_messages,
             [
-                "An unexpected error stopped the license check. If the problem "
-                "continues after restarting the application, contact support."
+                (
+                    "An unexpected error stopped the license check. If the problem "
+                    "continues after restarting the application, contact support."
+                )
             ],
         )
         self.assertEqual(orchestrator._current_license_status, LicenseStatus.GRACE)
@@ -1362,7 +1379,7 @@ class LicenseOrchestratorAsyncOrderingTests(unittest.TestCase):
     ):
         model = _SpyingModel()
         manager = _SpyingThreadManager()
-        orchestrator, validate, publisher = self.build(
+        orchestrator, _validate, publisher = self.build(
             model=model, thread_manager=manager
         )
         seen = []
@@ -1457,8 +1474,10 @@ class LicenseOrchestratorOperationProtocolTests(unittest.TestCase):
             [
                 (
                     False,
-                    "This computer's hardware identity is unavailable. "
-                    "Restart Windows and try again; if the problem continues, contact support.",
+                    (
+                        "This computer's hardware identity is unavailable. "
+                        "Restart Windows and try again; if the problem continues, contact support."
+                    ),
                 )
             ],
         )
@@ -1505,7 +1524,10 @@ class LicenseOrchestratorOperationProtocolTests(unittest.TestCase):
 
                 orchestrator._apply_result = recording_apply
                 outcomes = []
-                callback = lambda ok, message: outcomes.append((ok, message))
+
+                def callback(ok, message, *, outcomes=outcomes):
+                    return outcomes.append((ok, message))
+
                 if operation == "activate":
                     orchestrator.activate_license_async("KEY", callback)
                 else:
@@ -1809,10 +1831,12 @@ class LicenseOrchestratorPublishOrderingTests(unittest.TestCase):
                 orchestrator, _log = self._build()
                 inner = []
 
-                def record(success, message):
+                def record(success, message, *, inner=inner):
                     inner.append((success, message))
 
-                def start_the_other(_success, _message):
+                def start_the_other(
+                    _success, _message, *, first=first, orchestrator=orchestrator
+                ):
                     if first == "activate":
                         orchestrator.deactivate_license_async(record)
                     else:
@@ -1831,7 +1855,10 @@ class LicenseOrchestratorPublishOrderingTests(unittest.TestCase):
         for operation, event in (("activate", "activated"), ("deactivate", "lost")):
             with self.subTest(operation=operation):
                 orchestrator, log = self._build()
-                callback = lambda success, message: log.append(("callback", success))
+
+                def callback(success, message, *, log=log):
+                    return log.append(("callback", success))
+
                 if operation == "activate":
                     orchestrator.activate_license_async("KEY", callback)
                 else:
@@ -1984,10 +2011,15 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
                     orchestrator, use_case = self._orchestrator(thread_manager=manager)
                     outcomes = []
 
-                    def submit():
-                        callback = lambda success, message: outcomes.append(
-                            (success, message)
-                        )
+                    def submit(
+                        *,
+                        operation=operation,
+                        orchestrator=orchestrator,
+                        outcomes=outcomes,
+                    ):
+                        def callback(success, message, *, outcomes=outcomes):
+                            return outcomes.append((success, message))
+
                         if operation == "activate":
                             orchestrator.activate_license_async("KEY", callback)
                         else:
@@ -2050,9 +2082,11 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
                         clear=interrupt if stage == "clear" else None,
                         workers=interrupt if stage == "workers" else None,
                     )
-                    with self.assertNoLogs("test"):
-                        with self.assertRaises(kind) as raised:
-                            orchestrator.cleanup()
+                    with (
+                        self.assertNoLogs("test"),
+                        self.assertRaises(kind) as raised,
+                    ):
+                        orchestrator.cleanup()
                     self.assertIs(raised.exception, interrupt)
                     self.assertEqual(calls, ["stop", "clear_task", "thread_cleanup"])
                     self._assert_released_and_retry_is_a_noop(orchestrator, calls)
@@ -2068,18 +2102,24 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
             clear=interrupt,
             workers=ValueError("workers failed"),
         )
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                orchestrator.cleanup()
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            orchestrator.cleanup()
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(calls, ["stop", "clear_task", "thread_cleanup"])
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Error in license orchestrator cleanup;"
-                " the original KeyboardInterrupt is re-raised: stop failed",
-                "Error in license orchestrator cleanup;"
-                " the original KeyboardInterrupt is re-raised: workers failed",
+                (
+                    "Error in license orchestrator cleanup;"
+                    " the original KeyboardInterrupt is re-raised: stop failed"
+                ),
+                (
+                    "Error in license orchestrator cleanup;"
+                    " the original KeyboardInterrupt is re-raised: workers failed"
+                ),
             ],
         )
         self.assertEqual(
@@ -2105,17 +2145,21 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
                     clear=second if stage == "clear" else None,
                     workers=second if stage == "workers" else None,
                 )
-                with self.assertLogs("test", level="ERROR") as logs:
-                    with self.assertRaises(KeyboardInterrupt) as raised:
-                        orchestrator.cleanup()
+                with (
+                    self.assertLogs("test", level="ERROR") as logs,
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                ):
+                    orchestrator.cleanup()
                 self.assertIs(raised.exception, first)
                 self.assertEqual(calls, ["stop", "clear_task", "thread_cleanup"])
                 self.assertEqual(
                     [record.getMessage() for record in logs.records],
                     [
-                        f"SystemExit during license orchestrator cleanup ({label})"
-                        " after KeyboardInterrupt;"
-                        " the original KeyboardInterrupt is re-raised"
+                        (
+                            f"SystemExit during license orchestrator cleanup ({label})"
+                            " after KeyboardInterrupt;"
+                            " the original KeyboardInterrupt is re-raised"
+                        )
                     ],
                 )
                 self.assertIs(logs.records[0].exc_info[1], second)
@@ -2126,9 +2170,11 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
         orchestrator = self._failing_cleanup_orchestrator(
             calls, stop=RuntimeError("stop failed"), workers=ValueError("workers")
         )
-        with self.assertNoLogs("test"):
-            with self.assertRaises(ExceptionGroup) as raised:
-                orchestrator.cleanup()
+        with (
+            self.assertNoLogs("test"),
+            self.assertRaises(ExceptionGroup) as raised,
+        ):
+            orchestrator.cleanup()
         self.assertEqual(
             [str(error) for error in raised.exception.exceptions],
             ["stop failed", "workers"],

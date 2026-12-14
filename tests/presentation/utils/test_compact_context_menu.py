@@ -1,12 +1,14 @@
 import unittest
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.utils.compact_context_menu import (
     COMPACT_CONTEXT_MENU_NEXT_TEXT as NEXT,
     COMPACT_CONTEXT_MENU_PREVIOUS_TEXT as PREVIOUS,
     populate_compact_context_menu,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 
 
 def numbers(start, stop):
@@ -30,10 +32,12 @@ class CompactMenuContinuationTests(unittest.TestCase):
                 populate_compact_context_menu(menu, list(range(40)), add)
                 menu.show()
                 initial = [a.text() for a in menu.actions()]
-                self.assertEqual(initial, numbers(0, 21) + [NEXT])
+                self.assertEqual(initial, [*numbers(0, 21), NEXT])
                 overflow = menu.actions()[-1].defaultWidget()
                 with patch.object(
-                    QtCore.QTimer, "singleShot", lambda delay, fn: callbacks.append(fn)
+                    QtCore.QTimer,
+                    "singleShot",
+                    lambda delay, fn, *, callbacks=callbacks: callbacks.append(fn),
                 ):
                     overflow.click()
                 if transition == "replace":
@@ -48,7 +52,7 @@ class CompactMenuContinuationTests(unittest.TestCase):
                         continue
                     labels = [a.text() for a in menu.actions()]
                     if transition == "current":
-                        self.assertEqual(labels, [PREVIOUS] + numbers(21, 40))
+                        self.assertEqual(labels, [PREVIOUS, *numbers(21, 40)])
                     elif transition == "replace":
                         self.assertEqual(labels, ["New target"])
                     else:
@@ -93,7 +97,7 @@ class CompactMenuContinuationTests(unittest.TestCase):
 
     def test_menu_over_row_limit_pages_with_next_overflow_action(self):
         menu = self._populate_and_show(list(range(23)))
-        self.assertEqual([a.text() for a in menu.actions()], numbers(0, 21) + [NEXT])
+        self.assertEqual([a.text() for a in menu.actions()], [*numbers(0, 21), NEXT])
         self.assertEqual(menu.property("ost_compact_overflow_item_count"), 23)
 
     def test_previous_page_returns_to_first_page_and_before_render_runs_each_page(
@@ -106,7 +110,7 @@ class CompactMenuContinuationTests(unittest.TestCase):
         self.assertEqual(renders, ["render"])
         self._click_overflow(menu, -1)
         self.assertEqual(
-            [a.text() for a in menu.actions()], [PREVIOUS] + numbers(21, 40)
+            [a.text() for a in menu.actions()], [PREVIOUS, *numbers(21, 40)]
         )
         clicks = 0
         while menu.actions()[0].text() == PREVIOUS:
@@ -118,7 +122,7 @@ class CompactMenuContinuationTests(unittest.TestCase):
             self.assertIn(str(first_left_item - 1), [a.text() for a in menu.actions()])
             self.assertLessEqual(len(menu.actions()), 22)
             self.assertLess(clicks, 5)
-        self.assertEqual([a.text() for a in menu.actions()], numbers(0, 21) + [NEXT])
+        self.assertEqual([a.text() for a in menu.actions()], [*numbers(0, 21), NEXT])
         self.assertEqual(renders, ["render"] * (2 + clicks))
 
     def test_forward_paging_reaches_every_item_in_order_within_row_limit(self):

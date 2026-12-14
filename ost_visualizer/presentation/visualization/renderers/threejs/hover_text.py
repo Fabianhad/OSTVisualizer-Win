@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import Optional, Sequence, Tuple
+
+from collections.abc import Sequence
+
 from .....domain.services.elevation import (
     format_structural_elevation,
     strip_elevation_suffix,
@@ -16,7 +18,7 @@ def hover_name(name: str) -> str:
 
 def hover_elevations(
     vertices: Sequence[Sequence[float]], faces: Sequence[Sequence[int]]
-) -> Optional[Tuple[str, str]]:
+) -> tuple[str, str] | None:
     triangles = [face[:3] for face in faces if len(face) >= 3]
     if not vertices or not triangles:
         return None
@@ -41,7 +43,7 @@ def hover_elevations(
         )
     outward = -1.0 if volume6 < 0.0 else 1.0
     top_heights = []
-    for (i, j, k), normal in zip(triangles, normals):
+    for (i, j, k), normal in zip(triangles, normals, strict=False):
         length = (normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2) ** 0.5
         if length > 0.0 and outward * normal[2] / length > _UPWARD:
             top_heights.extend(float(vertices[n][2]) for n in (i, j, k))

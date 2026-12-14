@@ -1,6 +1,5 @@
 import datetime
 from decimal import Decimal
-from typing import Optional
 
 
 def format_ost_datetime(value: datetime.date) -> str:
@@ -12,7 +11,7 @@ def format_ost_datetime(value: datetime.date) -> str:
     )
 
 
-def parse_ost_datetime(text: Optional[str]) -> Optional[datetime.datetime]:
+def parse_ost_datetime(text: str | None) -> datetime.datetime | None:
     try:
         parts = text.split()
         if len(parts) == 6:

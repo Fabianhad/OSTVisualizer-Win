@@ -7,7 +7,11 @@ import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
     locked_bid_refusal_result,
@@ -43,7 +47,6 @@ from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_CLOUD,
     ANNOTATION_TYPE_POLYGON,
     ANNOTATION_TYPE_RECT,
-    ANNOTATION_TYPE_TEXT,
     BidAnnotation,
     hex_color_to_int,
 )
@@ -54,13 +57,13 @@ from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.overlay import initial_overlay_placement
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.handlers import (
     plan_view_action_handler as handler_module,
 )
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
-from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.services.annotation_history import (
     HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
@@ -69,22 +72,6 @@ from ost_visualizer.presentation.services.annotation_history import (
 from ost_visualizer.presentation.services.undo_redo_service import (
     HistoryTargetUnavailableError,
     UndoRedoService,
-)
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
-    set_annotation_style_for_tool,
-    set_annotation_styles_by_tool,
-)
-from ost_visualizer.presentation.utils.annotation_paste import annotation_paste_anchor
-from ost_visualizer.presentation.utils.font_catalog import resolve_font_definition
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    PlanItemsPastePayload,
-    AuthoritativeMutationResult,
-)
-from ost_visualizer.shared.texts import (
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
 )
 from ost_visualizer.presentation.texts import (
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
@@ -100,8 +87,18 @@ from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
-from tests.helpers.raised import Raised
 from ost_visualizer.presentation.utils import messagebox as messagebox_module
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    apply_config_owned_annotation_defaults,
+    build_placed_annotation_spec,
+    set_annotation_style_for_tool,
+)
+from ost_visualizer.presentation.utils.annotation_paste import annotation_paste_anchor
+from ost_visualizer.presentation.utils.font_catalog import resolve_font_definition
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
+from tests.helpers.raised import Raised
 
 
 def _named_view_annotation(uid: str, name: str) -> BidAnnotation:
@@ -296,7 +293,7 @@ class _FakeConfigModel:
 
 
 class FakeUiState:
-    place_condition_uids = []
+    place_condition_uids: ClassVar[list] = []
     active_page_uid = "p1"
     config_model = _FakeConfigModel(Config())
 
@@ -1011,7 +1008,7 @@ class FakeWriteService:
             )
         takeoff_map = {
             payload.takeoff_source_uids[index]: uid
-            for index, uid in zip(regular_indexes, regular_uids)
+            for index, uid in zip(regular_indexes, regular_uids, strict=False)
         }
         hole_specs = []
         for index in hole_indexes:
@@ -1040,7 +1037,7 @@ class FakeWriteService:
         takeoff_map.update(
             {
                 payload.takeoff_source_uids[index]: uid
-                for index, uid in zip(hole_indexes, hole_uids)
+                for index, uid in zip(hole_indexes, hole_uids, strict=False)
             }
         )
         annotation_uids = []
@@ -1065,7 +1062,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                for index, uid in zip(named_indexes, named_uids):
+                for index, uid in zip(named_indexes, named_uids, strict=False):
                     by_index[index] = uid
                     remap.namedview_uids[
                         parse_annotation_resource_id(
@@ -1080,7 +1077,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                by_index.update(dict(zip(other_indexes, other_uids)))
+                by_index.update(dict(zip(other_indexes, other_uids, strict=False)))
             if len(by_index) != len(payload.annotation_specs):
                 return MutationExecutionResult(
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
@@ -1096,10 +1093,12 @@ class FakeWriteService:
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 message="Incomplete annotation identity map",
             )
-        annotation_map = dict(zip(payload.annotation_source_uids, annotation_uids))
+        annotation_map = dict(
+            zip(payload.annotation_source_uids, annotation_uids, strict=False)
+        )
         if options.get("publish_database_refreshed_after_write", True):
             self.reload_and_notify(database_id)
-        created_ids = tuple((*takeoff_map.values(), *annotation_map.values()))
+        created_ids = (*takeoff_map.values(), *annotation_map.values())
         return MutationExecutionResult(
             outcome_status=MutationOutcomeStatus.COMMITTED,
             created_resource_ids=created_ids,
@@ -1463,7 +1462,7 @@ class FakeUndoService:
 
 
 class FakeClipboard:
-    conditions = {}
+    conditions: ClassVar[dict] = {}
 
     def __init__(
         self,
@@ -3244,7 +3243,14 @@ class _PlacementDeferred:
         **callbacks,
     ):
         self.calls.append(
-            (db_path, page_uid, tuple(overlay_rect), overlay_rotation, overlay_resized, deskew_rotation)
+            (
+                db_path,
+                page_uid,
+                tuple(overlay_rect),
+                overlay_rotation,
+                overlay_resized,
+                deskew_rotation,
+            )
         )
         self.callbacks.append(callbacks)
         return self.accepts
@@ -3278,17 +3284,36 @@ class _PlacementWrite(FakeWriteService):
         self.queued_placements = []
         self.save_succeeds = True
 
-    def queue_page_setting_if_sql(self, database_id, page_uid, setting_kind, values, *, callback=None, **_kw):
+    def queue_page_setting_if_sql(
+        self, database_id, page_uid, setting_kind, values, *, callback=None, **_kw
+    ):
         if not self.sql:
             return None
-        self.queued_placements.append((database_id, page_uid, setting_kind, values, callback))
+        self.queued_placements.append(
+            (database_id, page_uid, setting_kind, values, callback)
+        )
         return self.sql_accepts
 
     def save_page_overlay_placement_result(
-        self, db_path, page_uid, rect, rotation, resized, deskew, publish_database_refreshed_after_write=True
+        self,
+        db_path,
+        page_uid,
+        rect,
+        rotation,
+        resized,
+        deskew,
+        publish_database_refreshed_after_write=True,
     ):
         self.placement_saves.append(
-            (db_path, page_uid, tuple(rect), rotation, resized, deskew, publish_database_refreshed_after_write)
+            (
+                db_path,
+                page_uid,
+                tuple(rect),
+                rotation,
+                resized,
+                deskew,
+                publish_database_refreshed_after_write,
+            )
         )
         return WriteReloadResult(
             write_success=self.save_succeeds, reload_success=self.save_succeeds
@@ -3351,18 +3376,28 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         self.assertEqual(self.deferred.flushed, ["bid.mdb"])
         self.assertEqual(self.page_state(), self.NEW)
         self.assertEqual(len(self.undo.entries), 1)
-        self.assertEqual(self.undo.entries[0][3], texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(
+            self.undo.entries[0][3], texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL
+        )
 
     def test_undo_and_redo_rewrite_the_placements_on_an_access_bid(self):
         handler = self.handler()
         handler.save_current_page_overlay_placement(*self.NEW)
         results = self.undo.run(0, "undo")
-        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.COMMITTED])
-        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.OLD, False))
+        self.assertEqual(
+            [r.outcome_status for r in results], [MutationOutcomeStatus.COMMITTED]
+        )
+        self.assertEqual(
+            self.write.placement_saves[-1], ("bid.mdb", "p1", *self.OLD, False)
+        )
         self.assertEqual(self.page_state(), self.OLD)
-        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0))
+        self.assertEqual(
+            self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0)
+        )
         self.undo.run(0, "redo")
-        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.NEW, False))
+        self.assertEqual(
+            self.write.placement_saves[-1], ("bid.mdb", "p1", *self.NEW, False)
+        )
         self.assertEqual(self.page_state(), self.NEW)
         self.assertEqual(self.deferred.flushed, ["bid.mdb"] * 3)
 
@@ -3371,7 +3406,9 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         handler.save_current_page_overlay_placement(*self.NEW)
         self.write.save_succeeds = False
         results = self.undo.run(0, "undo")
-        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED])
+        self.assertEqual(
+            [r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED]
+        )
         self.assertEqual(self.page_state(), self.NEW)
 
     def test_undo_on_sql_queues_one_placement_and_projects_after_commit(self):
@@ -3379,9 +3416,11 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         handler.save_current_page_overlay_placement(*self.NEW)
         results = self.undo.run(0, "undo")
         self.assertEqual(results, [])
-        (db, page_uid, kind, values, callback), = self.write.queued_placements
+        ((db, page_uid, kind, values, callback),) = self.write.queued_placements
         self.assertEqual((db, page_uid, kind), ("bid.mdb", "p1", "overlay_placement"))
-        self.assertEqual(values, [list(self.OLD[0]), self.OLD[1], self.OLD[2], self.OLD[3]])
+        self.assertEqual(
+            values, [list(self.OLD[0]), self.OLD[1], self.OLD[2], self.OLD[3]]
+        )
         self.assertEqual(self.page_state(), self.NEW)
         callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.COMMITTED))
         self.assertEqual(self.page_state(), self.OLD)
@@ -3401,7 +3440,9 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         handler = self.handler(write=_PlacementWrite(sql=True, sql_accepts=False))
         handler.save_current_page_overlay_placement(*self.NEW)
         results = self.undo.run(0, "undo")
-        self.assertEqual([r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED])
+        self.assertEqual(
+            [r.outcome_status for r in results], [MutationOutcomeStatus.REJECTED]
+        )
 
     def test_undo_of_a_deleted_page_is_unavailable(self):
         handler = self.handler()
@@ -3434,7 +3475,9 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         handler.save_current_page_overlay_placement(*self.NEW)
         self.deferred.callbacks[0]["restore_authoritative"]()
         self.assertEqual(self.page_state(), self.OLD)
-        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0))
+        self.assertEqual(
+            self.plan_view.projected_overlay_rects[-1], ("p1", *self.OLD[:2], 0.0)
+        )
 
     def test_an_alignment_keeps_the_page_deskew(self):
         handler = self.handler()
@@ -3456,7 +3499,9 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
             self.INITIAL[0], initial_overlay_placement(36.0, 24.0, 1.0, 1.0).rect
         )
         self.assertEqual(len(self.undo.entries), 1)
-        self.assertEqual(self.undo.entries[0][3], texts.ACTION_RESET_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(
+            self.undo.entries[0][3], texts.ACTION_RESET_OVERLAY_IMAGE_LABEL
+        )
 
     def test_reset_after_an_alignment_goes_past_it_to_the_added_placement(self):
         handler = self.handler()
@@ -3479,10 +3524,14 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         ) = moved
         handler.reset_current_page_overlay_image()
         self.undo.run(0, "undo")
-        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *moved, False))
+        self.assertEqual(
+            self.write.placement_saves[-1], ("bid.mdb", "p1", *moved, False)
+        )
         self.assertEqual(self.page_state(), moved)
         self.undo.run(0, "redo")
-        self.assertEqual(self.write.placement_saves[-1], ("bid.mdb", "p1", *self.INITIAL, False))
+        self.assertEqual(
+            self.write.placement_saves[-1], ("bid.mdb", "p1", *self.INITIAL, False)
+        )
         self.assertEqual(self.page_state(), self.INITIAL)
 
     def test_reset_at_the_added_placement_does_nothing(self):
@@ -3503,7 +3552,9 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         handler.reset_current_page_overlay_image()
         self.assertEqual(self.plan_view.overlay_edits_cancelled, 1)
         self.deferred.callbacks[0]["project_value"]()
-        self.assertEqual(self.plan_view.projected_overlay_rects[-1], ("p1", *self.INITIAL[:2], 0.0))
+        self.assertEqual(
+            self.plan_view.projected_overlay_rects[-1], ("p1", *self.INITIAL[:2], 0.0)
+        )
 
     def test_reset_without_permission_changes_nothing(self):
         handler = self.handler(allowed=False)
@@ -4082,7 +4133,7 @@ class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture)
             # must agree with those rows, not the deleted snapshot's parent IDs.
             persisted_specs = write.calls[-2][2] + write.calls[-1][2]
             self.assertEqual(len(persisted_specs), len(parents + holes))
-            for uid, spec in zip(parents + holes, persisted_specs):
+            for uid, spec in zip(parents + holes, persisted_specs, strict=False):
                 restored = data.takeoffs[uid]
                 self.assertEqual(restored.parent_uid, spec.parent_uid)
                 self.assertEqual(restored.position, spec.position)
@@ -8081,12 +8132,12 @@ class PlanViewActionHandlerOnPositionsFlushedTests(_PlanViewActionHandlerFixture
         undo_payload = write.queued_geometry[1][2]
         self.assertEqual(undo_payload["takeoff_positions"], [("10", [0.0, 0.0])])
         self.assertEqual(
-            set(
+            {
                 (uid, annotation_type, tuple(position))
                 for uid, annotation_type, position in undo_payload[
                     "annotation_positions"
                 ]
-            ),
+            },
             {
                 ("10", "line", (1.0, 1.0)),
                 ("10", "arrow", (2.0, 2.0)),
@@ -9832,7 +9883,7 @@ class PlanViewActionHandlerOnPasteRequestedTests(_PlanViewActionHandlerFixture):
         undo.redo()
         self.assertEqual(write.calls[0][2][0].position, [11, 21, 107, 21, 59, 31, 9])
         expected = [22 / 3, 14, 214 / 3, 14, 118 / 3, 62 / 3, 6]
-        for actual, value in zip(write.calls[1][2][0].position, expected):
+        for actual, value in zip(write.calls[1][2][0].position, expected, strict=False):
             self.assertAlmostEqual(actual, value)
         for _ in range(20):
             undo.undo()
@@ -10681,11 +10732,12 @@ class PlanViewActionHandlerCanPasteToCurrentBidTests(_PlanViewActionHandlerFixtu
 
 class TakeoffLifecycleHistoryTests(unittest.TestCase):
     def test_history_projection_rejects_destroyed_native_plan_owner(self):
-        import tests.integration.history.test_property_lifetimes as fixtures
         from PySide6.QtWidgets import QApplication, QWidget
         from shiboken6 import delete
 
-        app = QApplication.instance() or QApplication([])
+        import tests.integration.history.test_property_lifetimes as fixtures
+
+        _app = QApplication.instance() or QApplication([])
         handler, _data, _write, _undo = (
             fixtures.PlanPropertyHistoryIdentityTests().make_handler()
         )
@@ -10923,7 +10975,7 @@ class _LockedBidWriteService(FakeWriteService):
     def _refuse_when_locked(self, name):
         if self.locked:
             self.refused.append(name)
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
     def queue_plan_geometry(self, *args, **kwargs):
         self._refuse_when_locked("geometry")
@@ -11083,7 +11135,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(len(write.queued_properties), 1)
 
     def test_a_refused_text_property_write_restores_the_edited_text(self):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, _write, undo = self._handler()
         changes = [("t1", "label", {"Text": "a"}, {"Text": "b"})]
         with self.assertLogs(handler_module.logger, "WARNING"):
             handler.on_condition_text_properties_flushed(changes)
@@ -11184,7 +11236,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         # is deleted.
         write = _LockedBidWriteService()
         with self.assertNoLogs(handler_module.logger, "WARNING"):
-            handler, plan_view, data, undo = self._cancelled_placement_cleanup(write)
+            _handler, plan_view, _data, _undo = self._cancelled_placement_cleanup(write)
         self.assertEqual(write.refused, [])
         self.assertEqual(len(write.cleanup_delete_calls), 1)
         database_id, bid_uid, takeoff_uids, options, callback = (
@@ -11213,7 +11265,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
     def test_the_cleanup_uses_the_exempt_entry_point_on_an_unlocked_bid_too(self):
         write = _LockedBidWriteService()
         write.locked = False
-        handler, plan_view, data, undo = self._cancelled_placement_cleanup(write)
+        _handler, _plan_view, _data, _undo = self._cancelled_placement_cleanup(write)
         self.assertEqual(len(write.cleanup_delete_calls), 1)
         self.assertEqual(write.cleanup_delete_calls[0][2], ["501"])
         self.assertEqual(len(write.queued_deletes), 1)
@@ -11221,7 +11273,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
 
     def test_a_failed_cleanup_on_a_locked_bid_still_frees_the_pending_state_once(self):
         write = _LockedBidWriteService()
-        handler, plan_view, data, undo = self._cancelled_placement_cleanup(write)
+        _handler, plan_view, _data, _undo = self._cancelled_placement_cleanup(write)
         callback = write.cleanup_delete_calls[0][-1]
         failure = QueuedMutationResult(
             database_id="bid.mdb",
@@ -11238,7 +11290,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         self,
     ):
         write = _LockedBidWriteService()
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, write, _undo = self._handler()
         plan_view.selected = {"t1"}
         with self.assertLogs(handler_module.logger, "WARNING"):
             handler.on_elements_deleted(["t1"])
@@ -11247,7 +11299,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         self.assertEqual(write.cleanup_delete_calls, [])
 
     def test_an_unlocked_user_delete_uses_the_plain_entry_not_the_exempt_one(self):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, write, _undo = self._handler()
         write.locked = False
         plan_view.selected = {"t1"}
         handler.on_elements_deleted(["t1"])
@@ -11328,15 +11380,13 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
             for function in ast.walk(tree):
                 if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                for node in ast.walk(function):
-                    if (
-                        isinstance(node, ast.Call)
-                        and isinstance(node.func, ast.Attribute)
-                        and node.func.attr == "queue_cancelled_placement_cleanup_delete"
-                    ):
-                        callers.append(
-                            (path.relative_to(root.parent).as_posix(), function.name)
-                        )
+                callers.extend(
+                    (path.relative_to(root.parent).as_posix(), function.name)
+                    for node in ast.walk(function)
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "queue_cancelled_placement_cleanup_delete"
+                )
         self.assertEqual(
             sorted(set(callers)),
             [
@@ -11350,7 +11400,7 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
     def test_an_undo_replay_refused_by_the_lock_keeps_the_entry_replayable(self):
         history = UndoRedoService()
         history.set_active_bid(BidRef("bid.mdb", "7"))
-        handler, plan_view, write, _undo = self._handler(undo=history)
+        handler, _plan_view, write, _undo = self._handler(undo=history)
         write.locked = False
         handler.on_set_negative(["t1"], True)
         callback = write.queued_properties[0][-1]
@@ -11742,7 +11792,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         history = UndoRedoService()
         history.set_active_bid(BidRef("bid.mdb", "7"))
         conflicts = []
-        handler, plan_view, write, _undo = self._handler(undo=history)
+        handler, _plan_view, write, _undo = self._handler(undo=history)
         handler._event_bus.publish = lambda event, **payload: conflicts.append(event)
         handler.on_set_negative(["t1"], True)
         write.queued_properties[0][-1](
@@ -11909,7 +11959,7 @@ class PlanViewActionHandlerToolRevisionGuardTests(_PlanViewActionHandlerFixture)
     def test_a_failed_cleanup_of_a_cancelled_placement_reselects_the_row_it_could_not_delete(
         self,
     ):
-        handler, data, plan_view, write, cleanup = self._cleanup_failure_handler()
+        _handler, _data, plan_view, _write, cleanup = self._cleanup_failure_handler()
         self.assertEqual(plan_view.selected, set())
         self.assertIn("501", plan_view.pending_mutation_uids)
         cleanup(_failed())
@@ -11917,20 +11967,20 @@ class PlanViewActionHandlerToolRevisionGuardTests(_PlanViewActionHandlerFixture)
         self.assertNotIn("501", plan_view.pending_mutation_uids)
 
     def test_a_failed_cleanup_does_not_reselect_after_a_tool_change(self):
-        handler, data, plan_view, write, cleanup = self._cleanup_failure_handler()
+        _handler, _data, plan_view, _write, cleanup = self._cleanup_failure_handler()
         plan_view.tool_revision += 1
         cleanup(_failed())
         self.assertEqual(plan_view.selected, set())
         self.assertNotIn("501", plan_view.pending_mutation_uids)
 
     def test_a_failed_cleanup_does_not_reselect_after_a_newer_selection(self):
-        handler, data, plan_view, write, cleanup = self._cleanup_failure_handler()
+        _handler, _data, plan_view, _write, cleanup = self._cleanup_failure_handler()
         plan_view.set_selected_uids({"user-choice"})
         cleanup(_failed())
         self.assertEqual(plan_view.selected, {"user-choice"})
 
     def test_a_failed_cleanup_does_not_reselect_after_a_bid_switch(self):
-        handler, data, plan_view, write, cleanup = self._cleanup_failure_handler()
+        handler, _data, plan_view, _write, cleanup = self._cleanup_failure_handler()
         handler._ui_state = SimpleNamespace(
             active_page_uid="9", get_selected_bid_ref=lambda: BidRef("other.mdb", "8")
         )
@@ -11956,7 +12006,7 @@ class PlanViewActionHandlerPendingStateProjectionTests(_PlanViewActionHandlerFix
         return handler, plan_view, write, data
 
     def test_pending_changes_are_published_with_the_bid_identity_and_the_flag(self):
-        handler, plan_view, write, _data = self._handler()
+        handler, _plan_view, write, _data = self._handler()
         handler.on_set_negative(["t2", "t1"], True)
         pending_event = AppEvents.PENDING_PLAN_MUTATIONS_CHANGED
         self.assertEqual(
@@ -12138,7 +12188,7 @@ class PlanViewActionHandlerGeometryLeaseLifecycleTests(_PlanViewActionHandlerFix
         self.assertEqual(dependencies, tuple(sorted(dependencies)))
 
     def test_a_lease_granted_after_the_handler_is_gone_is_still_ended(self):
-        handler, plan_view, write, _data = self._handler()
+        handler, _plan_view, write, _data = self._handler()
         handler.on_geometry_edit_lease_requested(["t1"])
         handle, callback = self._grant(write)
         reference = weakref.ref(handler)
@@ -12233,7 +12283,7 @@ class PlanViewActionHandlerGeometryLeaseLifecycleTests(_PlanViewActionHandlerFix
         self.assertEqual(handler._geometry_edit_lease_request_id, "")
 
     def test_only_losing_the_edit_right_ends_the_lease(self):
-        handler, plan_view, write, _data = self._handler()
+        handler, _plan_view, write, _data = self._handler()
         handler.on_geometry_edit_lease_requested(["t1"])
         handle, callback = self._grant(write)
         callback(EditLeaseResult(True, handle=handle))
@@ -12368,7 +12418,7 @@ class PlanViewActionHandlerForwardMutationHistoryTests(_PlanViewActionHandlerFix
                     self.assertFalse(undo.can_redo())
 
     def test_history_keeps_submission_order_when_the_completions_arrive_reversed(self):
-        handler, plan_view, write, _data, undo = self._setup()
+        handler, _plan_view, write, _data, undo = self._setup()
         handler.on_set_negative(["t1"], True)
         handler.on_set_negative(["t2"], True)
         first, second = write.queued_properties[0][-1], write.queued_properties[1][-1]
@@ -12383,7 +12433,7 @@ class PlanViewActionHandlerForwardMutationHistoryTests(_PlanViewActionHandlerFix
         self.assertEqual(write.queued_properties[3][3], [("t1", False)])
 
     def test_an_accepted_forward_mutation_blocks_redo_until_it_is_terminal(self):
-        handler, plan_view, write, _data, undo = self._setup()
+        handler, _plan_view, write, _data, undo = self._setup()
         handler.on_set_negative(["t1"], True)
         write.queued_properties[0][-1](_committed())
         undo.undo()
@@ -12758,19 +12808,19 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
         return handler, plan_view, write, data, undo
 
     def _prepare(self, handler, **options):
-        arguments = dict(
-            old_updates=[("t1", False)],
-            plan_uids={"t1"},
-            takeoff_uids={"t1"},
-            page_uids=("p1",),
-        )
+        arguments = {
+            "old_updates": [("t1", False)],
+            "plan_uids": {"t1"},
+            "takeoff_uids": {"t1"},
+            "page_uids": ("p1",),
+        }
         arguments.update(options)
         return handler.prepare_sql_property_completion(
             self.BID, "takeoff_negative", [("t1", True)], **arguments
         )
 
     def test_history_records_the_committed_updates_and_their_dependencies(self):
-        handler, plan_view, write, _data, undo = self._setup()
+        handler, _plan_view, write, _data, undo = self._setup()
         dependency = ResourceRef("condition", "c1", 7)
         seen = []
 
@@ -12795,7 +12845,7 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
         )
 
     def test_without_committed_updates_history_replays_the_submitted_ones(self):
-        handler, plan_view, write, _data, undo = self._setup()
+        handler, _plan_view, write, _data, undo = self._setup()
         dependency = ResourceRef("condition", "c1", 7)
         complete, _abort = self._prepare(handler, dependency_resources=(dependency,))
         complete(_committed())
@@ -12814,11 +12864,11 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                 if via_abort and outcome == MutationOutcomeStatus.COMMITTED:
                     continue
                 with self.subTest(outcome=outcome.name, via_abort=via_abort):
-                    handler, plan_view, write, _data, undo = self._setup()
+                    handler, plan_view, _write, _data, undo = self._setup()
                     restored = []
                     complete, abort = self._prepare(
                         handler,
-                        restore=lambda: restored.append(True),
+                        restore=lambda *, restored=restored: restored.append(True),
                         owner_is_current=lambda: False,
                     )
                     plan_view.selected = set()
@@ -12843,11 +12893,11 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
     def test_a_current_owner_is_restored_by_a_failure_and_by_an_abort(self):
         for via_abort in (False, True):
             with self.subTest(via_abort=via_abort):
-                handler, plan_view, write, _data, undo = self._setup()
+                handler, plan_view, _write, _data, undo = self._setup()
                 restored = []
                 complete, abort = self._prepare(
                     handler,
-                    restore=lambda: restored.append(True),
+                    restore=lambda *, restored=restored: restored.append(True),
                     owner_is_current=lambda: True,
                 )
                 plan_view.selected = set()
@@ -12865,7 +12915,7 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
     def test_preserve_selection_restores_the_selection_the_edit_started_from(self):
         for outcome_committed in (False, True):
             with self.subTest(committed=outcome_committed):
-                handler, plan_view, write, _data, undo = self._setup()
+                handler, plan_view, _write, _data, _undo = self._setup()
                 plan_view.selected = {"t2"}
                 complete, _abort = self._prepare(handler, preserve_selection=True)
                 plan_view.selected = set()
@@ -12873,7 +12923,7 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                 self.assertEqual(plan_view.selected, {"t2"})
 
     def test_without_preserve_selection_the_edited_items_are_selected(self):
-        handler, plan_view, write, _data, undo = self._setup()
+        handler, plan_view, _write, _data, _undo = self._setup()
         plan_view.selected = {"t2"}
         complete, _abort = self._prepare(handler)
         plan_view.selected = set()
@@ -12895,7 +12945,7 @@ class PlanViewActionHandlerPlanContextTests(_PlanViewActionHandlerFixture):
         return handler, plan_view, state, bid
 
     def test_the_page_comes_from_the_plan_view_then_the_ui_state(self):
-        handler, plan_view, state, bid = self._context()
+        handler, plan_view, _state, bid = self._context()
         plan_view.current_page_uid = None
         self.assertTrue(handler._plan_context_is_current(bid, ("p1",)))
         self.assertFalse(handler._plan_context_is_current(bid, ("p2",)))
@@ -12922,7 +12972,7 @@ class PlanViewActionHandlerPlanContextTests(_PlanViewActionHandlerFixture):
         self.assertIs(handler._plan_context_is_current(bid, ()), False)
 
     def test_a_context_with_unchanged_page_identities_is_current(self):
-        handler, plan_view, state, bid = self._context()
+        handler, _plan_view, _state, bid = self._context()
         identities = handler._capture_page_identities(("p1",))
         self.assertIs(handler._plan_context_is_current(bid, ("p1",), identities), True)
         handler._data_svc.pages["p1"] = SimpleNamespace(uid="p1")
@@ -12978,7 +13028,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
     def test_a_committed_placement_with_the_wrong_identity_count_removes_the_preview(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
+        handler, data, plan_view, _write, undo, operation_id, callback, pending_uid = (
             self._placed()
         )
         with self.assertLogs(handler_module.logger, "ERROR") as logged:
@@ -13019,16 +13069,17 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
                 (
                     handler,
                     data,
-                    plan_view,
-                    write,
+                    _plan_view,
+                    _write,
                     undo,
                     operation_id,
                     callback,
                     pending_uid,
                 ) = self._placed()
-                with patch.object(
-                    messagebox_module, "_non_modal_warning"
-                ), self.assertLogs(handler_module.logger, "WARNING") as logged:
+                with (
+                    patch.object(messagebox_module, "_non_modal_warning"),
+                    self.assertLogs(handler_module.logger, "WARNING") as logged,
+                ):
                     callback(
                         self._result(
                             operation_id,
@@ -13048,9 +13099,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
     def test_a_failed_placement_of_another_bid_removes_its_preview_without_a_projection(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            data,
+            _plan_view,
+            _write,
+            undo,
+            operation_id,
+            callback,
+            _pending_uid,
+        ) = self._placed()
         handler._ui_state = SimpleNamespace(
             active_page_uid="9", get_selected_bid_ref=lambda: BidRef("other.mdb", "8")
         )
@@ -13073,7 +13131,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
                     handler,
                     data,
                     plan_view,
-                    write,
+                    _write,
                     undo,
                     operation_id,
                     callback,
@@ -13089,7 +13147,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
     def test_a_committed_placement_for_another_bid_registers_nothing_and_is_remembered(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
+        handler, data, plan_view, _write, undo, operation_id, callback, pending_uid = (
             self._placed()
         )
         data.add_takeoffs(
@@ -13110,9 +13168,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
     def test_a_committed_placement_on_a_replaced_page_registers_nothing_and_is_remembered(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            data,
+            _plan_view,
+            _write,
+            undo,
+            operation_id,
+            callback,
+            _pending_uid,
+        ) = self._placed()
         data.pages["9"] = SimpleNamespace(uid="9")
         data.add_takeoffs(
             [Takeoff(uid="501", condition_uid="42", page_uid="9", position=[1.0, 2.0])]
@@ -13123,9 +13188,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         self.assertEqual(handler._completed_sql_mutation_ids, {operation_id})
 
     def test_a_selection_made_while_the_placement_ran_is_kept(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            _handler,
+            data,
+            plan_view,
+            _write,
+            undo,
+            operation_id,
+            callback,
+            _pending_uid,
+        ) = self._placed()
         plan_view.set_selected_uids({"user-choice"})
         data.add_takeoffs(
             [Takeoff(uid="501", condition_uid="42", page_uid="9", position=[1.0, 2.0])]
@@ -13135,9 +13207,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         self.assertEqual(undo.count, 1)
 
     def test_a_cancelled_placement_whose_previews_were_all_deleted_ends_silently(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            _data,
+            _plan_view,
+            _write,
+            undo,
+            operation_id,
+            callback,
+            pending_uid,
+        ) = self._placed()
         handler.on_elements_deleted([pending_uid])
         events_before = len(self._changed_events(handler))
         with self.assertNoLogs(handler_module.logger, "WARNING"):
@@ -13165,9 +13244,10 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         operation_id, callback = write.queued_takeoff_callbacks[0]
         first, second = list(data.takeoffs)
         handler.on_elements_deleted([first])
-        with patch.object(messagebox_module, "_non_modal_warning"), self.assertLogs(
-            handler_module.logger, "WARNING"
-        ) as logged:
+        with (
+            patch.object(messagebox_module, "_non_modal_warning"),
+            self.assertLogs(handler_module.logger, "WARNING") as logged,
+        ):
             callback(
                 self._result(
                     operation_id,
@@ -13187,9 +13267,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
     def test_deleting_a_preview_together_with_a_real_takeoff_deletes_only_the_real_one(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            data,
+            _plan_view,
+            write,
+            _undo,
+            operation_id,
+            _callback,
+            pending_uid,
+        ) = self._placed()
         data.takeoffs["t1"] = Takeoff(
             uid="t1", condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
         )
@@ -13200,7 +13287,7 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         self.assertNotIn(pending_uid, data.takeoffs)
 
     def test_hiding_previews_removes_only_those_of_the_active_bid(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
+        handler, data, plan_view, _write, undo, operation_id, _callback, pending_uid = (
             self._placed()
         )
         handler._ui_state = SimpleNamespace(
@@ -13225,9 +13312,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         self.assertEqual(len(handler._event_bus.events), events_after)
 
     def test_hiding_previews_without_an_active_bid_removes_them_silently(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            data,
+            _plan_view,
+            _write,
+            _undo,
+            _operation_id,
+            _callback,
+            _pending_uid,
+        ) = self._placed()
         handler._ui_state = SimpleNamespace(
             active_page_uid=None, get_selected_bid_ref=lambda: None
         )
@@ -13237,9 +13331,16 @@ class PlanViewActionHandlerPlacementCompletionTests(_PlanViewActionHandlerFixtur
         self.assertEqual(len(self._changed_events(handler)), events_before)
 
     def test_invalidating_placements_forgets_them_and_frees_their_history_tokens(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            handler,
+            data,
+            _plan_view,
+            _write,
+            undo,
+            _operation_id,
+            _callback,
+            _pending_uid,
+        ) = self._placed()
         self.assertEqual(len(undo.forward_mutations), 1)
         handler.invalidate_pending_takeoff_placements()
         self.assertEqual(handler._pending_takeoff_placements, {})
@@ -13270,7 +13371,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
         data.takeoffs["t1"] = Takeoff(
             uid="t1", condition_uid="c1", page_uid="p1", position=[0.0, 0.0, 96.0, 0.0]
         )
-        handler, plan_view, write, _data, undo = self._sql(data)
+        handler, _plan_view, write, _data, undo = self._sql(data)
         handler.on_positions_flushed(
             [("t1", [0.0, 0.0, 96.0, 0.0], [0.0, 0.0, 120.0, 0.0])], []
         )
@@ -13303,7 +13404,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
             position=[0.0, 0.0],
             rotation=0.0,
         )
-        handler, plan_view, write, _data, undo = self._sql(data)
+        handler, _plan_view, write, _data, undo = self._sql(data)
         handler.on_group_rotation_flushed(
             [("t1", [0.0, 0.0], [3.0, 4.0])], [], [("t1", 0.0, 45.0)]
         )
@@ -13365,14 +13466,14 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
     def test_sql_delete_history_restores_the_family_and_redeletes_the_new_identities(
         self,
     ):
-        handler, plan_view, write, data, undo = self._deleted_family()
+        handler, _plan_view, write, _data, undo = self._deleted_family()
         handler.on_elements_deleted(["parent"])
         self.assertEqual(write.queued_deletes[0][2], ["parent", "hole"])
         self.assertEqual(undo.count, 0)
         write.queued_deletes[0][-1](_committed())
         self.assertEqual(undo.count, 1)
         undo.undo()
-        database_id, payload, options, restored = write.queued_pastes[0]
+        database_id, payload, _options, restored = write.queued_pastes[0]
         self.assertEqual(database_id, "bid.mdb")
         self.assertEqual(payload.takeoff_source_uids, ("parent", "hole"))
         self.assertEqual(payload.source_bid_uid, "7")
@@ -13407,7 +13508,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
     def test_sql_delete_history_leaves_the_targets_suspended_when_the_restore_fails(
         self,
     ):
-        handler, plan_view, write, data, undo = self._deleted_family()
+        handler, _plan_view, write, _data, undo = self._deleted_family()
         handler.on_elements_deleted(["parent"])
         write.queued_deletes[0][-1](_committed())
         undo.undo()
@@ -13420,7 +13521,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
     def test_sql_paste_history_redo_replays_the_payload_and_rebinds_the_new_identity(
         self,
     ):
-        handler, plan_view, write, data, undo = self._sql()
+        handler, plan_view, write, _data, undo = self._sql()
         plan_view.intelligent_paste_enabled = False
         handler._clipboard_svc = FakeClipboard([self._copied_takeoff()])
         handler.on_paste_requested()
@@ -13444,7 +13545,7 @@ class PlanViewActionHandlerSqlHistoryReplayTests(_PlanViewActionHandlerFixture):
         self.assertTrue(undo.takeoff_targets[0].available)
 
     def test_a_failed_sql_paste_undo_keeps_the_targets_available(self):
-        handler, plan_view, write, data, undo = self._sql()
+        handler, plan_view, write, _data, undo = self._sql()
         plan_view.intelligent_paste_enabled = False
         handler._clipboard_svc = FakeClipboard([self._copied_takeoff()])
         handler.on_paste_requested()
@@ -13524,7 +13625,7 @@ class PlanViewActionHandlerGeometryLeaseRequestTests(_PlanViewActionHandlerFixtu
         }
         for name, change in cases.items():
             with self.subTest(case=name):
-                handler, plan_view, write, _data, handle = self._held()
+                handler, _plan_view, write, _data, handle = self._held()
                 change(handler)
                 handler.on_geometry_edit_lease_requested(["t1"])
                 self.assertEqual(write.ended_edit_leases, [handle])
@@ -13532,7 +13633,7 @@ class PlanViewActionHandlerGeometryLeaseRequestTests(_PlanViewActionHandlerFixtu
                 self.assertIsNone(handler._geometry_edit_lease_handle)
 
     def test_an_empty_selection_ends_the_lease_without_looking_at_the_bid(self):
-        handler, plan_view, write, _data, handle = self._held()
+        handler, _plan_view, write, _data, handle = self._held()
         handler._ui_state = SimpleNamespace(
             get_selected_bid_ref=lambda: BidRef("bid.mdb", "not-a-number")
         )
@@ -13660,13 +13761,13 @@ class PlanViewActionHandlerOverlayRectGuardTests(_PlanViewActionHandlerFixture):
         return self._overlay_handler(data, deferred), data, deferred
 
     def test_the_answer_is_a_bool_for_every_outcome(self):
-        handler, data, deferred = self._handler()
+        handler, _, _ = self._handler()
         self.assertIs(handler.save_current_page_overlay_rect((1, 2, 3, 4)), True)
-        handler, data, deferred = self._handler(
+        handler, _, _ = self._handler(
             deferred=FakeDeferredPersistence(accepts_writes=False)
         )
         self.assertIs(handler.save_current_page_overlay_rect((1, 2, 3, 4)), False)
-        handler, data, deferred = self._handler()
+        handler, _data, _deferred = self._handler()
         handler._ui_access_manager.allowed_features.clear()
         self.assertIs(handler.save_current_page_overlay_rect((1, 2, 3, 4)), False)
 
@@ -13863,7 +13964,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         return handler, plan_view, write, ann_write, undo, data
 
     def test_pure_edits_use_their_dedicated_save_not_the_geometry_executor(self):
-        handler, plan_view, write, ann_write, undo, data = self._handler()
+        handler, _plan_view, write, ann_write, undo, _data = self._handler()
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertEqual(len(write.position_calls), 1)
         handler.on_group_rotation_flushed([], [], [("t1", 0.0, 45.0)])
@@ -13880,7 +13981,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         self.assertEqual(undo.count, 3)
 
     def test_mixed_edits_use_one_scoped_geometry_executor_call(self):
-        handler, plan_view, write, ann_write, undo, data = self._handler()
+        handler, _plan_view, write, _ann_write, undo, _data = self._handler()
         handler.on_positions_flushed(
             [("t1", [0.0, 0.0], [5.0, 6.0])],
             [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [3.0, 3.0, 4.0, 4.0])],
@@ -13905,7 +14006,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         self.assertEqual(undo.count, 1)
 
     def test_a_group_edit_lists_the_positioned_then_the_rotated_takeoffs(self):
-        handler, plan_view, write, ann_write, undo, data = self._handler()
+        handler, _plan_view, write, _ann_write, _undo, _data = self._handler()
         handler.on_group_rotation_flushed(
             [("t1", [0.0, 0.0], [5.0, 6.0])], [], [("t2", 0.0, 45.0)]
         )
@@ -13928,7 +14029,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         )
 
     def test_the_dedicated_saves_report_a_strict_bool(self):
-        handler, plan_view, write, ann_write, undo, data = self._handler()
+        handler, _plan_view, write, _ann_write, _undo, _data = self._handler()
         before = (len(write.position_calls), len(write.rotation_calls))
         self.assertIs(handler._save_takeoff_positions_fast("bid.mdb", []), True)
         self.assertIs(handler._save_takeoff_rotations_fast("bid.mdb", []), True)
@@ -13957,7 +14058,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         )
 
     def test_the_dedicated_saves_do_not_publish_when_the_write_fails(self):
-        handler, plan_view, write, ann_write, undo, data = self._handler()
+        handler, _plan_view, write, _ann_write, _undo, data = self._handler()
         write.save_takeoff_positions = lambda *args, **options: False
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertEqual(handler._event_bus.events, [])
@@ -13991,7 +14092,7 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         return handler, write, data, undo
 
     def test_a_negative_flag_edit_is_scoped_to_the_pages_of_its_takeoffs(self):
-        handler, write, data, undo = self._handler()
+        handler, write, _data, undo = self._handler()
         handler.on_set_negative(["t1", "t2"], True)
         self.assertEqual(
             write.local_property_options,
@@ -14011,7 +14112,7 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         )
 
     def test_an_area_edit_depends_on_the_new_and_the_replaced_areas(self):
-        handler, write, data, undo = self._handler()
+        handler, write, _data, _undo = self._handler()
         handler.on_assign_to_area(["t1"])
         self.assertEqual(write.local_property_options[0]["kind"], "takeoff_area")
         self.assertEqual(write.local_property_options[0]["page_uids"], ("p1",))
@@ -14021,7 +14122,7 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         )
 
     def test_a_condition_edit_depends_on_the_new_and_the_replaced_conditions(self):
-        handler, write, data, undo = self._handler()
+        handler, write, _data, undo = self._handler()
         handler.on_reassign_condition(["t1"], "c9")
         self.assertEqual(write.local_property_options[0]["kind"], "takeoff_condition")
         self.assertEqual(write.local_property_options[0]["page_uids"], ("p1",))
@@ -14036,14 +14137,14 @@ class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture
         )
 
     def test_a_curve_edit_is_scoped_to_its_pages(self):
-        handler, write, data, undo = self._handler()
+        handler, write, _data, _undo = self._handler()
         handler.on_set_curved(["t1", "t2"], False)
         self.assertEqual(write.local_property_options[0]["kind"], "takeoff_curve")
         self.assertEqual(write.local_property_options[0]["page_uids"], ("p1", "9"))
         self.assertEqual(write.local_property_options[0]["publish"], False)
 
     def test_a_condition_text_edit_is_scoped_to_its_pages(self):
-        handler, write, data, undo = self._handler()
+        handler, write, _data, _undo = self._handler()
         handler.on_condition_text_properties_flushed(
             [("t2", "name", {"name_font_bold": False}, {"name_font_bold": True})]
         )
@@ -14179,7 +14280,7 @@ class PlanViewActionHandlerForwardOrderingTests(_SqlFlowFixture):
     """History keeps submission order for every flow, and a forward mutation whose
     Page was replaced before it committed records nothing."""
 
-    EXPECTED_UNDO_OF_B = {
+    EXPECTED_UNDO_OF_B: ClassVar[dict] = {
         "geometry": "t2",
         "properties": "t2",
         "delete": "t2",
@@ -14236,12 +14337,20 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
                     self._start(name, "A", handler, plan_view, write, data)
                     pending = set(plan_view.pending_mutation_uids)
                     callback = {
-                        "geometry": lambda: write.queued_geometry[-1][-1],
-                        "properties": lambda: write.queued_properties[-1][-1],
-                        "delete": lambda: write.queued_deletes[-1][-1],
-                        "paste": lambda: write.queued_pastes[-1][-1],
-                        "annotation": lambda: write.queued_pastes[-1][-1],
-                        "placement": lambda: write.queued_takeoff_callbacks[-1][1],
+                        "geometry": lambda *, write=write: write.queued_geometry[-1][
+                            -1
+                        ],
+                        "properties": lambda *, write=write: write.queued_properties[
+                            -1
+                        ][-1],
+                        "delete": lambda *, write=write: write.queued_deletes[-1][-1],
+                        "paste": lambda *, write=write: write.queued_pastes[-1][-1],
+                        "annotation": lambda *, write=write: write.queued_pastes[-1][
+                            -1
+                        ],
+                        "placement": lambda *, write=write: (
+                            write.queued_takeoff_callbacks[-1][1]
+                        ),
                     }[name]()
                     operation_id = (
                         write.queued_takeoff_callbacks[-1][0]
@@ -14293,7 +14402,7 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
         }
         for name, (method, act) in cases.items():
             with self.subTest(flow=name):
-                handler, plan_view, write, data, undo = self._flow_setup()
+                handler, _plan_view, write, _data, undo = self._flow_setup()
 
                 def broken(*args, **kwargs):
                     raise RuntimeError("queue unavailable")
@@ -14305,7 +14414,7 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
                 self.assertTrue(undo.can_undo() is False)
 
     def test_a_property_queue_failure_other_than_the_lock_restores_the_edit(self):
-        handler, plan_view, write, data, undo = self._flow_setup()
+        handler, plan_view, write, _data, undo = self._flow_setup()
         plan_view.selected = {"t1"}
 
         def broken(*args, **kwargs):
@@ -14319,7 +14428,7 @@ class PlanViewActionHandlerLateCompletionTests(_SqlFlowFixture):
         self.assertEqual(plan_view.selected, {"t1"})
 
     def test_a_property_edit_ends_a_held_geometry_lease(self):
-        handler, plan_view, write, data, undo = self._flow_setup()
+        handler, plan_view, write, _data, _undo = self._flow_setup()
         plan_view.selected = {"t1"}
         handler.on_geometry_edit_lease_requested(["t1"])
         handle, callback = PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(
@@ -14396,7 +14505,7 @@ class PlanViewActionHandlerSqlGeometrySelectionTests(_PlanViewActionHandlerFixtu
         self.assertEqual(undo.count, 1)
 
     def test_a_failed_annotation_only_move_restores_the_annotation_preview(self):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, write, _undo = self._handler()
         _takeoff_changes, annotation_changes = self._changes()
         handler.on_positions_flushed([], annotation_changes)
         write.queued_geometry[0][-1](_failed())
@@ -14404,14 +14513,14 @@ class PlanViewActionHandlerSqlGeometrySelectionTests(_PlanViewActionHandlerFixtu
         self.assertEqual(plan_view.restored_rotations, [])
 
     def test_a_failed_rotation_only_move_restores_only_the_rotation_preview(self):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, write, _undo = self._handler()
         handler.on_rotations_flushed([("t1", 0.0, 90.0)])
         write.queued_geometry[0][-1](_failed())
         self.assertEqual(plan_view.restored_positions, [])
         self.assertEqual(plan_view.restored_rotations, [[("t1", 0.0, 90.0)]])
 
     def test_a_failed_move_without_edit_access_restores_the_selection_only(self):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, write, _undo = self._handler()
         takeoff_changes, annotation_changes = self._changes()
         handler.on_positions_flushed(takeoff_changes, annotation_changes)
         plan_view.selected = set()
@@ -14445,7 +14554,7 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
         return handler, plan_view, write, data, handle
 
     def test_the_lease_is_consumed_by_a_write_on_exactly_its_resources(self):
-        handler, plan_view, write, data, handle = self._handler()
+        handler, plan_view, write, _data, handle = self._handler()
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertIs(write.queued_geometry[0][2]["edit_lease_handle"], handle)
         self.assertEqual(write.ended_edit_leases, [])
@@ -14455,13 +14564,13 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_other_resources_with_the_same_dependencies_do_not_reuse_the_lease(self):
-        handler, plan_view, write, data, handle = self._handler()
+        handler, _plan_view, write, _data, handle = self._handler()
         handler.on_positions_flushed([("t3", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertEqual(write.ended_edit_leases, [handle])
         self.assertIsNone(write.queued_geometry[0][2]["edit_lease_handle"])
 
     def test_the_same_resources_with_other_dependencies_do_not_reuse_the_lease(self):
-        handler, plan_view, write, data, handle = self._handler()
+        handler, _plan_view, write, data, handle = self._handler()
         data.takeoffs["t1"].condition_uid = "c9"
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertEqual(write.ended_edit_leases, [handle])
@@ -14679,7 +14788,7 @@ class PlanViewActionHandlerRealPayloadContractTests(_PlanViewActionHandlerFixtur
         return handler, plan_view, write, data, undo
 
     def test_every_geometry_and_property_entry_point_passes_the_real_dtos(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, undo = self._handler()
         steps = (
             lambda: handler.on_positions_flushed(
                 [
@@ -14747,7 +14856,7 @@ class PlanViewActionHandlerRealPayloadContractTests(_PlanViewActionHandlerFixtur
         self.assertEqual(len(write.validated), 30)
 
     def test_deletes_pastes_and_placements_pass_the_real_dtos_and_replay(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, _undo = self._handler()
         handler.on_elements_deleted(["t1", "a1_text"])
         write.callbacks[-1](_committed())
         handler._clipboard_svc = FakeClipboard(
@@ -14816,7 +14925,7 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
     and in the SQL (queued) mode, and a positive control proves the command writes."""
 
     PREVIEW = "pending:takeoff-placement:00000000-0000-4000-8000-000000000000:0"
-    COMMANDS = {
+    COMMANDS: ClassVar[dict] = {
         "assign to area": lambda h, uid: h.on_assign_to_area([uid]),
         "reassign condition": lambda h, uid: h.on_reassign_condition([uid], "c9"),
         "set negative": lambda h, uid: h.on_set_negative([uid], True),
@@ -14895,9 +15004,9 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
                         self.assertEqual(undo.count, 0)
 
     def test_the_page_scope_lists_each_known_page_once(self):
-        for command_name, command in self.COMMANDS.items():
+        for command_name in self.COMMANDS:
             with self.subTest(command=command_name):
-                handler, write, data, undo = self._handler(True)
+                handler, write, data, _undo = self._handler(True)
                 data.takeoffs["t2"] = Takeoff(
                     uid="t2",
                     condition_uid="c1",
@@ -14914,12 +15023,18 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
                 )
                 command_uids = ["t1", "t2", "t3"]
                 {
-                    "assign to area": lambda: handler.on_assign_to_area(command_uids),
-                    "reassign condition": lambda: handler.on_reassign_condition(
-                        command_uids, "c9"
+                    "assign to area": lambda *, command_uids=command_uids, handler=handler: (
+                        handler.on_assign_to_area(command_uids)
                     ),
-                    "set negative": lambda: handler.on_set_negative(command_uids, True),
-                    "set curved": lambda: handler.on_set_curved(command_uids, True),
+                    "reassign condition": lambda *, command_uids=command_uids, handler=handler: (
+                        handler.on_reassign_condition(command_uids, "c9")
+                    ),
+                    "set negative": lambda *, command_uids=command_uids, handler=handler: (
+                        handler.on_set_negative(command_uids, True)
+                    ),
+                    "set curved": lambda *, command_uids=command_uids, handler=handler: (
+                        handler.on_set_curved(command_uids, True)
+                    ),
                 }[command_name]()
                 self.assertEqual(
                     write.queued_properties[0][4]["page_uids"], ("p1", "9")
@@ -14928,7 +15043,7 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
     def test_commands_do_not_scope_a_write_to_an_empty_page_uid(self):
         for command_name in ("assign to area", "reassign condition", "set negative"):
             with self.subTest(command=command_name):
-                handler, write, data, undo = self._handler(True)
+                handler, write, data, _undo = self._handler(True)
                 data.takeoffs["t4"] = Takeoff(
                     uid="t4",
                     condition_uid="c1",
@@ -14938,11 +15053,15 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
                 )
                 uids = ["t1", "t4"]
                 {
-                    "assign to area": lambda: handler.on_assign_to_area(uids),
-                    "reassign condition": lambda: handler.on_reassign_condition(
-                        uids, "c9"
+                    "assign to area": lambda *, handler=handler, uids=uids: (
+                        handler.on_assign_to_area(uids)
                     ),
-                    "set negative": lambda: handler.on_set_negative(uids, True),
+                    "reassign condition": lambda *, handler=handler, uids=uids: (
+                        handler.on_reassign_condition(uids, "c9")
+                    ),
+                    "set negative": lambda *, handler=handler, uids=uids: (
+                        handler.on_set_negative(uids, True)
+                    ),
                 }[command_name]()
                 self.assertEqual(write.queued_properties[0][4]["page_uids"], ("p1",))
 
@@ -14959,7 +15078,7 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
     def test_curving_skips_takeoffs_without_a_segment_and_keeps_only_its_end_points(
         self,
     ):
-        handler, write, data, undo = self._handler(True)
+        handler, write, data, _undo = self._handler(True)
         data.takeoffs["short"] = Takeoff(
             uid="short", condition_uid="c1", page_uid="9", position=[1.0, 2.0, 3.0]
         )
@@ -15000,7 +15119,7 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
     def test_reassigning_ignores_takeoffs_whose_condition_is_unknown_when_expanding_areas(
         self,
     ):
-        handler, write, data, undo = self._handler(True)
+        handler, write, data, _undo = self._handler(True)
         data.takeoffs["orphan"] = Takeoff(
             uid="orphan",
             condition_uid="no-such-condition",
@@ -15016,7 +15135,7 @@ class PlanViewActionHandlerInterimOutcomeTests(_SqlFlowFixture):
     """Uncertain-commit recovery: COMMIT_STATUS_UNKNOWN and COMMITTED_PROJECTION_FAILED
     never end a forward mutation; the terminal result that follows does."""
 
-    CALLBACKS = {
+    CALLBACKS: ClassVar[dict] = {
         "geometry": lambda w: w.queued_geometry[-1][-1],
         "properties": lambda w: w.queued_properties[-1][-1],
         "delete": lambda w: w.queued_deletes[-1][-1],
@@ -15063,7 +15182,7 @@ class PlanViewActionHandlerInterimOutcomeTests(_SqlFlowFixture):
     def test_a_property_edit_without_a_restore_callback_still_restores_the_selection(
         self,
     ):
-        handler, plan_view, write, data, undo = self._flow_setup()
+        handler, plan_view, _write, _data, _undo = self._flow_setup()
         plan_view.selected = {"t1"}
         complete, _abort = handler.prepare_sql_property_completion(
             BidRef("bid.mdb", "7"),
@@ -15081,7 +15200,7 @@ class PlanViewActionHandlerInterimOutcomeTests(_SqlFlowFixture):
     def test_a_failed_property_edit_does_not_restore_the_editor_without_edit_access(
         self,
     ):
-        handler, plan_view, write, data, undo = self._flow_setup()
+        handler, plan_view, _write, _data, _undo = self._flow_setup()
         restored = []
         complete, _abort = handler.prepare_sql_property_completion(
             BidRef("bid.mdb", "7"),
@@ -15099,7 +15218,7 @@ class PlanViewActionHandlerInterimOutcomeTests(_SqlFlowFixture):
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_a_property_completion_without_history_updates_records_nothing(self):
-        handler, plan_view, write, data, undo = self._flow_setup()
+        handler, _plan_view, _write, _data, undo = self._flow_setup()
         complete, _abort = handler.prepare_sql_property_completion(
             BidRef("bid.mdb", "7"),
             "takeoff_negative",
@@ -15159,7 +15278,7 @@ class PlanViewActionHandlerHistoryParentTests(_PlanViewActionHandlerFixture):
     def test_a_restored_backout_follows_the_current_identity_of_its_surviving_parent(
         self,
     ):
-        handler, plan_view, write, data, undo = self._deleted_hole()
+        _handler, _plan_view, write, data, undo = self._deleted_hole()
         self.assertEqual(write.queued_deletes[0][2], ["H"])
         self._replace_parent(data, undo, "P2")
         undo.undo()
@@ -15169,14 +15288,14 @@ class PlanViewActionHandlerHistoryParentTests(_PlanViewActionHandlerFixture):
         self.assertEqual(payload.takeoff_external_parent_sources, ("H",))
 
     def test_a_restored_backout_with_an_unchanged_parent_keeps_the_parent_uid(self):
-        handler, plan_view, write, data, undo = self._deleted_hole()
+        _handler, _plan_view, write, _data, undo = self._deleted_hole()
         undo.undo()
         payload = write.queued_pastes[0][1]
         self.assertEqual(payload.takeoff_specs[0].parent_uid, "P")
         self.assertEqual(payload.takeoff_external_parent_sources, ("H",))
 
     def test_the_restore_refuses_to_run_when_the_parent_target_is_unavailable(self):
-        handler, plan_view, write, data, undo = self._deleted_hole()
+        _handler, _plan_view, write, _data, undo = self._deleted_hole()
         for target in undo.takeoff_targets:
             if target.uid == "P":
                 target.available = False
@@ -15185,13 +15304,13 @@ class PlanViewActionHandlerHistoryParentTests(_PlanViewActionHandlerFixture):
         self.assertEqual(write.queued_pastes, [])
 
     def test_a_parent_that_moved_to_another_page_refuses_the_restore(self):
-        handler, plan_view, write, data, undo = self._deleted_hole()
+        _handler, _plan_view, _write, data, undo = self._deleted_hole()
         data.takeoffs["P"].page_uid = "9"
         with self.assertRaisesRegex(ValueError, "no longer owns its Page"):
             undo.undo()
 
     def test_a_deleted_family_needs_no_parent_target(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, undo = self._handler()
         handler.on_elements_deleted(["P"])
         write.queued_deletes[0][-1](_committed())
         self.assertEqual({t.uid for t in undo.takeoff_targets}, {"P", "H"})
@@ -15230,7 +15349,7 @@ class PlanViewActionHandlerHistoryParentTests(_PlanViewActionHandlerFixture):
     def test_a_pasted_backout_replays_against_the_current_identity_of_its_existing_parent(
         self,
     ):
-        handler, plan_view, write, data, undo = self._pasted_backout(False)
+        _handler, _plan_view, write, data, undo = self._pasted_backout(False)
         self.assertEqual(
             write.queued_pastes[0][1].takeoff_external_parent_sources, ("src-hole",)
         )
@@ -15248,7 +15367,7 @@ class PlanViewActionHandlerPlacementGuardTests(_PlanViewActionHandlerFixture):
     nothing without their right, a Bid, a page or valid arguments, in the Access and
     in the SQL mode; the positive control proves each one writes."""
 
-    NAMED_VIEW = [13.0, 14.0, 1.0, 2.0, 13.0, 2.0, 1.0, 14.0, 0.0]
+    NAMED_VIEW: ClassVar[list] = [13.0, 14.0, 1.0, 2.0, 13.0, 2.0, 1.0, 14.0, 0.0]
 
     def _handler(self, sql):
         data = FakeProjectData()
@@ -15341,10 +15460,10 @@ class PlanViewActionHandlerPlacementGuardTests(_PlanViewActionHandlerFixture):
                 )
                 no_bid = {"get_selected_bid_ref": lambda: None, "active_page_uid": "p1"}
                 breakers = {
-                    "no right": lambda h: h._ui_access_manager.allowed_features.difference_update(
-                        right
+                    "no right": lambda h, *, right=right: (
+                        h._ui_access_manager.allowed_features.difference_update(right)
                     ),
-                    "no bid": lambda h: setattr(
+                    "no bid": lambda h, *, no_bid=no_bid: setattr(
                         h, "_ui_state", SimpleNamespace(**no_bid)
                     ),
                 }
@@ -15365,7 +15484,7 @@ class PlanViewActionHandlerPlacementGuardTests(_PlanViewActionHandlerFixture):
     def test_a_text_annotation_takes_its_colour_from_an_integer_font_colour_only(self):
         for font_color, expected in ((0x336699, "#996633"), ("#112233", None)):
             with self.subTest(font_color=font_color):
-                handler, write, ann_write, undo = self._handler(False)
+                handler, _write, ann_write, _undo = self._handler(False)
                 default = build_placed_annotation_spec(
                     "text", "p1", [1.0, 2.0, 5.0, 6.0]
                 ).color
@@ -15440,12 +15559,12 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         for sql in (False, True):
             for name, change in cases.items():
                 with self.subTest(sql=sql, missing=name):
-                    handler, plan_view, write, data, undo = self._handler(sql)
+                    handler, _, write, data, undo = self._handler(sql)
                     change(handler, data)
                     handler.on_elements_deleted(["S"])
                     self.assertEqual(_write_count(write), 0)
             with self.subTest(sql=sql, items="none"):
-                handler, plan_view, write, data, undo = self._handler(sql)
+                handler, _plan_view, write, data, undo = self._handler(sql)
                 handler.on_elements_deleted([])
                 handler.on_elements_deleted(["nothing"])
                 handler.on_elements_deleted(["n1_note"])
@@ -15453,7 +15572,7 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(undo.count, 0)
 
     def test_a_sql_delete_queues_the_family_the_annotations_and_every_dependency(self):
-        handler, plan_view, write, data, undo = self._handler(sql=True)
+        handler, plan_view, write, _data, _undo = self._handler(sql=True)
         plan_view.selected = {"P", "a1_rect"}
         handler.on_elements_deleted(["P", "a1_rect"])
         database_id, bid_uid, takeoff_uids, annotations, options, _callback = (
@@ -15479,7 +15598,7 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.selected, set())
 
     def test_the_local_mixed_delete_is_scoped_to_its_pages_and_dependencies(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, _undo = self._handler()
         handler.on_elements_deleted(["P", "a1_rect"])
         (record,) = write.local_deletes
         self.assertEqual(
@@ -15502,33 +15621,33 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         self.assertEqual(record[4]["publish_database_refreshed_after_write"], False)
 
     def test_only_a_lone_takeoff_with_supported_extras_takes_the_fast_local_path(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _, write, data, _ = self._handler()
         handler.on_elements_deleted(["S"])
         self.assertEqual(write.local_deletes, [])
         self.assertEqual(write.delete_calls, [("bid.mdb", ["S"], False)])
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _, write, data, _ = self._handler()
         data.extras["S"] = {"UnsupportedColumn": "x"}
         handler.on_elements_deleted(["S"])
         self.assertEqual(len(write.local_deletes), 1)
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _, write, data, _ = self._handler()
         handler.on_elements_deleted(["P"])
         self.assertEqual(len(write.local_deletes), 1)
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _, write, data, _ = self._handler()
         handler.on_elements_deleted(["H"])
         self.assertEqual(write.local_deletes, [])
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, data, _undo = self._handler()
         handler.on_elements_deleted(["S", "H"])
         self.assertEqual(write.local_deletes, [])
 
     def test_a_child_with_no_parent_uid_is_deleted_alone_on_the_fast_path(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, data, _undo = self._handler()
         data.takeoffs["H"].parent_uid = None
         handler.on_elements_deleted(["H"])
         self.assertEqual(write.local_deletes, [])
         self.assertEqual(write.delete_calls, [("bid.mdb", ["H"], False)])
 
     def test_the_insert_fast_path_reports_nothing_when_no_identity_comes_back(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, data, _undo = self._handler()
         spec = InsertTakeoffSpec(
             condition_uid="c1", page_uid="p1", area_uid="0", position=[1.0, 2.0]
         )
@@ -15565,7 +15684,7 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
     def test_a_mixed_batch_of_supported_and_unsupported_extras_needs_a_full_refresh(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, _undo = self._handler()
         supported = InsertTakeoffSpec(
             condition_uid="c1",
             page_uid="p1",
@@ -15591,7 +15710,7 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         self.assertEqual(write.calls[-1][3], True)
 
     def test_redoing_a_local_takeoff_insert_publishes_the_inserted_identities(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, undo = self._handler()
         write.next_uids = ["n1", "n2"]
         handler.on_takeoff_created("42", [1.0, 2.0], "9")
         undo.undo()
@@ -15669,7 +15788,7 @@ class PlanViewActionHandlerCopyTests(_PlanViewActionHandlerFixture):
         self.assertEqual(emitted, [])
 
     def test_copy_without_a_bid_still_copies_but_remembers_no_source(self):
-        handler, emitted = self._handler()
+        handler, _emitted = self._handler()
         handler._ui_state = SimpleNamespace(get_selected_bid_ref=lambda: None)
         handler.on_copy_requested(["P"])
         self.assertTrue(handler._clipboard_svc.has_content())
@@ -15701,9 +15820,11 @@ class PlanViewActionHandlerFlushGuardTests(_PlanViewActionHandlerFixture):
         )
         return handler, plan_view, write, undo, data
 
-    TAKEOFF = [("t1", [0.0, 0.0], [5.0, 6.0])]
-    ANNOTATION = [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [3.0, 3.0, 4.0, 4.0])]
-    ROTATION = [("t1", 0.0, 45.0)]
+    TAKEOFF: ClassVar[list] = [("t1", [0.0, 0.0], [5.0, 6.0])]
+    ANNOTATION: ClassVar[list] = [
+        ("a1", "rect", [1.0, 1.0, 2.0, 2.0], [3.0, 3.0, 4.0, 4.0])
+    ]
+    ROTATION: ClassVar[list] = [("t1", 0.0, 45.0)]
 
     def _refused(self, handler, plan_view, write, undo):
         self.assertEqual(_write_count(write), 0)
@@ -15877,7 +15998,7 @@ class PlanViewActionHandlerFlushGuardTests(_PlanViewActionHandlerFixture):
 class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixture):
     """Edge cases shared by the annotation text and style flush entry points."""
 
-    KINDS = {
+    KINDS: ClassVar[dict] = {
         "text": (
             "on_annotation_text_properties_flushed",
             "text_property_calls",
@@ -15921,7 +16042,7 @@ class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixtur
         for kind, (method, calls, _property_kind) in self.KINDS.items():
             for sql in (False, True):
                 with self.subTest(kind=kind, sql=sql):
-                    handler, plan_view, write, ann_write, undo = self._handler(sql)
+                    handler, plan_view, write, ann_write, _undo = self._handler(sql)
                     getattr(handler, method)([])
                     handler._data_svc.get_current_bid_file_path = lambda: ""
                     getattr(handler, method)(
@@ -15940,7 +16061,7 @@ class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixtur
                 ({"Text": "o", "Width": 1.0}, 1),
             ):
                 with self.subTest(kind=kind, old=old):
-                    handler, plan_view, write, ann_write, undo = self._handler(False)
+                    handler, _plan_view, _write, ann_write, undo = self._handler(False)
                     getattr(handler, method)(self._changes(kind, old=old))
                     self.assertEqual(len(getattr(ann_write, calls)), 1)
                     self.assertEqual(undo.count, expected_undo)
@@ -15953,7 +16074,7 @@ class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixtur
                 ({"Text": "o", "Width": 1.0}, 1),
             ):
                 with self.subTest(kind=kind, old=old):
-                    handler, plan_view, write, ann_write, undo = self._handler(True)
+                    handler, _plan_view, write, _ann_write, undo = self._handler(True)
                     getattr(handler, method)(self._changes(kind, old=old))
                     self.assertEqual(write.queued_properties[0][2], property_kind)
                     write.queued_properties[0][-1](_committed())
@@ -15962,7 +16083,7 @@ class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixtur
     def test_the_sql_page_scope_lists_each_known_page_once(self):
         for kind, (method, _calls, _property_kind) in self.KINDS.items():
             with self.subTest(kind=kind):
-                handler, plan_view, write, ann_write, undo = self._handler(True)
+                handler, plan_view, write, _ann_write, _undo = self._handler(True)
                 key = "Text" if kind == "text" else "Width"
                 value = "x" if kind == "text" else 1.0
                 changes = [
@@ -15981,7 +16102,7 @@ class PlanViewActionHandlerAnnotationFlushEdgeTests(_PlanViewActionHandlerFixtur
     def test_a_sql_edit_without_a_bid_falls_back_to_the_local_writer(self):
         for kind, (method, calls, _property_kind) in self.KINDS.items():
             with self.subTest(kind=kind):
-                handler, plan_view, write, ann_write, undo = self._handler(True)
+                handler, _plan_view, write, ann_write, _undo = self._handler(True)
                 handler._ui_state = SimpleNamespace(
                     active_page_uid="p1", get_selected_bid_ref=lambda: None
                 )
@@ -16041,7 +16162,7 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
     def test_placements_become_a_payload_for_the_active_bid(self):
         for sql in (False, True):
             with self.subTest(sql=sql):
-                handler, write, data = self._handler(sql)
+                handler, write, _data = self._handler(sql)
                 handler.on_paste_backouts_placed(
                     [self._placement(), self._placement(source_uid="", curve=1)],
                     "6",
@@ -16090,7 +16211,7 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
     def test_internal_parents_bind_nothing_and_a_missing_source_bid_means_the_active_bid(
         self,
     ):
-        handler, write, data = self._handler(True)
+        handler, write, _data = self._handler(True)
         handler.on_paste_backouts_placed(
             [
                 self._placement(
@@ -16108,21 +16229,21 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
     def test_a_backout_paste_needs_the_right_a_bid_and_placements(self):
         for sql in (False, True):
             with self.subTest(sql=sql, case="no right"):
-                handler, write, data = self._handler(sql)
+                handler, write, _ = self._handler(sql)
                 handler._ui_access_manager.allowed_features.discard(
                     Feature.PLACE_PLAN_ITEMS
                 )
                 handler.on_paste_backouts_placed([self._placement()], "6")
                 self.assertEqual(_write_count(write), 0)
             with self.subTest(sql=sql, case="no bid"):
-                handler, write, data = self._handler(sql)
+                handler, write, _ = self._handler(sql)
                 handler._ui_state = SimpleNamespace(
                     active_page_uid="p1", get_selected_bid_ref=lambda: None
                 )
                 handler.on_paste_backouts_placed([self._placement()], "6")
                 self.assertEqual(_write_count(write), 0)
             with self.subTest(sql=sql, case="no placements"):
-                handler, write, data = self._handler(sql)
+                handler, write, _data = self._handler(sql)
                 handler.on_paste_backouts_placed([], "6")
                 self.assertEqual(_write_count(write), 0)
 
@@ -16161,7 +16282,9 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
     ):
         for sql in (False, True):
             with self.subTest(sql=sql):
-                handler, plan_view, write, data, hole = self._external_hole_handler(sql)
+                handler, plan_view, write, _data, hole = self._external_hole_handler(
+                    sql
+                )
                 handler.on_paste_requested()
                 self.assertEqual(len(plan_view.resolution_requests), 1)
                 children, positions, conditions = plan_view.resolution_requests[0]
@@ -16178,14 +16301,16 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
     def test_an_unresolvable_parent_cancels_the_paste(self):
         for sql in (False, True):
             with self.subTest(sql=sql):
-                handler, plan_view, write, data, hole = self._external_hole_handler(sql)
+                handler, plan_view, write, _data, _hole = self._external_hole_handler(
+                    sql
+                )
                 plan_view.resolution = ([], False)
                 handler.on_paste_requested()
                 self.assertEqual(_write_count(write), 0)
                 self.assertEqual(plan_view.selected, set())
 
     def test_the_conditions_for_the_parent_search_follow_the_source_bid(self):
-        handler, plan_view, write, data, hole = self._external_hole_handler(True)
+        handler, plan_view, _write, _data, _hole = self._external_hole_handler(True)
         handler._clipboard_svc = FakeClipboard(
             handler._clipboard_svc.items, source_bid_uid="6"
         )
@@ -16231,7 +16356,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             handler.on_hotlink_placement_requested([9.0, 11.0], "p1")
 
     def test_a_placed_hot_link_keeps_its_named_view_as_a_history_target(self):
-        handler, plan_view, ann_write, data, undo, view = self._handler()
+        handler, _plan_view, _ann_write, _data, undo, _view = self._handler()
         self._place_hotlink(handler)
         targets = {(t.annotation_type, t.uid) for t in undo.annotation_targets}
         self.assertEqual(targets, {("hotlink", "ann-1"), ("namedview", "nv1")})
@@ -16239,16 +16364,18 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
     def test_redoing_a_hot_link_whose_named_view_is_gone_warns_and_inserts_nothing(
         self,
     ):
-        handler, plan_view, ann_write, data, undo, view = self._handler()
+        handler, plan_view, ann_write, _data, undo, _view = self._handler()
         self._place_hotlink(handler)
         undo.undo()
         for target in undo.annotation_targets:
             if target.annotation_type == "namedview":
                 target.available = False
         inserts = len(ann_write.insert_calls)
-        with patch.object(handler_module, "show_warning") as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                undo.redo()
+        with (
+            patch.object(handler_module, "show_warning") as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            undo.redo()
         warning.assert_called_once_with(
             plan_view,
             PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
@@ -16261,7 +16388,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
         self.assertEqual(len(ann_write.insert_calls), inserts)
 
     def test_redoing_a_hot_link_whose_named_view_is_intact_points_it_at_the_view(self):
-        handler, plan_view, ann_write, data, undo, view = self._handler()
+        handler, _plan_view, ann_write, _data, undo, _view = self._handler()
         self._place_hotlink(handler)
         undo.undo()
         ann_write.next_uids = ["ann-2"]
@@ -16280,9 +16407,11 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
         handler.on_elements_deleted(["hl1"])
         data.annotations = [_named_view_annotation("nv1", "Other")]
         data.annotations[0].page_uid = "9"
-        with patch.object(handler_module, "show_warning") as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                undo.undo()
+        with (
+            patch.object(handler_module, "show_warning") as warning,
+            self.assertRaises(AnnotationHistoryDependencyError),
+        ):
+            undo.undo()
         warning.assert_called_once_with(
             plan_view,
             PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY,
@@ -16307,7 +16436,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
             [(a.uid, a.annotation_type) for a in data.annotations if a.is_hotlink],
             [("hl-new", "hotlink")],
         )
-        restored = [a for a in data.annotations if a.is_hotlink][0]
+        restored = next(a for a in data.annotations if a.is_hotlink)
         self.assertEqual(restored.properties["BidPageViewUID"], "nv1")
 
 
@@ -16337,7 +16466,7 @@ class PlanViewActionHandlerSqlAnnotationCompletionTests(_PlanViewActionHandlerFi
     def test_a_selection_made_meanwhile_keeps_the_user_choice_but_history_is_recorded(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, plan_view, write, _data, undo = self._handler()
         handler.on_text_annotation_created(
             [1.0, 2.0, 5.0, 6.0], "p1", {"Text": "Delayed"}
         )
@@ -16349,7 +16478,7 @@ class PlanViewActionHandlerSqlAnnotationCompletionTests(_PlanViewActionHandlerFi
         self.assertEqual(undo.count, 1)
 
     def test_the_inserted_annotation_is_selected_and_the_tool_reactivated_once(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, plan_view, write, _data, _undo = self._handler()
         handler.on_text_annotation_created(
             [1.0, 2.0, 5.0, 6.0], "p1", {"Text": "Delayed"}
         )
@@ -16359,7 +16488,7 @@ class PlanViewActionHandlerSqlAnnotationCompletionTests(_PlanViewActionHandlerFi
         self.assertEqual(plan_view.activated_annotations, ["text"])
 
     def test_a_committed_result_without_maps_is_refused_loudly(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, _data, undo = self._handler()
         handler.on_annotation_created("text", [1.0, 2.0, 5.0, 6.0], "p1")
         callback = write.queued_pastes[0][3]
         with self.assertRaisesRegex(RuntimeError, "missing authoritative UID maps"):
@@ -16369,7 +16498,7 @@ class PlanViewActionHandlerSqlAnnotationCompletionTests(_PlanViewActionHandlerFi
     def test_redoing_a_queued_annotation_insert_rescales_it_to_the_current_page_scale(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, _plan_view, write, data, undo = self._handler()
         handler.on_annotation_created("rect", [0.0, 0.0, 96.0, 96.0], "p1")
         payload, callback = write.queued_pastes[0][1], write.queued_pastes[0][3]
         data.annotations.append(
@@ -16461,7 +16590,7 @@ class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
         data.conditions["c2"] = Condition(
             uid="c2", layer_visible=True, condition_type=Condition.TYPE_AREA
         )
-        handler, plan_view, write, data, undo = self._handler(data)
+        handler, plan_view, write, data, _undo = self._handler(data)
         handler._ui_state.place_condition_uids = ["c1", "c2"]
         handler.on_takeoff_created("c1", [1.0, 2.0], "9")
         operation_id, _callback = write.queued_takeoff_callbacks[0]
@@ -16538,7 +16667,7 @@ class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
                     condition_type=condition_type,
                     is_curved_segment=curved,
                 )
-                handler, plan_view, write, data, undo = self._handler(data, sql=False)
+                handler, _plan_view, write, data, _undo = self._handler(data, sql=False)
                 handler.on_takeoff_created("x", position, "9")
                 self.assertEqual(write.calls[0][2][0].curve, expected)
 
@@ -16554,7 +16683,7 @@ class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
         }
         for name, (bid, page_change, publishes) in cases.items():
             with self.subTest(case=name):
-                handler, plan_view, write, data, undo = self._handler()
+                handler, _plan_view, write, data, _undo = self._handler()
                 handler.on_takeoff_created("42", [1.0, 2.0], "9")
                 operation_id, callback = write.queued_takeoff_callbacks[0]
                 handler._ui_state = SimpleNamespace(
@@ -16643,9 +16772,10 @@ class PlanViewActionHandlerSynchronousRejectionTests(_PlanViewActionHandlerFixtu
         for generation in (0, 3):
             with self.subTest(runtime_generation=generation):
                 write = _SynchronousRejectionWriteService(generation=generation)
-                with patch.object(
-                    messagebox_module, "_non_modal_warning"
-                ), self.assertLogs(handler_module.logger, "WARNING") as logged:
+                with (
+                    patch.object(messagebox_module, "_non_modal_warning"),
+                    self.assertLogs(handler_module.logger, "WARNING") as logged,
+                ):
                     handler, data, plan_view, undo = self._place(write)
                 self.assertEqual(
                     [record.getMessage() for record in logged.records],
@@ -16673,7 +16803,7 @@ class PlanViewActionHandlerSynchronousRejectionTests(_PlanViewActionHandlerFixtu
     def test_a_synchronous_bid_locked_rejection_is_silent(self):
         write = _SynchronousRejectionWriteService(bid_locked=True)
         with self.assertNoLogs(handler_module.logger, "WARNING"):
-            handler, data, plan_view, undo = self._place(write)
+            _handler, data, plan_view, undo = self._place(write)
         self.assertEqual(data.takeoffs, {})
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo.forward_mutations, [])
@@ -16875,7 +17005,7 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
         )
 
     def test_a_takeoff_insert_reports_a_strict_bool(self):
-        handler, write, ann_write, data, undo = self._handler()
+        handler, write, _ann_write, _data, undo = self._handler()
         bid = handler._ui_state.get_selected_bid_ref()
         self.assertIs(
             handler._insert_takeoffs_with_undo(bid, [self._spec()], fast_refresh=True),
@@ -16897,7 +17027,7 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
         self.assertEqual(undo.count, 1)
 
     def test_a_reload_failure_without_a_reason_is_a_failed_insert(self):
-        handler, write, ann_write, data, undo = self._handler()
+        handler, write, _ann_write, _data, undo = self._handler()
         write.insert_takeoffs_result = lambda *args, **options: WriteReloadResult(
             ["new-1"], write_success=True, reload_success=False
         )
@@ -16907,7 +17037,7 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
         self.assertEqual(handler._plan_view.selected, set())
 
     def test_a_full_refresh_insert_replays_through_the_plain_write_entries(self):
-        handler, write, ann_write, data, undo = self._handler()
+        handler, write, _ann_write, data, undo = self._handler()
         bid = handler._ui_state.get_selected_bid_ref()
         handler._plan_view.current_page_uid = "9"
         write.next_uids = ["n1", "n2"]
@@ -16928,7 +17058,7 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
         self.assertEqual(data.added_takeoffs, [])
 
     def test_a_refused_redo_insert_returns_false_and_selects_nothing(self):
-        handler, write, ann_write, data, undo = self._handler()
+        handler, write, _ann_write, _data, undo = self._handler()
         bid = handler._ui_state.get_selected_bid_ref()
         handler._insert_takeoffs_with_undo(bid, [self._spec()], fast_refresh=True)
         undo.undo()
@@ -16938,7 +17068,7 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
         self.assertEqual(handler._plan_view.selected, selected)
 
     def test_a_failed_annotation_insert_logs_what_could_not_be_saved(self):
-        handler, write, ann_write, data, undo = self._handler()
+        handler, _write, ann_write, _data, _undo = self._handler()
         ann_write.next_uids = []
         spec = InsertAnnotationSpec(
             page_uid="p1",
@@ -16949,16 +17079,20 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
             layer_uid="L1",
         )
         bid = handler._ui_state.get_selected_bid_ref()
-        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            with self.assertLogs(handler_module.logger, "WARNING") as logged:
-                self.assertEqual(handler._insert_annotations_fast(bid, [spec]), [])
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            self.assertLogs(handler_module.logger, "WARNING") as logged,
+        ):
+            self.assertEqual(handler._insert_annotations_fast(bid, [spec]), [])
         self.assertEqual(
             [record.getMessage() for record in logged.records],
             [
-                "Annotation insertion failed: database=bid.mdb bid=7 count=1 "
-                "first_targets=[('p1', 'rect', 'L1')] [shown: "
-                f"{PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE}: "
-                f"{PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED}]"
+                (
+                    "Annotation insertion failed: database=bid.mdb bid=7 count=1 "
+                    "first_targets=[('p1', 'rect', 'L1')] [shown: "
+                    f"{PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE}: "
+                    f"{PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED}]"
+                )
             ],
         )
         warning.assert_called_once_with(
@@ -17553,7 +17687,7 @@ class PlanViewActionHandlerLocalCommandFailureTests(_PlanViewActionHandlerFixtur
                 self.assertEqual(undo.count, 0)
 
     def test_a_denied_empty_group_rotation_has_nothing_to_restore(self):
-        handler, plan_view, write, _data, undo = self._handler()
+        handler, plan_view, _write, _data, _undo = self._handler()
         handler._ui_access_manager.allowed_features.clear()
         handler.on_group_rotation_flushed([], [], [])
         self.assertEqual(
@@ -17561,7 +17695,7 @@ class PlanViewActionHandlerLocalCommandFailureTests(_PlanViewActionHandlerFixtur
         )
 
     def test_a_group_rotation_of_annotations_alone_is_undoable(self):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, plan_view, _write, data, undo = self._handler()
         data.annotations = [
             BidAnnotation(
                 uid="a1",
@@ -17605,15 +17739,15 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
                 (
                     handler,
                     data,
-                    plan_view,
-                    write,
+                    _plan_view,
+                    _write,
                     undo,
                     operation_id,
                     callback,
-                    pending_uid,
+                    _pending_uid,
                 ) = self._placed()
                 handler._ui_state = SimpleNamespace(
-                    active_page_uid="9", get_selected_bid_ref=lambda: bid
+                    active_page_uid="9", get_selected_bid_ref=lambda *, bid=bid: bid
                 )
                 before = len(self._changed_events(handler))
                 with self.assertLogs(handler_module.logger, "ERROR"):
@@ -17646,14 +17780,14 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
                     handler,
                     data,
                     plan_view,
-                    write,
+                    _write,
                     undo,
                     operation_id,
                     callback,
-                    pending_uid,
+                    _pending_uid,
                 ) = self._placed()
                 handler._ui_state = SimpleNamespace(
-                    active_page_uid="9", get_selected_bid_ref=lambda: bid
+                    active_page_uid="9", get_selected_bid_ref=lambda *, bid=bid: bid
                 )
                 if replacement is not None:
                     data.pages["9"] = replacement
@@ -17683,11 +17817,11 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
                     handler,
                     data,
                     plan_view,
-                    write,
+                    _write,
                     undo,
                     operation_id,
                     callback,
-                    pending_uid,
+                    _pending_uid,
                 ) = self._placed()
                 plan_view.current_page_uid = view_page
                 handler._ui_state = SimpleNamespace(
@@ -17715,9 +17849,16 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
     def test_a_committed_placement_does_not_select_into_a_plan_that_is_cleaning_up(
         self,
     ):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
-            self._placed()
-        )
+        (
+            _handler,
+            data,
+            plan_view,
+            _write,
+            undo,
+            operation_id,
+            callback,
+            _pending_uid,
+        ) = self._placed()
         plan_view._is_cleaning_up = True
         data.add_takeoffs(
             [Takeoff(uid="501", condition_uid="42", page_uid="9", position=[1.0, 2.0])]
@@ -17743,15 +17884,16 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
         self.assertEqual(undo.count, 0)
 
     def test_a_rejection_after_every_preview_was_deleted_is_still_a_failure(self):
-        handler, data, plan_view, write, undo, operation_id, callback, pending_uid = (
+        handler, _data, _plan_view, write, undo, operation_id, callback, pending_uid = (
             self._placed()
         )
         handler.on_elements_deleted([pending_uid])
         self.assertEqual(write.cancelled_mutations, [("bid.mdb", operation_id)])
         before = len(self._changed_events(handler))
-        with patch.object(messagebox_module, "_non_modal_warning"), self.assertLogs(
-            handler_module.logger, "WARNING"
-        ) as logged:
+        with (
+            patch.object(messagebox_module, "_non_modal_warning"),
+            self.assertLogs(handler_module.logger, "WARNING") as logged,
+        ):
             callback(
                 self._result(
                     operation_id, MutationOutcomeStatus.CONFLICT, message="conflict"
@@ -17787,9 +17929,11 @@ class PlanViewActionHandlerPlacementCompletionGapTests(_PlanViewActionHandlerFix
 
         write.queue_takeoff_placement = broken_queue
         handler._event_bus.publish = broken_publish
-        with self.assertLogs(handler_module.logger, "ERROR") as logged:
-            with self.assertRaisesRegex(RuntimeError, "queue unavailable"):
-                handler.on_takeoff_created("42", [3.0, 4.0], "9")
+        with (
+            self.assertLogs(handler_module.logger, "ERROR") as logged,
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            handler.on_takeoff_created("42", [3.0, 4.0], "9")
         self.assertEqual(len(failures), 1)
         self.assertEqual(
             [record.getMessage() for record in logged.records],
@@ -17828,7 +17972,7 @@ class PlanViewActionHandlerAnnotationDeleteHistoryGapTests(
     def test_undoing_an_annotation_delete_that_cannot_reinsert_reports_false_and_stays_suspended(
         self,
     ):
-        handler, plan_view, ann_write, data, undo = self._handler()
+        _handler, plan_view, ann_write, data, undo = self._handler()
         self.assertEqual(data.annotations, [])
         self.assertEqual([t.available for t in undo.annotation_targets], [False])
         ann_write.next_uids = []
@@ -17839,7 +17983,7 @@ class PlanViewActionHandlerAnnotationDeleteHistoryGapTests(
     def test_undoing_and_redoing_an_annotation_delete_follow_the_restored_identity(
         self,
     ):
-        handler, plan_view, ann_write, data, undo = self._handler()
+        _handler, plan_view, _ann_write, _data, undo = self._handler()
         self.assertIs(undo.undo(), True)
         self.assertEqual(
             [(t.uid, t.available) for t in undo.annotation_targets], [("a2", True)]
@@ -17850,7 +17994,7 @@ class PlanViewActionHandlerAnnotationDeleteHistoryGapTests(
         self.assertEqual(plan_view.selected, set())
 
     def test_an_annotation_redo_the_database_refuses_reports_false(self):
-        handler, plan_view, ann_write, data, undo = self._handler()
+        _handler, plan_view, ann_write, _data, undo = self._handler()
         undo.undo()
         ann_write.delete_annotations = lambda *args, **options: False
         self.assertIs(undo.redo(), False)
@@ -17864,8 +18008,8 @@ class PlanViewActionHandlerPartialPreviousPositionTests(_PlanViewActionHandlerFi
     (finding F4). The local history of such a flush keeps the annotations it knows and
     must stay undoable for the rest."""
 
-    ANNOTATION_OLD = [1.0, 1.0, 5.0, 1.0]
-    ANNOTATION_NEW = [2.0, 2.0, 6.0, 2.0]
+    ANNOTATION_OLD: ClassVar[list] = [1.0, 1.0, 5.0, 1.0]
+    ANNOTATION_NEW: ClassVar[list] = [2.0, 2.0, 6.0, 2.0]
 
     def _handler(self):
         data = FakeProjectData()
@@ -17914,7 +18058,7 @@ class PlanViewActionHandlerPartialPreviousPositionTests(_PlanViewActionHandlerFi
     ):
         for entry_point in ("positions", "group rotation"):
             with self.subTest(entry_point=entry_point):
-                handler, plan_view, write, data, undo = self._handler()
+                handler, _plan_view, _write, data, undo = self._handler()
                 self._flush(
                     handler,
                     entry_point,
@@ -17935,7 +18079,7 @@ class PlanViewActionHandlerPartialPreviousPositionTests(_PlanViewActionHandlerFi
     ):
         for entry_point in ("positions", "group rotation"):
             with self.subTest(entry_point=entry_point):
-                handler, plan_view, write, data, undo = self._handler()
+                handler, _plan_view, _write, data, undo = self._handler()
                 self._flush(
                     handler,
                     entry_point,
@@ -18017,7 +18161,7 @@ class PlanViewActionHandlerCommandTargetGapTests(_PlanViewActionHandlerFixture):
     ):
         for sql in (False, True):
             with self.subTest(sql=sql):
-                handler, plan_view, write, data, undo = self._handler(sql=sql)
+                handler, plan_view, write, _data, _undo = self._handler(sql=sql)
                 plan_view.current_page_uid = "9"
                 handler._ui_state = SimpleNamespace(
                     place_condition_uids=["area2", "hidden", "linear"],
@@ -18208,7 +18352,7 @@ class PlanViewActionHandlerCompletionMemoryTests(_PlanViewActionHandlerFixture):
     def test_a_committed_property_edit_is_remembered_and_a_failed_one_is_not(self):
         for committed in (True, False):
             with self.subTest(committed=committed):
-                handler, plan_view, write, undo = self._handler()
+                handler, _plan_view, write, undo = self._handler()
                 handler.on_set_negative(["t1"], True)
                 result = _committed() if committed else _failed()
                 write.queued_properties[0][5](result)
@@ -18222,7 +18366,7 @@ class PlanViewActionHandlerCompletionMemoryTests(_PlanViewActionHandlerFixture):
     def test_a_committed_property_edit_whose_owner_is_gone_is_remembered_without_history_or_selection(
         self,
     ):
-        handler, plan_view, write, undo = self._handler()
+        handler, plan_view, _write, undo = self._handler()
         complete, _abort = handler.prepare_sql_property_completion(
             handler._ui_state.get_selected_bid_ref(),
             "takeoff_negative",
@@ -18288,7 +18432,7 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
             ("no bid", None, False),
         ):
             with self.subTest(case=name):
-                handler, data, plan_view, write, cleanup = self._cleanup((bid,))
+                handler, _data, plan_view, _write, _cleanup = self._cleanup((bid,))
                 expected = {BidRef("bid.mdb", "7"): {"501"}} if marked else {}
                 self.assertEqual(handler._pending_plan_takeoff_uids_by_bid, expected)
                 self.assertEqual(
@@ -18303,15 +18447,15 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
             ("no bid", None, False),
         ):
             with self.subTest(case=name):
-                handler, data, plan_view, write, cleanup = self._cleanup()
+                handler, _data, plan_view, _write, cleanup = self._cleanup()
                 handler._ui_state = SimpleNamespace(
-                    active_page_uid="9", get_selected_bid_ref=lambda: bid
+                    active_page_uid="9", get_selected_bid_ref=lambda *, bid=bid: bid
                 )
                 cleanup(_failed())
                 self.assertEqual(plan_view.selected, {"501"} if reselected else set())
 
     def test_a_committed_cleanup_does_not_reselect_the_rows_it_deleted(self):
-        handler, data, plan_view, write, cleanup = self._cleanup()
+        handler, _data, plan_view, _write, cleanup = self._cleanup()
         self.assertIn("501", plan_view.pending_mutation_uids)
         result = _committed()
         cleanup(result)
@@ -18327,7 +18471,7 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
             MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
         ):
             with self.subTest(status=status.name):
-                handler, data, plan_view, write, cleanup = self._cleanup()
+                _handler, _data, plan_view, _write, cleanup = self._cleanup()
                 cleanup(_failed(status))
                 self.assertEqual(plan_view.selected, set())
                 self.assertIn("501", plan_view.pending_mutation_uids)
@@ -18336,7 +18480,7 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
                 self.assertNotIn("501", plan_view.pending_mutation_uids)
 
     def test_a_cleanup_completion_after_the_handler_is_gone_is_ignored(self):
-        handler, data, plan_view, write, cleanup = self._cleanup()
+        handler, _data, plan_view, _write, cleanup = self._cleanup()
         del handler
         gc.collect()
         cleanup(_failed())
@@ -18457,7 +18601,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
     targets alone, an owner that is no longer current never has its selection cleared.
     """
 
-    ANNOTATION = [1.0, 2.0, 3.0, 4.0]
+    ANNOTATION: ClassVar[list] = [1.0, 2.0, 3.0, 4.0]
 
     def _annotation_handler(self):
         data = FakeProjectData()
@@ -18497,7 +18641,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
     def test_a_failed_local_annotation_insert_returns_an_empty_list_and_registers_no_history(
         self,
     ):
-        handler, plan_view, ann_write, data, undo = self._annotation_handler()
+        handler, plan_view, ann_write, _data, undo = self._annotation_handler()
         ann_write.next_uids = []
         bid = handler._ui_state.get_selected_bid_ref()
         spec = InsertAnnotationSpec(
@@ -18508,9 +18652,11 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
             width=1.0,
             layer_uid="L1",
         )
-        with patch.object(QtWidgets.QMessageBox, "warning"):
-            with self.assertLogs(handler_module.logger, "WARNING"):
-                self.assertEqual(handler._insert_annotations_with_undo(bid, [spec]), [])
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning"),
+            self.assertLogs(handler_module.logger, "WARNING"),
+        ):
+            self.assertEqual(handler._insert_annotations_with_undo(bid, [spec]), [])
         self.assertEqual(undo.count, 0)
         self.assertEqual(plan_view.selected, set())
 
@@ -18523,10 +18669,12 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
             (True, False, 0),
         ):
             with self.subTest(delete_succeeds=deletes, owner_current=current):
-                handler, plan_view, ann_write, data, undo = self._annotation_handler()
+                handler, plan_view, ann_write, _data, undo = self._annotation_handler()
                 handler.on_annotation_created("rect", self.ANNOTATION, "p1")
                 self.assertEqual(plan_view.selected, {"ann-1_rect"})
-                ann_write.delete_annotations = lambda *args, **options: deletes
+                ann_write.delete_annotations = (
+                    lambda *args, _deletes=deletes, **options: _deletes
+                )
                 if not current:
                     handler._ui_state = SimpleNamespace(
                         active_page_uid="p1",
@@ -18544,13 +18692,15 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
     def test_redoing_a_local_annotation_insert_reports_its_outcome_and_rebinds_the_target(
         self,
     ):
-        handler, plan_view, ann_write, data, undo = self._annotation_handler()
+        handler, plan_view, ann_write, _data, undo = self._annotation_handler()
         handler.on_annotation_created("rect", self.ANNOTATION, "p1")
         self.assertIs(undo.undo(), True)
         ann_write.next_uids = []
-        with patch.object(QtWidgets.QMessageBox, "warning"):
-            with self.assertLogs(handler_module.logger, "WARNING"):
-                self.assertIs(undo.redo(), False)
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning"),
+            self.assertLogs(handler_module.logger, "WARNING"),
+        ):
+            self.assertIs(undo.redo(), False)
         self.assertEqual(plan_view.selected, set())
         self.assertEqual([t.available for t in undo.annotation_targets], [False])
         ann_write.next_uids = ["ann-2"]
@@ -18567,7 +18717,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
             ({"parent_is_internal": False}, ("src-hole",)),
         ):
             with self.subTest(flags=placement_flags):
-                handler, plan_view, write, data, undo = self._takeoff_handler()
+                handler, _plan_view, write, data, _undo = self._takeoff_handler()
                 data.takeoffs["P"] = Takeoff(
                     uid="P",
                     condition_uid="c1",
@@ -18594,7 +18744,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
                 self.assertEqual(payload.takeoff_external_parent_sources, external)
 
     def test_a_local_backout_placement_is_not_also_queued_as_an_sql_paste(self):
-        handler, plan_view, write, data, undo = self._takeoff_handler()
+        handler, _plan_view, write, data, _undo = self._takeoff_handler()
         data.takeoffs["P"] = Takeoff(
             uid="P",
             condition_uid="c1",
@@ -18621,7 +18771,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
         self.assertEqual(write.queued_pastes, [])
 
     def test_a_takeoff_insert_without_the_fast_refresh_flag_reloads_the_database(self):
-        handler, plan_view, write, data, undo = self._takeoff_handler()
+        handler, _plan_view, write, data, _undo = self._takeoff_handler()
         bid = handler._ui_state.get_selected_bid_ref()
         self.assertIs(handler._insert_takeoffs_with_undo(bid, [self._spec()]), True)
         self.assertIs(write.calls[0][3], True)
@@ -18635,7 +18785,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
         self.assertEqual(len(data.added_takeoffs), 1)
 
     def test_a_successful_insert_without_any_identity_is_a_failed_insert(self):
-        handler, plan_view, write, data, undo = self._takeoff_handler()
+        handler, _plan_view, write, _data, undo = self._takeoff_handler()
         bid = handler._ui_state.get_selected_bid_ref()
         write.insert_takeoffs_result = lambda *args, **options: WriteReloadResult(
             None, write_success=True, reload_success=True
@@ -18647,7 +18797,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
         self,
     ):
         data = _TransientRecordingData()
-        handler, plan_view, write, data, undo = self._takeoff_handler(data)
+        handler, _plan_view, _write, data, _undo = self._takeoff_handler(data)
         handler.on_takeoff_created("42", [1.0, 2.0], "9")
         self.assertEqual(data.authoritative_batches, [["100"]])
         self.assertEqual(data.transient_batches, [])
@@ -18661,10 +18811,12 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
             (True, False, 0),
         ):
             with self.subTest(delete_succeeds=deletes, owner_current=current):
-                handler, plan_view, write, data, undo = self._takeoff_handler()
+                handler, plan_view, write, _data, undo = self._takeoff_handler()
                 handler.on_takeoff_created("42", [1.0, 2.0], "9")
                 self.assertEqual(plan_view.selected, {"100"})
-                write.delete_takeoffs = lambda *args, **options: deletes
+                write.delete_takeoffs = lambda *args, _deletes=deletes, **options: (
+                    _deletes
+                )
                 if not current:
                     handler._ui_state = SimpleNamespace(
                         active_page_uid="9",
@@ -18679,7 +18831,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
     def test_redoing_a_local_takeoff_insert_rebinds_the_target_and_reports_success(
         self,
     ):
-        handler, plan_view, write, data, undo = self._takeoff_handler()
+        handler, plan_view, write, _data, undo = self._takeoff_handler()
         handler.on_takeoff_created("42", [1.0, 2.0], "9")
         self.assertIs(undo.undo(), True)
         write.uid_batches = [["200"]]
@@ -18769,7 +18921,7 @@ class PlanViewActionHandlerAnnotationPlacementGapTests(_PlanViewActionHandlerFix
                 self.assertEqual(plan_view.activated_annotations, [])
 
     def test_choosing_to_create_a_new_view_only_arms_the_named_view_tool(self):
-        handler, plan_view, ann_write, write = self._hotlink_handler()
+        handler, plan_view, ann_write, _write = self._hotlink_handler()
         with patch.object(
             handler_module,
             "SelectNamedViewDialog",
@@ -18832,7 +18984,7 @@ class PlanViewActionHandlerAnnotationPlacementGapTests(_PlanViewActionHandlerFix
         self.assertEqual(ann_write.insert_calls, [])
 
     def test_the_named_view_name_check_answers_a_strict_bool(self):
-        handler, plan_view, ann_write, write = self._hotlink_handler()
+        handler, plan_view, _ann_write, _write = self._hotlink_handler()
         with patch.object(
             handler_module, "show_duplicate_named_view_name"
         ) as duplicate:
@@ -18952,7 +19104,7 @@ class PlanViewActionHandlerFastDeleteHistoryGapTests(_PlanViewActionHandlerFixtu
     def test_undoing_and_redoing_a_fast_delete_report_true_and_follow_the_restored_identity(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler()
+        handler, plan_view, write, _data, undo = self._handler()
         handler.on_elements_deleted(["t1"])
         write.next_uids = ["t2"]
         self.assertIs(undo.undo(), True)
@@ -19073,8 +19225,8 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
 
     @staticmethod
     def _refuse_delete(write):
-        write.execute_plan_items_delete_local = (
-            lambda *args, **options: MutationExecutionResult(
+        write.execute_plan_items_delete_local = lambda *args, **options: (
+            MutationExecutionResult(
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT
             )
         )
@@ -19082,7 +19234,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
     def test_a_local_mixed_restore_that_the_database_refuses_reports_false_and_stays_suspended(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler(sql=False)
+        _handler, plan_view, write, _data, undo = self._handler(sql=False)
         write.uid_batches = [[]]
         self.assertIs(undo.undo(), False)
         self.assertEqual({t.available for t in undo.takeoff_targets}, {False})
@@ -19090,7 +19242,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.selected, set())
 
     def test_a_local_mixed_restore_whose_projection_fails_reports_false(self):
-        handler, plan_view, write, data, undo = self._handler(
+        _handler, plan_view, write, _data, undo = self._handler(
             sql=False, extras={"CustomColumn": "keep"}
         )
         write.reload_and_notify = lambda database: False
@@ -19101,7 +19253,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
     def test_a_local_mixed_delete_reports_true_follows_the_restored_identities_and_clears_the_selection(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler(sql=False)
+        _handler, plan_view, write, _data, undo = self._handler(sql=False)
         write.next_annotation_uids = ["a2"]
         self.assertIs(undo.undo(), True)
         self.assertEqual(
@@ -19125,7 +19277,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
     def test_a_refused_local_mixed_redo_reports_false_and_keeps_the_restored_targets(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler(sql=False)
+        _handler, plan_view, write, _data, undo = self._handler(sql=False)
         write.next_annotation_uids = ["a2"]
         undo.undo()
         self._refuse_delete(write)
@@ -19137,7 +19289,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
     def test_a_local_mixed_redo_for_a_bid_that_is_no_longer_active_leaves_the_selection_alone(
         self,
     ):
-        handler, plan_view, write, data, undo = self._handler(sql=False)
+        handler, plan_view, write, _data, undo = self._handler(sql=False)
         write.next_annotation_uids = ["a2"]
         undo.undo()
         handler._ui_state = SimpleNamespace(
@@ -19152,7 +19304,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
         for committed in (False, True):
             with self.subTest(committed=committed):
                 history = _RecordingHistory()
-                handler, plan_view, write, data, undo = self._handler(
+                handler, _plan_view, write, _data, undo = self._handler(
                     sql=True, history=history
                 )
                 result = _committed() if committed else _failed()
@@ -19166,7 +19318,9 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
         self,
     ):
         history = _RecordingHistory()
-        handler, plan_view, write, data, undo = self._handler(sql=True, history=history)
+        handler, plan_view, write, data, _undo = self._handler(
+            sql=True, history=history
+        )
         view = _named_view_annotation("nv1", "Lobby")
         hotlink = _hotlink_annotation("hl1", "nv1")
         data.annotations = [view, hotlink]
@@ -19188,7 +19342,7 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
         for replaced, announced in ((False, []), (True, [{("p1", "rect", "a1")}])):
             with self.subTest(page_replaced=replaced):
                 history = _RecordingHistory()
-                handler, plan_view, write, data, undo = self._handler(
+                _handler, _plan_view, write, data, undo = self._handler(
                     sql=True, history=history
                 )
                 if replaced:
@@ -19208,7 +19362,9 @@ class PlanViewActionHandlerDeleteHistoryGapTests(_PlanViewActionHandlerFixture):
         self,
     ):
         history = _RecordingHistory()
-        handler, plan_view, write, data, undo = self._handler(sql=True, history=history)
+        _handler, _plan_view, write, data, undo = self._handler(
+            sql=True, history=history
+        )
         write.queued_deletes[0][-1](_committed())
         undo_submit, redo_submit = history.submits
         completed = []
@@ -19322,7 +19478,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
             ("page is none", lambda h, pv: setattr(pv, "current_page_uid", None)),
         ):
             with self.subTest(case=name):
-                handler, plan_view, write, ann_write, data, undo = self._handler()
+                handler, plan_view, write, _ann_write, _data, undo = self._handler()
                 handler._clipboard_svc = FakeClipboard([self._regular()])
                 change(handler, plan_view)
                 handler.on_paste_requested()
@@ -19332,7 +19488,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
 
     def test_a_regular_takeoff_pasted_with_a_hole_does_not_need_the_place_right(self):
         allowed = set(Feature) - {Feature.PLACE_PLAN_ITEMS}
-        handler, plan_view, write, ann_write, data, undo = self._handler(
+        handler, plan_view, write, _ann_write, _data, _undo = self._handler(
             allowed=allowed
         )
         handler._clipboard_svc = FakeClipboard([self._regular(), self._hole()])
@@ -19344,7 +19500,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
     def test_a_clipboard_with_holes_and_annotations_is_pasted_directly_not_through_a_backout(
         self,
     ):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, plan_view, write, _ann_write, _data, _undo = self._handler()
         handler._clipboard_svc = FakeClipboard(
             [self._hole(parent="not-copied")], annotations=[self._copied_annotation()]
         )
@@ -19359,7 +19515,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
     ):
         for source_bid, expected in (("7", {"42", "c1"}), ("6", {"foreign"})):
             with self.subTest(source_bid=source_bid):
-                handler, plan_view, write, ann_write, data, undo = self._handler()
+                handler, plan_view, _write, _ann_write, _data, _undo = self._handler()
                 clipboard = FakeClipboard(
                     [self._hole(parent="not-copied")], source_bid_uid=source_bid
                 )
@@ -19369,7 +19525,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(set(plan_view.backout_conditions), expected)
 
     def test_an_annotation_only_selection_is_copied(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, plan_view, _write, _ann_write, _data, _undo = self._handler()
         annotation = self._copied_annotation(uid="a1")
         plan_view.annotations["rect-item"] = annotation
         handler.on_copy_requested(["rect-item"])
@@ -19378,7 +19534,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         self.assertEqual([a.uid for a in handler._clipboard_svc.annotations], ["a1"])
 
     def test_a_clipboard_without_a_source_bid_is_pasted_as_a_same_bid_paste(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler(sql=True)
+        handler, _plan_view, write, _ann_write, _data, _undo = self._handler(sql=True)
         handler._clipboard_svc = FakeClipboard([self._regular()], source_bid_uid=None)
         handler.on_paste_requested()
         (_database, payload, options, _callback) = write.queued_pastes[0]
@@ -19388,7 +19544,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(options["dependency_resources"], ())
 
     def test_a_pasted_annotation_gets_the_default_layer_of_the_bid(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler(sql=True)
+        handler, _plan_view, write, _ann_write, data, _undo = self._handler(sql=True)
         data.annotation_layer_uid = "default-layer"
         handler._clipboard_svc = FakeClipboard(
             [], annotations=[self._copied_annotation()], source_bid_uid="7"
@@ -19405,7 +19561,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
     def test_the_paste_offset_is_the_snap_increment_when_it_is_positive(self):
         for snap, expected in ((0.5, 0.5), (1.0, 1.0), (3.0, 3.0), (-1.0, 1.0)):
             with self.subTest(snap_increments=snap):
-                handler, plan_view, write, ann_write, data, undo = self._handler()
+                handler, plan_view, write, _ann_write, _data, _undo = self._handler()
                 plan_view.snap_increments = snap
                 handler._clipboard_svc = FakeClipboard([self._regular()])
                 handler.on_paste_requested()
@@ -19421,7 +19577,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
                 )
 
     def test_a_refused_local_paste_leaves_the_selection_and_history_alone(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, plan_view, write, _ann_write, data, undo = self._handler()
         plan_view.selected = {"user-choice"}
         write.uid_batches = [[]]
         handler._clipboard_svc = FakeClipboard([self._regular()])
@@ -19433,7 +19589,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
     def test_a_local_paste_whose_projection_fails_is_neither_selected_nor_undoable(
         self,
     ):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, plan_view, write, _ann_write, _data, undo = self._handler()
         plan_view.selected = {"user-choice"}
         write.reload_and_notify = lambda database: False
         handler._clipboard_svc = FakeClipboard(
@@ -19453,13 +19609,15 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         )
         for user_message, warned in ((message, True), ("", False)):
             with self.subTest(user_message=user_message):
-                handler, plan_view, write, ann_write, data, undo = self._handler()
+                handler, plan_view, write, _ann_write, _data, undo = self._handler()
                 plan_view.selected = {"user-choice"}
                 write.execute_plan_items_paste_local = (
-                    lambda *_args, **_kwargs: MutationExecutionResult(
-                        outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                        message=message,
-                        user_message=user_message,
+                    lambda *_args, _user_message=user_message, **_kwargs: (
+                        MutationExecutionResult(
+                            outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                            message=message,
+                            user_message=_user_message,
+                        )
                     )
                 )
                 handler._clipboard_svc = FakeClipboard(
@@ -19479,7 +19637,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(undo.count, 0)
 
     def test_an_intelligent_paste_that_selects_nothing_starts_no_drag(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, plan_view, write, _ann_write, _data, _undo = self._handler()
         plan_view.intelligent_paste_enabled = True
         handler._clipboard_svc = FakeClipboard(
             [], annotations=[self._copied_annotation()], source_bid_uid="7"
@@ -19502,7 +19660,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         return handler, plan_view, write, ann_write, data, undo
 
     def test_a_cross_bid_paste_keeps_only_its_own_bid_dependencies_in_the_history(self):
-        handler, plan_view, write, ann_write, data, undo = self._pasted()
+        _handler, _plan_view, write, ann_write, data, undo = self._pasted()
         (_database, _payload, first) = write.local_pastes[0]
         self.assertEqual(
             sorted((r.resource_type, r.bid_uid) for r in first["dependency_resources"]),
@@ -19534,7 +19692,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(redo_options["publish_database_refreshed_after_write"], False)
 
     def test_redoing_a_local_paste_rebinds_every_target_to_the_new_identity(self):
-        handler, plan_view, write, ann_write, data, undo = self._pasted()
+        _handler, plan_view, write, ann_write, data, undo = self._pasted()
         data.annotations = [
             BidAnnotation(
                 uid="ann-1",
@@ -19558,7 +19716,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.selected, {"new-100", "ann-2_line"})
 
     def test_a_refused_local_paste_undo_or_redo_reports_false(self):
-        handler, plan_view, write, ann_write, data, undo = self._pasted()
+        _handler, _plan_view, write, ann_write, data, undo = self._pasted()
         data.annotations = [
             BidAnnotation(
                 uid="ann-1",
@@ -19588,8 +19746,10 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
                 result,
                 authoritative_result=replace(
                     result.authoritative_result,
-                    created_uid_maps=result.authoritative_result.created_uid_maps
-                    + (("conditions", (("c1", "c-new"),)),),
+                    created_uid_maps=(
+                        *result.authoritative_result.created_uid_maps,
+                        ("conditions", (("c1", "c-new"),)),
+                    ),
                 ),
             )
 
@@ -19599,15 +19759,18 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
     def test_projecting_a_paste_keeps_an_external_parent_and_remaps_a_pasted_view_for_its_hot_link(
         self,
     ):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, _plan_view, _write, _ann_write, data, _undo = self._handler()
         bid = handler._ui_state.get_selected_bid_ref()
-        spec = lambda parent: InsertTakeoffSpec(  # noqa: E731
-            condition_uid="c1",
-            page_uid="p1",
-            area_uid="0",
-            position=[1.0, 2.0],
-            parent_uid=parent,
-        )
+
+        def spec(parent):
+            return InsertTakeoffSpec(
+                condition_uid="c1",
+                page_uid="p1",
+                area_uid="0",
+                position=[1.0, 2.0],
+                parent_uid=parent,
+            )
+
         payload = PlanItemsPastePayload(
             source_bid_uid="7",
             destination_bid_uid="7",
@@ -19631,7 +19794,7 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
         )
 
     def test_projecting_a_pasted_named_view_remaps_its_hot_link_target(self):
-        handler, plan_view, write, ann_write, data, undo = self._handler()
+        handler, _plan_view, _write, _ann_write, data, _undo = self._handler()
         bid = handler._ui_state.get_selected_bid_ref()
         view_spec = InsertAnnotationSpec(
             page_uid="p1",
@@ -19713,7 +19876,7 @@ class PlanViewActionHandlerQueuedPasteGapTests(_PlanViewActionHandlerFixture):
     ):
         for replace_page, restored in ((False, {"previous"}), (True, set())):
             with self.subTest(page_replaced=replace_page):
-                handler, plan_view, write, data, undo, callback = self._handler()
+                _handler, plan_view, _write, data, undo, callback = self._handler()
                 self.assertEqual(plan_view.selected, set())
                 if replace_page:
                     data.pages["p1"] = SimpleNamespace(
@@ -19734,7 +19897,7 @@ class PlanViewActionHandlerQueuedPasteGapTests(_PlanViewActionHandlerFixture):
             ({"user-choice"}, {"user-choice"}),
         ):
             with self.subTest(user_choice=user_choice):
-                handler, plan_view, write, data, undo, callback = self._handler()
+                handler, plan_view, _write, _data, undo, callback = self._handler()
                 if user_choice is not None:
                     plan_view.set_selected_uids(user_choice)
                 result = self._committed()
@@ -19966,9 +20129,11 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
         plan_view.restore_flushed_positions = broken
         ended = []
         write.end_plan_edit_lease = lambda lease: (ended.append(lease), broken())
-        with self.assertLogs(handler_module.logger, "ERROR") as logged:
-            with self.assertRaises(RuntimeError) as raised:
-                handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
+        with (
+            self.assertLogs(handler_module.logger, "ERROR") as logged,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
         self.assertIs(raised.exception, error)
         self.assertEqual(len(logged.records), 2)
         self.assertEqual(ended, [handle])
@@ -20170,14 +20335,15 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
                     error = RuntimeError("queue unavailable")
                     original = getattr(write, method)
 
-                    def broken(*_args, **_kwargs):
-                        raise error
+                    def broken(*_args, _error=error, **_kwargs):
+                        raise _error
 
                     setattr(write, method, broken)
                     replay = undo.undo if direction == "undo" else undo.redo
-                    with patch.object(
-                        QtWidgets.QMessageBox, "critical"
-                    ) as dialog, self.assertLogs(undo.logger, "ERROR") as logged:
+                    with (
+                        patch.object(QtWidgets.QMessageBox, "critical") as dialog,
+                        self.assertLogs(undo.logger, "ERROR") as logged,
+                    ):
                         replay()
                     title, message = (
                         (
@@ -20194,8 +20360,10 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
                     self.assertEqual(
                         [record.getMessage() for record in logged.records],
                         [
-                            "Error while submitting history mutation [shown: "
-                            f"{title}: {message}]"
+                            (
+                                "Error while submitting history mutation [shown: "
+                                f"{title}: {message}]"
+                            )
                         ],
                     )
                     self.assertIs(logged.records[0].exc_info[1], error)
@@ -20240,7 +20408,7 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
 
     def test_the_locked_bid_refusal_stays_silent_and_does_not_reraise(self):
         move = [("t1", [0.0, 0.0], [5.0, 6.0])]
-        handler, plan_view, write, undo = self._handler(
+        handler, plan_view, _write, undo = self._handler(
             ActiveBidLockedError(), {"queue_plan_geometry"}
         )
         plan_view.selected = {"t1"}
@@ -20548,7 +20716,7 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
         self.assertNotIn(other, handler._completed_sql_mutation_ids)
 
     def test_a_lease_loss_clears_the_pending_request_id(self):
-        handler, plan_view, write, data, handle = (
+        handler, plan_view, _write, _data, handle = (
             PlanViewActionHandlerGeometryWriteLeaseTests._handler(self)
         )
         handler._geometry_edit_lease_request_id = "pending-request"
@@ -20569,7 +20737,7 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_a_consumed_geometry_lease_clears_a_stale_request_id(self):
-        handler, plan_view, write, data, handle = (
+        handler, _plan_view, write, _data, handle = (
             PlanViewActionHandlerGeometryWriteLeaseTests._handler(self)
         )
         handler._geometry_edit_lease_request_id = "stale-request"

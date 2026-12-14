@@ -377,8 +377,10 @@ class PageCachePdfSourceTests(unittest.TestCase):
         self.assertEqual(
             logs.output,
             [
-                "WARNING:ost_visualizer.presentation.services.ai_takeoff_pdf_source:"
-                "PDF vector extraction failed: OSError"
+                (
+                    "WARNING:ost_visualizer.presentation.services.ai_takeoff_pdf_source:"
+                    "PDF vector extraction failed: OSError"
+                )
             ],
         )
         self.assertEqual(calls, ["open"])
@@ -495,7 +497,9 @@ class ExtractionFailureCleanupTests(unittest.TestCase):
                 calls = []
                 source = PageCachePdfSource(
                     self.cache,
-                    renderer_factory=lambda: _FailingExtractRenderer(calls, error),
+                    renderer_factory=lambda *, calls=calls, error=error: (
+                        _FailingExtractRenderer(calls, error)
+                    ),
                 )
                 with self.assertLogs(
                     "ost_visualizer.presentation.services.ai_takeoff_pdf_source",

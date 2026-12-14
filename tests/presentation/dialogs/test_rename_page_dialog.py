@@ -1,15 +1,16 @@
-from shiboken6 import delete, isValid
+import os
+import unittest
+from unittest.mock import patch
+
 from PySide6 import QtGui, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.presentation.dialogs.rename_page_dialog import (
     PageRenameTarget,
     RenamePageDialog,
 )
-from unittest.mock import patch
-import unittest
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
 from ost_visualizer.domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ost_visualizer.presentation.texts import (
     RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE,
@@ -153,8 +154,9 @@ class RenamePageDialogAsyncLifecycleTests(unittest.TestCase):
             [PageRenameTarget("page-1", "Page 1")],
             "page-1",
             lambda _uid, _name: self.fail("SQL must not use synchronous save"),
-            save_async_fn=lambda _uid, _name, completed: callbacks.append(completed)
-            or True,
+            save_async_fn=lambda _uid, _name, completed: (
+                callbacks.append(completed) or True
+            ),
         )
         dialog._new_name_edit.setText("Renamed")
         dialog._on_ok()
@@ -176,9 +178,9 @@ class RenamePageDialogAsyncLifecycleTests(unittest.TestCase):
             [PageRenameTarget("page-1", "Page 1")],
             "page-1",
             lambda _uid, _name: self.fail("SQL must not use synchronous save"),
-            save_async_fn=lambda uid, name, completed: calls.append((uid, name))
-            or callbacks.append(completed)
-            or True,
+            save_async_fn=lambda uid, name, completed: (
+                calls.append((uid, name)) or callbacks.append(completed) or True
+            ),
         )
         self.addCleanup(lambda: delete(dialog) if isValid(dialog) else None)
         dialog._new_name_edit.setText("Renamed")

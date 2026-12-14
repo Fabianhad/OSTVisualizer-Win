@@ -1,14 +1,15 @@
 import math
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional
-from .overlay import OST_PAGE_COORDINATE_DPI, overlay_units_per_sheet_inch
-from .page_info import BidPageInfo
-from .takeoff import Takeoff
+
 from ...shared.texts import (
     PAGE_LABEL_ITEMS_WITHOUT_PAGE,
     PAGE_LABEL_PAGE,
 )
+from .overlay import OST_PAGE_COORDINATE_DPI, overlay_units_per_sheet_inch
+from .page_info import BidPageInfo
+from .takeoff import Takeoff
 
 PAGE_NAME_MAX_LENGTH = 255
 
@@ -19,9 +20,9 @@ class Page:
     name: str
     sheet_no: str = ""
     sequence: int = 0
-    takeoffs: List[Takeoff] = field(default_factory=list)
-    folder_uid: Optional[str] = None
-    image_path: Optional[str] = None
+    takeoffs: list[Takeoff] = field(default_factory=list)
+    folder_uid: str | None = None
+    image_path: str | None = None
     width_pts: float = 0.0
     height_pts: float = 0.0
     scale_factor1: float = 1.0
@@ -31,7 +32,7 @@ class Page:
     flip_y: bool = False
     page_index: int = 0
     layer_visible: bool = True
-    overlay_image_path: Optional[str] = None
+    overlay_image_path: str | None = None
     overlay_offset_x: float = 0.0
     overlay_offset_y: float = 0.0
     overlay_rotation: float = 0.0
@@ -62,7 +63,7 @@ class Page:
         return self.width_pts if self.rotation in (90, 270) else self.height_pts
 
     @property
-    def overlay_units_per_sheet_inch(self) -> Optional[float]:
+    def overlay_units_per_sheet_inch(self) -> float | None:
         return overlay_units_per_sheet_inch(
             self.scale_factor1,
             self.scale_factor2,
@@ -70,7 +71,7 @@ class Page:
 
     def _page_coordinate_size(
         self, units_per_inch: float
-    ) -> Optional[tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         try:
             coordinate_dpi = float(units_per_inch)
             page_w = float(self.effective_width_pts) / 72.0 * coordinate_dpi
@@ -93,7 +94,7 @@ class Page:
         canvas_width: float,
         canvas_height: float,
         units_per_inch: float,
-    ) -> Optional[tuple[float, float, float, float]]:
+    ) -> tuple[float, float, float, float] | None:
         page_size = self._page_coordinate_size(units_per_inch)
         if page_size is None:
             return None
@@ -118,7 +119,7 @@ class Page:
         y: float,
         canvas_width: float,
         canvas_height: float,
-    ) -> Optional[tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         dimensions = self._conversion_dimensions(
             canvas_width,
             canvas_height,
@@ -142,7 +143,7 @@ class Page:
         y: float,
         canvas_width: float,
         canvas_height: float,
-    ) -> Optional[tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         dimensions = self._conversion_dimensions(
             canvas_width,
             canvas_height,
@@ -166,7 +167,7 @@ class Page:
         y: float,
         canvas_width: float,
         canvas_height: float,
-    ) -> Optional[tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         overlay_units = self.overlay_units_per_sheet_inch
         if overlay_units is None:
             return None
@@ -193,7 +194,7 @@ class Page:
         y: float,
         canvas_width: float,
         canvas_height: float,
-    ) -> Optional[tuple[float, float]]:
+    ) -> tuple[float, float] | None:
         overlay_units = self.overlay_units_per_sheet_inch
         if overlay_units is None:
             return None
@@ -242,13 +243,13 @@ NO_PAGE_UID = "NO_PAGE_ID"
 
 
 def build_pages_from_bid_data(
-    bid_pages: Dict[str, BidPageInfo], bid_takeoffs: Iterable[Takeoff]
-) -> Dict[str, Page]:
-    takeoffs_by_page: Dict[str, List[Takeoff]] = defaultdict(list)
+    bid_pages: dict[str, BidPageInfo], bid_takeoffs: Iterable[Takeoff]
+) -> dict[str, Page]:
+    takeoffs_by_page: dict[str, list[Takeoff]] = defaultdict(list)
     for takeoff in bid_takeoffs:
         page_uid = takeoff.page_uid or NO_PAGE_UID
         takeoffs_by_page[page_uid].append(takeoff)
-    pages: Dict[str, Page] = {}
+    pages: dict[str, Page] = {}
     for uid, info in bid_pages.items():
         pages[uid] = Page(
             uid=uid,

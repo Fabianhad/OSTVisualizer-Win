@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
-from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
@@ -25,27 +25,21 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
-from ost_visualizer.application.services.project_write_service import (
-    _ai_changeset_authoritative_result,
-)
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
 )
 from ost_visualizer.application.services.ai_takeoff_tokens import ProjectDataTokenReader
-from ost_visualizer.domain.entities.ai_takeoff import SidecarWriteRefused
+from ost_visualizer.application.services.project_write_service import (
+    _ai_changeset_authoritative_result,
+)
 from ost_visualizer.domain.entities.ai_changeset import (
     ALL_CHANGESET_STATUSES,
-    AiChangeset,
-    ChangesetAssumption,
     DATABASE_UNRESOLVED_MESSAGE,
     IMPACT_HIGH,
     IMPACT_NORMAL,
     KIND_ELEMENTS,
     KIND_SCALE,
-    ProposedCondition,
-    ProposedScale,
-    ProposedTakeoff,
     STATUS_APPLIED,
     STATUS_APPLYING,
     STATUS_DISCARDED,
@@ -58,8 +52,14 @@ from ost_visualizer.domain.entities.ai_changeset import (
     STATUS_UNDONE,
     SUBJECT_OTHER,
     SUBJECT_THICKNESS,
+    AiChangeset,
+    ChangesetAssumption,
+    ProposedCondition,
+    ProposedScale,
+    ProposedTakeoff,
     apply_block_for,
 )
+from ost_visualizer.domain.entities.ai_takeoff import SidecarWriteRefused
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -73,13 +73,8 @@ from ost_visualizer.domain.services.uom_service import (
 )
 from ost_visualizer.presentation.services.ai_changeset_applier import AiChangesetApplier
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from tests.application.services.test_project_write_service import _Harness, _Seq
-from ost_visualizer.shared.texts import (
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
-)
 from ost_visualizer.presentation.texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
-    AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_BEING_APPLIED_CANNOT_BE,
     AI_CHANGESET_APPLIER_MESSAGE_A_CHANGESET_WAITING_FOR_APPROVAL_CANNOT,
     AI_CHANGESET_APPLIER_MESSAGE_A_DISCARDED_CHANGESET_CANNOT_BE_UNDONE,
@@ -87,9 +82,14 @@ from ost_visualizer.presentation.texts import (
     AI_CHANGESET_APPLIER_MESSAGE_A_PROPOSED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_REJECTED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_A_STALE_CHANGESET_CANNOT_BE_UNDONE,
+    AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE,
     AI_CHANGESET_APPLIER_MESSAGE_THE_APPLIED_CHANGESET_HAS_NO_RECORD,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_ALREADY_UNDONE,
 )
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+)
+from tests.application.services.test_project_write_service import _Harness, _Seq
 
 DB = "C:/jobs/a.mdb"
 SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
@@ -523,7 +523,7 @@ class AssumptionPersistenceTests(ApplierTestCase):
 
 class UndoTests(ApplierTestCase):
     def test_undo_removes_what_it_created_and_the_empty_session_folder(self):
-        uid, outcome = self.approve_and_apply(_elements(holes=(HOLE,)))
+        uid, _outcome = self.approve_and_apply(_elements(holes=(HOLE,)))
         result = self.undo(uid)
         self.assertTrue(result.success, result.message)
         plan = self.write.calls[-1][1]
@@ -585,9 +585,12 @@ class UndoTests(ApplierTestCase):
         applied = self.store.get(uid)
         for status, message in expected.items():
             with self.subTest(status=status):
-                with patch.object(
-                    self.store, "get", return_value=replace(applied, status=status)
-                ), patch.object(self.store, "applied_record", return_value=None):
+                with (
+                    patch.object(
+                        self.store, "get", return_value=replace(applied, status=status)
+                    ),
+                    patch.object(self.store, "applied_record", return_value=None),
+                ):
                     result = self.undo(uid)
                 self.assertEqual(
                     (result.success, result.message, result.code),
@@ -1000,8 +1003,10 @@ class ApplyFailureTests(ApplierTestCase):
         self.assertEqual(
             logs.output,
             [
-                "WARNING:ost_visualizer.presentation.services.ai_changeset_applier:"
-                "AI assumptions were not saved: OSError"
+                (
+                    "WARNING:ost_visualizer.presentation.services.ai_changeset_applier:"
+                    "AI assumptions were not saved: OSError"
+                )
             ],
         )
         self.assertIn(("sidecar_failed", {"error": "OSError"}), self.audit)

@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import json
 import math
 import struct
-from typing import Dict, List, Mapping, Tuple
+from collections.abc import Mapping
 
 TOWER_CRANE_KIT_VERSION = 2
 TOWER_CRANE_REQUIRED_PARTS = (
@@ -20,10 +21,10 @@ TOWER_CRANE_REQUIRED_PARTS = (
     "hook_block",
     "rope",
 )
-Bounds3 = Tuple[Tuple[float, float, float], Tuple[float, float, float]]
+Bounds3 = tuple[tuple[float, float, float], tuple[float, float, float]]
 
 
-def tower_crane_parts_without_edges(kit: Mapping) -> Tuple[str, ...]:
+def tower_crane_parts_without_edges(kit: Mapping) -> tuple[str, ...]:
     parts = kit.get("parts", {})
     return tuple(
         name
@@ -32,7 +33,7 @@ def tower_crane_parts_without_edges(kit: Mapping) -> Tuple[str, ...]:
     )
 
 
-def tower_crane_kit_parts(kit: Mapping) -> Tuple[str, ...]:
+def tower_crane_kit_parts(kit: Mapping) -> tuple[str, ...]:
     lugs = ("jib_lug",) if kit["jib"].get("lugs") else ()
     names = (
         TOWER_CRANE_REQUIRED_PARTS
@@ -44,7 +45,7 @@ def tower_crane_kit_parts(kit: Mapping) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
-def tower_crane_kit_metadata(data: bytes) -> Dict:
+def tower_crane_kit_metadata(data: bytes) -> dict:
     try:
         if data[:4] != b"glTF":
             raise ValueError("not a binary glTF file")
@@ -77,7 +78,7 @@ def native_instance_corners(
     y: float,
     z: float,
     rotation: float,
-) -> List[Tuple[float, float, float]]:
+) -> list[tuple[float, float, float]]:
     lo, hi = local_bounds
     c, s = math.cos(rotation), math.sin(rotation)
     corners = []

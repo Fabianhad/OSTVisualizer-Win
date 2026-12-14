@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from pywintypes import com_error
 from win32com.shell import shell, shellcon
 

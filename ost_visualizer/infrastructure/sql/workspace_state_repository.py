@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import logging
-from typing import Optional
+
 from ...application.dtos.user_workspace_state_dtos import (
     UserBidWorkspaceState,
     UserPageViewState,
@@ -22,8 +23,8 @@ class SqlWorkspaceStateRepository(ISqlWorkspaceStateRepository):
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        connection_manager: Optional[SqlConnectionManager] = None,
-        logger: Optional[logging.Logger] = None,
+        connection_manager: SqlConnectionManager | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._requests = SqlDescriptorConnectionFactory(
             descriptor_registry, credential_store
@@ -34,56 +35,58 @@ class SqlWorkspaceStateRepository(ISqlWorkspaceStateRepository):
     def load_bid_state(self, database_id: str, bid_uid: str) -> UserBidWorkspaceState:
         bid_value = _positive_uid(bid_uid, "bid")
         request = self._requests.request(database_id, read_only=True)
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                database_guid, user_sid, _principal = self._identity(cursor)
-                cursor.execute(
-                    "SELECT workspace.[ActivePageUID] "
-                    "FROM [ostv].[UserBidWorkspaceState] workspace "
-                    "JOIN [dbo].[Bids] bids ON bids.[UID]=workspace.[BidUID] "
-                    "LEFT JOIN [dbo].[BidPages] pages ON "
-                    "pages.[UID]=workspace.[ActivePageUID] AND "
-                    "pages.[BidUID]=workspace.[BidUID] "
-                    "WHERE workspace.[DatabaseGuid]=? AND workspace.[UserSid]=? "
-                    "AND workspace.[BidUID]=? AND "
-                    "(workspace.[ActivePageUID] IS NULL OR pages.[UID] IS NOT NULL)",
-                    database_guid,
-                    user_sid,
-                    bid_value,
-                )
-                active_row = cursor.fetchone()
-                active_page_uid = (
-                    str(active_row[0])
-                    if active_row is not None and active_row[0] is not None
-                    else None
-                )
-                cursor.execute(
-                    "SELECT workspace.[PageUID], workspace.[ZoomFac], "
-                    "workspace.[CurrentX], workspace.[CurrentY] "
-                    "FROM [ostv].[UserPageWorkspaceState] workspace "
-                    "JOIN [dbo].[BidPages] pages ON "
-                    "pages.[UID]=workspace.[PageUID] AND "
-                    "pages.[BidUID]=workspace.[BidUID] "
-                    "WHERE workspace.[DatabaseGuid]=? AND workspace.[UserSid]=? "
-                    "AND workspace.[BidUID]=?",
-                    database_guid,
-                    user_sid,
-                    bid_value,
-                )
-                page_views: dict[str, UserPageViewState] = {}
-                for row in cursor.fetchall():
-                    try:
-                        page_views[str(row[0])] = UserPageViewState(
-                            zoom_fac=float(row[1]),
-                            current_x=float(row[2]),
-                            current_y=float(row[3]),
-                        )
-                    except (TypeError, ValueError):
-                        self._logger.warning(
-                            "Ignoring invalid SQL workspace view state for page %s",
-                            row[0],
-                        )
-                return UserBidWorkspaceState(active_page_uid, page_views)
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            database_guid, user_sid, _principal = self._identity(cursor)
+            cursor.execute(
+                "SELECT workspace.[ActivePageUID] "
+                "FROM [ostv].[UserBidWorkspaceState] workspace "
+                "JOIN [dbo].[Bids] bids ON bids.[UID]=workspace.[BidUID] "
+                "LEFT JOIN [dbo].[BidPages] pages ON "
+                "pages.[UID]=workspace.[ActivePageUID] AND "
+                "pages.[BidUID]=workspace.[BidUID] "
+                "WHERE workspace.[DatabaseGuid]=? AND workspace.[UserSid]=? "
+                "AND workspace.[BidUID]=? AND "
+                "(workspace.[ActivePageUID] IS NULL OR pages.[UID] IS NOT NULL)",
+                database_guid,
+                user_sid,
+                bid_value,
+            )
+            active_row = cursor.fetchone()
+            active_page_uid = (
+                str(active_row[0])
+                if active_row is not None and active_row[0] is not None
+                else None
+            )
+            cursor.execute(
+                "SELECT workspace.[PageUID], workspace.[ZoomFac], "
+                "workspace.[CurrentX], workspace.[CurrentY] "
+                "FROM [ostv].[UserPageWorkspaceState] workspace "
+                "JOIN [dbo].[BidPages] pages ON "
+                "pages.[UID]=workspace.[PageUID] AND "
+                "pages.[BidUID]=workspace.[BidUID] "
+                "WHERE workspace.[DatabaseGuid]=? AND workspace.[UserSid]=? "
+                "AND workspace.[BidUID]=?",
+                database_guid,
+                user_sid,
+                bid_value,
+            )
+            page_views: dict[str, UserPageViewState] = {}
+            for row in cursor.fetchall():
+                try:
+                    page_views[str(row[0])] = UserPageViewState(
+                        zoom_fac=float(row[1]),
+                        current_x=float(row[2]),
+                        current_y=float(row[3]),
+                    )
+                except (TypeError, ValueError):
+                    self._logger.warning(
+                        "Ignoring invalid SQL workspace view state for page %s",
+                        row[0],
+                    )
+            return UserBidWorkspaceState(active_page_uid, page_views)
 
     def save_active_page(self, database_id: str, bid_uid: str, page_uid: str) -> None:
         bid_value = _positive_uid(bid_uid, "bid")

@@ -1,6 +1,7 @@
 import sqlite3
 import time
 import unittest
+
 from ost_visualizer.application.dtos.collaboration_dtos import PlanTakeoffOwnership
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
@@ -20,12 +21,12 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     require_unique_bid_owned_uid_matches,
     require_valid_unique_bid_owned_uids,
 )
+from ost_visualizer.shared.texts import (
+    BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
+)
 from tests.helpers.mdb.operations import (
     _ParameterLimitedSqliteCursorWrapper,
     _SqliteCursorWrapper,
-)
-from ost_visualizer.shared.texts import (
-    BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
 )
 
 
@@ -64,7 +65,7 @@ class BidOwnedIdentityPersistenceTests(unittest.TestCase):
                 expected_counts = [50] * full_chunks
                 if remainder:
                     expected_counts.append(remainder)
-                self.assertEqual(cursor.parameter_counts, expected_counts + [1])
+                self.assertEqual(cursor.parameter_counts, [*expected_counts, 1])
 
     def test_scope_preflight_rejects_targets_from_different_bids(self):
         connection = _scope_database((1, 2), ((10, 1), (11, 2)))
@@ -104,11 +105,13 @@ class BidOwnedIdentityPersistenceTests(unittest.TestCase):
     def test_scope_preflight_rejects_malformed_and_duplicate_authoritative_uids(self):
         connection = _scope_database((1,), ((10, 1), (10, 1)))
         for malformed in (0, -3, "x", None, "1.5"):
-            with self.subTest(malformed=malformed):
-                with self.assertRaises(MalformedBidOwnedUidError):
-                    require_single_bid_scope_for_uids(
-                        _SqliteCursorWrapper(connection), "BidPages", (malformed,)
-                    )
+            with (
+                self.subTest(malformed=malformed),
+                self.assertRaises(MalformedBidOwnedUidError),
+            ):
+                require_single_bid_scope_for_uids(
+                    _SqliteCursorWrapper(connection), "BidPages", (malformed,)
+                )
         with self.assertRaises(DuplicateBidOwnedUidError):
             require_single_bid_scope_for_uids(
                 _SqliteCursorWrapper(connection), "BidPages", (10,)
@@ -152,19 +155,23 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
             ("٣", "٣"),
             (True, "True"),
         ):
-            with self.subTest(malformed=malformed):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(malformed=malformed),
+                self.assertRaisesRegex(
                     MalformedBidOwnedUidError,
                     f"BidPages contains malformed UID {rendered}; "
                     "authoritative bid-owned UIDs must be positive integers",
-                ):
-                    require_valid_unique_bid_owned_uids([1, malformed], "BidPages")
+                ),
+            ):
+                require_valid_unique_bid_owned_uids([1, malformed], "BidPages")
         for duplicated in ([7, "7"], ["007", 7], [7, 8, "7"]):
-            with self.subTest(duplicated=duplicated):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(duplicated=duplicated),
+                self.assertRaisesRegex(
                     DuplicateBidOwnedUidError, "BidPages contains duplicate UID 7;"
-                ):
-                    require_valid_unique_bid_owned_uids(duplicated, "BidPages")
+                ),
+            ):
+                require_valid_unique_bid_owned_uids(duplicated, "BidPages")
 
     def test_unique_matches_return_only_stored_uids_in_bounded_queries(self):
         connection = _scope_database((1,), ((10, 1), (11, 1), (11, 1), (12, 1)))
@@ -252,7 +259,7 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
         connection = _scope_database((1,), ((uid, 1) for uid in range(1, 121)))
         cursor = _ParameterLimitedSqliteCursorWrapper(connection, 255)
         require_existing_bid_scoped_uid_matches(
-            cursor, "BidPages", list(range(1, 121)) + [5, "5"], 1
+            cursor, "BidPages", [*list(range(1, 121)), 5, "5"], 1
         )
         # 120 distinct targets in sets of at most 50, then the single owner row.
         self.assertEqual(cursor.parameter_counts, [50, 50, 20, 1])
@@ -299,12 +306,14 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
         # Each distinct parent is fetched once.
         self.assertEqual(cursor.parameter_counts, [2])
         for pairs in ([(3, 100)], [(1, 200)], [(9, 100)], [(1, 100), (3, 100)]):
-            with self.subTest(pairs=pairs):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(pairs=pairs),
+                self.assertRaisesRegex(
                     IncoherentBidOwnedScopeError,
                     BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
-                ):
-                    require_takeoff_parent_pages(cursor, pairs)
+                ),
+            ):
+                require_takeoff_parent_pages(cursor, pairs)
 
     def test_plan_ownership_snapshot_must_still_match_the_stored_takeoffs(self):
         connection = sqlite3.connect(":memory:")
@@ -350,12 +359,14 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
                 PlanTakeoffOwnership("2", "10", "20", "0", "0"),
             ),
         ):
-            with self.subTest(changed=changed):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(changed=changed),
+                self.assertRaisesRegex(
                     MissingBidOwnedUidError,
                     "takeoff ownership changed before the Plan mutation started",
-                ):
-                    require_plan_takeoff_ownership(cursor, full, (1, 2), changed)
+                ),
+            ):
+                require_plan_takeoff_ownership(cursor, full, (1, 2), changed)
         with self.assertRaisesRegex(
             MissingBidOwnedUidError, "ownership changed before the Plan mutation"
         ):
@@ -363,7 +374,7 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
                 cursor,
                 full,
                 (1, 2, 3),
-                snapshot + (PlanTakeoffOwnership("3", "10", "20", "0", "0"),),
+                (*snapshot, PlanTakeoffOwnership("3", "10", "20", "0", "0")),
             )
 
     def test_plan_ownership_snapshot_must_cover_each_target_exactly_once(self):
@@ -385,11 +396,13 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
             ((1,), (entry, PlanTakeoffOwnership("2", "10", "20", "0", "0"))),
             ((1,), (entry, entry)),
         ):
-            with self.subTest(targets=targets, snapshot=len(snapshot)):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(targets=targets, snapshot=len(snapshot)),
+                self.assertRaisesRegex(
                     ValueError, "must cover every validation target exactly once"
-                ):
-                    require_plan_takeoff_ownership(cursor, legacy, targets, snapshot)
+                ),
+            ):
+                require_plan_takeoff_ownership(cursor, legacy, targets, snapshot)
         self.assertEqual(cursor.parameter_counts, [1])
 
     def test_references_must_point_at_an_existing_parent_in_canonical_form(self):
@@ -436,15 +449,15 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
             ({"a": "b", "b": "a", "10": "9", "9": "10"}, "9"),
         )
         for parents, expected in cases:
-            with self.subTest(parents=parents):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(parents=parents),
+                self.assertRaisesRegex(
                     CyclicBidOwnedReferenceError,
                     rf"^BidConditionFolders\.UID={expected} participates in a "
                     r"ParentUID cycle\.$",
-                ):
-                    require_acyclic_bid_owned_parent_graph(
-                        parents, "BidConditionFolders"
-                    )
+                ),
+            ):
+                require_acyclic_bid_owned_parent_graph(parents, "BidConditionFolders")
         with self.assertRaisesRegex(
             CyclicBidOwnedReferenceError, r"BidPageFolders\.UID=2 .* ParentFolderUID "
         ):
@@ -506,8 +519,10 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
             ({"\u0663": "a", "a": "\u0663"}, "a"),
             ({"\u0663": "\u0664", "\u0664": "\u0663", "9": "10", "10": "9"}, "9"),
         ):
-            with self.subTest(parents=parents):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(parents=parents),
+                self.assertRaisesRegex(
                     CyclicBidOwnedReferenceError, rf"^T\.UID={expected} participates"
-                ):
-                    require_acyclic_bid_owned_parent_graph(parents, "T")
+                ),
+            ):
+                require_acyclic_bid_owned_parent_graph(parents, "T")

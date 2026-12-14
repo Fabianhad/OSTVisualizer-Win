@@ -1,14 +1,16 @@
 import os
-import unittest
-from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
 import threading
+import unittest
+
+from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore
+
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
-from PySide6 import QtCore, QtWidgets
 from tests.helpers.sql.database_foundation_support import (
-    _IconProvider as _database_foundation_support__IconProvider,
     _app as _database_foundation_support__app,
+    _IconProvider as _database_foundation_support__IconProvider,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -18,7 +20,10 @@ class QtVoidCallbackLifecycleTests(unittest.TestCase):
     def test_shared_void_callback_cleanup_releases_callback(self):
         calls = []
         signaler = QtVoidCallback()
-        callback = lambda: calls.append("called")
+
+        def callback():
+            return calls.append("called")
+
         signaler.set_callback(callback)
         signaler.request()
         self.assertEqual(calls, ["called"])

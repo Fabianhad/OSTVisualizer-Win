@@ -1,10 +1,13 @@
 from __future__ import annotations
+
+import inspect as _second_pass_inspect
 import logging
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
@@ -13,6 +16,9 @@ from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
     parse_project_file_args,
+)
+from ost_visualizer.application.services.import_service import (
+    ImportService as _SecondPassImportService,
 )
 from ost_visualizer.application.use_cases.project import (
     import_project_files_from_args_use_case as import_args_use_case,
@@ -24,7 +30,6 @@ from ost_visualizer.domain.entities.database_descriptor import (
 from ost_visualizer.domain.entities.file_state import FileEntry
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
-    HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
@@ -34,18 +39,19 @@ from ost_visualizer.domain.entities.project_constants import (
 )
 from ost_visualizer.domain.entities.workspace_state import (
     WORKSPACE_NODE_KIND_BID,
+    WORKSPACE_NODE_KIND_DATABASE,
     WORKSPACE_NODE_KIND_PROJECT,
     ProjectTreeSelectionState,
     WorkspaceState,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.shared.texts import (
+    FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST,
+)
 from tests.helpers.startup_import import (
     FakeImportService as _startup_import_FakeImportService,
     FakeProjectData as _startup_import_FakeProjectData,
     _project_file_args as _startup_import__project_file_args,
-)
-from ost_visualizer.shared.texts import (
-    FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST,
 )
 
 
@@ -611,8 +617,10 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
                 [
                     (
                         False,
-                        "An unexpected error stopped the import. Please try again; "
-                        "if the problem continues, contact support.",
+                        (
+                            "An unexpected error stopped the import. Please try again; "
+                            "if the problem continues, contact support."
+                        ),
                     ),
                     (False, FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST),
                     (True, "Imported successfully."),
@@ -732,7 +740,7 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
                     )
                     result = use_case.execute(
                         parse_project_file_args([str(source), "notes.txt"]),
-                        lambda path: flushed.append(path) or True,
+                        lambda path, *, flushed=flushed: flushed.append(path) or True,
                     )
                     self.assertEqual(result.succeeded, 0)
                     self.assertEqual(result.failed, 2)
@@ -1027,15 +1035,6 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
             )
 
 
-import inspect as _second_pass_inspect
-from ost_visualizer.application.services.import_service import (
-    ImportService as _SecondPassImportService,
-)
-from ost_visualizer.domain.entities.workspace_state import (
-    WORKSPACE_NODE_KIND_DATABASE,
-)
-
-
 class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
     """Second-pass coverage of the app-args import use case (file association CLI path;
     no registry is touched). Fakes: the startup-import fake import service (checked
@@ -1226,7 +1225,7 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
 
             class Service(_startup_import_FakeImportService):
                 def import_ost(self, *args, **kwargs):
-                    raise ValueError()
+                    raise ValueError
 
             logger = logging.getLogger("test.import_args.access_failure")
             logger.propagate = False
@@ -1246,8 +1245,10 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
                 (item.success, item.message),
                 (
                     False,
-                    "An unexpected error stopped the import. Please try again; if the "
-                    "problem continues, contact support.",
+                    (
+                        "An unexpected error stopped the import. Please try again; if the "
+                        "problem continues, contact support."
+                    ),
                 ),
             )
             self.assertEqual(result.failed, 1)

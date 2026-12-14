@@ -1,8 +1,10 @@
 import logging
-from typing import Callable, List, Optional, Set
+from collections.abc import Callable
+
 from PySide6 import QtWidgets
 from PySide6.QtCore import Signal
 from shiboken6 import isValid
+
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.events.app_events import AppEvents
 from ...domain.entities.identity_refs import BidRef
@@ -15,6 +17,8 @@ from ..config import (
     VIEWER_AREA_COMBO_WIDTH,
     VIEWER_SCALE_COMBO_WIDTH,
 )
+from ..dialogs.areas_dialog import BidAreaPickerDialog
+from ..managers.ui_access_manager import Feature
 from ..texts import (
     PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
     PAGE_SETTINGS_BAR_LABEL_AREA,
@@ -25,16 +29,11 @@ from ..texts import (
     PAGE_SETTINGS_BAR_TOOLTIP_AREA,
     SCALE_TOOLTIP,
 )
-from ..dialogs.areas_dialog import BidAreaPickerDialog
-from ..managers.ui_access_manager import Feature
 from ..utils.button_policy import apply_no_highlight_button_policy
-from ..utils.dialog import (
-    delete_later_if_valid,
-    save_result_mapping,
-    save_result_succeeded,
-)
+from ..utils.dialog import save_result_mapping, save_result_succeeded
 from ..utils.messagebox import show_warning
 from ..utils.ost_blocking import exec_with_ost_blocking
+from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.scales import ALL_SCALES, format_custom_scale
 
 logger = logging.getLogger(__name__)
@@ -58,14 +57,14 @@ class PageSettingsBar(QtWidgets.QWidget):
         refresh_areas_fn: Callable,
         ui_access_manager,
         workspace_state_model,
-        load_areas_fn: Optional[Callable] = None,
-        save_areas_fn: Optional[Callable] = None,
-        save_areas_async_fn: Optional[Callable] = None,
+        load_areas_fn: Callable | None = None,
+        save_areas_fn: Callable | None = None,
+        save_areas_async_fn: Callable | None = None,
         parent=None,
         *,
         get_page_fn: Callable,
-        uses_async_areas_fn: Optional[Callable[[str], bool]] = None,
-        used_area_uids_fn: Optional[Callable[[], Set[str]]] = None,
+        uses_async_areas_fn: Callable[[str], bool] | None = None,
+        used_area_uids_fn: Callable[[], set[str]] | None = None,
     ):
         super().__init__(parent)
         self._icon_provider = icon_provider
@@ -79,11 +78,11 @@ class PageSettingsBar(QtWidgets.QWidget):
         self._save_areas_async_fn = save_areas_async_fn
         self._uses_async_areas_fn = uses_async_areas_fn
         self._refresh_areas_fn = refresh_areas_fn
-        self._bid_ref: Optional[BidRef] = None
-        self._page_uid: Optional[str] = None
+        self._bid_ref: BidRef | None = None
+        self._page_uid: str | None = None
         self._interactive: bool = False
-        self._bid_areas_in_use: Optional[Set] = None
-        self._page_areas_in_use: Optional[Set] = None
+        self._bid_areas_in_use: set | None = None
+        self._page_areas_in_use: set | None = None
         self._area_projection_revision = 0
         self._current_scale_index: int = -1
         self._setup_ui()
@@ -125,9 +124,9 @@ class PageSettingsBar(QtWidgets.QWidget):
     def load_bid_areas(
         self,
         bid_ref: BidRef,
-        areas: Optional[List] = None,
-        areas_with_takeoff: Optional[Set[str]] = None,
-        selected_uid: Optional[str] = None,
+        areas: list | None = None,
+        areas_with_takeoff: set[str] | None = None,
+        selected_uid: str | None = None,
     ) -> None:
         self._area_projection_revision += 1
         self._bid_ref = bid_ref
@@ -152,14 +151,14 @@ class PageSettingsBar(QtWidgets.QWidget):
             self.area_combo.blockSignals(signals_were_blocked)
         self.presentation_state_changed.emit()
 
-    def update_bold_states(self, areas_with_takeoff: Set) -> None:
+    def update_bold_states(self, areas_with_takeoff: set) -> None:
         self.area_combo.update_bold_states(areas_with_takeoff)
         self.presentation_state_changed.emit()
 
     def update_area_usage(
         self,
-        bid_areas_with_takeoff: Optional[Set[str]] = None,
-        page_areas_with_takeoff: Optional[Set[str]] = None,
+        bid_areas_with_takeoff: set[str] | None = None,
+        page_areas_with_takeoff: set[str] | None = None,
     ) -> None:
         if bid_areas_with_takeoff is not None:
             self._bid_areas_in_use = set(bid_areas_with_takeoff)
@@ -172,8 +171,8 @@ class PageSettingsBar(QtWidgets.QWidget):
         page_uid: str,
         sf1: float,
         sf2: float,
-        selected_area_uid: Optional[str],
-        areas_with_takeoff: Optional[Set] = None,
+        selected_area_uid: str | None,
+        areas_with_takeoff: set | None = None,
     ) -> None:
         self._page_uid = page_uid
         signals_were_blocked = self.scale_combo.blockSignals(True)

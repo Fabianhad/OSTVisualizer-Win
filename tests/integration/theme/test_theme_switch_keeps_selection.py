@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtGui, QtWidgets
 from PySide6.QtCore import Qt
 from shiboken6 import delete
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
@@ -157,10 +158,10 @@ class ThemeSwitchKeepsSelectionTests(unittest.TestCase):
                 self.assertEqual(self._folder_color(combo), disabled)
 
     def test_a_detached_window_keeps_its_page(self):
+        from ost_visualizer.presentation.windows.view_window import ViewWindow
         from tests.presentation.windows.components.test_window import (
             _DetachedPageViewManagerLifecycleFixture,
         )
-        from ost_visualizer.presentation.windows.view_window import ViewWindow
 
         maker = _DetachedPageViewManagerLifecycleFixture()
         window = maker._make_toolbar_window(ViewWindow)

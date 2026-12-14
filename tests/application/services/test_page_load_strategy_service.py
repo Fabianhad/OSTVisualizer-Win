@@ -1,14 +1,15 @@
-from dataclasses import replace
 import unittest
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.application.services.page_load_strategy_service import (
-    LoadStrategy,
-    PageLoadStrategyService,
-)
+from dataclasses import replace
+
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
 )
+from ost_visualizer.application.services.page_load_strategy_service import (
+    LoadStrategy,
+    PageLoadStrategyService,
+)
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
     SHOW_ORIGINAL,

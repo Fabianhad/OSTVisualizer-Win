@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Protocol
+
 from ..entities.config import Config
 
 

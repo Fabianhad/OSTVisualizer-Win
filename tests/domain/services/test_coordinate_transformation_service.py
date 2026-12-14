@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
@@ -40,10 +41,10 @@ def _close(testcase, actual, expected, places=6):
         tuple(point) if isinstance(point, (list, tuple)) else point for point in actual
     ]
     testcase.assertEqual(len(actual), len(expected))
-    for got, want in zip(actual, expected):
+    for got, want in zip(actual, expected, strict=False):
         if isinstance(want, tuple):
             testcase.assertEqual(len(got), len(want))
-            for g, w in zip(got, want):
+            for g, w in zip(got, want, strict=False):
                 testcase.assertAlmostEqual(g, w, places=places)
         else:
             testcase.assertAlmostEqual(got, want, places=places)

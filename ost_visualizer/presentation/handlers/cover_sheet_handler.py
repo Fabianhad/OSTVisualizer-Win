@@ -1,5 +1,7 @@
 import logging
+
 from PySide6 import QtWidgets
+
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     EditLeaseHandle,
@@ -14,13 +16,6 @@ from ..dialogs.cover_sheet.context import CoverSheetContext
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
-from ..utils.messagebox import (
-    DB_LOCKED_HINT,
-    confirm,
-    queued_change_failure_message,
-    show_error,
-)
-from ..utils.ost_blocking import exec_with_ost_blocking
 from ..texts import (
     COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE,
@@ -37,6 +32,13 @@ from ..texts import (
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
     COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES,
 )
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm,
+    queued_change_failure_message,
+    show_error,
+)
+from ..utils.ost_blocking import exec_with_ost_blocking
 
 logger = logging.getLogger(__name__)
 

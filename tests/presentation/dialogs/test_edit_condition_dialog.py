@@ -1,31 +1,23 @@
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.helpers.call_recorder import SingleCallRecorder
-from shiboken6 import delete
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
-    EditConditionDialog as WorkspaceEditConditionDialog,
-)
-from ost_visualizer.presentation.config import COMPACT_SPACING
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
-from unittest.mock import patch
-from types import SimpleNamespace
-import unittest
 import os
+import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.domain.entities.cdn_type import CdnType
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
+from ost_visualizer.presentation.config import COMPACT_SPACING
 from ost_visualizer.presentation.dialogs.condition_types_dialog import (
     ConditionTypesDialog,
 )
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
+    EditConditionDialog as WorkspaceEditConditionDialog,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import make_workspace_state_model
 from ost_visualizer.presentation.texts import (
     EDIT_CONDITION_DIALOG_GROUP_MEASUREMENT,
     EDIT_CONDITION_DIALOG_GROUP_PROPERTIES,
@@ -35,6 +27,11 @@ from ost_visualizer.presentation.texts import (
     EDIT_CONDITION_DIALOG_TITLE_INVALID_VALUE,
     EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
     NOTES_TAG_WARNING_TITLE,
+)
+from tests.helpers.call_recorder import SingleCallRecorder
+from tests.helpers.workspace_state import (
+    make_workspace_state_model,
+    with_workspace_state,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -357,7 +354,7 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
                 pass
 
         with patch(
-            "ost_visualizer.presentation.dialogs.edit_condition_dialog." "LayersDialog",
+            "ost_visualizer.presentation.dialogs.edit_condition_dialog.LayersDialog",
             DestroyingLayersDialog,
         ):
             dialog._open_layers_dialog()
@@ -660,8 +657,10 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
                 "elevation",
                 Condition.TYPE_LINEAR,
                 lambda dialog: dialog._elev_value_edit.setText("nan"),
-                '"nan" is not a valid elevation. Use feet and inches with unit '
-                "marks, for example 10' 6\".",
+                (
+                    '"nan" is not a valid elevation. Use feet and inches with unit '
+                    "marks, for example 10' 6\"."
+                ),
             ),
             (
                 "spacing",
@@ -804,8 +803,10 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(
             warning.call_args.args[2:],
             (
-                "An unexpected error stopped the save. Please try again; if the "
-                "problem continues, contact support.",
+                (
+                    "An unexpected error stopped the save. Please try again; if the "
+                    "problem continues, contact support."
+                ),
                 failure,
             ),
         )
@@ -874,7 +875,7 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
                     {},
                     lambda _uid: False,
                     lambda _uid, _dto: self.fail("sync save must not run"),
-                    save_async_fn=lambda _uid, _dto, completed: (
+                    save_async_fn=lambda _uid, _dto, completed, *, callbacks=callbacks: (
                         callbacks.append(completed) or True
                     ),
                     read_service=FakeReadService(),
@@ -1153,15 +1154,15 @@ class ConditionNestedCompletionTests(unittest.TestCase):
                         read.inches_to_display.side_effect = lambda value, metric: str(
                             value or ""
                         )
-                        read.display_to_inches.side_effect = (
-                            lambda value, metric: float(value or 0)
+                        read.display_to_inches.side_effect = lambda value, metric: (
+                            float(value or 0)
                         )
                         read.get_quantity_options_for_type.return_value = []
                         read.get_valid_uoms_for_calc_type.return_value = []
                         reloads = Mock(return_value=[])
                         callbacks = []
 
-                        def queue(changes, completed):
+                        def queue(changes, completed, *, callbacks=callbacks):
                             callbacks.append(completed)
                             return True
 
@@ -1186,7 +1187,18 @@ class ConditionNestedCompletionTests(unittest.TestCase):
                         )
                         expected = []
 
-                        def exercise(child):
+                        def exercise(
+                            child,
+                            *,
+                            callbacks=callbacks,
+                            expected=expected,
+                            kind=kind,
+                            parent=parent,
+                            reloads=reloads,
+                            second=second,
+                            success=success,
+                            transition=transition,
+                        ):
                             if kind == "type":
                                 child._run_async_save(
                                     {}, lambda mapping: child.accept()
@@ -1226,10 +1238,13 @@ class ConditionNestedCompletionTests(unittest.TestCase):
                             return child.result()
 
                         try:
-                            with patch.object(
-                                child_type, "exec", exercise
-                            ), patch.object(
-                                child_type, "selected_name", lambda self: "Late result"
+                            with (
+                                patch.object(child_type, "exec", exercise),
+                                patch.object(
+                                    child_type,
+                                    "selected_name",
+                                    lambda self: "Late result",
+                                ),
                             ):
                                 if kind == "type":
                                     with patch.object(
@@ -1560,8 +1575,10 @@ class EditConditionUnknownTypeTests(unittest.TestCase):
             {},
             {},
             lambda _uid: has_takeoffs,
-            lambda _uid, dto: saved.append(dto.get_changes())
-            or UpdateConditionResultDto(success=True),
+            lambda _uid, dto: (
+                saved.append(dto.get_changes())
+                or UpdateConditionResultDto(success=True)
+            ),
             read_service=FakeReadService(),
             metric=False,
         )
@@ -1679,8 +1696,10 @@ class EditConditionSaveFidelityTests(unittest.TestCase):
             {},
             {},
             lambda _uid: False,
-            lambda _uid, dto: saved.append(dto.get_changes())
-            or UpdateConditionResultDto(success=True),
+            lambda _uid, dto: (
+                saved.append(dto.get_changes())
+                or UpdateConditionResultDto(success=True)
+            ),
             read_service=ProjectReadService,
             metric=False,
         )
@@ -1689,16 +1708,16 @@ class EditConditionSaveFidelityTests(unittest.TestCase):
 
     @staticmethod
     def _condition(condition_type, **values):
-        base = dict(
-            uid="c1",
-            name="Footing",
-            condition_type=condition_type,
-            ref_no=7,
-            is_top=True,
-            uom1=-1,
-            uom2=-1,
-            uom3=-1,
-        )
+        base = {
+            "uid": "c1",
+            "name": "Footing",
+            "condition_type": condition_type,
+            "ref_no": 7,
+            "is_top": True,
+            "uom1": -1,
+            "uom2": -1,
+            "uom3": -1,
+        }
         base.update(values)
         return Condition(**base)
 
@@ -1891,7 +1910,7 @@ class EditConditionElevationRuleTests(unittest.TestCase):
                 self.assertAccepted(text, 66.0)
 
     def test_a_lone_x_may_be_followed_by_invisible_format_characters(self):
-        for text in ("5'x", "5'X", "-4'x", "5'x​", "5'x﻿", "5'x᠎"):
+        for text in ("5'x", "5'X", "-4'x", "5'x\u200b", "5'x\ufeff", "5'x\u180e"):
             with self.subTest(text=ascii(text)):
                 dto, warning = self._save(text)
                 warning.assert_not_called()

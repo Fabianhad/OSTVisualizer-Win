@@ -1,5 +1,7 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
+
 from .folder import Folder
 from .page import Page
 
@@ -9,25 +11,25 @@ class Bid:
     uid: str
     name: str
     bid_no: int = 0
-    bid_date: Optional[Any] = None
+    bid_date: Any | None = None
     notes: str = ""
     job_id: str = ""
     status: str = ""
-    status_uid: Optional[str] = None
+    status_uid: str | None = None
     estimator: str = ""
     page_count: int = 0
     condition_count: int = 0
     measure_base: int = 0
     takeoff_increments: float = 1.0
-    orig_bid_project_uid: Optional[str] = None
+    orig_bid_project_uid: str | None = None
     copy_from_bid_no: int = 0
-    copy_timestamp: Optional[Any] = None
-    folders: Dict[str, Folder] = field(default_factory=dict)
-    pages_without_folder: List[Page] = field(default_factory=list)
+    copy_timestamp: Any | None = None
+    folders: dict[str, Folder] = field(default_factory=dict)
+    pages_without_folder: list[Page] = field(default_factory=list)
 
     def replace_pages(self, pages: Iterable[Page]) -> None:
         ordered_pages = sorted(pages, key=lambda page: page.sequence)
-        folders_by_uid: Dict[str, Folder] = {}
+        folders_by_uid: dict[str, Folder] = {}
 
         def index_folders(folders: Iterable[Folder]) -> None:
             for folder in folders:

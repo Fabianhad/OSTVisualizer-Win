@@ -4,6 +4,7 @@ import math
 import unittest
 from dataclasses import replace
 from unittest.mock import create_autospec, patch
+
 from ost_visualizer.application.dtos.color_dtos import (
     ColorMappingResult,
     ColorWithOpacity,
@@ -21,8 +22,15 @@ from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     native_instance_corners,
+)
+from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
+    TowerCraneKit,
+    tower_crane_catalog,
+    tower_crane_kit,
+    tower_crane_layout,
 )
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.renderers.threejs.mesh_processor import (
@@ -34,13 +42,7 @@ from ost_visualizer.presentation.visualization.renderers.threejs.threejs_rendere
 from ost_visualizer.presentation.visualization.renderers.threejs.tower_crane_scene import (
     build_tower_crane_scene_data,
 )
-from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
-from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-    TowerCraneKit,
-    tower_crane_catalog,
-    tower_crane_kit,
-    tower_crane_layout,
-)
+from tests.helpers import skips
 from tests.presentation.visualization.renderers.threejs.test_threejs_renderer import (
     _MINIMAL_SCENE,
     _compact_code,
@@ -48,7 +50,6 @@ from tests.presentation.visualization.renderers.threejs.test_threejs_renderer im
     _extract_js_function,
     _run_node,
 )
-from tests.helpers import skips
 
 _SCENE_MODULE = (
     "ost_visualizer.presentation.visualization.renderers.threejs.tower_crane_scene"
@@ -149,6 +150,7 @@ class TowerCraneSceneDataTests(unittest.TestCase):
                     (x, z, -y),
                     data["render_bounds"]["min"],
                     data["render_bounds"]["max"],
+                    strict=False,
                 ):
                     self.assertLessEqual(low, value + 1e-6)
                     self.assertGreaterEqual(high, value - 1e-6)
@@ -196,7 +198,9 @@ class TowerCraneSceneDataTests(unittest.TestCase):
         self.assertEqual(data["kits"][1]["credit"]["author"], "Chamod")
         self.assertNotIn("mast_b", data["layouts"][0]["parts"])
         # The export carries the same matrices the native viewer gets.
-        for layout, spec in zip(data["layouts"], (LIEBHERR, DEFAULT, cranes[2].spec)):
+        for layout, spec in zip(
+            data["layouts"], (LIEBHERR, DEFAULT, cranes[2].spec), strict=False
+        ):
             self.assertEqual(
                 layout["matrices"], list(tower_crane_layout(spec).flat_matrices)
             )
@@ -218,9 +222,10 @@ class TowerCraneSceneDataTests(unittest.TestCase):
 
     def test_a_missing_or_unreadable_kit_logs_and_exports_without_those_cranes(self):
         crane = _crane("t1", 0.0, 0.0, 0.0, 0.0)
-        with patch.object(
-            TowerCraneKit, "read_bytes", side_effect=OSError("gone")
-        ), self.assertLogs(_SCENE_MODULE, "WARNING"):
+        with (
+            patch.object(TowerCraneKit, "read_bytes", side_effect=OSError("gone")),
+            self.assertLogs(_SCENE_MODULE, "WARNING"),
+        ):
             self.assertIsNone(build_tower_crane_scene_data([(_MESH, _metadata(crane))]))
         unknown = _crane(
             "t2", 0.0, 0.0, 0.0, 0.0, spec=replace(DEFAULT, model="potain")
@@ -245,16 +250,18 @@ class TowerCraneSceneDataTests(unittest.TestCase):
             _crane("t1", 0.0, 0.0, 0.0, 0.0, spec=LIEBHERR),
             _crane("t2", 0.0, 0.0, 0.0, 0.0),
         ]
-        with patch(
-            f"{_SCENE_MODULE}.tower_crane_layout", side_effect=layout
-        ), self.assertLogs(_SCENE_MODULE, "WARNING"):
+        with (
+            patch(f"{_SCENE_MODULE}.tower_crane_layout", side_effect=layout),
+            self.assertLogs(_SCENE_MODULE, "WARNING"),
+        ):
             data = build_tower_crane_scene_data([(_MESH, _metadata(c)) for c in cranes])
         self.assertEqual([kit["model"] for kit in data["kits"]], ["classic"])
         self.assertEqual(data["layouts"][0]["kit"], 0)
         self.assertEqual(len(data["placements"]), 1)
-        with patch(
-            f"{_SCENE_MODULE}.tower_crane_layout", side_effect=KeyError("jib")
-        ), self.assertLogs(_SCENE_MODULE, "WARNING"):
+        with (
+            patch(f"{_SCENE_MODULE}.tower_crane_layout", side_effect=KeyError("jib")),
+            self.assertLogs(_SCENE_MODULE, "WARNING"),
+        ):
             self.assertIsNone(
                 build_tower_crane_scene_data([(_MESH, _metadata(cranes[1]))])
             )
@@ -307,8 +314,12 @@ class TowerCraneMeshMetadataTests(unittest.TestCase):
     def _process(self, condition, takeoff):
         self.takeoffs.group_area_takeoffs_with_holes.return_value = ([takeoff], {})
         self.takeoffs.group_takeoffs_by_type.return_value = {2: [takeoff]}
-        with patch(self.module + ".MeshFactory") as factory, patch(
-            self.module + ".apply_boolean_operations", side_effect=lambda items: items
+        with (
+            patch(self.module + ".MeshFactory") as factory,
+            patch(
+                self.module + ".apply_boolean_operations",
+                side_effect=lambda items: items,
+            ),
         ):
             factory.return_value.create_mesh_for_takeoff.return_value = _MESH
             meshes, _ = process_meshes_for_threejs(
@@ -568,7 +579,9 @@ class TowerCraneScriptTests(unittest.TestCase):
                 expected_high = [-low[0], high[1], -low[2]]
                 got_low = [min(g["bounds"][0][k] for g in groups) for k in range(3)]
                 got_high = [max(g["bounds"][1][k] for g in groups) for k in range(3)]
-                for got, want in zip(got_low + got_high, expected_low + expected_high):
+                for got, want in zip(
+                    got_low + got_high, expected_low + expected_high, strict=False
+                ):
                     self.assertAlmostEqual(got, want * INCHES_PER_METRE, places=6)
 
     def test_layout_placement_ignores_unknown_parts_and_short_matrix_lists(self):

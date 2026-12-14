@@ -1,8 +1,9 @@
 import math
 from dataclasses import replace
-from typing import Optional
+
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QTransform
+
 from .....application.render_quality import (
     RASTER_NATIVE_RENDER_SCALE,
     align_rendered_frame_origin,
@@ -28,12 +29,12 @@ class CompositeRenderer:
     def render_composite(
         self,
         page: Page,
-        bid_ref: Optional[BidRef],
+        bid_ref: BidRef | None,
         render_scale: float,
         raster_rotation: int,
         cancelled_check=None,
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         page = replace(
             page,
             overlay_rect=(
@@ -47,16 +48,16 @@ class CompositeRenderer:
                 page, render_scale, raster_rotation, cancelled_check, wait_for_in_flight
             ),
             cancelled_check=cancelled_check,
-            is_current=lambda: self._build_cache_key(
-                page, bid_ref, render_scale, raster_rotation
-            )
-            == cache_key,
+            is_current=lambda: (
+                self._build_cache_key(page, bid_ref, render_scale, raster_rotation)
+                == cache_key
+            ),
             wait_for_in_flight=wait_for_in_flight,
         )
 
     def _render_composite_sources(
         self, page, render_scale, raster_rotation, cancelled_check, wait_for_in_flight
-    ) -> tuple[Optional[QImage], bool]:
+    ) -> tuple[QImage | None, bool]:
         if cancelled_check and cancelled_check():
             return None, False
         red_tinted = self._get_tinted_page(
@@ -92,7 +93,7 @@ class CompositeRenderer:
 
     def render_overlay_only(
         self, page: Page, render_scale: float, *, tint_rgb=None
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         page = replace(
             page,
             overlay_rect=(
@@ -104,8 +105,9 @@ class CompositeRenderer:
         return self._page_cache.get_composite(
             key,
             lambda: self._render_overlay_canvas(page, render_scale, tint_rgb),
-            is_current=lambda: self._overlay_cache_key(page, render_scale, tint_rgb)
-            == key,
+            is_current=lambda: (
+                self._overlay_cache_key(page, render_scale, tint_rgb) == key
+            ),
         )
 
     def _overlay_cache_key(self, page: Page, render_scale: float, tint_rgb) -> tuple:
@@ -127,7 +129,7 @@ class CompositeRenderer:
 
     def _render_overlay_canvas(
         self, page: Page, render_scale: float, tint_rgb
-    ) -> tuple[Optional[QImage], bool]:
+    ) -> tuple[QImage | None, bool]:
         overlay_scale = baseline_render_scale(
             is_pdf=is_pdf_suffix(page.overlay_image_path)
         )
@@ -156,7 +158,7 @@ class CompositeRenderer:
     def _build_cache_key(
         self,
         page: Page,
-        bid_ref: Optional[BidRef],
+        bid_ref: BidRef | None,
         render_scale: float,
         raster_rotation: int,
     ) -> tuple:
@@ -168,27 +170,25 @@ class CompositeRenderer:
             if page.overlay_image_path
             else None
         )
-        return tuple(
-            [
-                bid_file_path,
-                bid_uid,
-                page.uid,
-                str(page.page_index),
-                page.image_path or "",
-                repr(base_signature),
-                page.overlay_image_path or "",
-                repr(overlay_signature),
-                str(quantize_constrained_render_scale(render_scale)),
-                str(raster_rotation),
-                str(page.image_show_mode),
-                str(page.layer_visible),
-                str(page.overlay_rotation),
-                str(page.deskew_rotation_overlay),
-                str(page.overlay_rect),
-                str(page.overlay_units_per_sheet_inch),
-                str(page.effective_width_pts),
-                str(page.effective_height_pts),
-            ]
+        return (
+            bid_file_path,
+            bid_uid,
+            page.uid,
+            str(page.page_index),
+            page.image_path or "",
+            repr(base_signature),
+            page.overlay_image_path or "",
+            repr(overlay_signature),
+            str(quantize_constrained_render_scale(render_scale)),
+            str(raster_rotation),
+            str(page.image_show_mode),
+            str(page.layer_visible),
+            str(page.overlay_rotation),
+            str(page.deskew_rotation_overlay),
+            str(page.overlay_rect),
+            str(page.overlay_units_per_sheet_inch),
+            str(page.effective_width_pts),
+            str(page.effective_height_pts),
         )
 
     def _get_page(
@@ -198,7 +198,7 @@ class CompositeRenderer:
         scale: float,
         rotation: int,
         wait_for_in_flight: bool,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         return self._page_cache.get_page(
             file_path,
             page_index,
@@ -215,7 +215,7 @@ class CompositeRenderer:
         rotation: int,
         tint_rgb: tuple[int, int, int],
         wait_for_in_flight: bool,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         return self._page_cache.get_tinted_page(
             file_path,
             page_index,
@@ -236,7 +236,7 @@ class CompositeRenderer:
         frame_h: float,
         rotation: int,
         wait_for_in_flight: bool,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         return self._page_cache.get_frame(
             file_path,
             page_index,
@@ -317,7 +317,7 @@ class CompositeRenderer:
         rotation: int,
         cancelled_check=None,
         wait_for_in_flight: bool = True,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         page = replace(
             page,
             overlay_rect=(
@@ -384,7 +384,7 @@ class CompositeRenderer:
         rotation: int,
         cancelled_check=None,
         wait_for_in_flight: bool = True,
-    ) -> tuple[Optional[QImage], bool]:
+    ) -> tuple[QImage | None, bool]:
         if frame_w_pts <= 0.0 or frame_h_pts <= 0.0:
             return None, False
         frame = self._clip_frame_to_page(
@@ -649,8 +649,8 @@ class CompositeRenderer:
         frame_y: float,
         frame_w: float,
         frame_h: float,
-        image_scale: Optional[float] = None,
-    ) -> Optional[dict[str, float | QTransform]]:
+        image_scale: float | None = None,
+    ) -> dict[str, float | QTransform] | None:
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
         if source_w <= 0.0 or source_h <= 0.0 or rect_w <= 0.0 or rect_h <= 0.0:
             return None
@@ -727,7 +727,7 @@ class CompositeRenderer:
         frame_h: float,
         page_w: float,
         page_h: float,
-    ) -> Optional[tuple[float, float, float, float]]:
+    ) -> tuple[float, float, float, float] | None:
         left = max(0.0, frame_x)
         top = max(0.0, frame_y)
         right = min(page_w, frame_x + frame_w)

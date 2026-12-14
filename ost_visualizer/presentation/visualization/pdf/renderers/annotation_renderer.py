@@ -1,5 +1,7 @@
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from typing import Any
+
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -18,8 +20,8 @@ from .....domain.entities.annotation import (
 from .....domain.entities.hotlink import build_hotlink_from_annotation
 from .....domain.services.dimension_format_service import inches_to_display
 
-Point = Tuple[float, float]
-Segment = Tuple[float, float, float, float]
+Point = tuple[float, float]
+Segment = tuple[float, float, float, float]
 CLOUD_SCALLOP_MIN_RADIUS = 15.0
 CLOUD_SCALLOP_MAX_RADIUS = 50.0
 CLOUD_SCALLOP_SIZE_SCALE = 0.25
@@ -27,7 +29,7 @@ HIGHLIGHT_OPACITY = 1.0
 _BLUEBEAM_HIGHLIGHT_CURVE_DIVISOR = 4.2426
 
 
-def highlight_position_coordinates(position: Sequence[float]) -> List[float]:
+def highlight_position_coordinates(position: Sequence[float]) -> list[float]:
     coordinate_count = len(position) - len(position) % 2
     if coordinate_count < 4:
         return []
@@ -46,7 +48,7 @@ def _normal_from_line(p1: Point, p2: Point, length: float) -> Point:
     )
 
 
-def _ordered_highlight_quad(points: List[Point]) -> Tuple[Point, Point, Point, Point]:
+def _ordered_highlight_quad(points: list[Point]) -> tuple[Point, Point, Point, Point]:
     center_x = sum(point[0] for point in points) / 4.0
     center_y = sum(point[1] for point in points) / 4.0
     boundary = sorted(
@@ -73,8 +75,8 @@ def _ordered_highlight_quad(points: List[Point]) -> Tuple[Point, Point, Point, P
 
 
 def canonical_highlight_quads(
-    points: List[Point],
-) -> List[Tuple[Point, Point, Point, Point]]:
+    points: list[Point],
+) -> list[tuple[Point, Point, Point, Point]]:
     if len(points) < 2:
         return []
     if len(points) == 2:
@@ -86,15 +88,12 @@ def canonical_highlight_quads(
     if len(points) % 4 != 0:
         return []
     groups = [points[index : index + 4] for index in range(0, len(points), 4)]
-    quads = []
-    for group in groups:
-        quads.append(_ordered_highlight_quad(group))
-    return quads
+    return [_ordered_highlight_quad(group) for group in groups]
 
 
 def calculate_highlight_quad_path(
-    quad: Tuple[Point, Point, Point, Point],
-) -> Tuple[Point, Point, Point, Point, Point, Point, Point, Point]:
+    quad: tuple[Point, Point, Point, Point],
+) -> tuple[Point, Point, Point, Point, Point, Point, Point, Point]:
     top_left, top_right, bottom_left, bottom_right = quad
     curve_normal = (
         math.hypot(
@@ -136,8 +135,8 @@ def calculate_highlight_quad_path(
 
 
 def create_cloud_path_points(
-    points: List[Point], intensity: float = 2.0
-) -> List[Tuple[Point, Point, Point]]:
+    points: list[Point], intensity: float = 2.0
+) -> list[tuple[Point, Point, Point]]:
     if len(points) < 2:
         return []
     pts = list(points)
@@ -202,7 +201,7 @@ def calculate_dimension_segments(
     x2: float,
     y2: float,
     tick_length: float,
-) -> List[Segment]:
+) -> list[Segment]:
     length = math.hypot(x2 - x1, y2 - y1)
     if length <= 1e-9:
         return []
@@ -228,9 +227,9 @@ def calculate_dimension_segments(
 
 def calculate_dimension_geometry(
     annotation: BidAnnotation,
-    position: List[float],
+    position: list[float],
     transform_func,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     if len(position) < 4:
         return None
     tx_position = transform_func(position)
@@ -254,7 +253,7 @@ def calculate_dimension_geometry(
 def calculate_annotation_geometry(
     annotation: BidAnnotation,
     transform_func,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     position = annotation.position
     if not position:
         return None
@@ -410,7 +409,7 @@ def _normalize(vx: float, vy: float) -> Point:
     return (vx / L, vy / L)
 
 
-def _ensure_clockwise(pts: List[Point]) -> List[Point]:
+def _ensure_clockwise(pts: list[Point]) -> list[Point]:
     if len(pts) < 3:
         return pts
     area = sum(
@@ -420,7 +419,7 @@ def _ensure_clockwise(pts: List[Point]) -> List[Point]:
     return pts[::-1] if area < 0 else pts
 
 
-def _polygon_perimeter_edges(pts: List[Point]) -> List[Tuple[Point, Point, float]]:
+def _polygon_perimeter_edges(pts: list[Point]) -> list[tuple[Point, Point, float]]:
     if len(pts) < 2:
         return []
     edges = []
@@ -434,7 +433,7 @@ def _polygon_perimeter_edges(pts: List[Point]) -> List[Tuple[Point, Point, float
     return edges
 
 
-def _sample_along_perimeter(pts: List[Point], n_samples: int) -> List[Point]:
+def _sample_along_perimeter(pts: list[Point], n_samples: int) -> list[Point]:
     edges = _polygon_perimeter_edges(pts)
     if not edges:
         return []
@@ -455,10 +454,10 @@ def _sample_along_perimeter(pts: List[Point], n_samples: int) -> List[Point]:
 
 
 def _compute_centers_from_samples(
-    samples: List[Point], radius: float, invert: bool
-) -> List[Point]:
+    samples: list[Point], radius: float, invert: bool
+) -> list[Point]:
     n = len(samples)
-    arr: List[Point] = [(0.0, 0.0)] * n
+    arr: list[Point] = [(0.0, 0.0)] * n
     for i in range(n):
         A = samples[i]
         B = samples[(i + 1) % n]
@@ -480,7 +479,7 @@ def _compute_centers_from_samples(
 
 def _arc_to_bezier(
     center: Point, radius: float, start_angle: float, end_angle: float
-) -> List[Tuple[Point, Point, Point]]:
+) -> list[tuple[Point, Point, Point]]:
     kappa = 0.5522847498
     while end_angle < start_angle:
         end_angle += 2 * math.pi

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
 from tests.paths import REPO_ROOT
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -27,10 +28,11 @@ class ProductionPackageLayoutTests(unittest.TestCase):
             package.mkdir(parents=True)
             (package / "__init__.py").write_text("", encoding="utf-8")
             (package / "proxy.py").write_text("", encoding="utf-8")
-            with mock.patch.object(
-                check_architecture, "REPO_ROOT", repo
-            ), mock.patch.object(
-                check_architecture, "OST_ROOT", repo / "ost_visualizer"
+            with (
+                mock.patch.object(check_architecture, "REPO_ROOT", repo),
+                mock.patch.object(
+                    check_architecture, "OST_ROOT", repo / "ost_visualizer"
+                ),
             ):
                 check_architecture.check_package_layout()
                 found = [

@@ -1,8 +1,11 @@
+import contextlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ...domain.entities.ai_changeset import (
     STATUS_APPLIED,
@@ -17,8 +20,8 @@ from ..dialogs.ai_changeset_review_dialog import (
     AiChangesetReviewDialog,
 )
 from ..texts import (
-    AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGESET_COULD_NOT_BE_APPLIED,
     AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGE_COULD_NOT_BE_APPLIED,
+    AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGESET_COULD_NOT_BE_APPLIED,
 )
 from ..utils.messagebox import (
     log_user_notice,
@@ -31,7 +34,7 @@ APPLY_RAISED_MESSAGE = AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGE_COULD_NOT_BE_APP
 @dataclass(frozen=True)
 class ApplyOutcome:
     success: bool
-    record: Optional[AppliedChangeset]
+    record: AppliedChangeset | None
     message: str = ""
     code: str = ""
 
@@ -45,8 +48,8 @@ class AiChangesetApprovalController(QtCore.QObject):
         applier,
         preview,
         is_sql: Callable[[str], bool],
-        parent_widget: Callable[[], Optional[QtWidgets.QWidget]] = lambda: None,
-        parent: Optional[QtCore.QObject] = None,
+        parent_widget: Callable[[], QtWidgets.QWidget | None] = lambda: None,
+        parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
         self._store = store
@@ -54,10 +57,10 @@ class AiChangesetApprovalController(QtCore.QObject):
         self._preview = preview
         self._is_sql = is_sql
         self._parent_widget = parent_widget
-        self._dialogs: Dict[str, AiChangesetReviewDialog] = {}
-        self._errors: Dict[str, str] = {}
+        self._dialogs: dict[str, AiChangesetReviewDialog] = {}
+        self._errors: dict[str, str] = {}
 
-    def dialog_for(self, uid: str) -> Optional[AiChangesetReviewDialog]:
+    def dialog_for(self, uid: str) -> AiChangesetReviewDialog | None:
         dialog = self._dialogs.get(uid)
         if dialog is None or not isValid(dialog):
             return None
@@ -160,7 +163,7 @@ class AiChangesetApprovalController(QtCore.QObject):
             ),
         )
 
-    def _shown_revision(self, uid: str) -> Optional[int]:
+    def _shown_revision(self, uid: str) -> int | None:
         dialog = self.dialog_for(uid)
         return None if dialog is None else dialog.shown_revision
 
@@ -183,10 +186,8 @@ class AiChangesetApprovalController(QtCore.QObject):
         if dialog is None:
             return
         if refresh:
-            try:
+            with contextlib.suppress(ChangesetError):
                 dialog.refresh(self._store.get(uid))
-            except ChangesetError:
-                pass
         dialog.show_error(message)
 
     def _close(self, uid: str) -> None:

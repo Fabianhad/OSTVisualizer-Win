@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import Optional
+
 from ....domain.aggregates.ost_aggregate import OstAggregate
 from ....domain.entities.file_results import BidLoadResult
 from ....domain.entities.identity_refs import BidRef
@@ -16,8 +16,8 @@ from ...dtos.user_workspace_state_dtos import UserBidWorkspaceState
 @dataclass(frozen=True)
 class PreparedBidLoad:
     bid_data: BidLoadResult
-    sql_workspace_state: Optional[UserBidWorkspaceState]
-    resource_versions: Optional[tuple[tuple[ResourceRef, ConcurrencyToken], ...]] = None
+    sql_workspace_state: UserBidWorkspaceState | None
+    resource_versions: tuple[tuple[ResourceRef, ConcurrencyToken], ...] | None = None
 
 
 class LoadBidUseCase:
@@ -28,7 +28,7 @@ class LoadBidUseCase:
         file_manager: FileManager,
         concurrency_tokens,
         sql_workspace_state_service,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self._project_data = project_data_service

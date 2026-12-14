@@ -1,7 +1,7 @@
 from PySide6 import QtGui, QtWidgets
+
 from ..actions.action_ids import ACTION_SELECT_OVERLAY_IMAGE
 from ..managers.context_menu_manager import ContextActionId, ContextMenuManager
-from .image_show_mode import mode_to_flags, resolve_toggled_mode
 from ..texts import (
     ACTION_SELECT_OVERLAY_IMAGE_LABEL,
     ACTION_SHOW_ORIGINAL_IMAGE_LABEL,
@@ -10,6 +10,7 @@ from ..texts import (
     OVERLAY_CONTEXT_MENU_LABEL_OVERLAY,
     OVERLAY_CONTEXT_MENU_TITLE_SELECT_OVERLAY_IMAGE,
 )
+from .image_show_mode import mode_to_flags, resolve_toggled_mode
 
 IMAGE_FILE_FILTER = OVERLAY_CONTEXT_MENU_FILE_FILTER_IMAGES_PDF_TIF_TIFF_ALL_FILES
 

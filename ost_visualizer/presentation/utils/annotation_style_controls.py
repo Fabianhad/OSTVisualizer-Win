@@ -1,7 +1,10 @@
 from __future__ import annotations
+
 from collections.abc import Callable, Mapping
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_DIMENSION,
     ANNOTATION_TYPE_HIGHLIGHT,
@@ -11,8 +14,6 @@ from ...domain.entities.annotation import (
 )
 from ...domain.entities.annotation_style import AnnotationStyle
 from ..managers.icon_manager import IconId, IconManager
-from .annotation_defaults import get_annotation_style_for_tool
-from .plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS
 from ..texts import (
     ANNOTATION_STYLE_CONTROLS_ACTION_BOLD,
     ANNOTATION_STYLE_CONTROLS_ACTION_CENTER,
@@ -28,6 +29,8 @@ from ..texts import (
     ANNOTATION_STYLE_CONTROLS_TOOLTIP_DEFAULT_ANNOTATION_STYLE,
     ANNOTATION_STYLE_CONTROLS_TOOLTIP_FONT_FAMILY,
 )
+from .annotation_defaults import get_annotation_style_for_tool
+from .plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS
 
 StyleGetter = Callable[[], AnnotationStyle]
 StyleSetter = Callable[..., AnnotationStyle]

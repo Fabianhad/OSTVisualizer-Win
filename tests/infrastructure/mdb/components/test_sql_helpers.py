@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+
 from ost_visualizer.infrastructure.mdb.components.sql_helpers import placeholders
 
 

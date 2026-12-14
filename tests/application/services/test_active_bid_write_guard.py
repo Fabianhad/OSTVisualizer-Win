@@ -1,5 +1,6 @@
 import logging
 import unittest
+
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
 )

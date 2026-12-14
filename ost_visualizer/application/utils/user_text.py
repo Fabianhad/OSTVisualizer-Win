@@ -1,6 +1,7 @@
 import re
 from functools import lru_cache
-from typing import FrozenSet, Optional, Pattern, Tuple
+from re import Pattern
+
 from ...domain.services.file_error_reasons import file_error_reason
 from ...shared import texts as _shared_texts
 
@@ -10,7 +11,7 @@ _MIN_TEMPLATE_WORDS = 2
 
 
 @lru_cache(maxsize=1)
-def _shared_sentences() -> Tuple[FrozenSet[str], Tuple[Pattern[str], ...]]:
+def _shared_sentences() -> tuple[frozenset[str], tuple[Pattern[str], ...]]:
     exact = set()
     templates = []
     for name, value in vars(_shared_texts).items():
@@ -28,7 +29,7 @@ def _shared_sentences() -> Tuple[FrozenSet[str], Tuple[Pattern[str], ...]]:
     return frozenset(exact), tuple(templates)
 
 
-def shared_user_text(error: BaseException) -> Optional[str]:
+def shared_user_text(error: BaseException) -> str | None:
     text = str(error).strip()
     if not text:
         return None

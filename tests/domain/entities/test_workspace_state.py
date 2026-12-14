@@ -1,10 +1,14 @@
+import unittest
+from typing import ClassVar
+
+from ost_visualizer.domain.entities import workspace_state as ws
+from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 from ost_visualizer.domain.entities.workspace_state import (
     WORKSPACE_VALID_ACTIVE_VIEWS,
     HeaderLayoutState,
     TakeoffWorkspaceState,
     WorkspaceState,
 )
-import unittest
 
 
 class WorkspaceStateSerializationTests(unittest.TestCase):
@@ -354,7 +358,12 @@ class WorkspaceFontColorCompatibilityTests(unittest.TestCase):
 
 
 class WorkspaceAnnotationStyleKeyTests(unittest.TestCase):
-    STYLE = {"color": "#112233", "line_width": 5, "font_bold": True, "text_align": 2}
+    STYLE: ClassVar[dict] = {
+        "color": "#112233",
+        "line_width": 5,
+        "font_bold": True,
+        "text_align": 2,
+    }
 
     def test_only_the_text_key_is_reduced_to_its_alignment_whatever_other_keys_sort_like(
         self,
@@ -448,10 +457,6 @@ class WorkspaceCorruptDimensionTests(unittest.TestCase):
                 )
                 self.assertEqual(state.header_layouts["summary"].widths, {"name": 220})
                 self.assertEqual(state.header_layouts["summary"].order, ["name"])
-
-
-from ost_visualizer.domain.entities import workspace_state as ws
-from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
 
 
 def custom_workspace():
@@ -1052,9 +1057,8 @@ class WorkspaceStateSectionTests(unittest.TestCase):
         )
         self.assertEqual((main.is_maximized, main.status_bar_visible), (True, True))
         takeoff = TakeoffWorkspaceState.from_dict(
-            {
-                key: bad
-                for key in (
+            dict.fromkeys(
+                (
                     "view_2d_tab_visible",
                     "view_3d_tab_visible",
                     "conditions_sidebar_visible",
@@ -1064,8 +1068,9 @@ class WorkspaceStateSectionTests(unittest.TestCase):
                     "summary_group_by_area",
                     "summary_group_by_type",
                     "summary_group_by_page",
-                )
-            }
+                ),
+                bad,
+            )
         )
         self.assertEqual(takeoff, TakeoffWorkspaceState())
         toolbar = ws.ToolbarVisibilityState.from_dict(
@@ -1174,9 +1179,11 @@ class WorkspaceStateUnexpectedErrorTests(unittest.TestCase):
                 lambda: WorkspaceState.from_dict({"schema_version": boom}),
             ),
         ):
-            with self.subTest(coercion=name):
-                with self.assertRaisesRegex(RuntimeError, "not an integer"):
-                    load()
+            with (
+                self.subTest(coercion=name),
+                self.assertRaisesRegex(RuntimeError, "not an integer"),
+            ):
+                load()
 
 
 class WorkspaceStateDefaultsAndKeyCoercionTests(unittest.TestCase):

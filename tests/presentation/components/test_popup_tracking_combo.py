@@ -1,10 +1,12 @@
 import unittest
+
+from PySide6 import QtTest, QtWidgets
+
 from ost_visualizer.presentation.components.popup_tracking_combo import (
     PopupTrackingComboBox,
     parse_zoom_percent,
     update_zoom_combo,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 
 class ZoomComboEntryTests(unittest.TestCase):

@@ -1,9 +1,11 @@
-from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
-    MeshGeometry,
     MeshSceneIdentity,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -16,18 +18,14 @@ from ost_visualizer.presentation.modes.cursor import (
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneData,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
 from tests.presentation.components.mesh_support import (
     FailingInitializationRenderer as _mesh_support_FailingInitializationRenderer,
     FakeColorService as _mesh_support_FakeColorService,
-    FakeMeshCamera as _mesh_support_FakeMeshCamera,
     FakeMeshRenderer as _mesh_support_FakeMeshRenderer,
     FakeMeshScene as _mesh_support_FakeMeshScene,
     FakeMeshSignal as _mesh_support_FakeMeshSignal,
     FakePickingMeshRenderer as _mesh_support_FakePickingMeshRenderer,
 )
-from PySide6 import QtCore, QtWidgets
 
 
 def _app():
@@ -440,15 +438,17 @@ class TestMeshViewLifecycle(unittest.TestCase):
                     reassign_geometry_type=None,
                 )
                 access = {"enabled": True}
-                viewer._context_menu_action_state = lambda _key: dict(access)
+                viewer._context_menu_action_state = lambda _key, *, access=access: dict(
+                    access
+                )
                 emitted = []
                 viewer.assign_to_area_requested.connect(
-                    lambda uids: emitted.append(list(uids))
+                    lambda uids, *, emitted=emitted: emitted.append(list(uids))
                 )
                 menu_base = QtWidgets.QMenu
 
                 class RevokingMenu(menu_base):
-                    def exec(self, _pos):
+                    def exec(self, _pos, *, access=access, revoke_access=revoke_access):
                         if revoke_access:
                             access["enabled"] = False
                         return next(
@@ -556,11 +556,14 @@ class TestMeshViewLifecycle(unittest.TestCase):
             created.append(renderer)
             return renderer
 
-        with patch(
-            "ost_visualizer.presentation.components.mesh_view.ost_renderer.Renderer",
-            create_renderer,
-        ), self.assertLogs(
-            "ost_visualizer.presentation.components.mesh_view", level="ERROR"
+        with (
+            patch(
+                "ost_visualizer.presentation.components.mesh_view.ost_renderer.Renderer",
+                create_renderer,
+            ),
+            self.assertLogs(
+                "ost_visualizer.presentation.components.mesh_view", level="ERROR"
+            ),
         ):
             self.assertFalse(OpenGLViewer._ensure_renderer(viewer))
         self.assertIsNone(viewer._renderer)
@@ -577,11 +580,14 @@ class TestMeshViewLifecycle(unittest.TestCase):
         viewer._surface_screen = None
         viewer._pending_camera_reset = True
         viewer.winId = lambda: 123
-        with patch(
-            "ost_visualizer.presentation.components.mesh_view.ost_renderer.Renderer",
-            side_effect=RuntimeError("device lost"),
-        ), self.assertLogs(
-            "ost_visualizer.presentation.components.mesh_view", level="ERROR"
+        with (
+            patch(
+                "ost_visualizer.presentation.components.mesh_view.ost_renderer.Renderer",
+                side_effect=RuntimeError("device lost"),
+            ),
+            self.assertLogs(
+                "ost_visualizer.presentation.components.mesh_view", level="ERROR"
+            ),
         ):
             self.assertFalse(OpenGLViewer._ensure_renderer(viewer))
         self.assertIsNone(viewer._renderer)
@@ -846,8 +852,8 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_switching_bids_during_mesh_load_accepts_only_latest_bid(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-new")
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-new")
         )
         first_ref = BidRef("a.mdb", "bid-first")
         second_ref = BidRef("a.mdb", "bid-second")
@@ -882,8 +888,8 @@ class TestMeshViewLifecycle(unittest.TestCase):
         first_ref = BidRef("a.mdb", "bid-first")
         second_ref = BidRef("a.mdb", "bid-second")
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-current")
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-current")
         )
         viewer._current_bid_ref = first_ref
         saved_state = self._camera_state(viewer, renderer)[:7]
@@ -1064,7 +1070,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
         self.assertEqual(viewer._displayed_scene_page_uids, ())
 
     def test_failed_scene_for_new_bid_drops_previous_selection_and_camera_state(self):
-        viewer, renderer = self._make_page_plane_viewer([])
+        viewer, _renderer = self._make_page_plane_viewer([])
         new_ref = BidRef("a.mdb", "bid-new")
         viewer._selected_takeoff_uids = ["takeoff-old"]
         OpenGLViewer.prepare_scene_refresh(viewer, new_ref, ["page-new"])
@@ -1079,8 +1085,8 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_duplicate_scene_generation_is_not_published_to_renderer_twice(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-final")
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-final")
         )
         bid_ref = BidRef("a.mdb", "bid-1")
         OpenGLViewer.begin_scene_load(viewer, bid_ref)
@@ -1120,8 +1126,8 @@ class TestMeshViewLifecycle(unittest.TestCase):
 
     def test_late_other_bid_result_after_final_scene_cannot_move_camera(self):
         viewer, renderer = self._make_page_plane_viewer([])
-        viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-final")
+        viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-final")
         )
         active_ref = BidRef("a.mdb", "active")
         stale_ref = BidRef("a.mdb", "stale")
@@ -1582,11 +1588,11 @@ class TestMeshViewLifecycle(unittest.TestCase):
         other_ref = BidRef("a.mdb", "bid-2")
         main_viewer, main_renderer = self._make_page_plane_viewer([])
         detached_viewer, detached_renderer = self._make_page_plane_viewer([])
-        main_viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-main")
+        main_viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-main")
         )
-        detached_viewer._plan_texture_provider = (
-            lambda _scene_pages, _elevations: self._page_texture("p-detached")
+        detached_viewer._plan_texture_provider = lambda _scene_pages, _elevations: (
+            self._page_texture("p-detached")
         )
         main_renderer.camera.position.x = 101.0
         detached_renderer.camera.position.x = 202.0
@@ -2235,7 +2241,10 @@ class MeshViewLostReleaseTests(unittest.TestCase):
         point = QtCore.QPoint(100, 100)
         QTest.mousePress(handle, button, QtCore.Qt.KeyboardModifier.NoModifier, point)
         self.assertTrue(viewer._camera_moving)
-        if cursor_mode == CURSOR_MODE_PAN or button == QtCore.Qt.MouseButton.MiddleButton:
+        if (
+            cursor_mode == CURSOR_MODE_PAN
+            or button == QtCore.Qt.MouseButton.MiddleButton
+        ):
             self.assertEqual(
                 viewer.cursor().shape(), QtCore.Qt.CursorShape.ClosedHandCursor
             )
@@ -2243,9 +2252,7 @@ class MeshViewLostReleaseTests(unittest.TestCase):
         dialog.setModal(True)
         dialog.show()
         app.processEvents()
-        QTest.mouseRelease(
-            handle, button, QtCore.Qt.KeyboardModifier.NoModifier, point
-        )
+        QTest.mouseRelease(handle, button, QtCore.Qt.KeyboardModifier.NoModifier, point)
         dialog.close()
         dialog.deleteLater()
         app.processEvents()
@@ -2297,7 +2304,7 @@ class MeshViewLostReleaseTests(unittest.TestCase):
         self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.OpenHandCursor)
 
     def test_a_view_hidden_during_a_pan_drag_shows_again_with_the_open_hand(self):
-        app, window, viewer = self._viewer(CURSOR_MODE_PAN)
+        app, _window, viewer = self._viewer(CURSOR_MODE_PAN)
         handle = viewer.windowHandle()
         point = QtCore.QPoint(100, 100)
         QTest.mousePress(
@@ -2306,7 +2313,9 @@ class MeshViewLostReleaseTests(unittest.TestCase):
             QtCore.Qt.KeyboardModifier.NoModifier,
             point,
         )
-        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.ClosedHandCursor)
+        self.assertEqual(
+            viewer.cursor().shape(), QtCore.Qt.CursorShape.ClosedHandCursor
+        )
         viewer.hide()
         app.processEvents()
         viewer.show()

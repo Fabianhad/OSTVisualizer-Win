@@ -1,6 +1,8 @@
 import threading
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.monitoring import ost_winevent
 from ost_visualizer.infrastructure.monitoring.transaction_monitor import (
     MonitorState,
@@ -235,7 +237,7 @@ class _FakeStopFlag:
     def is_set(self) -> bool:
         self.polls += 1
         if self.polls > self._max_polls:
-            raise _RunawayLoop()
+            raise _RunawayLoop
         return self._set
 
     def set(self) -> None:
@@ -248,7 +250,7 @@ class _FakeStopFlag:
         self.wait_timeouts.append(timeout)
         self.polls += 1
         if self.polls > self._max_polls:
-            raise _RunawayLoop()
+            raise _RunawayLoop
         return self._set
 
 
@@ -316,7 +318,7 @@ class _BlockingCommit(_ScriptedEvent):
         if self.monitor._stop_flag.is_set():
             self.waits_after_stop += 1
             if self.waits_after_stop > 100:
-                raise _RunawayLoop()
+                raise _RunawayLoop
         self.monitor._stop_flag.wait(timeout=10.0)
         return _TIMEOUT
 
@@ -840,7 +842,7 @@ class _BoundedWinEvents:
     def __call__(self):
         self.calls += 1
         if not self._events:
-            raise _RunawayLoop()
+            raise _RunawayLoop
         event = self._events.pop(0)
         return event() if callable(event) else event
 
@@ -956,7 +958,7 @@ class _StopAfterBackoffs(_FakeStopFlag):
         self._backoffs = backoffs
 
     def wait(self, timeout=None) -> bool:
-        result = super().wait(timeout)
+        super().wait(timeout)
         if len(self.wait_timeouts) >= self._backoffs:
             self._set = True
         return self._set
@@ -981,7 +983,7 @@ class _CommitThenStatus:
 
 class TransactionMonitorConnectionLossTests(unittest.TestCase):
     _run_loop = TransactionMonitorLoopTests._run_loop
-    _LOSSES = [
+    _LOSSES: ClassVar[list] = [
         ("abandoned", _ABANDONED),
         ("wait failed", _WAIT_FAILED),
         ("unknown result", 99),
@@ -1049,7 +1051,8 @@ class TransactionMonitorConnectionLossTests(unittest.TestCase):
             _ScriptedEvent(opens=False),
             _ScriptedEvent([trigger], clock),
             _ScriptedEvent([_SIGNALED] * 3, clock),
-        ] + list(reconnect_events(clock, flag))
+            *list(reconnect_events(clock, flag)),
+        ]
         with self.assertLogs(_MONITOR_LOGGER):
             self._run_loop(monitor, flag, clock, events)
         return monitor, status_callback, notifier, flag
@@ -1083,7 +1086,7 @@ class TransactionMonitorConnectionLossTests(unittest.TestCase):
                     yield _ScriptedEvent(clock=clock, on_exhausted=flag.set)
                     yield _ScriptedEvent([_SIGNALED] * 3, clock)
 
-                monitor, status_callback, notifier, flag = self._scenario(
+                _monitor, status_callback, notifier, flag = self._scenario(
                     trigger, reconnect, backoffs=99
                 )
                 self.assertEqual(status_callback.calls, [(True,)])

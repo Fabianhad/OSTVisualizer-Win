@@ -1,5 +1,5 @@
 import math
-from typing import List, Optional, Tuple
+
 from .....application.interfaces.i_linear_geometry import ILinearGeometry
 from .....domain.entities import shape as shapes
 from .....domain.entities.condition import Condition
@@ -11,7 +11,7 @@ MINIMUM_RENDERED_LINEAR_THICKNESS = 2.0
 
 def compute_straight_linear_vertices(
     x1: float, y1: float, x2: float, y2: float, thickness: float
-) -> Optional[List[Tuple[float, float]]]:
+) -> list[tuple[float, float]] | None:
     dx, dy = x2 - x1, y2 - y1
     length = math.sqrt(dx * dx + dy * dy)
     if length < 0.001:
@@ -27,7 +27,7 @@ def compute_straight_linear_vertices(
     ]
 
 
-def compute_line_angle(x1: float, y1: float, x2: float, y2: float) -> Optional[float]:
+def compute_line_angle(x1: float, y1: float, x2: float, y2: float) -> float | None:
     dx, dy = x2 - x1, y2 - y1
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
         return None
@@ -45,7 +45,7 @@ def compute_curved_linear_vertices(
     gen_thick_curve_offsets_fn,
     thickness: float,
     num_segments: int = 24,
-) -> Optional[List[Tuple[float, float]]]:
+) -> list[tuple[float, float]] | None:
     curve_pts = gen_curve_pts_fn(x1, y1, x2, y2, cx, cy, num_segments)
     if len(curve_pts) < 2:
         return None
@@ -62,7 +62,7 @@ def compute_count_vertices(
     width: float,
     depth: float,
     rotation: float = 0.0,
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     half_w = width / 2.0
     half_d = depth / 2.0
     spec = shapes.ShapeSpec(shape_id, width, depth, rotation)
@@ -82,11 +82,11 @@ def compute_count_vertices(
     return [(cx + px, cy + py) for px, py in points]
 
 
-def point_takeoff_vertical_extent(condition: Condition) -> Tuple[float, float]:
-    height = max(condition.height if condition.height else 1, 1)
+def point_takeoff_vertical_extent(condition: Condition) -> tuple[float, float]:
+    height = max(condition.height or 1, 1)
     if condition.is_count:
         height *= max(condition.display_size, 0.1) / 100.0
-    z_offset = condition.z_value if condition.z_value else 0
+    z_offset = condition.z_value or 0
     if condition.is_top:
         z_offset = z_offset - height
     return z_offset, height
@@ -94,13 +94,13 @@ def point_takeoff_vertical_extent(condition: Condition) -> Tuple[float, float]:
 
 def resolve_point_takeoff_shape(
     condition: Condition,
-) -> Tuple[int, float, float]:
+) -> tuple[int, float, float]:
     shape_id = condition.shape
-    width = max(condition.width if condition.width else 1.0, 1.0)
+    width = max(condition.width or 1.0, 1.0)
     if shape_id in (shapes.SQUARE, shapes.CIRCLE):
         depth = width
     else:
-        depth = max(condition.depth if condition.depth else width, 1.0)
+        depth = max(condition.depth or width, 1.0)
     if condition.is_count:
         display_scale = max(condition.display_size, 0.1) / 100.0
         width *= display_scale
@@ -112,7 +112,7 @@ def apply_minimum_point_takeoff_size(
     width: float,
     depth: float,
     minimum_dimension: float,
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     smaller_dimension = min(width, depth)
     if smaller_dimension < minimum_dimension:
         scale = minimum_dimension / smaller_dimension
@@ -126,17 +126,17 @@ def compute_takeoff_footprint_vertices(
     linear_geometry: ILinearGeometry,
     minimum_point_dimension: float,
     minimum_linear_thickness: float,
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     position = takeoff.position
     if condition.is_area:
         if len(position) < 6 or len(position) % 2:
             return []
-        return list(zip(position[0::2], position[1::2]))
+        return list(zip(position[0::2], position[1::2], strict=False))
     if condition.is_linear:
         if len(position) < 4:
             return []
         thickness = max(
-            condition.thickness if condition.thickness else 1.0,
+            condition.thickness or 1.0,
             minimum_linear_thickness,
         )
         if takeoff.curve >= 0 and len(position) >= 6:
@@ -199,7 +199,7 @@ def compute_takeoff_footprint_bounds(
     linear_geometry: ILinearGeometry,
     minimum_point_dimension: float,
     minimum_linear_thickness: float,
-) -> Optional[Tuple[float, float, float, float]]:
+) -> tuple[float, float, float, float] | None:
     vertices = compute_takeoff_footprint_vertices(
         takeoff,
         condition,

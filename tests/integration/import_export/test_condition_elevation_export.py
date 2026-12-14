@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
+
 from ost_visualizer.application.interfaces.i_uom_service import IUOMService
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.config import Config
@@ -85,7 +86,7 @@ class ConditionElevationExportEndToEndTests(unittest.TestCase):
         destination = self.temp / f"out.{extension}"
 
         def capture_cab(source_files, archive_names, output):
-            for source, name in zip(source_files, archive_names):
+            for source, name in zip(source_files, archive_names, strict=False):
                 if name.endswith(".ost"):
                     osp_member_sink.append(Path(source).read_bytes())
             Path(output).write_bytes(b"cab")

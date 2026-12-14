@@ -4,7 +4,8 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
+
 from ...application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_PAYLOAD_FIELD,
 )
@@ -21,7 +22,7 @@ class LicenseApiClient:
         activation_identity_provider: ILicenseActivationIdentityProvider,
         base_url: str = "https://fabianhad.com/ost3d/api",
         timeout: int = 10,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -30,14 +31,14 @@ class LicenseApiClient:
         self._ssl_context = ssl.create_default_context()
 
     def validate(
-        self, license_key: str, hwid: Optional[str]
-    ) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        self, license_key: str, hwid: str | None
+    ) -> tuple[bool, dict[str, Any] | None]:
         payload = {"license_key": license_key, "hwid": hwid}
         return self._post("validate", payload)
 
     def activate(
-        self, license_key: str, hwid: Optional[str]
-    ) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        self, license_key: str, hwid: str | None
+    ) -> tuple[bool, dict[str, Any] | None]:
         activation_identity = self._activation_identity_provider.get_identity()
         payload = {
             "license_key": license_key,
@@ -49,12 +50,12 @@ class LicenseApiClient:
         return self._post("activate", payload)
 
     def deactivate(
-        self, license_key: str, hwid: Optional[str]
-    ) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        self, license_key: str, hwid: str | None
+    ) -> tuple[bool, dict[str, Any] | None]:
         payload = {"license_key": license_key, "hwid": hwid}
         return self._post("deactivate", payload)
 
-    def check_version(self) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    def check_version(self) -> tuple[bool, dict[str, Any] | None]:
         url = f"{self.base_url}/version"
         request = urllib.request.Request(url, method="GET")
         try:
@@ -73,8 +74,8 @@ class LicenseApiClient:
             return False, None
 
     def _post(
-        self, endpoint: str, payload: Dict[str, Any]
-    ) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        self, endpoint: str, payload: dict[str, Any]
+    ) -> tuple[bool, dict[str, Any] | None]:
         url = f"{self.base_url}/{endpoint}"
         json_data = json.dumps(payload).encode("utf-8")
         for attempt in range(2):
@@ -113,7 +114,7 @@ class LicenseApiClient:
 
     def _decode_json_object(
         self, response_body: bytes, context: str
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         try:
             response_data = json.loads(response_body.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:

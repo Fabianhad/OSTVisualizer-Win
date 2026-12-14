@@ -4,8 +4,9 @@ import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+
 from PySide6 import QtCore
+
 from ..texts import (
     QT_LOG_HANDLER_LOG_NO_APPLICATION_FRAME,
     QT_LOG_HANDLER_LOG_QT_COULD_NOT_PAINT_ON_AN_EMPTY_IMAGE,
@@ -26,7 +27,7 @@ _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass
 class _PainterBurst:
-    last_report: Optional[float] = None
+    last_report: float | None = None
     held_back: int = 0
     after_failed_begin: bool = False
 

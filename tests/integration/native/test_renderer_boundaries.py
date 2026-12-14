@@ -1,5 +1,6 @@
 import unittest
-from ost_visualizer.presentation.components.mesh_view import OpenGLViewer, ost_renderer
+
+from ost_visualizer.presentation.components.mesh_view import ost_renderer
 
 
 class NativeRendererBoundaryTests(unittest.TestCase):
@@ -51,7 +52,7 @@ class NativeRendererBoundaryTests(unittest.TestCase):
             (camera.target, export["target"]),
         ):
             for actual, expected in zip(
-                (native.x, native.y, native.z), to_native(exported)
+                (native.x, native.y, native.z), to_native(exported), strict=False
             ):
                 self.assertAlmostEqual(actual, expected, places=2)
         # Seen from the +y side looking toward -y, as in the export.
@@ -225,11 +226,10 @@ class NativeRendererBoundaryTests(unittest.TestCase):
         self.assertIs(plain["baked_lines"], False)
         self.assertEqual([part["lines"] for part in plain["parts"]], [0, 0, 0])
         for bad in ([0, 2, 4], [0, 99]):
-            with self.subTest(lines=bad):
-                with self.assertRaises(ValueError):
-                    ost_renderer.parse_instanced_model_summary(
-                        cube_glb(parts[:1], None, [bad]), 1.0
-                    )
+            with self.subTest(lines=bad), self.assertRaises(ValueError):
+                ost_renderer.parse_instanced_model_summary(
+                    cube_glb(parts[:1], None, [bad]), 1.0
+                )
 
     def test_model_layouts_are_validated_numbered_and_cleared_with_the_scene(self):
         scene = ost_renderer.Scene()
@@ -247,12 +247,14 @@ class NativeRendererBoundaryTests(unittest.TestCase):
             ([], identity),
             (["mast_a", "rope"], identity),
         ):
-            with self.subTest(names=names, values=len(values)):
-                with self.assertRaisesRegex(ValueError, "12 matrix values"):
-                    scene.add_model_layout(names, values)
+            with (
+                self.subTest(names=names, values=len(values)),
+                self.assertRaisesRegex(ValueError, "12 matrix values"),
+            ):
+                scene.add_model_layout(names, values)
         for bad in (float("nan"), float("inf")):
             with self.assertRaisesRegex(ValueError, "finite"):
-                scene.add_model_layout(["mast_a"], identity[:3] + [bad] + identity[4:])
+                scene.add_model_layout(["mast_a"], [*identity[:3], bad, *identity[4:]])
         self.assertEqual(scene.model_layout_count(), 3)
         # An instance uses the whole model (-1, the default) or an existing layout.
         scene.add_model_instance(origin, 0.0, clear)
@@ -271,19 +273,17 @@ class NativeRendererBoundaryTests(unittest.TestCase):
 
     def test_instanced_model_and_instances_reject_bad_input(self):
         for data in (b"", b"not a glb", b"glTF" + bytes(16)):
-            with self.subTest(data=data[:8]):
-                with self.assertRaises(ValueError):
-                    ost_renderer.parse_instanced_model_summary(data, 39.37)
+            with self.subTest(data=data[:8]), self.assertRaises(ValueError):
+                ost_renderer.parse_instanced_model_summary(data, 39.37)
         from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
             tower_crane_kit,
         )
 
         for units in (0.0, -1.0, float("nan")):
-            with self.subTest(units=units):
-                with self.assertRaises(ValueError):
-                    ost_renderer.parse_instanced_model_summary(
-                        tower_crane_kit("classic").read_bytes(), units
-                    )
+            with self.subTest(units=units), self.assertRaises(ValueError):
+                ost_renderer.parse_instanced_model_summary(
+                    tower_crane_kit("classic").read_bytes(), units
+                )
         scene = ost_renderer.Scene()
         clear = ost_renderer.Color(0.0, 0.0, 0.0, 0.0)
         scene.add_model_instance(ost_renderer.Vec3(1.0, 2.0, 3.0), 0.5, clear)
@@ -305,9 +305,11 @@ class NativeRendererBoundaryTests(unittest.TestCase):
             ("flattened", [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             ("mirrored", [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
         ):
-            with self.subTest(label):
-                with self.assertRaisesRegex(ValueError, "determinant"):
-                    scene.add_model_layout(["part", "part"], identity + matrix)
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(ValueError, "determinant"),
+            ):
+                scene.add_model_layout(["part", "part"], identity + matrix)
         # A rejected layout adds nothing.
         self.assertEqual(scene.add_model_layout(["part"], identity), 1)
 

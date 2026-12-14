@@ -1,12 +1,13 @@
 import dataclasses
 import datetime
 import enum
-import json
 import hashlib
+import json
 import unittest
 from dataclasses import replace
 from decimal import Decimal
-import ost_visualizer.application.dtos.collaboration_dtos as collaboration_dtos
+
+from ost_visualizer.application.dtos import collaboration_dtos
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
@@ -39,12 +40,12 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ReconciliationResult,
     ResourceRef,
     SynchronizationConflict,
-    ordered_lock_resources,
-    resource_lock_sort_key,
     canonical_mutation_request_hash,
     is_queued_takeoff_preview_uid,
+    ordered_lock_resources,
     queued_takeoff_preview_uid,
     rejection_reason_message,
+    resource_lock_sort_key,
     session_identities_equal,
 )
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
@@ -149,8 +150,9 @@ class QueuedMutationRequestTests(unittest.TestCase):
             replace(handle, resources=(ResourceRef("takeoff", "10", 2),)),
             replace(handle, resources=(ResourceRef("takeoff", "other", 1),)),
         ):
-            with self.subTest(foreign=foreign), self.assertRaisesRegex(
-                ValueError, "own its affected resources"
+            with (
+                self.subTest(foreign=foreign),
+                self.assertRaisesRegex(ValueError, "own its affected resources"),
             ):
                 replace(request, edit_lease_handle=foreign)
 
@@ -350,19 +352,21 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
             (("10", "10"), "10"),
             (("10",), "0"),
         ):
-            with self.subTest(sources=sources, parent_uid=parent_uid):
-                with self.assertRaises(ValueError):
-                    PlanItemsPastePayload(
-                        source_bid_uid="7",
-                        destination_bid_uid="7",
-                        takeoff_source_uids=("10",),
-                        takeoff_specs=(
-                            InsertTakeoffSpec(
-                                "30", "20", "1", [0, 0, 1, 1], parent_uid=parent_uid
-                            ),
+            with (
+                self.subTest(sources=sources, parent_uid=parent_uid),
+                self.assertRaises(ValueError),
+            ):
+                PlanItemsPastePayload(
+                    source_bid_uid="7",
+                    destination_bid_uid="7",
+                    takeoff_source_uids=("10",),
+                    takeoff_specs=(
+                        InsertTakeoffSpec(
+                            "30", "20", "1", [0, 0, 1, 1], parent_uid=parent_uid
                         ),
-                        takeoff_external_parent_sources=sources,
-                    )
+                    ),
+                    takeoff_external_parent_sources=sources,
+                )
 
 
 class ResourceRefContractTests(unittest.TestCase):
@@ -374,11 +378,13 @@ class ResourceRefContractTests(unittest.TestCase):
             ("condition", "x" * 129),
             ("c" * 65, "1"),
         ):
-            with self.subTest(
-                resource_type=resource_type[:8], id_length=len(resource_id)
+            with (
+                self.subTest(
+                    resource_type=resource_type[:8], id_length=len(resource_id)
+                ),
+                self.assertRaises(ValueError),
             ):
-                with self.assertRaises(ValueError):
-                    ResourceRef(resource_type, resource_id)
+                ResourceRef(resource_type, resource_id)
         with self.assertRaisesRegex(ValueError, "1 to 64 characters"):
             ResourceRef("c" * 65, "1")
         with self.assertRaisesRegex(ValueError, "1 to 128 characters"):
@@ -408,7 +414,7 @@ class ResourceRefContractTests(unittest.TestCase):
         )
         self.assertEqual(later_type.lease_identity, ("layer", "1"))
         with self.assertRaises(TypeError):
-            bare < ("condition", "42")
+            _ = bare < ("condition", "42")
         self.assertNotEqual(bare, ("condition", "42", None))
 
 
@@ -470,9 +476,11 @@ class ConcurrencyTokenContractTests(unittest.TestCase):
         token = ConcurrencyToken(b"\x00\x00\x00\x00\x00\x00\xab\xcd")
         self.assertEqual(str(token), "000000000000abcd")
         for size in (0, 7, 9):
-            with self.subTest(size=size):
-                with self.assertRaisesRegex(ValueError, "8 bytes"):
-                    ConcurrencyToken(bytes(size))
+            with (
+                self.subTest(size=size),
+                self.assertRaisesRegex(ValueError, "8 bytes"),
+            ):
+                ConcurrencyToken(bytes(size))
         self.assertEqual(token, ConcurrencyToken(bytes.fromhex("000000000000abcd")))
 
     def test_database_values_are_accepted_only_as_binary_buffers(self):
@@ -483,9 +491,11 @@ class ConcurrencyTokenContractTests(unittest.TestCase):
                 self.assertEqual(token, ConcurrencyToken(raw))
                 self.assertIs(type(token.value), bytes)
         for value in (None, "0102030405060708", 1, [1, 2, 3, 4, 5, 6, 7, 8]):
-            with self.subTest(kind=type(value).__name__):
-                with self.assertRaisesRegex(ValueError, "invalid rowversion"):
-                    ConcurrencyToken.from_database(value)
+            with (
+                self.subTest(kind=type(value).__name__),
+                self.assertRaisesRegex(ValueError, "invalid rowversion"),
+            ):
+                ConcurrencyToken.from_database(value)
         with self.assertRaisesRegex(ValueError, "8 bytes"):
             ConcurrencyToken.from_database(b"\x01")
 
@@ -556,9 +566,11 @@ class PayloadValidationContractTests(unittest.TestCase):
             {"takeoff_uids": ("", None)},
             {"annotations": (("", "rect"), ("1", ""))},
         ):
-            with self.subTest(empty=empty):
-                with self.assertRaisesRegex(ValueError, "at least one item"):
-                    PlanItemsDeletePayload(**empty)
+            with (
+                self.subTest(empty=empty),
+                self.assertRaisesRegex(ValueError, "at least one item"),
+            ):
+                PlanItemsDeletePayload(**empty)
 
     def test_geometry_payload_requires_an_update_and_nonempty_identities(self):
         self.assertEqual(
@@ -576,9 +588,11 @@ class PayloadValidationContractTests(unittest.TestCase):
             {"takeoff_rotations": (("", 1.0),)},
             {"takeoff_positions": (("1", (0.0,)),), "takeoff_rotations": (("", 1.0),)},
         ):
-            with self.subTest(options=options):
-                with self.assertRaisesRegex(ValueError, "identities cannot be empty"):
-                    PlanGeometryPayload(**options)
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, "identities cannot be empty"),
+            ):
+                PlanGeometryPayload(**options)
 
     def test_json_update_payloads_validate_kind_and_non_empty_list(self):
         for payload_type, kinds, message in (
@@ -632,9 +646,11 @@ class PayloadValidationContractTests(unittest.TestCase):
                 ("[]", "non-empty list"),
                 ('"text"', "non-empty list"),
             ):
-                with self.subTest(payload=payload_type.__name__, updates=bad):
-                    with self.assertRaisesRegex(ValueError, text):
-                        payload_type(**{kind_field: kinds[0], field: bad})
+                with (
+                    self.subTest(payload=payload_type.__name__, updates=bad),
+                    self.assertRaisesRegex(ValueError, text),
+                ):
+                    payload_type(**{kind_field: kinds[0], field: bad})
 
     def test_project_write_payload_requires_a_known_kind_and_json_object(self):
         self.assertEqual(
@@ -653,9 +669,11 @@ class PayloadValidationContractTests(unittest.TestCase):
             ("[]", "JSON object"),
             ('"x"', "JSON object"),
         ):
-            with self.subTest(values=bad):
-                with self.assertRaisesRegex(ValueError, text):
-                    ProjectWritePayload(write_kind="create_bid", values_json=bad)
+            with (
+                self.subTest(values=bad),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                ProjectWritePayload(write_kind="create_bid", values_json=bad)
         self.assertEqual(
             ProjectWritePayload.from_values(
                 "create_bid", {"b": 1, "a": "é"}
@@ -667,18 +685,23 @@ class PayloadValidationContractTests(unittest.TestCase):
         ProjectImportPayload(
             source_path="a.osp", source_kind="osp", source_size=0, source_modified_ns=0
         )
-        base = dict(
-            source_path="a.ost", source_kind="ost", source_size=1, source_modified_ns=1
-        )
+        base = {
+            "source_path": "a.ost",
+            "source_kind": "ost",
+            "source_size": 1,
+            "source_modified_ns": 1,
+        }
         for override, text in (
             ({"source_path": ""}, "source path"),
             ({"source_kind": "OST"}, "OST or OSP"),
             ({"source_size": -1}, "cannot be negative"),
             ({"source_modified_ns": -1}, "cannot be negative"),
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(ValueError, text):
-                    ProjectImportPayload(**{**base, **override})
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                ProjectImportPayload(**{**base, **override})
         self.assertEqual(ProjectImportPayload(**base).target_project_uid, "")
 
 
@@ -729,9 +752,11 @@ class PastePayloadContractTests(unittest.TestCase):
                 "annotation source identities must be unique",
             ),
         ):
-            with self.subTest(options=sorted(options)):
-                with self.assertRaisesRegex(ValueError, text):
-                    self._paste(**options)
+            with (
+                self.subTest(options=sorted(options)),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                self._paste(**options)
 
     def test_annotation_sources_must_be_type_qualified_and_match_their_spec(self):
         with self.assertRaisesRegex(ValueError, "type-qualified identities"):
@@ -746,13 +771,15 @@ class PastePayloadContractTests(unittest.TestCase):
 
     def test_existing_parent_binding_needs_a_real_parent_uid(self):
         for parent in (None, "", "0", "None"):
-            with self.subTest(parent=parent):
-                with self.assertRaisesRegex(ValueError, "requires a parent UID"):
-                    self._paste(
-                        takeoff_source_uids=("1",),
-                        takeoff_specs=(self._takeoff(parent),),
-                        takeoff_external_parent_sources=("1",),
-                    )
+            with (
+                self.subTest(parent=parent),
+                self.assertRaisesRegex(ValueError, "requires a parent UID"),
+            ):
+                self._paste(
+                    takeoff_source_uids=("1",),
+                    takeoff_specs=(self._takeoff(parent),),
+                    takeoff_external_parent_sources=("1",),
+                )
         bound = self._paste(
             takeoff_source_uids=("1", "2"),
             takeoff_specs=(self._takeoff("9"), self._takeoff()),
@@ -768,13 +795,13 @@ class PastePayloadContractTests(unittest.TestCase):
 
 class MutationRequestContractTests(unittest.TestCase):
     def _kwargs(self, **overrides):
-        values = dict(
-            database_id="database",
-            operation_id=OPERATION_ID,
-            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
-            owning_surface="main-plan",
-            resources=(ResourceRef("takeoff", "10", 1),),
-        )
+        values = {
+            "database_id": "database",
+            "operation_id": OPERATION_ID,
+            "mutation_type": CollaborationMutationType.PLAN_GEOMETRY,
+            "owning_surface": "main-plan",
+            "resources": (ResourceRef("takeoff", "10", 1),),
+        }
         values.update(overrides)
         return values
 
@@ -785,9 +812,11 @@ class MutationRequestContractTests(unittest.TestCase):
             ({"resources": ()}, "at least one resource"),
             ({"operation_id": ""}, "UUIDs"),
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(ValueError, text):
-                    QueuedMutationRequest(**self._kwargs(**override))
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                QueuedMutationRequest(**self._kwargs(**override))
         request = QueuedMutationRequest(**self._kwargs())
         self.assertEqual(request.payload_format_version, 1)
         self.assertTrue(request.lifecycle_critical)
@@ -891,14 +920,14 @@ class MutationRequestContractTests(unittest.TestCase):
             PendingSqlOperationRecord.from_request(request).state,
             PendingMutationState.QUEUED,
         )
-        valid = dict(
-            database_id="database",
-            operation_id=OPERATION_ID,
-            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
-            request_hash="a" * 64,
-            owning_surface="main-plan",
-            resources=(low,),
-        )
+        valid = {
+            "database_id": "database",
+            "operation_id": OPERATION_ID,
+            "mutation_type": CollaborationMutationType.PLAN_GEOMETRY,
+            "request_hash": "a" * 64,
+            "owning_surface": "main-plan",
+            "resources": (low,),
+        }
         for override, text in (
             ({"operation_id": "x"}, "UUIDs"),
             ({"database_id": ""}, "incomplete"),
@@ -909,9 +938,11 @@ class MutationRequestContractTests(unittest.TestCase):
             ({"request_hash": "A" * 64}, "lowercase SHA-256"),
             ({"request_hash": "g" * 64}, "lowercase SHA-256"),
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(ValueError, text):
-                    PendingSqlOperationRecord(**{**valid, **override})
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                PendingSqlOperationRecord(**{**valid, **override})
         PendingSqlOperationRecord(**valid)
 
 
@@ -1043,15 +1074,15 @@ class OutcomeContractTests(unittest.TestCase):
             (missing.mutation_type, missing.request_hash, missing.result_payload),
             ("", "", ""),
         )
-        found = dict(
-            database_id="database",
-            operation_id=OPERATION_ID,
-            found=True,
-            mutation_type="project_write",
-            request_hash="b" * 64,
-            result_format_version=1,
-            result_payload="{}",
-        )
+        found = {
+            "database_id": "database",
+            "operation_id": OPERATION_ID,
+            "found": True,
+            "mutation_type": "project_write",
+            "request_hash": "b" * 64,
+            "result_format_version": 1,
+            "result_payload": "{}",
+        }
         self.assertTrue(DurableOperationResult(**found).found)
         for override, text in (
             ({"mutation_type": "old"}, "noncanonical mutation type"),
@@ -1062,18 +1093,20 @@ class OutcomeContractTests(unittest.TestCase):
             ({"result_format_version": 0}, "incomplete"),
             ({"result_payload": ""}, "incomplete"),
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(ValueError, text):
-                    DurableOperationResult(**{**found, **override})
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                DurableOperationResult(**{**found, **override})
 
     def test_database_request_hash_and_identity_are_strict(self):
-        valid = dict(
-            database_id="database",
-            session_id="session",
-            operation_id=OPERATION_ID.upper(),
-            mutation_type="plan_geometry",
-            request_hash="c" * 64,
-        )
+        valid = {
+            "database_id": "database",
+            "session_id": "session",
+            "operation_id": OPERATION_ID.upper(),
+            "mutation_type": "plan_geometry",
+            "request_hash": "c" * 64,
+        }
         request = DatabaseMutationRequest(**valid)
         self.assertEqual(request.operation_id, OPERATION_ID)
         self.assertEqual(request.mutation_type, "plan_geometry")
@@ -1088,21 +1121,23 @@ class OutcomeContractTests(unittest.TestCase):
             ({"request_hash": "z" * 64}, "lowercase SHA-256"),
             ({"mutation_type": "PLAN_GEOMETRY"}, "canonical"),
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(ValueError, text):
-                    DatabaseMutationRequest(**{**valid, **override})
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(ValueError, text),
+            ):
+                DatabaseMutationRequest(**{**valid, **override})
 
     def test_database_request_stores_the_canonical_plain_string_mutation_type(self):
         # A str subclass carrying a canonical value is normalized to a plain str.
         class _Text(str):
             pass
 
-        kwargs = dict(
-            database_id="database",
-            session_id="session",
-            operation_id=OPERATION_ID,
-            request_hash="c" * 64,
-        )
+        kwargs = {
+            "database_id": "database",
+            "session_id": "session",
+            "operation_id": OPERATION_ID,
+            "request_hash": "c" * 64,
+        }
         request = DatabaseMutationRequest(
             mutation_type=_Text("plan_geometry"), **kwargs
         )
@@ -1110,12 +1145,12 @@ class OutcomeContractTests(unittest.TestCase):
         self.assertEqual(request.mutation_type, "plan_geometry")
 
     def test_database_request_accepts_the_mutation_type_enum_member_or_its_value(self):
-        kwargs = dict(
-            database_id="database",
-            session_id="session",
-            operation_id=OPERATION_ID,
-            request_hash="c" * 64,
-        )
+        kwargs = {
+            "database_id": "database",
+            "session_id": "session",
+            "operation_id": OPERATION_ID,
+            "request_hash": "c" * 64,
+        }
         for member in CollaborationMutationType:
             for spelling in (member, member.value):
                 with self.subTest(member=member.name, spelling=type(spelling).__name__):
@@ -1127,27 +1162,29 @@ class OutcomeContractTests(unittest.TestCase):
         class _Foreign(str, enum.Enum):
             SAME_VALUE = "plan_geometry"
 
-        kwargs = dict(
-            database_id="database",
-            session_id="session",
-            operation_id=OPERATION_ID,
-            request_hash="c" * 64,
-        )
+        kwargs = {
+            "database_id": "database",
+            "session_id": "session",
+            "operation_id": OPERATION_ID,
+            "request_hash": "c" * 64,
+        }
         for bad in (_Foreign.SAME_VALUE, ChangeOperation.CREATE, "Plan_Geometry", ""):
-            with self.subTest(bad=bad):
-                with self.assertRaisesRegex(ValueError, "canonical"):
-                    DatabaseMutationRequest(mutation_type=bad, **kwargs)
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(ValueError, "canonical"),
+            ):
+                DatabaseMutationRequest(mutation_type=bad, **kwargs)
 
 
 class ChangePollResultContractTests(unittest.TestCase):
     def _batch(self, **overrides):
-        values = dict(
-            database_id="database",
-            feed_epoch="epoch",
-            minimum_valid_version=1,
-            high_water_version=5,
-            delivered_through_version=4,
-        )
+        values = {
+            "database_id": "database",
+            "feed_epoch": "epoch",
+            "minimum_valid_version": 1,
+            "high_water_version": 5,
+            "delivered_through_version": 4,
+        }
         values.update(overrides)
         return DatabaseChangeBatch(**values)
 
@@ -1164,14 +1201,16 @@ class ChangePollResultContractTests(unittest.TestCase):
             {"high_water_version": 6},
             {"delivered_through_version": 3},
         ):
-            with self.subTest(override=override):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(override=override),
+                self.assertRaisesRegex(
                     ValueError,
                     r"^Observed and hydrated SQL change batches must match\.$",
-                ):
-                    DatabaseChangePollResult(
-                        observed, HydratedDatabaseChangeBatch(self._batch(**override))
-                    )
+                ),
+            ):
+                DatabaseChangePollResult(
+                    observed, HydratedDatabaseChangeBatch(self._batch(**override))
+                )
         with_changes = HydratedDatabaseChangeBatch(
             self._batch(changes=(_poll_change(),))
         )
@@ -1542,9 +1581,11 @@ class MutationRejectionReasonContractTests(unittest.TestCase):
     def test_a_reason_must_be_a_member_of_the_enum(self):
         for name, build in self._builders():
             for bogus in ("bid_locked", "locked", 1, True, object()):
-                with self.subTest(builder=name, reason=bogus):
-                    with self.assertRaisesRegex(ValueError, "MutationRejectionReason"):
-                        build(MutationOutcomeStatus.REJECTED, rejection_reason=bogus)
+                with (
+                    self.subTest(builder=name, reason=bogus),
+                    self.assertRaisesRegex(ValueError, "MutationRejectionReason"),
+                ):
+                    build(MutationOutcomeStatus.REJECTED, rejection_reason=bogus)
 
     def test_a_rejected_result_may_carry_a_message_and_no_value_conflict_or_commit(
         self,
@@ -1568,13 +1609,13 @@ class MutationRejectionReasonContractTests(unittest.TestCase):
     def test_the_bid_lock_exemption_defaults_off_and_is_not_part_of_the_request_hash(
         self,
     ):
-        valid = dict(
-            database_id="database",
-            session_id="session",
-            operation_id=OPERATION_ID,
-            mutation_type="plan_items_delete",
-            request_hash="c" * 64,
-        )
+        valid = {
+            "database_id": "database",
+            "session_id": "session",
+            "operation_id": OPERATION_ID,
+            "mutation_type": "plan_items_delete",
+            "request_hash": "c" * 64,
+        }
         plain = DatabaseMutationRequest(**valid)
         exempt = DatabaseMutationRequest(**valid, bid_lock_exempt=True)
         self.assertIs(plain.bid_lock_exempt, False)
@@ -1763,9 +1804,8 @@ class CanonicalMutationHashTests(unittest.TestCase):
 
     def test_non_finite_numbers_cannot_be_hashed(self):
         for value in (float("nan"), float("inf"), float("-inf")):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    canonical_mutation_request_hash({"a": value})
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                canonical_mutation_request_hash({"a": value})
 
 
 class SessionIdentityComparisonTests(unittest.TestCase):
@@ -1808,15 +1848,40 @@ class PayloadValidationMessageTests(unittest.TestCase):
         return str(raised.exception)
 
     def test_project_write_vocabulary_and_value_rules(self):
-        kinds = (
-            "apply_ai_changeset undo_ai_changeset create_condition create_condition_folder create_bid "
-            "create_project delete_bids delete_condition_folders delete_conditions delete_pages "
-            "delete_projects duplicate_bids duplicate_conditions insert_layer delete_layer delete_layers "
-            "rename_condition_folder rename_project renumber_conditions swap_layers update_conditions "
-            "update_bid_job_status update_all_layers_show move_bids rename_layer save_bid_areas "
-            "save_condition_types save_cover_sheet save_default_layers save_employees save_job_statuses "
-            "save_pay_classes"
-        ).split()
+        kinds = [
+            "apply_ai_changeset",
+            "undo_ai_changeset",
+            "create_condition",
+            "create_condition_folder",
+            "create_bid",
+            "create_project",
+            "delete_bids",
+            "delete_condition_folders",
+            "delete_conditions",
+            "delete_pages",
+            "delete_projects",
+            "duplicate_bids",
+            "duplicate_conditions",
+            "insert_layer",
+            "delete_layer",
+            "delete_layers",
+            "rename_condition_folder",
+            "rename_project",
+            "renumber_conditions",
+            "swap_layers",
+            "update_conditions",
+            "update_bid_job_status",
+            "update_all_layers_show",
+            "move_bids",
+            "rename_layer",
+            "save_bid_areas",
+            "save_condition_types",
+            "save_cover_sheet",
+            "save_default_layers",
+            "save_employees",
+            "save_job_statuses",
+            "save_pay_classes",
+        ]
         self.assertEqual(len(kinds), 32)
         for kind in kinds:
             with self.subTest(kind=kind):
@@ -1866,19 +1931,25 @@ class PayloadValidationMessageTests(unittest.TestCase):
             for text in ("[]", "{}", "1"):
                 self.assertEqual(
                     self.failure(
-                        lambda text=text: factory(
+                        lambda text=text, *, factory=factory: factory(
                             setting_kind="scale", updates_json=text
                         )
                     ),
                     list_message,
                 )
             self.assertEqual(
-                self.failure(lambda: factory(setting_kind="scale", updates_json="[")),
+                self.failure(
+                    lambda *, factory=factory: factory(
+                        setting_kind="scale", updates_json="["
+                    )
+                ),
                 json_message,
             )
             self.assertEqual(
                 self.failure(
-                    lambda: factory(setting_kind="not-a-kind", updates_json='[{"a":1}]')
+                    lambda *, factory=factory: factory(
+                        setting_kind="not-a-kind", updates_json='[{"a":1}]'
+                    )
                 ),
                 kind_message,
             )
@@ -2037,6 +2108,7 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
 
     def test_cover_sheet_values_round_trip_through_the_readers_other_clients_use(self):
         from PySide6.QtCore import QDate
+
         from ost_visualizer.infrastructure.mdb.components.import_operations import (
             ImportOperationsMixin,
         )

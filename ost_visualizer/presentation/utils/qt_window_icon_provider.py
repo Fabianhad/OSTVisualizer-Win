@@ -1,4 +1,5 @@
 from typing import Any
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ..configurators.window_configurator import set_window_icon
 

@@ -1,82 +1,41 @@
 import os
 import unittest
-from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsRectItem,
+)
+from shiboken6 import delete, isValid
+
+import tests.integration.surfaces.test_presentation as presentation_tests
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.zoom_handler import (
     ZoomHandlerMixin,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-)
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
-    FakeCoordinateSystem,
     FakeDebouncer,
     FakeLinearGeometry,
     FakeLoadCoordinator,
     FakePageItem,
-    FakePageSizeProvider,
     FakeRenderingService,
     FakeScene,
     FakeScrollBar,
     FakeSignal,
-    FakeSizedViewport,
     FakeTakeoffRenderer,
     FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
-import tests.integration.surfaces.test_presentation as presentation_tests
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    FakeTakeoffRenderer,
-)
-from PySide6.QtWidgets import QApplication
-from PySide6 import QtCore
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -396,11 +355,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         view.fitInView = lambda rect, _mode: calls.append(("fit", rect))
         view.horizontalScrollBar = lambda: FakeScrollBar()
         view.verticalScrollBar = lambda: FakeScrollBar()
-        view.horizontalScrollBarPolicy = (
-            lambda: QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        view.horizontalScrollBarPolicy = lambda: (
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        view.verticalScrollBarPolicy = (
-            lambda: QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        view.verticalScrollBarPolicy = lambda: (
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         view.setHorizontalScrollBarPolicy = lambda _policy: None
         view.setVerticalScrollBarPolicy = lambda _policy: None
@@ -428,11 +387,11 @@ class PlanViewInteractionTests(unittest.TestCase):
         view.fitInView = lambda rect, _mode: calls.append(("fit", rect))
         view.horizontalScrollBar = lambda: FakeScrollBar()
         view.verticalScrollBar = lambda: FakeScrollBar()
-        view.horizontalScrollBarPolicy = (
-            lambda: QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        view.horizontalScrollBarPolicy = lambda: (
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        view.verticalScrollBarPolicy = (
-            lambda: QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        view.verticalScrollBarPolicy = lambda: (
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         view.setHorizontalScrollBarPolicy = lambda _policy: None
         view.setVerticalScrollBarPolicy = lambda _policy: None
@@ -641,10 +600,13 @@ class PredictedVisibleSceneRectTests(unittest.TestCase):
         self.load(self.page("a"))
         self.view.hide()
         self.load(self.page("b"))
-        with mock.patch.object(
-            self.view, "_page_reset_scene_rect", return_value=QtCore.QRectF()
-        ), mock.patch.object(
-            self.view._scene, "sceneRect", return_value=QtCore.QRectF()
+        with (
+            mock.patch.object(
+                self.view, "_page_reset_scene_rect", return_value=QtCore.QRectF()
+            ),
+            mock.patch.object(
+                self.view._scene, "sceneRect", return_value=QtCore.QRectF()
+            ),
         ):
             self.assertTrue(self.view.predicted_visible_scene_rect().isEmpty())
 

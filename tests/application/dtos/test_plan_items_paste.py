@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.collaboration_dtos import PlanItemsPastePayload
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,

@@ -1,7 +1,9 @@
 import logging
+import os
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     ResourceRef,
@@ -20,32 +22,18 @@ from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.page_info import BidPageInfo
 from ost_visualizer.domain.entities.takeoff import Takeoff
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
 )
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
-    CALC_LINEAR_BOTH_SIDES,
-    CALC_LINEAR_LENGTH,
-    CALC_VOLUME,
     UOM_CUBIC_FEET,
-    UOM_EACH,
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_M2,
     UOM_M3,
     UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
-    normalize_condition_uoms_for_system,
 )
 from tests.integration.quantities.uom_support import (
     _app as _uom_support__app,

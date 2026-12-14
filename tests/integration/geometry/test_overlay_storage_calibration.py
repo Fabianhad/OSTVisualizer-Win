@@ -1,6 +1,6 @@
 import unittest
+
 from ost_visualizer.domain.entities.overlay import overlay_units_per_sheet_inch
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
     full_page_overlay_rect,

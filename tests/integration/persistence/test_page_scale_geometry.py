@@ -1,17 +1,11 @@
 import unittest
 from types import SimpleNamespace
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
+
 from ost_visualizer.infrastructure.mdb.components.serialization import (
-    TEXT_POSITION_TABLES,
-    encode_position,
     parse_position_storage,
-    serialize_position_for_table,
 )
 from tests.infrastructure.mdb.components.scale_position_support import (
     _Cursor as _scale_position_support__Cursor,
-    _Logger as _scale_position_support__Logger,
     _PageOps as _scale_position_support__PageOps,
     _Schema as _scale_position_support__Schema,
 )
@@ -20,6 +14,7 @@ from tests.infrastructure.mdb.components.scale_position_support import (
 class PageScaleGeometryStorageTests(unittest.TestCase):
     def test_legend_transform_keeps_extensions_and_null_position(self):
         from xml.etree.ElementTree import fromstring
+
         from ost_visualizer.infrastructure.mdb.components.legend_position import (
             rescale_legend_position,
         )
@@ -62,6 +57,7 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
 
     def test_repeated_round_trips_obey_storage_precision(self):
         from xml.etree.ElementTree import fromstring
+
         from ost_visualizer.infrastructure.mdb.components.legend_position import (
             rescale_legend_position,
         )
@@ -109,6 +105,7 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
 class PageScaleLegendCharacterTests(unittest.TestCase):
     def test_a_legend_with_a_character_outside_latin1_keeps_it_through_a_rescale(self):
         from xml.etree.ElementTree import fromstring
+
         from ost_visualizer.infrastructure.mdb.components.legend_position import (
             rescale_legend_position,
         )

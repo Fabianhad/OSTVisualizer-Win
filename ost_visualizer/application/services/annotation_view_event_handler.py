@@ -1,4 +1,5 @@
 import logging
+
 from ..events.app_events import AppEvents
 from ..interfaces.i_shutdown_aware import IShutdownAware
 
@@ -36,7 +37,7 @@ class AnnotationViewEventHandler(IShutdownAware):
         self,
         hotlink_uid: str = "",
         bid_page_uid: str = "",
-        target_view_uid: str = None,
+        target_view_uid: str | None = None,
         position_x: float = 0,
         position_y: float = 0,
     ) -> None:

@@ -2,9 +2,11 @@ import gc
 import unittest
 import weakref
 from unittest import mock
+
 import shiboken6
-from ost_visualizer.presentation.utils import themed_icon
 from PySide6 import QtGui, QtWidgets
+
+from ost_visualizer.presentation.utils import themed_icon
 
 
 class ThemedIconLifecycleTests(unittest.TestCase):

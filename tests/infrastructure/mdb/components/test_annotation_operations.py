@@ -1,7 +1,9 @@
 import logging
+import os
 import sqlite3
 import unittest
 from contextlib import contextmanager
+
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
@@ -9,76 +11,34 @@ from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from tests.helpers.mdb.annotation_write_support import (
-    ReraisingRealContractAnnotationOps,
     RealContractAnnotationOps,
+    ReraisingRealContractAnnotationOps,
     RollbackListParamConnection,
     annotation_database,
 )
-from tests.helpers.mdb.real_write_contract import ListParamCursor
 from tests.helpers.mdb.operations import (
-    _ParameterLimitedSqliteConnectionWrapper,
-    _ParameterLimitedSqliteCursorWrapper,
     _ParameterLimitedSqliteOps,
     _SqliteAnnotationOps,
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
 )
-import os
+from tests.helpers.mdb.real_write_contract import ListParamCursor
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import (
+    QApplication,
+)
+
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     encode_position,
     parse_position_storage,
     serialize_position_for_table,
 )
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
+from ost_visualizer.shared.texts import (
+    ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY,
 )
 from tests.integration.annotations.dimension_support import (
     _DimensionWriteOps as _dimension_support__DimensionWriteOps,
-    _Logger as _dimension_support__Logger,
     _Schema as _dimension_support__Schema,
-    _SqliteConnectionWrapper as _dimension_support__SqliteConnectionWrapper,
-    _SqliteCursorWrapper as _dimension_support__SqliteCursorWrapper,
-)
-from ost_visualizer.shared.texts import (
-    ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY,
 )
 
 
@@ -792,9 +752,11 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                     [
                         (
                             "WARNING",
-                            "Annotation text in bid.mdb was not saved: the database "
-                            "stores annotation text as latin-1, which cannot hold "
-                            f"{character!r}",
+                            (
+                                "Annotation text in bid.mdb was not saved: the database "
+                                "stores annotation text as latin-1, which cannot hold "
+                                f"{character!r}"
+                            ),
                         )
                     ],
                 )
@@ -2005,13 +1967,13 @@ _INSERT_CONTRACT = {
     ),
     "hotlink": (
         "BidHotLinks",
-        _COMMON_REQUIRED + ("BidPageViewUID",),
+        (*_COMMON_REQUIRED, "BidPageViewUID"),
         "insert_hotlink_annotation",
         ("BidLayerUID", "Color"),
     ),
     "namedview": (
         "BidNamedViews",
-        _COMMON_REQUIRED + ("Name",),
+        (*_COMMON_REQUIRED, "Name"),
         "insert_namedview_annotation",
         ("Color", "Origin"),
     ),
@@ -2160,7 +2122,7 @@ class RealContractAnnotationInsertTests(unittest.TestCase):
             "INSERT INTO BidLayers VALUES (9, 2)",
             _annotation_table_ddl("BidAnnoInk", _COMMON_REQUIRED),
             _annotation_table_ddl(
-                "BidAnnotationRects", _COMMON_REQUIRED + ("BidLayerUID",)
+                "BidAnnotationRects", (*_COMMON_REQUIRED, "BidLayerUID")
             ),
         )
         ops = RealContractAnnotationOps(conn)
@@ -2272,7 +2234,7 @@ class RealContractAnnotationUpdateDeleteTests(unittest.TestCase):
             "FontItalic",
             "FontUnderline",
         )
-        text_columns = ("UID", "BidUID", "Name") + font_columns + ("TextAlign",)
+        text_columns = ("UID", "BidUID", "Name", *font_columns, "TextAlign")
         conn = _database_with_bid(
             _annotation_table_ddl("BidCallOuts", text_columns),
             _annotation_table_ddl("BidTexts", ("UID", "BidUID", "Name")),
@@ -2670,11 +2632,16 @@ _FONT_COLUMNS = (
     "FontUnderline",
 )
 _TEXT_COLUMNS = (
-    ("UID", "BidUID", "BidPageUID", "BidLayerUID", "Name")
-    + _FONT_COLUMNS
-    + ("TextAlign", "Position")
+    "UID",
+    "BidUID",
+    "BidPageUID",
+    "BidLayerUID",
+    "Name",
+    *_FONT_COLUMNS,
+    "TextAlign",
+    "Position",
 )
-_CALLOUT_COLUMNS = _TEXT_COLUMNS + ("Color", "Width")
+_CALLOUT_COLUMNS = (*_TEXT_COLUMNS, "Color", "Width")
 _DIMENSION_COLUMNS = (
     "UID",
     "BidUID",
@@ -2682,7 +2649,8 @@ _DIMENSION_COLUMNS = (
     "BidTakeoffFromUID",
     "BidTakeoffToUID",
     "Position",
-) + _FONT_COLUMNS
+    *_FONT_COLUMNS,
+)
 _LINE_COLUMNS = (
     "UID",
     "BidUID",
@@ -2954,7 +2922,7 @@ class RealContractAnnotationInsertValueTests(unittest.TestCase):
             with self.subTest(raw_target=raw_target):
                 conn = _insert_ready_database(
                     _annotation_table_ddl(
-                        "BidHotLinks", _COMMON_REQUIRED + ("BidPageViewUID",)
+                        "BidHotLinks", (*_COMMON_REQUIRED, "BidPageViewUID")
                     )
                 )
                 spec = InsertAnnotationSpec(
@@ -2977,7 +2945,7 @@ class RealContractAnnotationInsertValueTests(unittest.TestCase):
     def test_width_defaults_to_zero_and_is_truncated_to_an_integer(self):
         conn = _insert_ready_database(
             _annotation_table_ddl(
-                "BidAnnotationRects", _COMMON_REQUIRED + ("Color", "Width")
+                "BidAnnotationRects", (*_COMMON_REQUIRED, "Color", "Width")
             )
         )
         specs = []
@@ -3067,12 +3035,12 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
         font = _FONT_COLUMNS
         conn = _database_with_bid(
             _annotation_table_ddl("BidNamedViews", ("UID", "BidUID", "Name")),
-            _annotation_table_ddl("BidDimensions", ("UID", "BidUID") + font),
+            _annotation_table_ddl("BidDimensions", ("UID", "BidUID", *font)),
             _annotation_table_ddl(
-                "BidTexts", ("UID", "BidUID", "Name") + font + ("TextAlign",)
+                "BidTexts", ("UID", "BidUID", "Name", *font, "TextAlign")
             ),
             _annotation_table_ddl(
-                "BidCallOuts", ("UID", "BidUID", "Name") + font + ("TextAlign",)
+                "BidCallOuts", ("UID", "BidUID", "Name", *font, "TextAlign")
             ),
             "INSERT INTO BidNamedViews VALUES (1, 1, 'Old')",
             "INSERT INTO BidDimensions VALUES (1, 1, 'Times', 5, 30, 1, 1, 1)",
@@ -3113,7 +3081,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
         font = _FONT_COLUMNS
         conn = _database_with_bid(
             _annotation_table_ddl(
-                "BidCallOuts", ("UID", "BidUID", "Name") + font + ("TextAlign",)
+                "BidCallOuts", ("UID", "BidUID", "Name", *font, "TextAlign")
             ),
             "INSERT INTO BidCallOuts VALUES (1, 1, X'00', 'Times', 5, 30, 1, 1, 1, 3)",
         )
@@ -3134,7 +3102,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
         conn = _database_with_bid(
             _annotation_table_ddl("BidNamedViews", ("UID", "BidUID", "Name")),
             _annotation_table_ddl(
-                "BidTexts", ("UID", "BidUID", "Name") + font + ("TextAlign",)
+                "BidTexts", ("UID", "BidUID", "Name", *font, "TextAlign")
             ),
             "INSERT INTO BidNamedViews VALUES (1, 1, 'Old')",
             "INSERT INTO BidNamedViews VALUES (2, 1, 'Old')",
@@ -3243,7 +3211,7 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
         message = "Annotation mutation targets do not belong to one authoritative bid."
 
         def database():
-            conn = annotation_database(
+            return annotation_database(
                 "CREATE TABLE Bids (UID INTEGER)",
                 "INSERT INTO Bids VALUES (1)",
                 "INSERT INTO Bids VALUES (2)",
@@ -3252,13 +3220,12 @@ class RealContractAnnotationBatchSemanticsTests(unittest.TestCase):
                     ("UID", "BidUID", "Position", "Color", "Width"),
                 ),
                 _annotation_table_ddl(
-                    "BidTexts", ("UID", "BidUID", "Name") + font + ("TextAlign",)
+                    "BidTexts", ("UID", "BidUID", "Name", *font, "TextAlign")
                 ),
                 "INSERT INTO BidAnnotationRects VALUES (1, 1, X'00', 100, 4)",
                 "INSERT INTO BidAnnotationRects VALUES (2, 1, X'00', 100, 4)",
                 "INSERT INTO BidTexts VALUES (3, 2, X'41', 'Times', 5, 30, 1, 1, 1, 3)",
             )
-            return conn
 
         for label, call in (
             (
@@ -3481,7 +3448,7 @@ class _StrictParameterAnnotationOps(ReraisingRealContractAnnotationOps):
             column.strip(" []")
             for column in query[len(prefix) : query.index(") VALUES")].split(",")
         ]
-        return dict(zip(columns, self.bound(prefix)))
+        return dict(zip(columns, self.bound(prefix), strict=False))
 
 
 def _strict_parameter_database():
@@ -3571,9 +3538,11 @@ class AnnotationParameterTypingTests(unittest.TestCase):
     def test_the_numeric_text_guard_rejects_numeric_text_and_accepts_the_rest(self):
         cursor = _NumericTextRejectingCursor(self.conn, [])
         for rejected in ("7", "-7", " 7 ", "007", "0"):
-            with self.subTest(rejected=rejected):
-                with self.assertRaisesRegex(AssertionError, "numeric text parameter"):
-                    cursor.execute("SELECT ?", rejected)
+            with (
+                self.subTest(rejected=rejected),
+                self.assertRaisesRegex(AssertionError, "numeric text parameter"),
+            ):
+                cursor.execute("SELECT ?", rejected)
         for accepted in (7, 0, 7.5, "", "abc", "7.5", "1e3", "-", None, b"7", True):
             with self.subTest(accepted=accepted):
                 cursor.execute("SELECT ?", [accepted])
@@ -3824,7 +3793,7 @@ class AnnotationParameterTypingTests(unittest.TestCase):
 
 class _InterruptedAnnotationOps(RealContractAnnotationOps):
     def _schema(self, _connection):
-        raise KeyboardInterrupt()
+        raise KeyboardInterrupt
 
 
 class _NeverMissingSchema:
@@ -3902,9 +3871,11 @@ class AnnotationOperationsErrorPolicyTests(unittest.TestCase):
             with self.subTest(label):
                 conn = _strict_parameter_database()
                 ops = _InterruptedAnnotationOps(conn)
-                with self.assertNoLogs("test.annotation_write_support", level="ERROR"):
-                    with self.assertRaises(KeyboardInterrupt):
-                        call(ops)
+                with (
+                    self.assertNoLogs("test.annotation_write_support", level="ERROR"),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    call(ops)
                 self.assertIs(conn.in_transaction, False)
                 self.assertEqual(
                     conn.execute(
@@ -4119,7 +4090,7 @@ class AnnotationOperationsRequiredColumnTests(unittest.TestCase):
         return str(logs.records[0].exc_info[1])
 
     def test_a_text_or_callout_update_needs_every_text_column(self):
-        text_columns = ("UID", "BidUID", "Name") + _FONT_COLUMNS + ("TextAlign",)
+        text_columns = ("UID", "BidUID", "Name", *_FONT_COLUMNS, "TextAlign")
         for annotation_type, table in (
             ("text", "BidTexts"),
             ("callout", "BidCallOuts"),
@@ -4139,8 +4110,10 @@ class AnnotationOperationsRequiredColumnTests(unittest.TestCase):
     def test_a_dimension_update_needs_every_font_column(self):
         for missing in _FONT_COLUMNS:
             with self.subTest(missing=missing):
-                columns = ("UID", "BidUID") + tuple(
-                    c for c in _FONT_COLUMNS if c != missing
+                columns = (
+                    "UID",
+                    "BidUID",
+                    *tuple(c for c in _FONT_COLUMNS if c != missing),
                 )
                 self.assertEqual(
                     self._missing_column_message(

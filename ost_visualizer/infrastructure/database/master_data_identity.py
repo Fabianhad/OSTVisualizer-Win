@@ -1,5 +1,8 @@
 from __future__ import annotations
-from typing import Callable, Iterable, Mapping, TypeAlias
+
+from collections.abc import Callable, Iterable, Mapping
+from typing import TypeAlias
+
 from ...shared.texts import (
     MASTER_DATA_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_MASTER_DATA,
     MASTER_DATA_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE,

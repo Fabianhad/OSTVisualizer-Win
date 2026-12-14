@@ -4,8 +4,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
@@ -89,9 +90,11 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
             creator = database_creator.DatabaseCreator(
                 logging.getLogger("test.database_creator.cleanup")
             )
-            with self.assertLogs(creator._logger, level="ERROR"):
-                with self.assertRaisesRegex(RuntimeError, "ddl failed"):
-                    creator._create_schema("test.mdb")
+            with (
+                self.assertLogs(creator._logger, level="ERROR"),
+                self.assertRaisesRegex(RuntimeError, "ddl failed"),
+            ):
+                creator._create_schema("test.mdb")
         finally:
             database_creator.pyodbc.connect = original_connect
         self.assertTrue(fake_connection.closed)
@@ -132,9 +135,11 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
             creator = database_creator.DatabaseCreator(
                 logging.getLogger("test.database_creator.success_cleanup")
             )
-            with self.assertLogs(creator._logger, level="ERROR"):
-                with self.assertRaisesRegex(RuntimeError, "cursor close failed"):
-                    creator._create_schema("test.mdb")
+            with (
+                self.assertLogs(creator._logger, level="ERROR"),
+                self.assertRaisesRegex(RuntimeError, "cursor close failed"),
+            ):
+                creator._create_schema("test.mdb")
         finally:
             database_creator.pyodbc.connect = original_connect
         self.assertTrue(fake_connection.closed)
@@ -151,10 +156,12 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
         creator = database_creator.DatabaseCreator(
             logging.getLogger("test.database_creator.dao_cleanup")
         )
-        with patch("win32com.client.Dispatch", return_value=engine):
-            with self.assertLogs(creator._logger, level="ERROR"):
-                with self.assertRaisesRegex(RuntimeError, "metadata failed"):
-                    creator._apply_reference_schema_metadata("test.mdb")
+        with (
+            patch("win32com.client.Dispatch", return_value=engine),
+            self.assertLogs(creator._logger, level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "metadata failed"),
+        ):
+            creator._apply_reference_schema_metadata("test.mdb")
 
     def test_database_creator_uses_unique_argument_based_vbs_scripts(self):
         commands = []
@@ -197,18 +204,22 @@ class DatabaseCreatorPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "blank.mdb"
             creator = database_creator.DatabaseCreator()
-            with patch.object(
-                database_creator.subprocess, "run", side_effect=failing_run
-            ):
-                with self.assertRaisesRegex(
+            with (
+                patch.object(
+                    database_creator.subprocess, "run", side_effect=failing_run
+                ),
+                self.assertRaisesRegex(
                     RuntimeError, r"VBScript failed \(rc=1\): provider missing"
-                ):
-                    creator._create_blank_mdb(db_path)
-            with patch.object(
-                database_creator.subprocess, "run", side_effect=silent_run
+                ),
             ):
-                with self.assertRaisesRegex(RuntimeError, "MDB file was not created"):
-                    creator._create_blank_mdb(db_path)
+                creator._create_blank_mdb(db_path)
+            with (
+                patch.object(
+                    database_creator.subprocess, "run", side_effect=silent_run
+                ),
+                self.assertRaisesRegex(RuntimeError, "MDB file was not created"),
+            ):
+                creator._create_blank_mdb(db_path)
         self.assertEqual(len(scripts), 2)
         for script_path in scripts:
             self.assertFalse(script_path.exists())
@@ -558,7 +569,10 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
         command, options, script = calls[0]
         self.assertEqual(command[:2], ["cscript", "//NoLogo"])
         self.assertEqual(command[3], str(target))
-        self.assertEqual(options, {"capture_output": True, "text": True, "timeout": 15})
+        self.assertEqual(
+            options,
+            {"capture_output": True, "text": True, "timeout": 15, "check": False},
+        )
         self.assertIn("ADOX.Catalog", script)
         self.assertIn("Jet OLEDB:Engine Type=5", script)
 
@@ -578,13 +592,13 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
         # removal is refused here, would stay behind: keep it inside this test's
         # own folder, which is deleted at the end.
         with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(tempfile, "tempdir", tmp_dir):
-                with patch.object(database_creator.subprocess, "run", side_effect=run):
-                    with patch.object(
-                        Path, "unlink", autospec=True, side_effect=refuse_removal
-                    ):
-                        with self.assertLogs("creator.script", level="ERROR") as logs:
-                            creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
+            with (
+                patch.object(tempfile, "tempdir", tmp_dir),
+                patch.object(database_creator.subprocess, "run", side_effect=run),
+                patch.object(Path, "unlink", autospec=True, side_effect=refuse_removal),
+                self.assertLogs("creator.script", level="ERROR") as logs,
+            ):
+                creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
             scripts = sorted(Path(tmp_dir).glob("ost_create_mdb_*.vbs"))
             self.assertEqual(len(scripts), 1)
             self.assertEqual(removal_attempts, [(scripts[0], {"missing_ok": True})])
@@ -648,11 +662,13 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
         cursor = Mock()
         cursor.close.side_effect = RuntimeError("cursor stuck")
         connection = Mock()
-        with self.assertLogs("creator.close", level="ERROR"):
-            with self.assertRaisesRegex(RuntimeError, "cursor stuck"):
-                creator._close_odbc_resources(
-                    cursor, connection, "seed", suppress_errors=False
-                )
+        with (
+            self.assertLogs("creator.close", level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "cursor stuck"),
+        ):
+            creator._close_odbc_resources(
+                cursor, connection, "seed", suppress_errors=False
+            )
         connection.close.assert_called_once_with()
         with self.assertLogs("creator.close", level="ERROR"):
             creator._close_odbc_resources(
@@ -670,20 +686,24 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
         creator = database_creator.DatabaseCreator(logging.getLogger("creator.success"))
         connection = Mock()
         connection.close.side_effect = RuntimeError("close failed")
-        with patch.object(database_creator.pyodbc, "connect", return_value=connection):
-            with self.assertLogs("creator.success", level="ERROR"):
-                with self.assertRaisesRegex(RuntimeError, "close failed"):
-                    creator._insert_seed_data("x.mdb", "Created")
+        with (
+            patch.object(database_creator.pyodbc, "connect", return_value=connection),
+            self.assertLogs("creator.success", level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "close failed"),
+        ):
+            creator._insert_seed_data("x.mdb", "Created")
         connection.commit.assert_called_once_with()
         connection.rollback.assert_not_called()
         engine = Mock()
         engine.OpenDatabase.return_value.Close.side_effect = RuntimeError(
             "dao close failed"
         )
-        with patch("win32com.client.Dispatch", return_value=engine):
-            with self.assertLogs("creator.success", level="ERROR"):
-                with self.assertRaisesRegex(RuntimeError, "dao close failed"):
-                    creator._apply_reference_schema_metadata("x.mdb")
+        with (
+            patch("win32com.client.Dispatch", return_value=engine),
+            self.assertLogs("creator.success", level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "dao close failed"),
+        ):
+            creator._apply_reference_schema_metadata("x.mdb")
 
     def test_reference_metadata_is_applied_through_dao_exactly_as_the_contract_says(
         self,
@@ -814,8 +834,7 @@ class DatabaseCreatorReferenceContractTests(unittest.TestCase):
     def test_every_table_ddl_matches_the_reviewed_snapshot_text_exactly(self):
         golden = self.golden_tables()
         rebuilt = [
-            "CREATE TABLE [%s] (\n%s\n    )"
-            % (
+            "CREATE TABLE [{}] (\n{}\n    )".format(
                 name,
                 ",\n".join(f"        [{column}] {kind}" for column, kind in columns),
             )
@@ -888,9 +907,11 @@ class DatabaseCreatorReferenceContractTests(unittest.TestCase):
             database_creator.DatabaseCreator()._insert_seed_rows(Cursor(), "My Bid DB")
         layers = [
             (
-                "INSERT INTO [BidLayers] "
-                "([IsTemplate], [Name], [Show], [IsLocked], [Sequence]) "
-                "VALUES (-1, ?, ?, ?, ?)",
+                (
+                    "INSERT INTO [BidLayers] "
+                    "([IsTemplate], [Name], [Show], [IsLocked], [Sequence]) "
+                    "VALUES (-1, ?, ?, ?, ?)"
+                ),
                 (name, -1 if show else 0, -1 if locked else 0, sequence),
             )
             for name, show, locked, sequence in DEFAULT_LAYER_ROWS
@@ -900,17 +921,43 @@ class DatabaseCreatorReferenceContractTests(unittest.TestCase):
                 "INSERT INTO [SchemaRegistry] ([Version], [Product]) VALUES (?, 2)",
                 (version,),
             )
-            for version in (86, 87, 88, 89, 90, 91, 94, 95, 96, 97, 98, 99, 100)
-            + (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113)
+            for version in (
+                86,
+                87,
+                88,
+                89,
+                90,
+                91,
+                94,
+                95,
+                96,
+                97,
+                98,
+                99,
+                100,
+                101,
+                102,
+                103,
+                104,
+                105,
+                106,
+                107,
+                108,
+                109,
+                110,
+                111,
+                112,
+                113,
+            )
         ]
         self.assertEqual(
             calls,
             [
                 (_SETTINGS_INSERT, ("My Bid DB", created)),
                 ("INSERT INTO [BidProjects] ([Name]) VALUES (?)", ("Deleted Bids",)),
-            ]
-            + layers
-            + registry,
+                *layers,
+                *registry,
+            ],
         )
 
 
@@ -924,11 +971,13 @@ class DatabaseCreatorBlankDatabaseTests(unittest.TestCase):
             Path(command[3]).touch()
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                database_creator.DatabaseCreator()._create_blank_mdb(
-                    Path(tmp_dir) / "x.mdb"
-                )
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+        ):
+            database_creator.DatabaseCreator()._create_blank_mdb(
+                Path(tmp_dir) / "x.mdb"
+            )
         name, script = captured[0]
         self.assertRegex(name, r"^ost_create_mdb_[a-z0-9_]{8}\.vbs$")
         self.assertEqual(
@@ -946,12 +995,14 @@ class DatabaseCreatorBlankDatabaseTests(unittest.TestCase):
         def run(command, **_options):
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertRaises(RuntimeError) as raised:
-                    database_creator.DatabaseCreator()._create_blank_mdb(
-                        Path(tmp_dir) / "x.mdb"
-                    )
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            database_creator.DatabaseCreator()._create_blank_mdb(
+                Path(tmp_dir) / "x.mdb"
+            )
         self.assertEqual(
             str(raised.exception), "VBScript completed but MDB file was not created"
         )
@@ -963,10 +1014,12 @@ class DatabaseCreatorBlankDatabaseTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
 
         creator = database_creator.DatabaseCreator(logging.getLogger("creator.vanish"))
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertNoLogs("creator.vanish", level="ERROR"):
-                    creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertNoLogs("creator.vanish", level="ERROR"),
+        ):
+            creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
 
     def test_a_cscript_timeout_removes_the_script_and_propagates(self):
         scripts = []
@@ -975,12 +1028,14 @@ class DatabaseCreatorBlankDatabaseTests(unittest.TestCase):
             scripts.append(Path(command[2]))
             raise subprocess.TimeoutExpired(command, 15)
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    database_creator.DatabaseCreator()._create_blank_mdb(
-                        Path(tmp_dir) / "x.mdb"
-                    )
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            database_creator.DatabaseCreator()._create_blank_mdb(
+                Path(tmp_dir) / "x.mdb"
+            )
         self.assertEqual(len(scripts), 1)
         self.assertFalse(scripts[0].exists())
 
@@ -1029,9 +1084,9 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
                 side_effect=RuntimeError("dao metadata failed"),
             ),
             patch.object(creator, "_insert_seed_rows") as seed,
+            self.assertRaisesRegex(RuntimeError, "dao metadata failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "dao metadata failed"):
-                creator._create_schema("x.mdb", seed_name="Created")
+            creator._create_schema("x.mdb", seed_name="Created")
         seed.assert_not_called()
         self.assertEqual(events, ["commit", "cursor-close", "close"])
 
@@ -1045,9 +1100,9 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             patch.object(
                 creator, "_insert_seed_rows", side_effect=ValueError("seed failed")
             ),
+            self.assertRaisesRegex(ValueError, "seed failed"),
         ):
-            with self.assertRaisesRegex(ValueError, "seed failed"):
-                creator._create_schema("x.mdb", seed_name="Created")
+            creator._create_schema("x.mdb", seed_name="Created")
         self.assertEqual(
             events,
             ["commit", "cursor-close", "close", "rollback", "cursor-close", "close"],
@@ -1064,9 +1119,9 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             patch.object(database_creator.pyodbc, "connect", return_value=connection),
             patch.object(creator, "_apply_reference_schema_metadata") as metadata,
             patch.object(creator, "_insert_seed_rows") as seed,
+            self.assertRaisesRegex(RuntimeError, "commit refused"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "commit refused"):
-                creator._create_schema("x.mdb", seed_name="Created")
+            creator._create_schema("x.mdb", seed_name="Created")
         metadata.assert_not_called()
         seed.assert_not_called()
         self.assertEqual(events, ["rollback", "cursor-close", "close"])
@@ -1102,10 +1157,12 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
         connection.cursor_instance.close.side_effect = RuntimeError("cursor stuck")
         connection.close = Mock(side_effect=RuntimeError("connection stuck"))
         creator = self.creator("creator.atomic.labels")
-        with patch.object(database_creator.pyodbc, "connect", return_value=connection):
-            with self.assertLogs("creator.atomic.labels", level="ERROR") as logs:
-                with self.assertRaisesRegex(RuntimeError, "ddl failed"):
-                    creator._create_schema("x.mdb", seed_name="Created")
+        with (
+            patch.object(database_creator.pyodbc, "connect", return_value=connection),
+            self.assertLogs("creator.atomic.labels", level="ERROR") as logs,
+            self.assertRaisesRegex(RuntimeError, "ddl failed"),
+        ):
+            creator._create_schema("x.mdb", seed_name="Created")
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
@@ -1128,11 +1185,13 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
         cursor.close.side_effect = RuntimeError("a")
         connection = Mock()
         connection.close.side_effect = RuntimeError("b")
-        with self.assertLogs("creator.atomic.resources", level="ERROR") as logs:
-            with self.assertRaisesRegex(RuntimeError, "^a$"):
-                creator._close_odbc_resources(
-                    cursor, connection, "seed", suppress_errors=False
-                )
+        with (
+            self.assertLogs("creator.atomic.resources", level="ERROR") as logs,
+            self.assertRaisesRegex(RuntimeError, "^a$"),
+        ):
+            creator._close_odbc_resources(
+                cursor, connection, "seed", suppress_errors=False
+            )
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
@@ -1149,10 +1208,12 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             close_error=RuntimeError("close failed"),
         )
         creator = self.creator("creator.atomic.seeddata")
-        with patch.object(database_creator.pyodbc, "connect", return_value=connection):
-            with self.assertLogs("creator.atomic.seeddata", level="ERROR") as logs:
-                with self.assertRaisesRegex(ValueError, "insert failed"):
-                    creator._insert_seed_data("x.mdb", "Created")
+        with (
+            patch.object(database_creator.pyodbc, "connect", return_value=connection),
+            self.assertLogs("creator.atomic.seeddata", level="ERROR") as logs,
+            self.assertRaisesRegex(ValueError, "insert failed"),
+        ):
+            creator._insert_seed_data("x.mdb", "Created")
         self.assertEqual(events, ["rollback", "cursor-close", "close"])
         self.assertEqual(
             [record.getMessage() for record in logs.records],
@@ -1164,10 +1225,12 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
         connection.cursor.return_value.execute.side_effect = ValueError("insert failed")
         connection.rollback.side_effect = RuntimeError("rollback failed")
         creator = self.creator("creator.atomic.seedrollback")
-        with patch.object(database_creator.pyodbc, "connect", return_value=connection):
-            with self.assertLogs("creator.atomic.seedrollback", level="ERROR") as logs:
-                with self.assertRaisesRegex(ValueError, "insert failed"):
-                    creator._insert_seed_data("x.mdb", "Created")
+        with (
+            patch.object(database_creator.pyodbc, "connect", return_value=connection),
+            self.assertLogs("creator.atomic.seedrollback", level="ERROR") as logs,
+            self.assertRaisesRegex(ValueError, "insert failed"),
+        ):
+            creator._insert_seed_data("x.mdb", "Created")
         connection.rollback.assert_called_once_with()
         self.assertEqual(
             logs.records[0].getMessage(), "Failed to roll back MDB seed-data insertion"
@@ -1180,9 +1243,11 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
             Close=Mock(),
         )
         creator = self.creator("creator.atomic.dao")
-        with patch("win32com.client.Dispatch", return_value=engine) as dispatch:
-            with self.assertRaisesRegex(RuntimeError, "stop"):
-                creator._apply_reference_schema_metadata(Path("some.mdb"))
+        with (
+            patch("win32com.client.Dispatch", return_value=engine) as dispatch,
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            creator._apply_reference_schema_metadata(Path("some.mdb"))
         dispatch.assert_called_once_with("DAO.DBEngine.120")
         engine.OpenDatabase.assert_called_once_with("some.mdb")
         engine.OpenDatabase.return_value.Close.assert_called_once_with()
@@ -1224,9 +1289,11 @@ class DatabaseCreatorFailureAtomicityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "stuck.mdb"
             creator = Creator(logging.getLogger("creator.atomic.stuck"))
-            with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
-                with self.assertLogs("creator.atomic.stuck", level="ERROR"):
-                    result = creator.create_database(db_path, "Stuck")
+            with (
+                patch.object(Path, "unlink", side_effect=PermissionError("locked")),
+                self.assertLogs("creator.atomic.stuck", level="ERROR"),
+            ):
+                result = creator.create_database(db_path, "Stuck")
             self.assertIs(result, False)
             self.assertEqual(db_path.read_bytes(), b"blank")
 
@@ -1280,7 +1347,12 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
 
                 class Creator(self.StubBlankCreator):
                     def _create_schema(
-                        self, db_path, progress_callback=None, *, seed_name=None
+                        self,
+                        db_path,
+                        progress_callback=None,
+                        *,
+                        seed_name=None,
+                        interrupt=interrupt,
                     ):
                         raise interrupt()
 
@@ -1299,13 +1371,15 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
             def _create_schema(
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
-                raise KeyboardInterrupt()
+                raise KeyboardInterrupt
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             creator = Creator(logging.getLogger("creator.interrupt.quiet"))
-            with self.assertNoLogs("creator.interrupt.quiet", level="ERROR"):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator.create_database(Path(tmp_dir) / "q.mdb", "Quiet")
+            with (
+                self.assertNoLogs("creator.interrupt.quiet", level="ERROR"),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                creator.create_database(Path(tmp_dir) / "q.mdb", "Quiet")
 
     def test_an_interrupt_still_propagates_when_the_partial_file_cannot_be_removed(
         self,
@@ -1314,14 +1388,16 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
             def _create_schema(
                 self, db_path, progress_callback=None, *, seed_name=None
             ):
-                raise KeyboardInterrupt()
+                raise KeyboardInterrupt
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "stuck.mdb"
             creator = Creator(logging.getLogger("creator.interrupt.stuck"))
-            with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator.create_database(db_path, "Stuck")
+            with (
+                patch.object(Path, "unlink", side_effect=PermissionError("locked")),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                creator.create_database(db_path, "Stuck")
             self.assertEqual(db_path.read_bytes(), b"blank")
 
     def test_an_interrupt_while_seeding_releases_the_odbc_resources_and_the_file(
@@ -1340,9 +1416,9 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                 patch.object(
                     creator, "_insert_seed_rows", side_effect=KeyboardInterrupt()
                 ),
+                self.assertRaises(KeyboardInterrupt),
             ):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator.create_database(db_path, "Seed")
+                creator.create_database(db_path, "Seed")
             self.assertFalse(db_path.exists())
         self.assertEqual(
             events, ["commit", "cursor-close", "close", "cursor-close", "close"]
@@ -1357,7 +1433,7 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
             db_path = Path(tmp_dir) / "dao.mdb"
 
             def table_defs(_name):
-                raise KeyboardInterrupt()
+                raise KeyboardInterrupt
 
             dao_database = SimpleNamespace(
                 TableDefs=table_defs, Close=lambda: events.append("dao-close")
@@ -1370,25 +1446,27 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                     return_value=self.Connection(events),
                 ),
                 patch("win32com.client.Dispatch", return_value=engine),
+                self.assertRaises(KeyboardInterrupt),
             ):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator.create_database(db_path, "Dao")
+                creator.create_database(db_path, "Dao")
             self.assertFalse(db_path.exists())
         self.assertIn("dao-close", events)
 
     def test_an_interrupt_while_cscript_runs_removes_the_script_and_the_file(self):
         def run(command, **_options):
             Path(command[3]).write_bytes(b"partial")
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "target" / "x.mdb"
-            with patch.object(tempfile, "tempdir", tmp_dir):
-                with patch.object(database_creator.subprocess, "run", side_effect=run):
-                    with self.assertRaises(KeyboardInterrupt):
-                        database_creator.DatabaseCreator().create_database(
-                            db_path, "Interrupted"
-                        )
+            with (
+                patch.object(tempfile, "tempdir", tmp_dir),
+                patch.object(database_creator.subprocess, "run", side_effect=run),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                database_creator.DatabaseCreator().create_database(
+                    db_path, "Interrupted"
+                )
             self.assertFalse(db_path.exists())
             self.assertEqual(list(Path(tmp_dir).glob("ost_create_mdb_*.vbs")), [])
 
@@ -1408,7 +1486,7 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                     def __exit__(self, *exc_info):
                         return self._file.__exit__(*exc_info)
 
-                    def write(self, _text):
+                    def write(self, _text, *, failure=failure):
                         raise failure
 
                 with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1420,11 +1498,11 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
                             Unwritable,
                         ),
                         patch.object(database_creator.subprocess, "run") as run,
+                        self.assertRaises(type(failure)),
                     ):
-                        with self.assertRaises(type(failure)):
-                            database_creator.DatabaseCreator()._create_blank_mdb(
-                                Path(tmp_dir) / "x.mdb"
-                            )
+                        database_creator.DatabaseCreator()._create_blank_mdb(
+                            Path(tmp_dir) / "x.mdb"
+                        )
                     run.assert_not_called()
                     self.assertEqual(
                         list(Path(tmp_dir).glob("ost_create_mdb_*.vbs")), []
@@ -1432,23 +1510,25 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
 
     def test_a_database_that_appears_before_creation_starts_is_never_removed(self):
         for failure in (KeyboardInterrupt, RuntimeError):
-            with self.subTest(failure=failure.__name__):
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    db_path = Path(tmp_dir) / "other.mdb"
+            with (
+                self.subTest(failure=failure.__name__),
+                tempfile.TemporaryDirectory() as tmp_dir,
+            ):
+                db_path = Path(tmp_dir) / "other.mdb"
 
-                    def progress(_description):
-                        db_path.write_bytes(b"created by someone else")
-                        raise failure("stop")
+                def progress(_description, *, db_path=db_path, failure=failure):
+                    db_path.write_bytes(b"created by someone else")
+                    raise failure("stop")
 
-                    creator = self.StubBlankCreator(
-                        logging.getLogger("creator.interrupt.other")
-                    )
-                    with patch.object(creator._logger, "exception"):
-                        try:
-                            creator.create_database(db_path, "Other", progress)
-                        except KeyboardInterrupt:
-                            self.assertIs(failure, KeyboardInterrupt)
-                    self.assertEqual(db_path.read_bytes(), b"created by someone else")
+                creator = self.StubBlankCreator(
+                    logging.getLogger("creator.interrupt.other")
+                )
+                with patch.object(creator._logger, "exception"):
+                    try:
+                        creator.create_database(db_path, "Other", progress)
+                    except KeyboardInterrupt:
+                        self.assertIs(failure, KeyboardInterrupt)
+                self.assertEqual(db_path.read_bytes(), b"created by someone else")
 
 
 class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
@@ -1481,7 +1561,7 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
     @skips.requires_access
     def test_interrupted_creations_remove_the_file_and_release_its_locks(self):
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1495,6 +1575,7 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1606,9 +1687,9 @@ class DatabaseCreatorCreationRaceTests(unittest.TestCase):
                     "run",
                     side_effect=self._rival_wins(self.REFUSAL),
                 ),
+                self.assertRaises(database_creator._NotCreatedHere),
             ):
-                with self.assertRaises(database_creator._NotCreatedHere):
-                    creator._create_blank_mdb(db_path)
+                creator._create_blank_mdb(db_path)
             self.assertEqual(db_path.read_bytes(), self.RIVAL_BYTES)
             self.assertEqual(list(Path(tmp_dir).glob("ost_create_mdb_*.vbs")), [])
 
@@ -1618,10 +1699,12 @@ class DatabaseCreatorCreationRaceTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 1, "", self.REFUSAL)
 
         creator = database_creator.DatabaseCreator(logging.getLogger("creator.race"))
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertRaises(RuntimeError) as raised:
-                    creator._create_blank_mdb(Path(tmp_dir) / "rc1.mdb")
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            creator._create_blank_mdb(Path(tmp_dir) / "rc1.mdb")
         self.assertNotIsInstance(raised.exception, database_creator._NotCreatedHere)
         self.assertIn("rc=1", str(raised.exception))
 
@@ -1688,9 +1771,9 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
 
     @classmethod
     def _concurrent_creations_keep_the_winner(cls, rounds):
-        import os
         import sys
         import time
+
         from tests.paths import REPO_ROOT
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -1742,7 +1825,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
     @skips.requires_access
     def _run_in_child(self, call, timeout):
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1755,6 +1838,7 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=timeout,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1775,6 +1859,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
     @staticmethod
     def _created_database_holds_exactly_the_seed_rows():
         import datetime
+
         import pyodbc
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -1795,7 +1880,9 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                 def rows(sql):
                     cursor.execute(sql)
                     names = [column[0] for column in cursor.description]
-                    return [dict(zip(names, row)) for row in cursor.fetchall()]
+                    return [
+                        dict(zip(names, row, strict=False)) for row in cursor.fetchall()
+                    ]
 
                 tables = sorted(
                     row.table_name
@@ -1916,7 +2003,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
     @skips.requires_access
     def test_a_created_database_stores_exactly_the_documented_seed_rows(self):
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1930,6 +2017,7 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -2067,12 +2155,14 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
         def run(command, **_options):
             return subprocess.CompletedProcess(command, 7, "", "provider missing")
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertRaises(RuntimeError) as raised:
-                    database_creator.DatabaseCreator()._create_blank_mdb(
-                        Path(tmp_dir) / "x.mdb"
-                    )
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            database_creator.DatabaseCreator()._create_blank_mdb(
+                Path(tmp_dir) / "x.mdb"
+            )
         self.assertEqual(
             str(raised.exception), "VBScript failed (rc=7): provider missing"
         )
@@ -2084,25 +2174,27 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
                 command, 0, "", "  Database already exists.\r\n\r\n"
             )
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.object(database_creator.subprocess, "run", side_effect=run):
-                with self.assertRaises(database_creator._NotCreatedHere) as raised:
-                    database_creator.DatabaseCreator()._create_blank_mdb(
-                        Path(tmp_dir) / "x.mdb"
-                    )
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.object(database_creator.subprocess, "run", side_effect=run),
+            self.assertRaises(database_creator._NotCreatedHere) as raised,
+        ):
+            database_creator.DatabaseCreator()._create_blank_mdb(
+                Path(tmp_dir) / "x.mdb"
+            )
         self.assertEqual(str(raised.exception), "Database already exists.")
 
     def test_a_script_file_that_cannot_even_be_created_reports_that_error(self):
-        with patch.object(
-            database_creator.tempfile,
-            "NamedTemporaryFile",
-            side_effect=OSError("no temporary folder"),
+        with (
+            patch.object(
+                database_creator.tempfile,
+                "NamedTemporaryFile",
+                side_effect=OSError("no temporary folder"),
+            ),
+            patch.object(database_creator.subprocess, "run") as run,
+            self.assertRaises(OSError) as raised,
         ):
-            with patch.object(database_creator.subprocess, "run") as run:
-                with self.assertRaises(OSError) as raised:
-                    database_creator.DatabaseCreator()._create_blank_mdb(
-                        Path("unused.mdb")
-                    )
+            database_creator.DatabaseCreator()._create_blank_mdb(Path("unused.mdb"))
         self.assertEqual(str(raised.exception), "no temporary folder")
         run.assert_not_called()
 
@@ -2110,18 +2202,20 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
         creator = database_creator.DatabaseCreator(
             logging.getLogger("creator.nocursor")
         )
-        for label, call in (
+        for label, action in (
             ("schema", lambda: creator._create_schema("x.mdb", seed_name="Created")),
             ("seed", lambda: creator._insert_seed_data("x.mdb", "Created")),
         ):
             with self.subTest(label):
                 connection = Mock()
                 connection.cursor.side_effect = RuntimeError("cursor refused")
-                with patch.object(
-                    database_creator.pyodbc, "connect", return_value=connection
+                with (
+                    patch.object(
+                        database_creator.pyodbc, "connect", return_value=connection
+                    ),
+                    self.assertRaisesRegex(RuntimeError, "^cursor refused$"),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, "^cursor refused$"):
-                        call()
+                    action()
                 connection.rollback.assert_called_once_with()
                 connection.close.assert_called_once_with()
 
@@ -2146,7 +2240,7 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
         broken.rollback.side_effect = KeyboardInterrupt()
         broken.close.side_effect = KeyboardInterrupt()
         broken.Close.side_effect = KeyboardInterrupt()
-        for label, call in (
+        for label, action in (
             ("rollback", lambda: creator._rollback_connection(broken, "seed")),
             (
                 "odbc close",
@@ -2159,15 +2253,16 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
                 lambda: creator._close_dao_database(broken, suppress_errors=True),
             ),
         ):
-            with self.subTest(label):
-                with self.assertRaises(KeyboardInterrupt):
-                    call()
+            with self.subTest(label), self.assertRaises(KeyboardInterrupt):
+                action()
         with tempfile.TemporaryDirectory() as tmp_dir:
             kept = Path(tmp_dir) / "kept.mdb"
             kept.write_bytes(b"x")
-            with patch.object(Path, "unlink", side_effect=KeyboardInterrupt()):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator._discard_partial_database(kept)
+            with (
+                patch.object(Path, "unlink", side_effect=KeyboardInterrupt()),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                creator._discard_partial_database(kept)
             scripts = []
 
             def run(command, **_options):
@@ -2179,9 +2274,9 @@ class DatabaseCreatorCleanupContractTests(unittest.TestCase):
                 patch.object(tempfile, "tempdir", tmp_dir),
                 patch.object(database_creator.subprocess, "run", side_effect=run),
                 patch.object(Path, "unlink", side_effect=KeyboardInterrupt()),
+                self.assertRaises(KeyboardInterrupt),
             ):
-                with self.assertRaises(KeyboardInterrupt):
-                    creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
+                creator._create_blank_mdb(Path(tmp_dir) / "x.mdb")
 
 
 class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
@@ -2206,14 +2301,18 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
             with self.subTest(interrupt=interrupt_type.__name__):
                 interrupt = interrupt_type()
 
-                def table_defs(_name):
+                def table_defs(_name, *, interrupt=interrupt):
                     raise interrupt
 
                 dao_database = SimpleNamespace(
                     TableDefs=table_defs,
                     Close=Mock(side_effect=RuntimeError("dao close failed")),
                 )
-                engine = SimpleNamespace(OpenDatabase=lambda _path: dao_database)
+                engine = SimpleNamespace(
+                    OpenDatabase=lambda _path, *, dao_database=dao_database: (
+                        dao_database
+                    )
+                )
                 logger_name = f"creator.policy.dao.{interrupt_type.__name__}"
                 creator = self.StubBlankCreator(logging.getLogger(logger_name))
                 with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2224,9 +2323,9 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                         ),
                         patch("win32com.client.Dispatch", return_value=engine),
                         self.assertLogs(logger_name, level="ERROR") as logs,
+                        self.assertRaises(interrupt_type) as raised,
                     ):
-                        with self.assertRaises(interrupt_type) as raised:
-                            creator.create_database(db_path, "Dao")
+                        creator.create_database(db_path, "Dao")
                     self.assertIs(raised.exception, interrupt)
                     self.assertFalse(db_path.exists())
                     self.assertEqual(list(Path(tmp_dir).iterdir()), [])
@@ -2234,8 +2333,10 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                 self.assertEqual(
                     self._messages(logs),
                     [
-                        "Failed to close MDB DAO database while handling "
-                        f"{interrupt_type.__name__}"
+                        (
+                            "Failed to close MDB DAO database while handling "
+                            f"{interrupt_type.__name__}"
+                        )
                     ],
                 )
 
@@ -2263,9 +2364,9 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                             creator, "_insert_seed_rows", side_effect=interrupt
                         ),
                         self.assertLogs(logger_name, level="ERROR") as logs,
+                        self.assertRaises(interrupt_type) as raised,
                     ):
-                        with self.assertRaises(interrupt_type) as raised:
-                            creator.create_database(db_path, "Seed")
+                        creator.create_database(db_path, "Seed")
                     self.assertIs(raised.exception, interrupt)
                     self.assertFalse(db_path.exists())
                     self.assertEqual(list(Path(tmp_dir).iterdir()), [])
@@ -2276,10 +2377,14 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
                 self.assertEqual(
                     self._messages(logs),
                     [
-                        "Failed to close MDB cursor after seed-data insertion while "
-                        f"handling {name}",
-                        "Failed to close MDB connection after seed-data insertion while "
-                        f"handling {name}",
+                        (
+                            "Failed to close MDB cursor after seed-data insertion while "
+                            f"handling {name}"
+                        ),
+                        (
+                            "Failed to close MDB connection after seed-data insertion while "
+                            f"handling {name}"
+                        ),
                     ],
                 )
 
@@ -2290,18 +2395,22 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
         creator = database_creator.DatabaseCreator(
             logging.getLogger("creator.policy.tables")
         )
-        with patch.object(database_creator.pyodbc, "connect", return_value=connection):
-            with self.assertLogs("creator.policy.tables", level="ERROR") as logs:
-                with self.assertRaises(KeyboardInterrupt):
-                    creator._create_schema("x.mdb", seed_name="Tables")
+        with (
+            patch.object(database_creator.pyodbc, "connect", return_value=connection),
+            self.assertLogs("creator.policy.tables", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            creator._create_schema("x.mdb", seed_name="Tables")
         connection.commit.assert_not_called()
         connection.cursor.return_value.close.assert_called_once_with()
         connection.close.assert_called_once_with()
         self.assertEqual(
             self._messages(logs),
             [
-                "Failed to close MDB connection after schema creation while "
-                "handling KeyboardInterrupt"
+                (
+                    "Failed to close MDB connection after schema creation while "
+                    "handling KeyboardInterrupt"
+                )
             ],
         )
 
@@ -2318,9 +2427,9 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
             patch.object(database_creator.pyodbc, "connect", return_value=connection),
             patch.object(creator, "_apply_reference_schema_metadata") as metadata,
             self.assertLogs("creator.policy.unseeded", level="ERROR"),
+            self.assertRaises(SystemExit) as raised,
         ):
-            with self.assertRaises(SystemExit) as raised:
-                creator._create_schema("x.mdb")
+            creator._create_schema("x.mdb")
         self.assertEqual(raised.exception.code, 3)
         metadata.assert_not_called()
         connection.close.assert_called_once_with()
@@ -2336,18 +2445,22 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
             patch.object(database_creator.pyodbc, "connect", return_value=connection),
             patch.object(creator, "_insert_seed_rows", side_effect=KeyboardInterrupt()),
             self.assertLogs("creator.policy.standalone", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt),
         ):
-            with self.assertRaises(KeyboardInterrupt):
-                creator._insert_seed_data("x.mdb", "Standalone")
+            creator._insert_seed_data("x.mdb", "Standalone")
         connection.cursor.return_value.close.assert_called_once_with()
         connection.close.assert_called_once_with()
         self.assertEqual(
             self._messages(logs),
             [
-                "Failed to close MDB cursor after seed-data insertion while "
-                "handling KeyboardInterrupt",
-                "Failed to close MDB connection after seed-data insertion while "
-                "handling KeyboardInterrupt",
+                (
+                    "Failed to close MDB cursor after seed-data insertion while "
+                    "handling KeyboardInterrupt"
+                ),
+                (
+                    "Failed to close MDB connection after seed-data insertion while "
+                    "handling KeyboardInterrupt"
+                ),
             ],
         )
 
@@ -2370,8 +2483,7 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
             self._messages(logs),
             [
                 "Failed to close MDB cursor after import while handling SystemExit",
-                "Failed to close MDB connection after import while handling "
-                "SystemExit",
+                "Failed to close MDB connection after import while handling SystemExit",
             ],
         )
         database = Mock()
@@ -2420,9 +2532,11 @@ class DatabaseCreatorInterruptPolicyTests(unittest.TestCase):
         )
         database = Mock()
         database.Close.side_effect = RuntimeError("dao")
-        with self.assertLogs("creator.policy.success", level="ERROR") as logs:
-            with self.assertRaisesRegex(RuntimeError, "^dao$"):
-                creator._close_dao_database(database, suppress_errors=False)
+        with (
+            self.assertLogs("creator.policy.success", level="ERROR") as logs,
+            self.assertRaisesRegex(RuntimeError, "^dao$"),
+        ):
+            creator._close_dao_database(database, suppress_errors=False)
         self.assertEqual(self._messages(logs), ["Failed to close MDB DAO database"])
 
     def test_create_database_reports_the_real_progress_stages_in_order(self):
@@ -2555,7 +2669,7 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
     @skips.requires_access
     def test_many_creations_in_one_process_never_exhaust_client_tasks(self):
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -2569,6 +2683,7 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=600,
+            check=False,
         )
         self.assertEqual(
             result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:]

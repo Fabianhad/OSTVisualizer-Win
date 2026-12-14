@@ -1,22 +1,24 @@
+import os
 import unittest
+
+import pyodbc
+
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlErrorDetails,
     SqlInfrastructureError,
 )
-import os
-import pyodbc
 from ost_visualizer.shared.texts import (
     SQL_ERRORS_MESSAGE_SQL_SERVER_RETURNED_AN_UNEXPECTED_ERROR,
     SQL_ERRORS_MESSAGE_THE_SQL_SERVER_CONNECTION_TIMED_OUT,
 )
+from tests.helpers.sql.strict_sql_fakes import sql_server_error
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.infrastructure.sql.errors import SqlErrorCode, classify_pyodbc_error
-from PySide6 import QtCore, QtWidgets
+from ost_visualizer.infrastructure.sql.errors import classify_pyodbc_error
 from tests.helpers.sql.database_foundation_support import (
-    _IconProvider as _database_foundation_support__IconProvider,
     _app as _database_foundation_support__app,
+    _IconProvider as _database_foundation_support__IconProvider,
 )
 
 
@@ -158,9 +160,6 @@ class ErrorsSqlDialogTests(unittest.TestCase):
         self.assertEqual(details.sql_state, "08001")
 
 
-from tests.helpers.sql.strict_sql_fakes import sql_server_error  # noqa: E402
-
-
 class ErrorsSqlServerDiagnosticShapeTests(unittest.TestCase):
     """Classification of the diagnostics ODBC Driver 18 really produces.
     The shapes follow pyodbc's ``(sqlstate, "[sqlstate] [Microsoft][ODBC Driver
@@ -177,8 +176,10 @@ class ErrorsSqlServerDiagnosticShapeTests(unittest.TestCase):
             ("08S01", "Communication link failure", 0, Code.CONNECTION_FAILED),
             (
                 "08001",
-                "TCP Provider: An existing connection was forcibly closed by "
-                "the remote host.",
+                (
+                    "TCP Provider: An existing connection was forcibly closed by "
+                    "the remote host."
+                ),
                 10054,
                 Code.CONNECTION_FAILED,
             ),
@@ -188,22 +189,28 @@ class ErrorsSqlServerDiagnosticShapeTests(unittest.TestCase):
         statement_errors = (
             (
                 "23000",
-                "Violation of PRIMARY KEY constraint 'PK_Bids'. Cannot insert "
-                "duplicate key in object 'dbo.Bids'.",
+                (
+                    "Violation of PRIMARY KEY constraint 'PK_Bids'. Cannot insert "
+                    "duplicate key in object 'dbo.Bids'."
+                ),
                 2627,
                 Code.CONSTRAINT_FAILED,
             ),
             (
                 "23000",
-                "The INSERT statement conflicted with the FOREIGN KEY "
-                'constraint "FK_BidPages_Bids".',
+                (
+                    "The INSERT statement conflicted with the FOREIGN KEY "
+                    'constraint "FK_BidPages_Bids".'
+                ),
                 547,
                 Code.CONSTRAINT_FAILED,
             ),
             (
                 "23000",
-                "Cannot insert duplicate key row in object 'dbo.Bids' with "
-                "unique index 'IX_Bids_Name'.",
+                (
+                    "Cannot insert duplicate key row in object 'dbo.Bids' with "
+                    "unique index 'IX_Bids_Name'."
+                ),
                 2601,
                 Code.CONSTRAINT_FAILED,
             ),
@@ -215,16 +222,18 @@ class ErrorsSqlServerDiagnosticShapeTests(unittest.TestCase):
             # retried by the writer regardless of this classification.
             (
                 "40001",
-                "Transaction (Process ID 61) was deadlocked on lock "
-                "resources with another process and has been chosen as the deadlock "
-                "victim. Rerun the transaction.",
+                (
+                    "Transaction (Process ID 61) was deadlocked on lock "
+                    "resources with another process and has been chosen as the deadlock "
+                    "victim. Rerun the transaction."
+                ),
                 1205,
                 Code.UNKNOWN,
             ),
             ("42000", "Lock request time out period exceeded.", 1222, Code.UNKNOWN),
             (
                 "S0001",
-                "Snapshot isolation transaction aborted due to update " "conflict.",
+                "Snapshot isolation transaction aborted due to update conflict.",
                 3960,
                 Code.UNKNOWN,
             ),
@@ -648,9 +657,11 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
                 "deadlock victim",
                 "40001",
                 1205,
-                "Transaction (Process ID 55) was deadlocked on lock resources "
-                "with another process and has been chosen as the deadlock "
-                "victim. Rerun the transaction. Object '{echo}'.",
+                (
+                    "Transaction (Process ID 55) was deadlocked on lock resources "
+                    "with another process and has been chosen as the deadlock "
+                    "victim. Rerun the transaction. Object '{echo}'."
+                ),
             ),
             (
                 "lock timeout",
@@ -694,20 +705,26 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
         templates = (
             (
                 2627,
-                "Violation of PRIMARY KEY constraint 'PK_{echo}'. Cannot insert "
-                "duplicate key in object 'dbo.{echo}'. The duplicate key value "
-                "is ({echo}).",
+                (
+                    "Violation of PRIMARY KEY constraint 'PK_{echo}'. Cannot insert "
+                    "duplicate key in object 'dbo.{echo}'. The duplicate key value "
+                    "is ({echo})."
+                ),
             ),
             (
                 547,
-                "The DELETE statement conflicted with the REFERENCE constraint "
-                '"FK_x". The conflict occurred in database "{echo}", table '
-                "\"dbo.{echo}\", column '{echo}'.",
+                (
+                    "The DELETE statement conflicted with the REFERENCE constraint "
+                    '"FK_x". The conflict occurred in database "{echo}", table '
+                    "\"dbo.{echo}\", column '{echo}'."
+                ),
             ),
             (
                 2601,
-                "Cannot insert duplicate key row in object 'dbo.Bids' with "
-                "unique index 'IX_{echo}'. The duplicate key value is ({echo}).",
+                (
+                    "Cannot insert duplicate key row in object 'dbo.Bids' with "
+                    "unique index 'IX_{echo}'. The duplicate key value is ({echo})."
+                ),
             ),
         )
         for number, template in templates:
@@ -728,8 +745,10 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
                 "permission 229",
                 "42000",
                 229,
-                "The SELECT permission was denied on the object '{echo}', "
-                "database '{echo}', schema 'dbo'.",
+                (
+                    "The SELECT permission was denied on the object '{echo}', "
+                    "database '{echo}', schema 'dbo'."
+                ),
                 Code.PERMISSION_DENIED,
                 (False, False, False, True),
             ),
@@ -761,8 +780,10 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
                 "database 4060",
                 "42000",
                 4060,
-                'Cannot open database "{echo}" requested by the login. The '
-                "login failed.",
+                (
+                    'Cannot open database "{echo}" requested by the login. The '
+                    "login failed."
+                ),
                 Code.DATABASE_MISSING,
                 (False, False, False, False),
             ),
@@ -770,8 +791,10 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
                 "database 4060 (08004)",
                 "08004",
                 4060,
-                'Cannot open database "{echo}" requested by the login. The '
-                "login failed.",
+                (
+                    'Cannot open database "{echo}" requested by the login. The '
+                    "login failed."
+                ),
                 Code.DATABASE_MISSING,
                 (False, False, False, False),
             ),
@@ -787,8 +810,10 @@ class ErrorsNumberAndStateBeforeTextTests(unittest.TestCase):
                 "connection 53",
                 "08001",
                 53,
-                "Named Pipes Provider: Could not open a connection to SQL "
-                "Server [{echo}].",
+                (
+                    "Named Pipes Provider: Could not open a connection to SQL "
+                    "Server [{echo}]."
+                ),
                 Code.CONNECTION_FAILED,
                 (True, False, False, False),
             ),
@@ -900,14 +925,18 @@ class ErrorsAnchoredTextFallbackTests(unittest.TestCase):
             ),
             (
                 "42000",
-                "The SELECT permission was denied on the object 'X', database "
-                "'Y', schema 'dbo'.",
+                (
+                    "The SELECT permission was denied on the object 'X', database "
+                    "'Y', schema 'dbo'."
+                ),
                 Code.PERMISSION_DENIED,
             ),
             (
                 "42000",
-                "The EXECUTE permission was denied on the object 'sp_x', "
-                "database 'Y', schema 'dbo'.",
+                (
+                    "The EXECUTE permission was denied on the object 'sp_x', "
+                    "database 'Y', schema 'dbo'."
+                ),
                 Code.PERMISSION_DENIED,
             ),
             (
@@ -917,8 +946,10 @@ class ErrorsAnchoredTextFallbackTests(unittest.TestCase):
             ),
             (
                 "42000",
-                "VIEW SERVER STATE permission was denied on object 'server', "
-                "database 'master'.",
+                (
+                    "VIEW SERVER STATE permission was denied on object 'server', "
+                    "database 'master'."
+                ),
                 Code.PERMISSION_DENIED,
             ),
             (
@@ -931,8 +962,10 @@ class ErrorsAnchoredTextFallbackTests(unittest.TestCase):
             ("HY000", "Connection timeout expired", Code.TIMEOUT),
             (
                 "08001",
-                "SSL Provider: The certificate chain was issued by an "
-                "authority that is not trusted.",
+                (
+                    "SSL Provider: The certificate chain was issued by an "
+                    "authority that is not trusted."
+                ),
                 Code.CERTIFICATE_FAILED,
             ),
             ("08001", "The certificate is not trusted", Code.CERTIFICATE_FAILED),

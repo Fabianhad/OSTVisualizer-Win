@@ -1,31 +1,33 @@
+import os
 import unittest
 from types import SimpleNamespace
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_CONDITIONS_SIDEBAR,
     ACTION_LAYERS_SIDEBAR,
     ACTION_PAN_SIDEBAR,
 )
-from ost_visualizer.presentation.components.menu_builder import MenuBuilder
-from ost_visualizer.presentation.config import SIDEBAR_MIN_WIDTH
-from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 from ost_visualizer.presentation.builders.component_builder import (
     _PlanRibbonToolBar,
     _PlanToolbarLayoutSyncFilter,
     _TakeoffViewSelectorController,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete
-import os
-from pathlib import Path
+from ost_visualizer.presentation.components.menu_builder import MenuBuilder
+from ost_visualizer.presentation.config import SIDEBAR_MIN_WIDTH
+from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from shiboken6 import delete, isValid
+from shiboken6 import isValid
+
 import tests.integration.surfaces.test_presentation as cross_surface
-from tests.presentation.components.toolbar_visibility_support import (
-    register_test_fonts as _toolbar_visibility_support_register_test_fonts,
-)
 from ost_visualizer.presentation.texts import (
     COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_PAN_SIDEBAR,
+)
+from tests.presentation.components.toolbar_visibility_support import (
+    register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )
 
 
@@ -450,6 +452,7 @@ class DockedThreeDControlStripLayoutTests(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import patch
+
         from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
         from ost_visualizer.presentation.components.page_combo import PageComboBox
         from ost_visualizer.presentation.components.section_cut_controls import (

@@ -1,5 +1,7 @@
 import struct
+
 from PySide6.QtGui import QColor, QImage
+
 from ..utils import ost_image
 from .image_bands import (
     convert_to_format,

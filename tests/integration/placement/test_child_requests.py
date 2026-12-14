@@ -1,7 +1,9 @@
 import unittest
 from dataclasses import replace
+
+import tests.integration.history.test_property_lifetimes as history_fixtures
+import tests.presentation.components.plan_view.components.test_placement_mode as placement_fixtures
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    DatabaseMutationResult,
     MutationOutcomeStatus,
     ResourceRef,
 )
@@ -10,8 +12,6 @@ from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.services.selection_clipboard_service import (
     SelectionClipboardService,
 )
-import tests.integration.history.test_property_lifetimes as history_fixtures
-import tests.presentation.components.plan_view.components.test_placement_mode as placement_fixtures
 
 
 class TakeoffLifecycleRequestTests(unittest.TestCase):
@@ -135,8 +135,8 @@ class TakeoffLifecycleRequestTests(unittest.TestCase):
         data.conditions[condition.uid] = condition
         handler._clipboard_svc = SelectionClipboardService()
         handler._clipboard_svc.copy([], source_bid_uid="7", source_file_path="bid.mdb")
-        handler._plan_view.resolve_pasted_child_parents = (
-            lambda *args: view.resolve_pasted_child_parents(*args)
+        handler._plan_view.resolve_pasted_child_parents = lambda *args: (
+            view.resolve_pasted_child_parents(*args)
         )
         handler._paste_translation = lambda *_: (0, 0, None)
         count = Takeoff(

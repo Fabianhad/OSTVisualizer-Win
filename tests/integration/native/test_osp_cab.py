@@ -1,21 +1,20 @@
 import shutil
-import struct
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.mdb.importers import (
     osp_importer as osp_importer_module,
 )
 from ost_visualizer.infrastructure.mdb.importers.osp_importer import OspImporter
+from tests.helpers import skips
 from tests.helpers.import_workflow import (
     FakeImporter as _import_workflow_FakeImporter,
     InspectingImporter as _import_workflow_InspectingImporter,
     _write_legacy_ansi_cab as _import_workflow__write_legacy_ansi_cab,
     _write_osp_page_xml_text as _import_workflow__write_osp_page_xml_text,
 )
-from tests.helpers import skips
 
 _REAL_MKDIR = Path.mkdir
 _REAL_MKDTEMP = tempfile.mkdtemp
@@ -24,9 +23,7 @@ _LONG_PATH_PREFIX = "\\\\?\\"
 
 def _plain(path):
     text = str(path)
-    return Path(
-        text[len(_LONG_PATH_PREFIX) :] if text.startswith(_LONG_PATH_PREFIX) else text
-    )
+    return Path(text.removeprefix(_LONG_PATH_PREFIX))
 
 
 class OspNativeCabImportTests(unittest.TestCase):
@@ -61,17 +58,22 @@ class OspNativeCabImportTests(unittest.TestCase):
             made.append(Path(path))
             return path
 
-        with patch.object(
-            osp_importer_module, "get_default_working_dir", return_value=working_dir
-        ), patch.object(
-            osp_importer_module,
-            "_extract_temp_parent_candidates",
-            return_value=list(temp_parents),
-        ), patch.object(
-            osp_importer_module.tempfile, "mkdtemp", side_effect=recording_mkdtemp
-        ), patch.object(
-            Path, "mkdir", autospec=True, side_effect=_REAL_MKDIR
-        ) as mkdir:
+        with (
+            patch.object(
+                osp_importer_module, "get_default_working_dir", return_value=working_dir
+            ),
+            patch.object(
+                osp_importer_module,
+                "_extract_temp_parent_candidates",
+                return_value=list(temp_parents),
+            ),
+            patch.object(
+                osp_importer_module.tempfile, "mkdtemp", side_effect=recording_mkdtemp
+            ),
+            patch.object(
+                Path, "mkdir", autospec=True, side_effect=_REAL_MKDIR
+            ) as mkdir,
+        ):
             mdb_importer = _import_workflow_InspectingImporter()
             self.assertTrue(
                 OspImporter(mdb_importer).import_osp(
@@ -142,14 +144,16 @@ class OspNativeCabImportTests(unittest.TestCase):
                 self.assertFalse(
                     osp_importer.import_osp(str(osp_path), "target.mdb", "project-1")
                 )
-            with self.assertLogs(osp_importer_module.logger, level="ERROR") as logs:
-                with self.assertRaisesRegex(
+            with (
+                self.assertLogs(osp_importer_module.logger, level="ERROR") as logs,
+                self.assertRaisesRegex(
                     ValueError,
                     "The OSP file is damaged or uses an unsupported format",
-                ):
-                    osp_importer.import_osp_mutation(
-                        str(osp_path), "target.sql", "project-1", object()
-                    )
+                ),
+            ):
+                osp_importer.import_osp_mutation(
+                    str(osp_path), "target.sql", "project-1", object()
+                )
             self.assertIn("exactly one top-level .ost file", "\n".join(logs.output))
             self.assertEqual(importer.calls, [])
 
@@ -247,8 +251,7 @@ class OspNativeCabImportTests(unittest.TestCase):
 
             def as_unc(path: Path, *, extended: bool) -> str:
                 normal_path = str(path)
-                if normal_path.startswith("\\\\?\\"):
-                    normal_path = normal_path[4:]
+                normal_path = normal_path.removeprefix("\\\\?\\")
                 relative_path = normal_path[len(tmp_path.drive) :]
                 prefix = "\\\\?\\UNC\\localhost\\" if extended else "\\\\localhost\\"
                 return prefix + drive_share + relative_path

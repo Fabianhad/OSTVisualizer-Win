@@ -5,6 +5,10 @@ from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import isValid
+
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.services.ai_changeset_store import (
     MAX_CLOSED_CHANGESETS,
@@ -50,9 +54,6 @@ from ost_visualizer.presentation.services.ai_changeset_approval import (
     AiChangesetPlanPreview,
     ApplyOutcome,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from shiboken6 import isValid
 from ost_visualizer.presentation.texts import (
     AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_NUMBER,
     AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_VALUE_IN_INCHES,

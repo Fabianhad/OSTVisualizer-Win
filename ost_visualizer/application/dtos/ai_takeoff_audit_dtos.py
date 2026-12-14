@@ -1,7 +1,6 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Tuple
 
 
 @dataclass(frozen=True)
@@ -13,7 +12,7 @@ class AuditEntry:
     summary: str = ""
     approver: str = ""
     outcome: str = ""
-    assumption_ids: Tuple[str, ...] = ()
+    assumption_ids: tuple[str, ...] = ()
 
 
 def hash_arguments(arguments) -> str:

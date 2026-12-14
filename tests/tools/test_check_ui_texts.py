@@ -5,7 +5,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
+
 from tools import check_ui_texts as guard
 
 
@@ -722,16 +724,17 @@ class ErrorDialogGuardTests(unittest.TestCase):
 
     def test_the_command_line_check_fails_on_a_direct_error_box(self):
         output = io.StringIO()
-        with patch.object(guard, "scan", return_value=[]), patch.object(
-            guard, "scan_lower", return_value=[]
-        ), patch.object(
-            guard,
-            "scan_error_dialogs",
-            return_value=[
-                ("ost_visualizer/presentation/x.py", 4, "QMessageBox.critical")
-            ],
-        ), contextlib.redirect_stdout(
-            output
+        with (
+            patch.object(guard, "scan", return_value=[]),
+            patch.object(guard, "scan_lower", return_value=[]),
+            patch.object(
+                guard,
+                "scan_error_dialogs",
+                return_value=[
+                    ("ost_visualizer/presentation/x.py", 4, "QMessageBox.critical")
+                ],
+            ),
+            contextlib.redirect_stdout(output),
         ):
             self.assertEqual(guard.main([]), 1)
         self.assertIn(
@@ -769,9 +772,12 @@ class AllowlistTests(unittest.TestCase):
             self.assertEqual(guard.load_allowlist(path), {("a.py", "X")})
 
     def test_the_command_line_check_fails_on_a_new_literal_and_names_it(self):
-        with patch.object(
-            guard, "scan", return_value=[("presentation/a.py", 7, "Fresh text")]
-        ), patch.object(guard, "load_allowlist", return_value=set()):
+        with (
+            patch.object(
+                guard, "scan", return_value=[("presentation/a.py", 7, "Fresh text")]
+            ),
+            patch.object(guard, "load_allowlist", return_value=set()),
+        ):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(guard.main([]), 1)
@@ -1083,7 +1089,7 @@ class PresentationAppendedTextTests(unittest.TestCase):
 
 
 class DuplicateTextTests(unittest.TestCase):
-    constants = {
+    constants: ClassVar[dict] = {
         "Failed to move layer.": "LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER",
         "Move Layer": "LAYERS_DIALOG_TITLE_MOVE_LAYER",
         "Page {uid}": "PAGE_LABEL_PAGE",

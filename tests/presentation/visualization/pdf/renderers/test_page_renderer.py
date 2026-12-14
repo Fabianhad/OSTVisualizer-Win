@@ -1,35 +1,39 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import ClassVar
+from unittest.mock import patch
+
 from PySide6.QtGui import QColor, QImage
-from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
-    PageRenderer,
-)
+
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     RASTER_NATIVE_RENDER_SCALE,
 )
-from unittest.mock import patch
-import unittest
-import tempfile
-import os
-from pathlib import Path
+from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
+    PageRenderer,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui
+
+from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
+from tests.presentation.components.plan_view.visible_frame_support import (
+    _write_colored_corner_pdf as _preferences_support__write_colored_corner_pdf,
+)
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )
-from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,
 )
-from tests.presentation.components.plan_view.visible_frame_support import (
-    _write_colored_corner_pdf as _preferences_support__write_colored_corner_pdf,
-)
 
 
 class _FakePdfRenderer:
-    open_results = {}
-    open_calls = []
+    open_results: ClassVar[dict] = {}
+    open_calls: ClassVar[list] = []
     close_calls = 0
 
     def open(self, file_path):
@@ -735,7 +739,9 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in captured.records],
             [
-                "Failed to open PDF (Cannot access the file: the network credentials "
-                f"for {os.path.splitdrive(self.pdf)[0]} were rejected.): {self.pdf}"
+                (
+                    "Failed to open PDF (Cannot access the file: the network credentials "
+                    f"for {os.path.splitdrive(self.pdf)[0]} were rejected.): {self.pdf}"
+                )
             ],
         )

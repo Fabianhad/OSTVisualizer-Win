@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import math
-from typing import Optional
+
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 from ....domain.entities.condition import Condition
@@ -9,7 +10,7 @@ from ..assets.tower_crane_models import tower_crane_catalog
 from ..core.geometry.takeoff_geometry import point_takeoff_vertical_extent
 
 
-def _page_transform_active(coord_system: Optional[ICoordinateTransformer]) -> bool:
+def _page_transform_active(coord_system: ICoordinateTransformer | None) -> bool:
     if coord_system is None:
         return False
     page_info = coord_system.page_info
@@ -24,10 +25,10 @@ def tower_crane_placement(
     takeoff: Takeoff,
     condition: Condition,
     coord_system: ICoordinateTransformer,
-    page_coord_system: Optional[ICoordinateTransformer] = None,
+    page_coord_system: ICoordinateTransformer | None = None,
     *,
     inactive: bool = False,
-) -> Optional[TowerCranePlacement]:
+) -> TowerCranePlacement | None:
     spec = condition.tower_crane_spec(tower_crane_catalog())
     if spec is None or takeoff.is_negative:
         return None

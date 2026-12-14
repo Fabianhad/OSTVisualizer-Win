@@ -1,18 +1,22 @@
+import contextlib
+import gc
 import unittest
+import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.application.dtos.active_bid_locked_error import (
+    ActiveBidLockedError as _SecondPassActiveBidLockedError,
+)
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    ChangeOperation,
-    DatabaseMutationResult,
+    AuthoritativeMutationResult as _SecondPassAuthoritativeMutationResult,
     MutationOutcomeStatus,
     QueuedMutationResult,
-    ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
 )
 from ost_visualizer.application.services.project_write_service import (
-    DeleteValidationResult,
-    ProjectWriteService,
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.hierarchy_data import (
@@ -25,13 +29,36 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.presentation.handlers.project_write_handler import (
     ProjectWriteHandler,
+    _PasteBidsResult,
 )
 from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
+from ost_visualizer.presentation.texts import (
+    PROGRESS_DIALOG_LABEL_DUPLICATING,
+    PROGRESS_DIALOG_LABEL_PASTING,
+    PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU,
+    PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS,
+    PROJECT_WRITE_HANDLER_TITLE_CANNOT_DELETE_PROJECT,
+    PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS,
+    PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
+    PROJECT_WRITE_HANDLER_TITLE_DELETE_PROJECTS,
+    PROJECT_WRITE_HANDLER_TITLE_DUPLICATE_ERROR,
+    PROJECT_WRITE_HANDLER_TITLE_JOB_STATUS,
+    PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
+    PROJECT_WRITE_HANDLER_TITLE_MOVE_TO_DELETED_BIDS,
+    PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR,
+    PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
+    PROJECT_WRITE_HANDLER_TITLE_RENAME_ERROR,
+    PROJECT_WRITE_HANDLER_TITLE_RESTORE_ERROR,
+)
+from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
+from ost_visualizer.shared.texts import (
+    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
 from tests.application.services import (
     test_sql_collaboration_coordinator as _coordinator_tests,
 )
+from tests.helpers.raised import Raised
 from tests.presentation.handlers.project_command_support import (
     _DeferredPersistenceRequiringBidCancel as _permissions__DeferredPersistenceRequiringBidCancel,
     _DeferredPersistenceRequiringSelectedPageFileCancel as _permissions__DeferredPersistenceRequiringSelectedPageFileCancel,
@@ -41,11 +68,11 @@ from tests.presentation.handlers.project_command_support import (
     _PartialPasteWriteService as _permissions__PartialPasteWriteService,
     _QueuedHierarchyDeleteWriteService as _permissions__QueuedHierarchyDeleteWriteService,
 )
-from tests.presentation.utils.dialog_lifecycle_support import (
-    _app as _dialog_lifecycle_support__app,
-)
 from tests.presentation.managers.permission_support import (
     _FakeAction as _permissions__FakeAction,
+)
+from tests.presentation.utils.dialog_lifecycle_support import (
+    _app as _dialog_lifecycle_support__app,
 )
 
 
@@ -268,12 +295,15 @@ class BidLockPermissionTests(unittest.TestCase):
         handler._run_progress_dialog = destroy_window
         criticals = []
         warnings = []
-        with patch(
-            "ost_visualizer.presentation.handlers.project_write_handler.show_error",
-            side_effect=lambda *args, **_options: criticals.append(args),
-        ), patch(
-            "ost_visualizer.presentation.handlers.project_write_handler.show_warning",
-            side_effect=lambda *args, **_options: warnings.append(args),
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.project_write_handler.show_error",
+                side_effect=lambda *args, **_options: criticals.append(args),
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.project_write_handler.show_warning",
+                side_effect=lambda *args, **_options: warnings.append(args),
+            ),
         ):
             handler.duplicate_selected()
         self.assertEqual(len(criticals), 0)
@@ -518,10 +548,9 @@ class BidLockPermissionTests(unittest.TestCase):
             project_data_service=project_data,
             project_write_service=SimpleNamespace(
                 uses_sql_collaboration_mutations=lambda _database_id: False,
-                delete_projects=lambda file_path, project_uids: delete_calls.append(
-                    (file_path, list(project_uids))
-                )
-                or True,
+                delete_projects=lambda file_path, project_uids: (
+                    delete_calls.append((file_path, list(project_uids))) or True
+                ),
             ),
             ui_state_manager=SimpleNamespace(),
             deferred_persistence_manager=_permissions__FakeDeferredPersistence(),
@@ -551,12 +580,15 @@ class BidLockPermissionTests(unittest.TestCase):
             handler._delete_projects([project_uid], second_path)
         self.assertEqual(delete_calls, [(second_path, [project_uid])])
         # The same project uid in the database that does hold bids stays blocked.
-        with patch(
-            "ost_visualizer.presentation.handlers.project_write_handler.confirm",
-            return_value=True,
-        ), patch(
-            "ost_visualizer.presentation.handlers.project_write_handler.show_warning"
-        ) as show_warning:
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.project_write_handler.confirm",
+                return_value=True,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.project_write_handler.show_warning"
+            ) as show_warning,
+        ):
             handler._delete_projects([project_uid], first_path)
         self.assertEqual(delete_calls, [(second_path, [project_uid])])
         show_warning.assert_called_once()
@@ -632,15 +664,14 @@ class BidLockPermissionTests(unittest.TestCase):
             selected_project_uids=["project-empty"],
             selected_file_path="C:/jobs/test.mdb",
             selected_project_file_path="C:/jobs/test.mdb",
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
         )
         delete_calls = []
         write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: False,
-            delete_projects=lambda file_path, uids: delete_calls.append(
-                (file_path, list(uids))
-            )
-            or True,
+            delete_projects=lambda file_path, uids: (
+                delete_calls.append((file_path, list(uids))) or True
+            ),
         )
         deferred = _permissions__DeferredPersistenceRequiringSelectedPageFileCancel(
             "C:/jobs/test.mdb"
@@ -1116,8 +1147,9 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = SimpleNamespace(
             get_hierarchy=lambda: hierarchy,
             project_has_bids=lambda _project_uid, _file_path=None: False,
-            project_exists=lambda project_uid, _file_path: project_uid
-            in hierarchy.loaded_files[0].bid_projects,
+            project_exists=lambda project_uid, _file_path: (
+                project_uid in hierarchy.loaded_files[0].bid_projects
+            ),
         )
         ui_state = _permissions__DeleteBidUiState(BidRef(file_path, "unused"))
         ui_state.set_bid_selection(None)
@@ -1167,8 +1199,9 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = SimpleNamespace(
             get_hierarchy=lambda: hierarchy,
             project_has_bids=lambda _project_uid, _file_path=None: False,
-            project_exists=lambda project_uid, _file_path: project_uid
-            in file_entry.bid_projects,
+            project_exists=lambda project_uid, _file_path: (
+                project_uid in file_entry.bid_projects
+            ),
         )
         ui_state = _permissions__DeleteBidUiState(BidRef(file_path, "unused"))
         ui_state.set_bid_selection(None)
@@ -1228,8 +1261,9 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = SimpleNamespace(
             get_hierarchy=lambda: hierarchy,
             project_has_bids=lambda _project_uid, _file_path=None: False,
-            project_exists=lambda project_uid, _file_path: project_uid
-            in hierarchy.loaded_files[0].bid_projects,
+            project_exists=lambda project_uid, _file_path: (
+                project_uid in hierarchy.loaded_files[0].bid_projects
+            ),
         )
         ui_state = _permissions__DeleteBidUiState(BidRef(file_path, "unused"))
         ui_state.set_bid_selection(None)
@@ -1688,9 +1722,11 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
 
     def _run(self, name, error):
         handler = self._handler(error)
-        with patch(f"{self.MODULE}.confirm", return_value=True), patch(
-            f"{self.MODULE}.show_warning"
-        ) as warning, patch(f"{self.MODULE}.show_error") as critical:
+        with (
+            patch(f"{self.MODULE}.confirm", return_value=True),
+            patch(f"{self.MODULE}.show_warning") as warning,
+            patch(f"{self.MODULE}.show_error") as critical,
+        ):
             if error is None:
                 result = self._actions(handler)[name]()
             else:
@@ -1866,13 +1902,12 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
                     self._actions(handler)[name]()
                 self.assertEqual(len(self.callbacks), 1)
                 self.assertEqual(len(handler._pending_sql_operations), 1)
-                with patch(f"{self.COORDINATOR}.show_warning") as warning, patch(
-                    f"{self.COORDINATOR}.show_error"
-                ) as critical, patch(
-                    f"{self.MODULE}.show_warning"
-                ) as handler_warning, patch(
-                    f"{self.MODULE}.show_error"
-                ) as handler_critical:
+                with (
+                    patch(f"{self.COORDINATOR}.show_warning") as warning,
+                    patch(f"{self.COORDINATOR}.show_error") as critical,
+                    patch(f"{self.MODULE}.show_warning") as handler_warning,
+                    patch(f"{self.MODULE}.show_error") as handler_critical,
+                ):
                     self.callbacks[0](self._rejection())
                     self.callbacks[0](self._rejection())
                 for dialog in (warning, critical, handler_warning, handler_critical):
@@ -1948,9 +1983,10 @@ class ProjectWriteHandlerLockedBidDuplicateTests(unittest.TestCase):
                 ),
             )
         )
-        with patch(f"{self.MODULE}.show_warning") as warning, patch(
-            f"{self.MODULE}.show_error"
-        ) as critical:
+        with (
+            patch(f"{self.MODULE}.show_warning") as warning,
+            patch(f"{self.MODULE}.show_error") as critical,
+        ):
             handler.duplicate_bid(bid_ref)
             self.assertEqual(len(harness.provider.requests), 1)
             queued, execute, callback = harness.provider.requests[-1]
@@ -1984,21 +2020,6 @@ class ProjectWriteHandlerLockedBidDuplicateTests(unittest.TestCase):
         self.assertEqual(handler._pending_sql_operations, set())
         self.assertEqual(toolbar_refreshes, [True])
 
-
-import contextlib
-import gc
-import weakref
-from unittest import mock
-from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
-from ost_visualizer.application.dtos.active_bid_locked_error import (
-    ActiveBidLockedError as _SecondPassActiveBidLockedError,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult as _SecondPassAuthoritativeMutationResult,
-)
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo as _SecondPassHierarchyBidInfo,
-)
 
 _PWH_MODULE = "ost_visualizer.presentation.handlers.project_write_handler"
 
@@ -2328,7 +2349,7 @@ class ProjectWriteHandlerSecondPassSubmitTests(unittest.TestCase):
         failed, committed = [], []
 
         def refuse(_callback):
-            raise _SecondPassActiveBidLockedError()
+            raise _SecondPassActiveBidLockedError
 
         with harness.patched(), self.assertLogs(_PWH_MODULE, "WARNING") as logged:
             started = harness.handler._submit_sql_hierarchy_operation(
@@ -2642,7 +2663,7 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
         with harness.patched():
             self.assertIs(harness.handler.paste_bids([], "p"), True)
             self.assertIs(
-                harness.handler.paste_bids(refs + [BidRef("C:/jobs/b.mdb", "3")], "p"),
+                harness.handler.paste_bids([*refs, BidRef("C:/jobs/b.mdb", "3")], "p"),
                 False,
             )
             self.assertEqual(harness.calls, [])
@@ -3226,14 +3247,18 @@ class ProjectWriteHandlerSecondPassDuplicateAndPasteTests(unittest.TestCase):
         for reload_ok, text in (
             (
                 True,
-                "Some bids were pasted, but the paste did not finish. "
-                "Review the refreshed project tree before retrying.",
+                (
+                    "Some bids were pasted, but the paste did not finish. "
+                    "Review the refreshed project tree before retrying."
+                ),
             ),
             (
                 False,
-                "Some bids were pasted, but the paste did not finish and the "
-                "project tree could not be refreshed. Reopen the database before "
-                "retrying.",
+                (
+                    "Some bids were pasted, but the paste did not finish and the "
+                    "project tree could not be refreshed. Reopen the database before "
+                    "retrying."
+                ),
             ),
         ):
             with self.subTest(reload_ok=reload_ok):
@@ -3517,13 +3542,17 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
         for trash, text in (
             (
                 False,
-                "The bid was deleted, but the project tree could not be "
-                "refreshed. Reopen the database to see the change.",
+                (
+                    "The bid was deleted, but the project tree could not be "
+                    "refreshed. Reopen the database to see the change."
+                ),
             ),
             (
                 True,
-                "The bid was moved to Deleted Bids, but the project tree "
-                "could not be refreshed. Reopen the database to see the change.",
+                (
+                    "The bid was moved to Deleted Bids, but the project tree "
+                    "could not be refreshed. Reopen the database to see the change."
+                ),
             ),
         ):
             with self.subTest(trash=trash):
@@ -3638,8 +3667,8 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
                 original = BidRef(harness.DB, "1")
                 harness.selected_bid = original
                 harness.owner = {"1": object()}
-                harness.data.get_current_file_path = lambda path=current_path: (
-                    path or harness.DB
+                harness.data.get_current_file_path = (
+                    lambda path=current_path, *, harness=harness: path or harness.DB
                 )
                 self._delete(harness, [original], None)
                 harness.callbacks[0](harness.result())
@@ -3754,34 +3783,6 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
         self.assertIs(harness.handler._same_file("", "x"), False)
         self.assertIs(harness.handler._same_file("x", ""), False)
         self.assertIs(harness.handler._same_file("C:/A.mdb", "c:\\a.mdb"), True)
-
-
-from ost_visualizer.presentation.handlers.project_write_handler import (
-    _PasteBidsResult,
-)
-from ost_visualizer.presentation.texts import (
-    PROGRESS_DIALOG_LABEL_DUPLICATING,
-    PROGRESS_DIALOG_LABEL_PASTING,
-    PROJECT_WRITE_HANDLER_MESSAGE_MOVE_BIDS_TO_DELETED_BIDS_YOU,
-    PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS,
-    PROJECT_WRITE_HANDLER_TITLE_CANNOT_DELETE_PROJECT,
-    PROJECT_WRITE_HANDLER_TITLE_DELETE_BIDS,
-    PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
-    PROJECT_WRITE_HANDLER_TITLE_DELETE_PROJECTS,
-    PROJECT_WRITE_HANDLER_TITLE_DUPLICATE_ERROR,
-    PROJECT_WRITE_HANDLER_TITLE_JOB_STATUS,
-    PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
-    PROJECT_WRITE_HANDLER_TITLE_MOVE_TO_DELETED_BIDS,
-    PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR,
-    PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
-    PROJECT_WRITE_HANDLER_TITLE_RENAME_ERROR,
-    PROJECT_WRITE_HANDLER_TITLE_RESTORE_ERROR,
-)
-from tests.helpers.raised import Raised
-from ost_visualizer.shared.texts import (
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
-)
 
 
 class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
@@ -4046,9 +4047,12 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
             deferred_persistence_manager=SimpleNamespace(),
         )
         reporter = object()
-        with patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog), patch(
-            f"{_PWH_MODULE}.delete_later_if_valid",
-            side_effect=lambda dialog: events.append("delete_later"),
+        with (
+            patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog),
+            patch(
+                f"{_PWH_MODULE}.delete_later_if_valid",
+                side_effect=lambda dialog: events.append("delete_later"),
+            ),
         ):
             outcome = handler._run_progress_dialog(
                 "label", lambda: None, "Doing", reporter
@@ -4060,10 +4064,14 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
         self.assertEqual(created, [("label", "window", reporter, "Doing")])
         self.assertEqual(events, ["exec", "cleanup", "delete_later"])
         events.clear()
-        with patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog), patch(
-            f"{_PWH_MODULE}.delete_later_if_valid",
-            side_effect=lambda dialog: events.append("delete_later"),
-        ), patch(f"{_PWH_MODULE}.isValid", return_value=False):
+        with (
+            patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog),
+            patch(
+                f"{_PWH_MODULE}.delete_later_if_valid",
+                side_effect=lambda dialog: events.append("delete_later"),
+            ),
+            patch(f"{_PWH_MODULE}.isValid", return_value=False),
+        ):
             outcome = handler._run_progress_dialog(
                 "label", lambda: None, "Doing", reporter
             )
@@ -4085,10 +4093,14 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
                 raise ValueError("cleanup failed too")
 
         harness = _SecondPassHierarchy(sql=False)
-        with patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog), patch(
-            f"{_PWH_MODULE}.delete_later_if_valid",
-            side_effect=lambda dialog: events.append("delete_later"),
-        ), self.assertRaises(ValueError):
+        with (
+            patch(f"{_PWH_MODULE}.ProgressDialog", FakeDialog),
+            patch(
+                f"{_PWH_MODULE}.delete_later_if_valid",
+                side_effect=lambda dialog: events.append("delete_later"),
+            ),
+            self.assertRaises(ValueError),
+        ):
             ProjectWriteHandler._run_progress_dialog(
                 harness.handler, "label", lambda: None, "Doing", object()
             )
@@ -4264,7 +4276,9 @@ class ProjectWriteHandlerPasteOutcomeFromResultTests(unittest.TestCase):
                         harness,
                         [BidRef(harness.DB, "1"), BidRef(harness.DB, "2")],
                         is_cut=True,
-                        on_cut_committed=lambda: cut_done.append(1),
+                        on_cut_committed=lambda *, cut_done=cut_done: cut_done.append(
+                            1
+                        ),
                     ),
                     True,
                 )
@@ -4349,7 +4363,9 @@ class ProjectWriteHandlerPasteOutcomeFromResultTests(unittest.TestCase):
                             harness,
                             [BidRef(harness.DB, "1")],
                             is_cut=is_cut,
-                            on_cut_committed=lambda: cut_done.append(1),
+                            on_cut_committed=lambda *, cut_done=cut_done: (
+                                cut_done.append(1)
+                            ),
                         ),
                         False,
                     )
@@ -4377,7 +4393,9 @@ class ProjectWriteHandlerPasteOutcomeFromResultTests(unittest.TestCase):
                                 harness,
                                 [BidRef(harness.DB, "1")],
                                 is_cut=True,
-                                on_cut_committed=lambda: cut_done.append(1),
+                                on_cut_committed=lambda *, cut_done=cut_done: (
+                                    cut_done.append(1)
+                                ),
                             ),
                             False,
                         )
@@ -4496,6 +4514,7 @@ class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
 
     def _submit(self, error):
         from types import SimpleNamespace
+
         from ost_visualizer.presentation.handlers.project_write_handler import (
             ProjectWriteHandler,
         )

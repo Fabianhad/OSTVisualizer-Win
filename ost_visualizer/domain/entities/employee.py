@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
+
 from ...shared.texts import (
     EMPLOYEE_LABEL_EMPLOYEE,
 )

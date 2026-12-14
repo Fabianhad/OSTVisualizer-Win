@@ -1,6 +1,6 @@
 import logging
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Set
+
 from ....application.dtos.collaboration_dtos import ChangeOperation, ResourceRef
 from ....application.dtos.import_result import (
     IMPORT_FAILED_UNEXPECTEDLY,
@@ -9,6 +9,17 @@ from ....application.dtos.import_result import (
     ImportStatus,
 )
 from ....domain.dtos.raw_bid_data_dto import RawBidData
+from ....shared.texts import (
+    OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND,
+    OST_IMPORTER_LOG_REJECTING_OST_IMPORT_BECAUSE_IT_CONTAINS,
+    OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST,
+    OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+    OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT,
+    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2,
+)
 from ...database.page_area_selection import canonicalize_page_area_settings
 from ..raw_bid_integrity import (
     RawBidIntegrityIssue,
@@ -24,22 +35,11 @@ from ..schema_contract import (
     GLOBAL_SECTIONS,
     OST_XML_TO_DATABASE_COLUMN,
     PAGE_SECTIONS,
-)
-from ..schema_contract import singular as _singular
-from ....shared.texts import (
-    OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND,
-    OST_IMPORTER_LOG_REJECTING_OST_IMPORT_BECAUSE_IT_CONTAINS,
-    OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST,
-    OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
-    OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
-    OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
-    OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
-    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT,
-    OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_2,
+    singular as _singular,
 )
 
 logger = logging.getLogger(__name__)
-_GLOBAL_ZERO_UID_FIELDS: Set[str] = {
+_GLOBAL_ZERO_UID_FIELDS: set[str] = {
     "BidProjectUID",
     "ParentBidUID",
     "OrigBidProjectUID",
@@ -48,13 +48,13 @@ _GLOBAL_ZERO_UID_FIELDS: Set[str] = {
     "OCRUID",
     "CoverSheetSelItemUID",
 }
-_EMPLOYEE_UID_FIELDS: Set[str] = {
+_EMPLOYEE_UID_FIELDS: set[str] = {
     "EstimatorUID",
     "PrManagerUID",
     "JobSiteManagerUID",
     "EmployeeUID",
 }
-_BID_INTERNAL_UID_FIELDS: Set[str] = {
+_BID_INTERNAL_UID_FIELDS: set[str] = {
     "UID",
     "BidUID",
     "BidPageUID",
@@ -87,7 +87,7 @@ def _matches_section_child(section: str, tag: str) -> bool:
     return bool(section.endswith("s") and tag == section[:-1])
 
 
-def _database_row(attributes) -> Dict[str, str]:
+def _database_row(attributes) -> dict[str, str]:
     return {
         OST_XML_TO_DATABASE_COLUMN.get(column, column): value
         for column, value in attributes.items()
@@ -118,7 +118,7 @@ class OstImporter:
         self,
         ost_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> ImportResult:
         try:
             raw_data = self._validated_raw_data(ost_file_path)
@@ -137,7 +137,7 @@ class OstImporter:
         self,
         ost_file_path: str,
         target_db_path: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         recorder,
     ) -> dict[str, object]:
         raw_data = self._validated_raw_data(ost_file_path)
@@ -215,8 +215,7 @@ class OstImporter:
         cleared_selected_pages = clear_missing_selected_page_references(raw_data)
         if cleared_selected_pages:
             logger.warning(
-                "Cleared %d missing selected-page reference(s) during OST "
-                "import: %s",
+                "Cleared %d missing selected-page reference(s) during OST import: %s",
                 len(cleared_selected_pages),
                 format_integrity_issues(cleared_selected_pages),
             )
@@ -282,10 +281,10 @@ class OstImporter:
         self,
         raw_data: RawBidData,
         max_uid: int,
-        cdn_uid_map: Dict[str, str],
-        job_status_uid_map: Dict[str, str],
-        employee_uid_map: Dict[str, str],
-        pay_class_uid_map: Dict[str, str],
+        cdn_uid_map: dict[str, str],
+        job_status_uid_map: dict[str, str],
+        employee_uid_map: dict[str, str],
+        pay_class_uid_map: dict[str, str],
     ) -> RawBidData:
         uid_map = self._build_uid_map(raw_data, max_uid)
         page_uid_map = self._build_page_uid_map(raw_data, uid_map)
@@ -299,8 +298,8 @@ class OstImporter:
             pay_class_uid_map,
         )
 
-    def _build_uid_map(self, raw_data: RawBidData, max_uid: int) -> Dict[str, str]:
-        uid_map: Dict[str, str] = {}
+    def _build_uid_map(self, raw_data: RawBidData, max_uid: int) -> dict[str, str]:
+        uid_map: dict[str, str] = {}
         next_uid = max_uid + 1
 
         def assign(uid_val: str) -> None:
@@ -319,9 +318,9 @@ class OstImporter:
         return uid_map
 
     def _build_page_uid_map(
-        self, raw_data: RawBidData, uid_map: Dict[str, str]
-    ) -> Dict[str, str]:
-        page_uid_map: Dict[str, str] = {}
+        self, raw_data: RawBidData, uid_map: dict[str, str]
+    ) -> dict[str, str]:
+        page_uid_map: dict[str, str] = {}
         for page_row in raw_data.bid_tables.get("BidPages", []):
             source_uid = (page_row.get("UID") or "").strip()
             if not source_uid or source_uid == "0":
@@ -335,12 +334,12 @@ class OstImporter:
         self,
         field: str,
         value: str,
-        uid_map: Dict[str, str],
-        page_uid_map: Dict[str, str],
-        cdn_uid_map: Dict[str, str],
-        job_status_uid_map: Dict[str, str],
-        employee_uid_map: Dict[str, str],
-        pay_class_uid_map: Dict[str, str],
+        uid_map: dict[str, str],
+        page_uid_map: dict[str, str],
+        cdn_uid_map: dict[str, str],
+        job_status_uid_map: dict[str, str],
+        employee_uid_map: dict[str, str],
+        pay_class_uid_map: dict[str, str],
     ) -> str:
         if field == "BidPageSelectedUID":
             source_uid = (value or "").strip()
@@ -367,14 +366,14 @@ class OstImporter:
 
     def _remap_row(
         self,
-        row: Dict[str, str],
-        uid_map: Dict[str, str],
-        page_uid_map: Dict[str, str],
-        cdn_uid_map: Dict[str, str],
-        job_status_uid_map: Dict[str, str],
-        employee_uid_map: Dict[str, str],
-        pay_class_uid_map: Dict[str, str],
-    ) -> Dict[str, str]:
+        row: dict[str, str],
+        uid_map: dict[str, str],
+        page_uid_map: dict[str, str],
+        cdn_uid_map: dict[str, str],
+        job_status_uid_map: dict[str, str],
+        employee_uid_map: dict[str, str],
+        pay_class_uid_map: dict[str, str],
+    ) -> dict[str, str]:
         return {
             field: self._remap_uid_value(
                 field,
@@ -392,12 +391,12 @@ class OstImporter:
     def _remap_data(
         self,
         raw_data: RawBidData,
-        uid_map: Dict[str, str],
-        page_uid_map: Dict[str, str],
-        cdn_uid_map: Dict[str, str],
-        job_status_uid_map: Dict[str, str],
-        employee_uid_map: Dict[str, str],
-        pay_class_uid_map: Dict[str, str],
+        uid_map: dict[str, str],
+        page_uid_map: dict[str, str],
+        cdn_uid_map: dict[str, str],
+        job_status_uid_map: dict[str, str],
+        employee_uid_map: dict[str, str],
+        pay_class_uid_map: dict[str, str],
     ) -> RawBidData:
         remapped_bid_row = self._remap_row(
             raw_data.bid_row,
@@ -459,8 +458,8 @@ class OstImporter:
         return True
 
     def _canonicalize_page_area_settings(
-        self, rows: List[Dict[str, str]]
-    ) -> List[Dict[str, str]]:
+        self, rows: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
         return canonicalize_page_area_settings(rows)
 
     def _parse_ost_xml(self, ost_path: str) -> RawBidData:
@@ -475,19 +474,21 @@ class OstImporter:
             logger.error("No Bid element found in OST file %s", ost_path)
             raise OstNoBidError(OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID)
         bid_row = _database_row(bid_elem.attrib)
-        bid_tables: Dict[str, List] = {}
-        page_tables: Dict[str, List] = {}
-        global_tables: Dict[str, List] = {}
+        bid_tables: dict[str, list] = {}
+        page_tables: dict[str, list] = {}
+        global_tables: dict[str, list] = {}
         for section in BID_SECTIONS:
-            rows: List[Dict[str, str]] = []
+            rows: list[dict[str, str]] = []
             container = bid_elem.find(section)
             if container is not None:
-                for child in container:
-                    if _matches_section_child(section, child.tag):
-                        rows.append(_database_row(child.attrib))
+                rows.extend(
+                    _database_row(child.attrib)
+                    for child in container
+                    if _matches_section_child(section, child.tag)
+                )
             bid_tables[section] = rows
         pages_container = bid_elem.find("BidPages")
-        bid_pages: List[Dict[str, str]] = []
+        bid_pages: list[dict[str, str]] = []
         if pages_container is not None:
             for page_elem in pages_container:
                 if page_elem.tag != "BidPage":

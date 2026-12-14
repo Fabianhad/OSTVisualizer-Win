@@ -1,6 +1,8 @@
 import unittest
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.visualization.utils import ost_image
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def _app():

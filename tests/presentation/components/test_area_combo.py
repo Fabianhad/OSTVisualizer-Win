@@ -2,9 +2,10 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.presentation.components.area_combo import AreaComboBox
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def _app():
@@ -144,7 +145,9 @@ class AreaComboOpeningTests(unittest.TestCase):
         from PySide6 import QtTest
 
         self.combo.hidePopup()
-        QtTest.QTest.mouseClick(self.combo.lineEdit(), QtCore.Qt.MouseButton.RightButton)
+        QtTest.QTest.mouseClick(
+            self.combo.lineEdit(), QtCore.Qt.MouseButton.RightButton
+        )
         self.app.processEvents()
         self.assertFalse(self.combo._popup.isVisible())
 

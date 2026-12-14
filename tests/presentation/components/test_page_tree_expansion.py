@@ -4,6 +4,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.folder import Folder
 from ost_visualizer.domain.entities.page import Page

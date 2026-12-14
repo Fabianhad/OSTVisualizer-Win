@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.domain.entities.ai_takeoff import (
     SIDECAR_LOAD_CORRUPT,
     SIDECAR_LOAD_FOUND,
@@ -116,9 +117,8 @@ class JsonAiTakeoffSidecarRepositoryTests(unittest.TestCase):
 
     def test_keys_that_could_escape_the_directory_are_rejected(self):
         for key in ("../" + KEY[:29], KEY.upper(), KEY[:31], "", "a" * 33, "..\\x"):
-            with self.subTest(key=key):
-                with self.assertRaises(ValueError):
-                    self.repository.load(key)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.repository.load(key)
 
     def test_repository_offers_only_load_and_save(self):
         public = {name for name in dir(self.repository) if not name.startswith("_")}
@@ -203,9 +203,11 @@ class JsonAiTakeoffSidecarSaveTests(unittest.TestCase):
             temporaries.append(Path(source).name)
             raise OSError("disk")
 
-        with patch("os.replace", side_effect=failing_replace):
-            with self.assertRaises(OSError):
-                self.repository.save(changed)
+        with (
+            patch("os.replace", side_effect=failing_replace),
+            self.assertRaises(OSError),
+        ):
+            self.repository.save(changed)
         self.assertEqual(len(temporaries), 1)
         self.assertRegex(temporaries[0], rf"\A{KEY}\.json\.[0-9a-f]{{8}}\.tmp\Z")
         self.assertEqual((self.directory / f"{KEY}.json").read_bytes(), before)

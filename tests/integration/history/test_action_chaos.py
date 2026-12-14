@@ -1,11 +1,14 @@
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 import os
 import random
 import traceback
 import unittest
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
+
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_NAMED_VIEW,
@@ -22,9 +25,7 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
-    PlanSurfaceAccessState,
 )
-from PySide6.QtWidgets import QApplication
 from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeAccess,
     FakeAnnotationWriteService,
@@ -869,6 +870,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         import logging
         import sqlite3
         import uuid
+
         from ost_visualizer.application.dtos.collaboration_dtos import (
             DatabaseMutationResult,
             MutationOutcomeStatus,

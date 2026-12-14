@@ -1,17 +1,19 @@
-from ost_visualizer.infrastructure import providers
-from unittest.mock import Mock, patch
-import unittest
 import logging
 import os
+import unittest
+from typing import ClassVar
+from unittest.mock import patch
+
+from ost_visualizer.infrastructure import providers
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.providers import RepositoryProvider
 
 
 class RecordingPdfRenderer:
-    instances = []
+    instances: ClassVar[list] = []
     open_result = True
-    pages = [(612.0, 792.0, "A1"), (1224.0, 864.0, "A2")]
+    pages: ClassVar[list] = [(612.0, 792.0, "A1"), (1224.0, 864.0, "A2")]
     reported_page_count = None
     failing_page = None
 

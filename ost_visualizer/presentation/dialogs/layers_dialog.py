@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable, List, Optional, Set
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...domain.entities.layer import (
     BidLayer,
@@ -9,6 +11,7 @@ from ...domain.entities.layer import (
     is_locked_built_in_default_layer,
     is_shared_template_layer,
 )
+from ...domain.services.file_error_reasons import user_failure_message
 from ..config import (
     COMPACT_SPACING,
     LAYERS_BUTTON_WIDTH,
@@ -18,12 +21,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.condition_tree_style import apply_tree_indentation
-from ...domain.services.file_error_reasons import user_failure_message
-from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
 from ..texts import (
     LAYERS_DIALOG_HEADER_LAYER,
     LAYERS_DIALOG_HEADER_SHOW,
@@ -42,21 +39,26 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_FAILED_TO_RENAME_LAYER,
     LAYERS_DIALOG_MESSAGE_FAILED_TO_UPDATE_LAYER_VISIBILITY,
     LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE,
-    LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH,
     LAYERS_DIALOG_MESSAGE_LAYER_ALREADY_EXISTS,
     LAYERS_DIALOG_MESSAGE_LAYER_IS_NO_LONGER_AVAILABLE,
+    LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_DUPLICATE_LAYER,
-    LAYERS_DIALOG_TITLE_LAYERS,
     LAYERS_DIALOG_TITLE_LAYER_UPDATE,
     LAYERS_DIALOG_TITLE_LAYER_VISIBILITY,
+    LAYERS_DIALOG_TITLE_LAYERS,
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
     LAYERS_DIALOG_TITLE_NEW_LAYER,
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "layers"
 
@@ -73,17 +75,17 @@ class LayersDialog(QtWidgets.QDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        layers: Optional[List[BidLayer]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        layers: list[BidLayer] | None = None,
         current_name: str = "",
-        used_uids: Optional[Set[str]] = None,
-        reload_fn: Optional[Callable[[], List[BidLayer]]] = None,
-        insert_fn: Optional[Callable[[str, int], Optional[str]]] = None,
-        delete_many_fn: Optional[Callable[[List[str]], object]] = None,
-        update_show_fn: Optional[Callable[[str, bool], bool]] = None,
-        update_all_show_fn: Optional[Callable[[bool], bool]] = None,
-        update_name_fn: Optional[Callable[[str, str], bool]] = None,
-        move_fn: Optional[Callable[[str, str], bool]] = None,
+        used_uids: set[str] | None = None,
+        reload_fn: Callable[[], list[BidLayer]] | None = None,
+        insert_fn: Callable[[str, int], str | None] | None = None,
+        delete_many_fn: Callable[[list[str]], object] | None = None,
+        update_show_fn: Callable[[str, bool], bool] | None = None,
+        update_all_show_fn: Callable[[bool], bool] | None = None,
+        update_name_fn: Callable[[str, str], bool] | None = None,
+        move_fn: Callable[[str, str], bool] | None = None,
         insert_async_fn=None,
         delete_many_async_fn=None,
         update_name_async_fn=None,
@@ -92,7 +94,7 @@ class LayersDialog(QtWidgets.QDialog):
         update_all_show_async_fn=None,
         has_license: bool = True,
         mode: LayersDialogMode = LayersDialogMode.SELECT,
-        used_uids_fn: Optional[Callable[[], Set[str]]] = None,
+        used_uids_fn: Callable[[], set[str]] | None = None,
     ) -> None:
         super().__init__(parent)
         self.icon_provider = icon_provider
@@ -118,10 +120,10 @@ class LayersDialog(QtWidgets.QDialog):
         self._interactive_requested = has_license
         self._is_interactive = has_license
         self._operation_pending = False
-        self._checkboxes: List[QtWidgets.QCheckBox] = []
+        self._checkboxes: list[QtWidgets.QCheckBox] = []
         self._building = False
-        self._pending_new_item: Optional[QtWidgets.QTreeWidgetItem] = None
-        self._pending_new_prev_uid: Optional[str] = None
+        self._pending_new_item: QtWidgets.QTreeWidgetItem | None = None
+        self._pending_new_prev_uid: str | None = None
         self._pending_new_after_sequence: int = 0
         self._pending_new_editor_connected = False
         self._setup_ui()
@@ -142,7 +144,7 @@ class LayersDialog(QtWidgets.QDialog):
             QtCore.QSize(LAYERS_WINDOW_WIDTH, LAYERS_WINDOW_HEIGHT),
         )
 
-    def _filter_layers_for_mode(self, layers: List[BidLayer]) -> List[BidLayer]:
+    def _filter_layers_for_mode(self, layers: list[BidLayer]) -> list[BidLayer]:
         if self._mode == LayersDialogMode.DEFAULT_LAYERS:
             return [layer for layer in layers if layer.is_template]
         return layers
@@ -244,9 +246,7 @@ class LayersDialog(QtWidgets.QDialog):
         button.clicked.connect(slot)
         return button
 
-    def _populate(
-        self, select_uid: Optional[str] = None, select_name: str = ""
-    ) -> None:
+    def _populate(self, select_uid: str | None = None, select_name: str = "") -> None:
         self._building = True
         self.tree.clear()
         self._checkboxes.clear()
@@ -288,7 +288,7 @@ class LayersDialog(QtWidgets.QDialog):
         self._update_button_states()
 
     def _reload_items(
-        self, select_uid: Optional[str] = None, select_name: str = ""
+        self, select_uid: str | None = None, select_name: str = ""
     ) -> None:
         selected_uids = {
             item.data(0, self._UID_ROLE) for item in self.tree.selectedItems()
@@ -313,10 +313,10 @@ class LayersDialog(QtWidgets.QDialog):
                 self.tree.horizontalScrollBar().setValue(horizontal)
         self._update_button_states()
 
-    def _selected_items(self) -> List[QtWidgets.QTreeWidgetItem]:
+    def _selected_items(self) -> list[QtWidgets.QTreeWidgetItem]:
         return self.tree.selectedItems()
 
-    def _selected_layer(self) -> Optional[BidLayer]:
+    def _selected_layer(self) -> BidLayer | None:
         selected = self._selected_items()
         if len(selected) != 1:
             return None
@@ -332,22 +332,22 @@ class LayersDialog(QtWidgets.QDialog):
             return -1
         return self.tree.indexOfTopLevelItem(selected[0])
 
-    def _can_modify(self, layer: Optional[BidLayer]) -> bool:
+    def _can_modify(self, layer: BidLayer | None) -> bool:
         if self._mode == LayersDialogMode.DEFAULT_LAYERS:
             return bool(layer and layer.is_template)
         return bool(layer and not layer.is_template and not layer.is_locked)
 
-    def _can_delete(self, layer: Optional[BidLayer]) -> bool:
+    def _can_delete(self, layer: BidLayer | None) -> bool:
         return self._can_modify(layer) and not is_locked_built_in_default_layer(layer)
 
-    def _find_layer_by_name(self, name: str) -> Optional[BidLayer]:
+    def _find_layer_by_name(self, name: str) -> BidLayer | None:
         target = name.strip().lower()
         return next(
             (layer for layer in self._layers if layer.name.strip().lower() == target),
             None,
         )
 
-    def _find_layer_by_uid(self, uid: str) -> Optional[BidLayer]:
+    def _find_layer_by_uid(self, uid: str) -> BidLayer | None:
         return next((layer for layer in self._layers if layer.uid == uid), None)
 
     def _max_sequence(self) -> int:
@@ -642,7 +642,7 @@ class LayersDialog(QtWidgets.QDialog):
         if self.tree.topLevelItemCount():
             self.tree.setCurrentItem(self.tree.topLevelItem(next_row))
 
-    def _layer_for_item(self, item: QtWidgets.QTreeWidgetItem) -> Optional[BidLayer]:
+    def _layer_for_item(self, item: QtWidgets.QTreeWidgetItem) -> BidLayer | None:
         raw_uid = item.data(0, self._UID_ROLE)
         if raw_uid is None:
             return None
@@ -796,7 +796,7 @@ class LayersDialog(QtWidgets.QDialog):
         )
 
     def _show_write_failure(
-        self, title: str, message: str, failure: Optional[BaseException]
+        self, title: str, message: str, failure: BaseException | None
     ) -> None:
         if failure is None:
             show_warning(self, title, message)

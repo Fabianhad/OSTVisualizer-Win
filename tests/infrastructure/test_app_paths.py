@@ -1,12 +1,14 @@
-from ost_visualizer.infrastructure import app_paths
-from unittest.mock import patch
-from pathlib import Path
 import os
 import string
-import unittest
 import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
 import pywintypes
 from win32com.shell import shellcon
+
+from ost_visualizer.infrastructure import app_paths
 from ost_visualizer.infrastructure.app_paths import get_machine_app_data_dir
 
 
@@ -17,10 +19,13 @@ class AppPathsTests(unittest.TestCase):
             preferred = root / "OCS Documents" / "OST"
             preferred.mkdir(parents=True)
             fallback = root / "Documents" / "OST"
-            with patch.object(app_paths, "_OST_WORKING_DIR", preferred), patch.object(
-                app_paths,
-                "_FALLBACK_WORKING_DIR",
-                fallback,
+            with (
+                patch.object(app_paths, "_OST_WORKING_DIR", preferred),
+                patch.object(
+                    app_paths,
+                    "_FALLBACK_WORKING_DIR",
+                    fallback,
+                ),
             ):
                 self.assertEqual(app_paths.get_default_working_dir(), preferred)
 
@@ -31,10 +36,13 @@ class AppPathsTests(unittest.TestCase):
             root = Path(temp_dir)
             preferred = Path("__unavailable_ost_working_directory__") / "OST"
             fallback = root / "Documents" / "OST"
-            with patch.object(app_paths, "_OST_WORKING_DIR", preferred), patch.object(
-                app_paths,
-                "_FALLBACK_WORKING_DIR",
-                fallback,
+            with (
+                patch.object(app_paths, "_OST_WORKING_DIR", preferred),
+                patch.object(
+                    app_paths,
+                    "_FALLBACK_WORKING_DIR",
+                    fallback,
+                ),
             ):
                 self.assertEqual(app_paths.get_default_working_dir(), fallback)
 
@@ -46,10 +54,13 @@ class AppPathsTests(unittest.TestCase):
         )
         preferred = Path(f"{absent_drive}/OCS Documents/OST")
         fallback = Path("C:/fallback-working-directory/OST")
-        with patch.object(app_paths, "_OST_WORKING_DIR", preferred), patch.object(
-            app_paths,
-            "_FALLBACK_WORKING_DIR",
-            fallback,
+        with (
+            patch.object(app_paths, "_OST_WORKING_DIR", preferred),
+            patch.object(
+                app_paths,
+                "_FALLBACK_WORKING_DIR",
+                fallback,
+            ),
         ):
             self.assertEqual(app_paths.get_default_working_dir(), fallback)
 
@@ -58,10 +69,13 @@ class AppPathsTests(unittest.TestCase):
             drive = Path(temp_dir).drive
             preferred = Path(f"{drive}/__missing_ost_folder__/OST")
             self.assertFalse(preferred.exists())
-            with patch.object(app_paths, "_OST_WORKING_DIR", preferred), patch.object(
-                app_paths,
-                "_FALLBACK_WORKING_DIR",
-                Path(temp_dir) / "Documents" / "OST",
+            with (
+                patch.object(app_paths, "_OST_WORKING_DIR", preferred),
+                patch.object(
+                    app_paths,
+                    "_FALLBACK_WORKING_DIR",
+                    Path(temp_dir) / "Documents" / "OST",
+                ),
             ):
                 self.assertEqual(app_paths.get_default_working_dir(), preferred)
 
@@ -83,26 +97,30 @@ class HwidV1Tests(unittest.TestCase):
         )
 
     def test_machine_data_path_failure_has_no_user_scoped_fallback(self):
-        with patch(
-            "win32com.shell.shell.SHGetKnownFolderPath",
-            side_effect=pywintypes.com_error(-1, "unavailable", None, None),
+        with (
+            patch(
+                "win32com.shell.shell.SHGetKnownFolderPath",
+                side_effect=pywintypes.com_error(-1, "unavailable", None, None),
+            ),
+            self.assertRaisesRegex(OSError, "machine data directory") as raised,
         ):
-            with self.assertRaisesRegex(OSError, "machine data directory") as raised:
-                get_machine_app_data_dir()
+            get_machine_app_data_dir()
         self.assertIsInstance(raised.exception.__cause__, pywintypes.com_error)
 
     def test_machine_data_path_os_error_has_no_user_scoped_fallback(self):
         failure = OSError("known folder blocked")
-        with patch("win32com.shell.shell.SHGetKnownFolderPath", side_effect=failure):
-            with self.assertRaisesRegex(OSError, "machine data directory") as raised:
-                get_machine_app_data_dir()
+        with (
+            patch("win32com.shell.shell.SHGetKnownFolderPath", side_effect=failure),
+            self.assertRaisesRegex(OSError, "machine data directory") as raised,
+        ):
+            get_machine_app_data_dir()
         self.assertIs(raised.exception.__cause__, failure)
 
     def test_machine_data_path_empty_result_is_unavailable(self):
         for empty in ("", None):
-            with self.subTest(result=empty):
-                with patch(
-                    "win32com.shell.shell.SHGetKnownFolderPath", return_value=empty
-                ):
-                    with self.assertRaisesRegex(OSError, "machine data directory"):
-                        get_machine_app_data_dir()
+            with (
+                self.subTest(result=empty),
+                patch("win32com.shell.shell.SHGetKnownFolderPath", return_value=empty),
+                self.assertRaisesRegex(OSError, "machine data directory"),
+            ):
+                get_machine_app_data_dir()

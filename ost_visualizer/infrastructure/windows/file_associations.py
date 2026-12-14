@@ -1,9 +1,13 @@
 from __future__ import annotations
+
+import contextlib
 import importlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Callable, Optional, Protocol
+from typing import Protocol
+
 from ...application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
@@ -28,6 +32,8 @@ class FileAssociationRegistryError(RuntimeError):
 class IRegistry(Protocol):
     def set_value(self, key_path: str, name: str, value: str) -> None: ...
     def delete_tree(self, key_path: str) -> None: ...
+
+
 class WinRegRegistry:
     def __init__(
         self, import_module: Callable[[str], ModuleType] = importlib.import_module
@@ -70,17 +76,15 @@ class WinRegRegistry:
                 self._delete_tree(f"{key_path}\\{child}")
         finally:
             self._winreg.CloseKey(key)
-        try:
+        with contextlib.suppress(FileNotFoundError):
             self._winreg.DeleteKey(self._root, key_path)
-        except FileNotFoundError:
-            pass
 
 
 @dataclass(frozen=True)
 class FileAssociationRegistrar:
     executable_path: Path
-    app_script_path: Optional[Path] = None
-    registry: Optional[IRegistry] = None
+    app_script_path: Path | None = None
+    registry: IRegistry | None = None
 
     def register(self) -> None:
         registry = self.registry or WinRegRegistry()
@@ -109,7 +113,7 @@ class FileAssociationRegistrar:
 
 
 def build_open_command(
-    executable_path: Path, app_script_path: Optional[Path] = None
+    executable_path: Path, app_script_path: Path | None = None
 ) -> str:
     executable = f'"{_command_path(executable_path)}"'
     if app_script_path is not None:

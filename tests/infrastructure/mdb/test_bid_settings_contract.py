@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
     BidSettingsCardinalityError,
     fetch_optional_bid_settings_row,
@@ -44,8 +45,10 @@ class FetchOptionalBidSettingsRowTests(unittest.TestCase):
             cursor.executed,
             [
                 (
-                    "SELECT [BidUID], [Name], [Zoom] FROM [BidSettings] "
-                    "WHERE [BidUID]=?",
+                    (
+                        "SELECT [BidUID], [Name], [Zoom] FROM [BidSettings] "
+                        "WHERE [BidUID]=?"
+                    ),
                     (42,),
                 )
             ],

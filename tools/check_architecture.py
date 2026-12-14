@@ -37,6 +37,7 @@ def _get_changed_py_files() -> set:
                 capture_output=True,
                 text=True,
                 cwd=REPO_ROOT,
+                check=False,
             )
             for line in result.stdout.strip().splitlines():
                 p = (REPO_ROOT / line.strip()).resolve()
@@ -195,8 +196,8 @@ def _resolve_import(import_text: str, filepath: Path):
             return ".".join(parts) if parts else rest
         except ValueError:
             # base landed at or above OST_ROOT — resolve from rest alone
-            if base == OST_ROOT.parent or base == OST_ROOT:
-                return rest if rest else None
+            if base in (OST_ROOT.parent, OST_ROOT):
+                return rest or None
     return None
 
 
@@ -316,7 +317,7 @@ def check_eventbus_publish():
                     "eventbus",
                     py_file,
                     i,
-                    f"event_bus.publish() in thread-hosting file (must marshal to main thread)",
+                    "event_bus.publish() in thread-hosting file (must marshal to main thread)",
                 )
 
 
@@ -381,23 +382,21 @@ def check_interface_naming():
                 continue
             bases = _base_names(node)
             # Protocol classes must start with I
-            if "Protocol" in bases:
-                if not node.name.startswith("I"):
-                    add(
-                        "interface",
-                        py_file,
-                        node.lineno,
-                        f"Protocol class {node.name} must start with 'I'",
-                    )
+            if "Protocol" in bases and not node.name.startswith("I"):
+                add(
+                    "interface",
+                    py_file,
+                    node.lineno,
+                    f"Protocol class {node.name} must start with 'I'",
+                )
             # ABC only allowed for specific classes
-            if "ABC" in bases:
-                if node.name not in ALLOWED_ABCS:
-                    add(
-                        "interface",
-                        py_file,
-                        node.lineno,
-                        f"ABC class {node.name} not in allowed list: {sorted(ALLOWED_ABCS)}",
-                    )
+            if "ABC" in bases and node.name not in ALLOWED_ABCS:
+                add(
+                    "interface",
+                    py_file,
+                    node.lineno,
+                    f"ABC class {node.name} not in allowed list: {sorted(ALLOWED_ABCS)}",
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -475,7 +474,7 @@ CPP_CROSS_LAYER_EXCEPTIONS = {
 }
 CMAKE_LISTS = OST_ROOT.parent / "cpp_extensions" / "CMakeLists.txt"
 _NB_MODULE_RE = re.compile(r"nanobind_add_module\(\s*(\w+)")
-_INSTALL_RE = re.compile(r"install\(TARGETS\s+(\w+)(.*?)\)", re.S)
+_INSTALL_RE = re.compile(r"install\(TARGETS\s+(\w+)(.*?)\)", re.DOTALL)
 _DESTINATION_RE = re.compile(r"DESTINATION\s+ost_visualizer/(\S+)")
 _COPY_RE = re.compile(r"\$\{OST_ROOT\}/ost_visualizer/(\S+)/\$<TARGET_FILE_NAME:(\w+)>")
 
@@ -485,19 +484,23 @@ def cmake_destination_problems(text: str) -> list:
     # PYD_ALLOWED_DIRS folder, and every canonical entry must still be built.
     problems = []
     modules = set(_NB_MODULE_RE.findall(text))
-    for module in sorted(modules - set(PYD_ALLOWED_DIRS)):
-        problems.append(f"native module {module} has no PYD_ALLOWED_DIRS destination")
-    for module in sorted(set(PYD_ALLOWED_DIRS) - modules):
-        problems.append(f"PYD_ALLOWED_DIRS lists {module} but CMake does not build it")
+    problems.extend(
+        f"native module {module} has no PYD_ALLOWED_DIRS destination"
+        for module in sorted(modules - set(PYD_ALLOWED_DIRS))
+    )
+    problems.extend(
+        f"PYD_ALLOWED_DIRS lists {module} but CMake does not build it"
+        for module in sorted(set(PYD_ALLOWED_DIRS) - modules)
+    )
     for target, body in _INSTALL_RE.findall(text):
         if target not in modules:
             continue
-        for destination in _DESTINATION_RE.findall(body):
-            if destination != PYD_ALLOWED_DIRS.get(target):
-                problems.append(
-                    f"{target} installs to {destination}, expected "
-                    f"{PYD_ALLOWED_DIRS.get(target)}"
-                )
+        problems.extend(
+            f"{target} installs to {destination}, expected "
+            f"{PYD_ALLOWED_DIRS.get(target)}"
+            for destination in _DESTINATION_RE.findall(body)
+            if destination != PYD_ALLOWED_DIRS.get(target)
+        )
     for destination, target in _COPY_RE.findall(text):
         if target in modules and destination != PYD_ALLOWED_DIRS.get(target):
             problems.append(
@@ -523,7 +526,6 @@ def check_cpp_extensions():
     for root, _, files in os.walk(OST_ROOT):
         for f in files:
             if f.endswith(".pyd"):
-                full = Path(root) / f
                 # Extract module name: ost_foo.cpXXX-win_amd64.pyd -> ost_foo
                 mod_name = f.split(".")[0]
                 rel_dir = str(Path(root).relative_to(OST_ROOT)).replace("\\", "/")
@@ -562,15 +564,18 @@ def check_cpp_extensions():
             if m:
                 mod = m.group(1)
                 allowed = PYD_IMPORT_ALLOWED_LAYER.get(mod)
-                if allowed and file_layer != allowed:
-                    if py_file.stem not in CPP_CROSS_LAYER_EXCEPTIONS:
-                        add(
-                            "cpp",
-                            py_file,
-                            i,
-                            f"C++ module {mod} imported from {file_layer}/ "
-                            f"but .pyd lives in {allowed}/",
-                        )
+                if (
+                    allowed
+                    and file_layer != allowed
+                    and py_file.stem not in CPP_CROSS_LAYER_EXCEPTIONS
+                ):
+                    add(
+                        "cpp",
+                        py_file,
+                        i,
+                        f"C++ module {mod} imported from {file_layer}/ "
+                        f"but .pyd lives in {allowed}/",
+                    )
 
 
 # ---------------------------------------------------------------------------

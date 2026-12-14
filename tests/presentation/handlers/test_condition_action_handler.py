@@ -1,28 +1,56 @@
+import contextlib
+import gc
 import os
 import unittest
-from dataclasses import fields, replace
+import weakref
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
+
+import shiboken6 as _sp4_shiboken
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import delete as _second_pass_delete_qobject
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
+    ChangeOperation,
     EditLeaseHandle,
+    EditLeaseLoss,
     EditLeaseResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
+    MutationRejectionReason as _SecondPassRejectionReason,
     QueuedMutationResult,
     ResourceRef,
+)
+from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
+    ConditionTakeoffReassignment,
+)
+from ost_visualizer.application.dtos.create_condition_result import (
+    CreateConditionResult as _SecondPassCreateConditionResult,
+    CreatedConditionProjection,
+    CreatedConditionProjection as _Sp4CreatedConditionProjection,
 )
 from ost_visualizer.application.dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.project_write_service import (
+    BatchWriteResult,
+    DeleteValidationResult,
+    DeleteValidationResult as _SecondPassDeleteValidationResult,
+    WriteReloadResult,
+)
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
-from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
@@ -32,37 +60,33 @@ from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
+from ost_visualizer.presentation.texts import (
+    CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_CREATED_BUT_THE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
+    CONDITION_ACTION_HANDLER_TITLE_DELETE_FOLDER,
+    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
+    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS,
+    UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
+)
+from ost_visualizer.presentation.utils.messagebox import (
+    DB_LOCKED_HINT as _SECOND_PASS_DB_LOCKED_HINT,
+)
+from ost_visualizer.shared.texts import (
+    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
 from tests.application.services import (
     test_sql_collaboration_coordinator as _coordinator_tests,
 )
+from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    ChangeOperation,
-    DatabaseMutationResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-    ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
-)
-from ost_visualizer.application.services.project_write_service import (
-    BatchWriteResult,
-    DeleteValidationResult,
-    ProjectWriteService,
-    WriteReloadResult,
-)
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
-    MAIN_PLAN_SURFACE_ID,
-    Feature,
-    UIAccessManager,
-)
-from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterLayersDialog as _master_data_support_MasterLayersDialog,
@@ -464,13 +488,16 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             uses_sql_collaboration_mutations=lambda _database_id: False,
             delete_conditions=lambda *args: delete_calls.append(args) or False,
         )
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "confirm_delete_conditions",
-            lambda _parent, names: [uid for uid, _name in names],
-        ), self.assertLogs(
-            "ost_visualizer.presentation.handlers.condition_action_handler",
-            level="WARNING",
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "confirm_delete_conditions",
+                lambda _parent, names: [uid for uid, _name in names],
+            ),
+            self.assertLogs(
+                "ost_visualizer.presentation.handlers.condition_action_handler",
+                level="WARNING",
+            ),
         ):
             handler.on_delete_requested(["c3"])
         self.assertEqual(delete_calls, [("db.mdb", "bid-1", ["c3"])])
@@ -717,8 +744,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             raise ValueError("Could not queue.")
 
         with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "show_warning"
+            "ost_visualizer.presentation.handlers.condition_action_handler.show_warning"
         ) as warning:
             self.assertFalse(
                 handler._submit_sql_condition_operation(
@@ -1130,7 +1156,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                         return True
 
                     @staticmethod
-                    def queue_conditions_update(*args):
+                    def queue_conditions_update(
+                        *args, callbacks=callbacks, queued=queued
+                    ):
                         queued.append(args[:-1])
                         callbacks.append(args[-1])
                         return len(callbacks)
@@ -1142,16 +1170,20 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                     ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
                     conditions_sidebar=sidebar,
                     flush_deferred_for_file=lambda _file_path: True,
-                    highlight_sidebar=lambda uids: highlighted.append(set(uids)),
+                    highlight_sidebar=lambda uids, *, highlighted=highlighted: (
+                        highlighted.append(set(uids))
+                    ),
                     present_queued_mutation_error=lambda *_args, **_kwargs: None,
                 )
                 handler = ConditionActionHandler(
                     coordinator=coordinator,
                     project_write_service=WriteService(),
                     project_read_service=None,
-                    project_data=SimpleNamespace(get_bid=lambda _ref: current_bid[0]),
+                    project_data=SimpleNamespace(
+                        get_bid=lambda _ref, *, current_bid=current_bid: current_bid[0]
+                    ),
                     ui_state_manager=SimpleNamespace(
-                        get_selected_bid_ref=lambda: bid_ref
+                        get_selected_bid_ref=lambda *, bid_ref=bid_ref: bid_ref
                     ),
                     workspace_state_model=make_workspace_state_model(),
                 )
@@ -1227,7 +1259,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             project_read_service=None,
             project_data=SimpleNamespace(
                 get_bid=lambda _ref: current_bid[0],
-                get_bid_condition_folders=lambda: {},
+                get_bid_condition_folders=dict,
             ),
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
             workspace_state_model=make_workspace_state_model(),
@@ -1440,12 +1472,12 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                     writes = []
                     errors = []
 
-                    def queue(*args):
+                    def queue(*args, callbacks=callbacks, writes=writes):
                         writes.append(args[:-1])
                         callbacks.append(args[-1])
                         return True
 
-                    def reject(*args):
+                    def reject(*args, outcome=outcome, writes=writes):
                         writes.append(args)
                         if outcome == "mdb_committed":
                             project_saved_name()
@@ -1457,14 +1489,18 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                         saved = reject(*args).success
                         return WriteReloadResult(saved, saved, saved)
 
-                    def project_saved_name():
+                    def project_saved_name(
+                        *, conditions=conditions, folders=folders, kind=kind
+                    ):
                         target = (
                             conditions["c1"] if kind == "condition" else folders["f1"]
                         )
                         target.name = "Requested name"
                         refresh()
 
-                    def refresh():
+                    def refresh(
+                        *, conditions=conditions, folders=folders, sidebar=sidebar
+                    ):
                         sidebar.load_conditions(conditions, folders, "Project")
 
                     coordinator = SimpleNamespace(
@@ -1472,17 +1508,20 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                             is_allowed=lambda _feature: True
                         ),
                         conditions_sidebar=sidebar,
-                        flush_deferred_for_file=lambda _path: outcome
-                        != "flush_rejected",
+                        flush_deferred_for_file=lambda _path, *, outcome=outcome: (
+                            outcome != "flush_rejected"
+                        ),
                         refresh_conditions_ui=refresh,
                         highlight_sidebar=sidebar.highlight_conditions,
-                        present_queued_mutation_error=lambda *args: errors.append(args),
+                        present_queued_mutation_error=lambda *args, errors=errors: (
+                            errors.append(args)
+                        ),
                     )
                     handler = ConditionActionHandler(
                         coordinator=coordinator,
                         project_write_service=SimpleNamespace(
-                            uses_sql_collaboration_mutations=lambda _path: outcome.startswith(
-                                "sql_"
+                            uses_sql_collaboration_mutations=lambda _path, *, outcome=outcome: (
+                                outcome.startswith("sql_")
                             ),
                             queue_conditions_update=queue,
                             queue_condition_folder_rename=queue,
@@ -1491,7 +1530,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                         ),
                         project_read_service=None,
                         project_data=SimpleNamespace(
-                            get_bid=lambda _ref: conditions,
+                            get_bid=lambda _ref, *, conditions=conditions: conditions,
                             is_current_bid_locked=lambda: False,
                         ),
                         ui_state_manager=SimpleNamespace(
@@ -1748,13 +1787,16 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-            lambda dialog, _event_bus: (
-                executed.append(dialog) or QtWidgets.QDialog.DialogCode.Rejected
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                lambda dialog, _event_bus: (
+                    executed.append(dialog) or QtWidgets.QDialog.DialogCode.Rejected
+                ),
             ),
         ):
             handler.on_edit_requested(["c1"])
@@ -1907,12 +1949,15 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             results.append(result)
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
-            execute,
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler.exec_with_ost_blocking",
+                execute,
+            ),
         ):
             handler.on_edit_requested(["c1"])
         self.assertEqual(len(results), 1)
@@ -2251,14 +2296,17 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ),
             workspace_state_model=make_workspace_state_model(),
         )
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            lambda *_args: executions.append(True),
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                lambda *_args: executions.append(True),
+            ),
         ):
             handler.on_edit_requested(["c1"])
             self.assertEqual(len(lease_callbacks), 1)
@@ -2329,7 +2377,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         project_data = SimpleNamespace(
             is_current_bid_locked=lambda: False,
             get_bid_conditions=lambda: conditions[0],
-            get_all_takeoffs=lambda: [],
+            get_all_takeoffs=list,
             get_current_bid=lambda: bid_owner,
             get_bid=lambda _bid_ref: bid_owner,
         )
@@ -2388,18 +2436,22 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             )
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "delete_later_if_valid",
-            lambda _dialog: None,
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "delete_later_if_valid",
+                lambda _dialog: None,
+            ),
         ):
             handler.on_edit_requested(["c1"])
         return save_results, writes
@@ -2498,18 +2550,22 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             )
             return QtWidgets.QDialog.DialogCode.Rejected
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "delete_later_if_valid",
-            lambda _dialog: None,
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "delete_later_if_valid",
+                lambda _dialog: None,
+            ),
         ):
             handler.on_create_requested("")
         return save_results, writes, highlighted
@@ -2608,18 +2664,22 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             )
             return QtWidgets.QDialog.DialogCode.Accepted
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "EditConditionDialog",
-            Dialog,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "exec_with_ost_blocking",
-            execute,
-        ), patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "delete_later_if_valid",
-            lambda _dialog: None,
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "EditConditionDialog",
+                Dialog,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "exec_with_ost_blocking",
+                execute,
+            ),
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "delete_later_if_valid",
+                lambda _dialog: None,
+            ),
         ):
             handler.on_create_requested("f1")
         return save_results, highlighted
@@ -2770,8 +2830,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             coordinator=coordinator,
             project_write_service=SimpleNamespace(
                 uses_sql_collaboration_mutations=lambda _database_id: False,
-                renumber_conditions_result=lambda *args: writes.append(args)
-                or WriteReloadResult(True, True, True),
+                renumber_conditions_result=lambda *args: (
+                    writes.append(args) or WriteReloadResult(True, True, True)
+                ),
             ),
             project_read_service=None,
             project_data=SimpleNamespace(
@@ -2873,7 +2934,7 @@ class BidLockPermissionTests(unittest.TestCase):
         ui_state = SimpleNamespace(
             get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")
         )
-        project_data = SimpleNamespace(get_bid_conditions=lambda: {})
+        project_data = SimpleNamespace(get_bid_conditions=dict)
         handler = ConditionActionHandler(
             coordinator=coordinator,
             project_write_service=write_service,
@@ -2918,16 +2979,22 @@ class BidLockPermissionTests(unittest.TestCase):
 
                 class WriteService(_permissions__ConditionStructureWriteService):
                     def update_condition(
-                        self, db_path, bid_uid, condition_uid, *args, **kw
+                        self,
+                        db_path,
+                        bid_uid,
+                        condition_uid,
+                        *args,
+                        _failing=failing,
+                        **kw,
                     ):
                         super().update_condition(
                             db_path, bid_uid, condition_uid, *args, **kw
                         )
                         return SimpleNamespace(
-                            success=condition_uid not in failing, error="Rejected"
+                            success=condition_uid not in _failing, error="Rejected"
                         )
 
-                    def reload_conditions_and_notify(self, *args):
+                    def reload_conditions_and_notify(self, *args, reload_ok=reload_ok):
                         super().reload_conditions_and_notify(*args)
                         return reload_ok
 
@@ -2937,7 +3004,9 @@ class BidLockPermissionTests(unittest.TestCase):
                         {Feature.EDIT_CONDITION}
                     ),
                     conditions_sidebar=SimpleNamespace(window=lambda: None),
-                    highlight_sidebar=lambda uids: highlighted.append(set(uids)),
+                    highlight_sidebar=lambda uids, *, highlighted=highlighted: (
+                        highlighted.append(set(uids))
+                    ),
                     flush_deferred_for_file=lambda _file_path: True,
                 )
                 handler = ConditionActionHandler(
@@ -2950,14 +3019,19 @@ class BidLockPermissionTests(unittest.TestCase):
                     ),
                     workspace_state_model=make_workspace_state_model(),
                 )
-                with patch(
-                    "ost_visualizer.presentation.handlers.condition_action_handler."
-                    "show_warning",
-                    lambda *args, **_options: warnings.append(args),
-                ), patch(
-                    "ost_visualizer.presentation.handlers.condition_action_handler."
-                    "logger"
-                ) as handler_logger:
+                with (
+                    patch(
+                        "ost_visualizer.presentation.handlers.condition_action_handler."
+                        "show_warning",
+                        lambda *args, _warnings=warnings, **_options: _warnings.append(
+                            args
+                        ),
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.handlers.condition_action_handler."
+                        "logger"
+                    ) as handler_logger,
+                ):
                     handler.on_condition_type_change_requested(
                         ["cond-1", "cond-2"], "type-1"
                     )
@@ -3015,8 +3089,8 @@ class BidLockPermissionTests(unittest.TestCase):
         from ost_visualizer.presentation.handlers import condition_action_handler
 
         old_warning = condition_action_handler.show_warning
-        condition_action_handler.show_warning = (
-            lambda *args, **_options: warnings.append(args)
+        condition_action_handler.show_warning = lambda *args, **_options: (
+            warnings.append(args)
         )
         try:
             handler.on_duplicate_requested(["condition-1"])
@@ -3109,8 +3183,8 @@ class BidLockPermissionTests(unittest.TestCase):
         from ost_visualizer.presentation.handlers import condition_action_handler
 
         old_warning = condition_action_handler.show_warning
-        condition_action_handler.show_warning = (
-            lambda *args, **_options: warnings.append(args)
+        condition_action_handler.show_warning = lambda *args, **_options: (
+            warnings.append(args)
         )
         try:
             callbacks = handler._layer_dialog_callbacks(bid_ref, write_service)
@@ -3132,12 +3206,10 @@ class BidLockPermissionTests(unittest.TestCase):
             flush_deferred_for_file=lambda _file_path: True,
         )
         write_service = SimpleNamespace(
-            save_condition_types_result=lambda _file_path, _changes: (
-                WriteReloadResult(
-                    {"new_condition_type": "type-new"},
-                    write_success=True,
-                    reload_success=False,
-                )
+            save_condition_types_result=lambda _file_path, _changes: WriteReloadResult(
+                {"new_condition_type": "type-new"},
+                write_success=True,
+                reload_success=False,
             )
         )
         handler = ConditionActionHandler(
@@ -3151,8 +3223,8 @@ class BidLockPermissionTests(unittest.TestCase):
         from ost_visualizer.presentation.handlers import condition_action_handler
 
         old_warning = condition_action_handler.show_warning
-        condition_action_handler.show_warning = (
-            lambda *args, **_options: warnings.append(args)
+        condition_action_handler.show_warning = lambda *args, **_options: (
+            warnings.append(args)
         )
         try:
             result = handler._save_condition_types_from_dialog(
@@ -3207,7 +3279,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
         def blocked(name):
             def queue(*args, **_kwargs):
                 record.writes.append((name, args[:-1]))
-                raise ActiveBidLockedError()
+                raise ActiveBidLockedError
 
             return queue
 
@@ -3300,12 +3372,12 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
 
     def _run(self, handler, operation):
         patched = "ost_visualizer.presentation.handlers.condition_action_handler"
-        with patch(f"{patched}.show_warning") as warning, patch(
-            f"{patched}.confirm_multi_delete", return_value=[("Folder", "f1")]
-        ), patch(f"{patched}.confirm_delete_conditions", return_value=["c1"]), patch(
-            f"{patched}.confirm", return_value=True
-        ), patch(
-            f"{patched}.QSignalBlocker"
+        with (
+            patch(f"{patched}.show_warning") as warning,
+            patch(f"{patched}.confirm_multi_delete", return_value=[("Folder", "f1")]),
+            patch(f"{patched}.confirm_delete_conditions", return_value=["c1"]),
+            patch(f"{patched}.confirm", return_value=True),
+            patch(f"{patched}.QSignalBlocker"),
         ):
             if operation == "delete conditions.":
                 handler.on_delete_requested(["c1"])
@@ -3411,17 +3483,20 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
         blocked = []
 
         def locked(_callback):
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
         def rejected(_callback):
             raise RuntimeError("The SQL mutation queue is full.")
 
-        with patch(
-            "ost_visualizer.presentation.handlers.condition_action_handler."
-            "show_warning"
-        ) as warning, self.assertLogs(
-            "ost_visualizer.presentation.handlers.condition_action_handler",
-            level="WARNING",
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.condition_action_handler."
+                "show_warning"
+            ) as warning,
+            self.assertLogs(
+                "ost_visualizer.presentation.handlers.condition_action_handler",
+                level="WARNING",
+            ),
         ):
             self.assertFalse(
                 handler._submit_sql_condition_operation(
@@ -3666,7 +3741,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
         def blocked(name):
             def queue(*args, **_kwargs):
                 record.writes.append(name)
-                raise ActiveBidLockedError()
+                raise ActiveBidLockedError
 
             return queue
 
@@ -3739,13 +3814,13 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 handler, record, callbacks, _layers = self._handler(sql=True)
                 completed = []
-                with patch(
-                    f"{self.HANDLER_LOGGER}.show_warning"
-                ) as warning, self.assertLogs(
-                    self.HANDLER_LOGGER, level="WARNING"
-                ) as logs:
+                with (
+                    patch(f"{self.HANDLER_LOGGER}.show_warning") as warning,
+                    self.assertLogs(self.HANDLER_LOGGER, level="WARNING") as logs,
+                ):
                     started = calls[operation](
-                        callbacks, lambda *args: completed.append(args)
+                        callbacks,
+                        lambda *args, completed=completed: completed.append(args),
                     )
                 self.assertIs(started, False)
                 self.assertEqual(record.writes, [operation])
@@ -3819,13 +3894,13 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
                     dialog = self._dialog(callbacks, layers, sql=sql)
                     try:
                         for attempt in (1, 2):
-                            with patch(
-                                f"{self.DIALOG}.show_warning"
-                            ) as dialog_warning, patch(
-                                f"{self.HANDLER_LOGGER}.show_warning"
-                            ) as handler_warning, patch(
-                                f"{self.HANDLER_LOGGER}.logger.warning"
-                            ) as log:
+                            with (
+                                patch(f"{self.DIALOG}.show_warning") as dialog_warning,
+                                patch(
+                                    f"{self.HANDLER_LOGGER}.show_warning"
+                                ) as handler_warning,
+                                patch(f"{self.HANDLER_LOGGER}.logger.warning") as log,
+                            ):
                                 self._drive(dialog, operation)
                             # Optimistic edit reverted; nothing left pending.
                             self.assertEqual(self._names(dialog), ["Roads", "Walls"])
@@ -3951,9 +4026,11 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
 
     def _deliver_twice(self, record, result=None):
         result = result or self._rejection()
-        with patch(f"{self.COORDINATOR}.show_warning") as warning, patch(
-            f"{self.COORDINATOR}.show_error"
-        ) as critical, patch(f"{self.LOGGER}.show_warning") as handler_warning:
+        with (
+            patch(f"{self.COORDINATOR}.show_warning") as warning,
+            patch(f"{self.COORDINATOR}.show_error") as critical,
+            patch(f"{self.LOGGER}.show_warning") as handler_warning,
+        ):
             record.callbacks[0](result)
             record.callbacks[0](result)
         return warning, critical, handler_warning
@@ -4015,26 +4092,6 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(record.refreshes, [])
         self.assertEqual(handler._pending_sql_operations, set())
 
-
-import contextlib
-import gc
-import weakref
-from unittest import mock
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    MutationRejectionReason as _SecondPassRejectionReason,
-)
-from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
-    ConditionTakeoffReassignment,
-)
-from ost_visualizer.application.dtos.create_condition_result import (
-    CreateConditionResult as _SecondPassCreateConditionResult,
-)
-from ost_visualizer.application.services.project_write_service import (
-    DeleteValidationResult as _SecondPassDeleteValidationResult,
-)
-from ost_visualizer.presentation.utils.messagebox import (
-    DB_LOCKED_HINT as _SECOND_PASS_DB_LOCKED_HINT,
-)
 
 _COND_MODULE = "ost_visualizer.presentation.handlers.condition_action_handler"
 
@@ -4277,7 +4334,7 @@ class _SecondPassConditions:
             setattr(
                 Write,
                 name,
-                (lambda name: lambda self, *a, **k: self._queue(name, a, k))(name),
+                lambda self, *a, _name=name, **k: self._queue(_name, a, k),
             )
         for name, default in (
             ("create_condition_result", None),
@@ -4305,11 +4362,9 @@ class _SecondPassConditions:
             setattr(
                 Write,
                 name,
-                (
-                    lambda name, default: lambda self, *a, **k: self._scripted(
-                        name, a, k, default
-                    )
-                )(name, default),
+                lambda self, *a, _default=default, _name=name, **k: self._scripted(
+                    _name, a, k, _default
+                ),
             )
         self.write = Write()
         self.data = Data()
@@ -4367,9 +4422,7 @@ class _SecondPassConditions:
         self.confirm_multi = stack.enter_context(
             patch(
                 f"{_COND_MODULE}.confirm_multi_delete",
-                side_effect=lambda _parent, _title, items, _blocked: [
-                    item for item in items
-                ],
+                side_effect=lambda _parent, _title, items, _blocked: list(items),
             )
         )
         return stack
@@ -4429,9 +4482,11 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
                     ("op",),
                     "Title",
                     callbacks.append,
-                    lambda _result: order.append("committed"),
-                    lambda result: order.append(("failed", result.message)),
-                    lambda: order.append("blocked"),
+                    lambda _result, *, order=order: order.append("committed"),
+                    lambda result, *, order=order: order.append(
+                        ("failed", result.message)
+                    ),
+                    lambda *, order=order: order.append("blocked"),
                 )
                 rejected = harness.result(
                     MutationOutcomeStatus.REJECTED,
@@ -4514,7 +4569,7 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
         failed, blocked = [], []
 
         def refuse(_callback):
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
         with harness.patched(), self.assertLogs(_COND_MODULE, "WARNING") as logged:
             started = harness.handler._submit_sql_condition_operation(
@@ -4539,7 +4594,7 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
         harness = _SecondPassConditions(sql=True)
 
         def refuse(_callback):
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
         with harness.patched(), self.assertLogs(_COND_MODULE, "WARNING"):
             self.assertIs(
@@ -4567,7 +4622,7 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
                         refuse,
                         None,
                         failed.append,
-                        lambda: blocked.append(True),
+                        lambda *, blocked=blocked: blocked.append(True),
                     )
                 self.assertIs(started, False)
                 self.assertEqual((failed, blocked), ([], []))
@@ -4769,7 +4824,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
                 harness.callbacks[0](harness.result(MutationOutcomeStatus.CONFLICT))
                 self.assertEqual(done, [(False, None)])
                 self.assertEqual(
-                    [e for e in harness.events if e[0] == "present_error"][0][2], title
+                    next(e for e in harness.events if e[0] == "present_error")[2], title
                 )
                 self.assertEqual(harness.handler._pending_sql_operations, set())
 
@@ -4784,7 +4839,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
                 harness = _SecondPassConditions(sql=True)
                 done = []
                 self._callbacks(harness)["layer_insert_async_fn"](
-                    "Streets", 1, lambda *a: done.append(a)
+                    "Streets", 1, lambda *a, done=done: done.append(a)
                 )
                 harness.callbacks[0](
                     harness.result(
@@ -4808,7 +4863,9 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             with self.subTest(key=key):
                 harness = _SecondPassConditions(sql=True)
                 done = []
-                self._callbacks(harness)[key](*args, lambda *a: done.append(a))
+                self._callbacks(harness)[key](
+                    *args, lambda *a, done=done: done.append(a)
+                )
                 harness.callbacks[0](
                     harness.result(
                         authoritative_result=AuthoritativeMutationResult(
@@ -4996,7 +5053,7 @@ class _SecondPassConditionDialog:
     """Records every argument the handler builds the condition dialog with."""
 
     instance = None
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
@@ -5390,7 +5447,14 @@ class ConditionActionHandlerSecondPassCreateTests(unittest.TestCase):
                 harness = _SecondPassConditions(sql=True)
                 results, saved = [], []
 
-                def on_exec(dialog, results=results, saved=saved, harness=harness):
+                def on_exec(
+                    dialog,
+                    results=results,
+                    saved=saved,
+                    harness=harness,
+                    *,
+                    arrange=arrange,
+                ):
                     arrange(harness)
                     saved.append(
                         dialog.kwargs["save_async_fn"](
@@ -5460,7 +5524,7 @@ class ConditionActionHandlerSecondPassCreateTests(unittest.TestCase):
                         )
                     )
 
-                results, saved = self._sql_create(harness, on_done=on_done)
+                results, _saved = self._sql_create(harness, on_done=on_done)
                 self.assertEqual(
                     [(r.success, r.error) for r in results],
                     [(False, "The committed condition result was incomplete.")],
@@ -5939,10 +6003,10 @@ class ConditionActionHandlerSecondPassDuplicatePasteTests(unittest.TestCase):
                 {"folder_uid": None, "cdn_type_uid": None},
             ),
         )
-        for target, expected in cases:
-            with self.subTest(target=target):
+        for case_target, expected in cases:
+            with self.subTest(target=case_target):
                 harness = _SecondPassConditions(sql=True)
-                target = {**target, "cut": True, "clipboard_revision": 4}
+                target = {**case_target, "cut": True, "clipboard_revision": 4}
                 self._paste(harness, ["c1", "c2"], target)
                 self.assertEqual(
                     harness.call("queue_conditions_update"),
@@ -6295,7 +6359,9 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                 with self.subTest(label, sql=sql):
                     harness = _SecondPassConditions(sql=sql)
                     arrange(harness)
-                    self._run(harness, lambda h: h.on_delete_requested(uids))
+                    self._run(
+                        harness, lambda h, *, uids=uids: h.on_delete_requested(uids)
+                    )
                     self.assertEqual(harness.calls, [])
                     harness.confirm_delete.assert_not_called()
 
@@ -6452,8 +6518,8 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
     def test_renumber_loses_its_right_while_the_confirmation_is_open(self):
         harness = _SecondPassConditions(sql=False)
         with harness.patched():
-            harness.confirm.side_effect = (
-                lambda *args: setattr(harness, "allowed", set()) or True
+            harness.confirm.side_effect = lambda *args: (
+                setattr(harness, "allowed", set()) or True
             )
             harness.handler.on_renumber_requested()
         self.assertEqual(harness.calls, [])
@@ -6750,7 +6816,9 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                 uids = ["missing"]
             elif arrange is not None:
                 arrange(harness)
-            self._run(harness, lambda h: h.on_folder_delete_requested(uids))
+            self._run(
+                harness, lambda h, *, uids=uids: h.on_folder_delete_requested(uids)
+            )
             self.assertEqual(harness.call("delete_condition_folders_result"), [], label)
         harness = _SecondPassConditions(sql=False)
         harness.script["validate_condition_folder_delete"] = (
@@ -6778,7 +6846,10 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
             with self.subTest(folder=folder):
                 harness = _SecondPassConditions(sql=True)
                 self._run(
-                    harness, lambda h: h.on_move_condition_to_folder("c1", folder)
+                    harness,
+                    lambda h, *, folder=folder: h.on_move_condition_to_folder(
+                        "c1", folder
+                    ),
                 )
                 self.assertEqual(
                     harness.call("queue_conditions_update"),
@@ -6798,7 +6869,10 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                     success=False, error="x"
                 )
                 logger = self._run(
-                    harness, lambda h: h.on_move_condition_to_folder("c1", folder)
+                    harness,
+                    lambda h, *, folder=folder: h.on_move_condition_to_folder(
+                        "c1", folder
+                    ),
                 )
                 ((args, _kwargs),) = harness.call("update_condition")
                 self.assertEqual(args[3].get_changes(), {"folder_uid": expected})
@@ -6825,7 +6899,12 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
         ):
             with self.subTest(field=field, value=value):
                 harness = _SecondPassConditions(sql=True)
-                self._run(harness, lambda h: getattr(h, method)(["c1", "c2"], value))
+                self._run(
+                    harness,
+                    lambda h, *, method=method, value=value: getattr(h, method)(
+                        ["c1", "c2"], value
+                    ),
+                )
                 self.assertEqual(
                     harness.call("queue_conditions_update"),
                     [(("database", "7", ["c1", "c2"], {field: expected}), {})],
@@ -6861,7 +6940,10 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
             harness = _SecondPassConditions(sql=True)
             arrange(harness)
             self._run(
-                harness, lambda h: h.on_condition_layer_change_requested(uids, "40")
+                harness,
+                lambda h, *, uids=uids: h.on_condition_layer_change_requested(
+                    uids, "40"
+                ),
             )
             self.assertEqual(harness.calls, [], label)
 
@@ -6887,9 +6969,11 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
         return texts
 
     def _run(self, harness, call):
-        with harness.patched(), patch(f"{_COND_MODULE}.logger") as logger, patch(
-            f"{_COND_MODULE}.show_error"
-        ) as error:
+        with (
+            harness.patched(),
+            patch(f"{_COND_MODULE}.logger") as logger,
+            patch(f"{_COND_MODULE}.show_error") as error,
+        ):
             call(harness.handler)
         return error, logger
 
@@ -6966,7 +7050,7 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
                     uids, WriteReloadResult(None, False, False)
                 )
                 error, _logger = self._run(
-                    harness, lambda h: h.on_folder_delete_requested(uids)
+                    harness, lambda h, *, uids=uids: h.on_folder_delete_requested(uids)
                 )
                 self.assertEqual(
                     error.call_args.args,
@@ -7016,7 +7100,7 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
                     uids, WriteReloadResult(list(uids), True, False)
                 )
                 error, _logger = self._run(
-                    harness, lambda h: h.on_folder_delete_requested(uids)
+                    harness, lambda h, *, uids=uids: h.on_folder_delete_requested(uids)
                 )
                 error.assert_not_called()
                 harness.warning.assert_called_once_with(
@@ -7412,7 +7496,7 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
             dialog.condition_navigated.emit("c2")
             self.assertEqual(dialog.rejected, 1)
 
-        dialog, _executed = self._edit(harness, on_exec=navigate)
+        _dialog, _executed = self._edit(harness, on_exec=navigate)
         self.assertNotIn("highlight", harness.event_names())
 
     def test_an_access_properties_save_is_refused_after_a_foreign_change(self):
@@ -7523,7 +7607,14 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
                 harness = _SecondPassConditions(sql=True)
                 completions, started = [], []
 
-                def save(dialog, harness=harness, arrange=arrange):
+                def save(
+                    dialog,
+                    harness=harness,
+                    arrange=arrange,
+                    *,
+                    completions=completions,
+                    started=started,
+                ):
                     arrange(harness)
                     started.append(
                         dialog.kwargs["save_async_fn"](
@@ -7570,11 +7661,6 @@ class ConditionActionHandlerSecondPassEditDialogTests(unittest.TestCase):
             [e[2] for e in harness.events if e[0] == "present_error"],
             ["Save Condition"],
         )
-
-
-from ost_visualizer.application.dtos.create_condition_result import (
-    CreatedConditionProjection,
-)
 
 
 class ConditionActionHandlerSecondPassCreateDefaultsTests(unittest.TestCase):
@@ -7847,15 +7933,14 @@ class ConditionActionHandlerSecondPassCreateDefaultsTests(unittest.TestCase):
 
                 _second_pass_open_dialog(
                     harness,
-                    lambda: harness.handler.on_create_requested("f1"),
+                    lambda *, harness=harness: harness.handler.on_create_requested(
+                        "f1"
+                    ),
                     on_exec=on_exec,
                 )
                 self.assertEqual(
                     [e for e in harness.events if e[0] == "highlight"], expected
                 )
-
-
-from shiboken6 import delete as _second_pass_delete_qobject
 
 
 class ConditionActionHandlerSecondPassSurvivorTests(unittest.TestCase):
@@ -7917,7 +8002,7 @@ class ConditionActionHandlerSecondPassSurvivorTests(unittest.TestCase):
 
                 _second_pass_open_dialog(
                     harness,
-                    lambda: harness.handler.on_create_requested(""),
+                    lambda *, harness=harness: harness.handler.on_create_requested(""),
                     on_exec=on_exec,
                 )
                 self.assertEqual(harness.warning.call_count, int(expect_warning))
@@ -7951,7 +8036,7 @@ class ConditionActionHandlerSecondPassSurvivorTests(unittest.TestCase):
 
                 _second_pass_open_dialog(
                     harness,
-                    lambda: harness.handler.on_create_requested(""),
+                    lambda *, harness=harness: harness.handler.on_create_requested(""),
                     on_exec=on_exec,
                 )
                 highlights = [e for e in harness.events if e[0] == "highlight"]
@@ -8010,9 +8095,11 @@ class ConditionActionHandlerSecondPassSurvivorTests(unittest.TestCase):
         harness.script["duplicate_conditions_result"] = WriteReloadResult(
             None, False, False
         )
-        with harness.patched(), patch(f"{_COND_MODULE}.logger") as logger, patch(
-            f"{_COND_MODULE}.show_error"
-        ) as error:
+        with (
+            harness.patched(),
+            patch(f"{_COND_MODULE}.logger") as logger,
+            patch(f"{_COND_MODULE}.show_error") as error,
+        ):
             harness.handler.on_duplicate_requested(["c1"])
         logger.warning.assert_called_once()
         error.assert_called_once()
@@ -8070,10 +8157,6 @@ class ConditionActionHandlerSecondPassSurvivorTests(unittest.TestCase):
             [e for e in harness.events if e[0] == "highlight"],
             [("highlight", {"c1"}, True)],
         )
-
-
-from ost_visualizer.application.dtos.collaboration_dtos import EditLeaseLoss
-from ost_visualizer.application.events.app_events import AppEvents
 
 
 class ConditionActionHandlerSecondPassRound3Tests(unittest.TestCase):
@@ -8422,7 +8505,7 @@ class ConditionActionHandlerSecondPassRound3Tests(unittest.TestCase):
             return not isinstance(obj, _SecondPassConditionDialog)
 
         with patch(f"{_COND_MODULE}.isValid", side_effect=only_other_objects_are_valid):
-            dialog, executed = self._edit(harness)
+            _dialog, executed = self._edit(harness)
         self.assertEqual(executed, [])
 
     def test_the_sql_properties_save_is_refused_when_a_condition_object_was_replaced(
@@ -8609,9 +8692,6 @@ def tearDownModule():
         _second_pass_modal_guards.pop().stop()
 
 
-import shiboken6 as _sp4_shiboken
-
-
 class _Sp4Plan(QtCore.QObject):
     """A recording stand-in for the Plan view: only what the reassignment guards read.
     The context-menu owner is a (token, page object) pair like the real one."""
@@ -8714,14 +8794,16 @@ def _sp4_world_changes(sql):
         ),
     )
     if sql:
-        return common + (
+        return (
+            *common,
             (
                 "context menu owner stale",
                 lambda h: setattr(h.plan, "owner_current", False),
             ),
             ("tool changed", lambda h: setattr(h.plan, "tool_revision", 6)),
         )
-    return common + (
+    return (
+        *common,
         (
             "plan shows another page",
             lambda h: setattr(h.plan, "current_page_uid", "page-2"),
@@ -9061,9 +9143,11 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
                 harness.script["duplicate_conditions_result"] = WriteReloadResult(
                     [], False, False
                 )
-                with harness.patched(), patch(
-                    f"{_COND_MODULE}.show_error"
-                ) as error, patch(f"{_COND_MODULE}.logger"):
+                with (
+                    harness.patched(),
+                    patch(f"{_COND_MODULE}.show_error") as error,
+                    patch(f"{_COND_MODULE}.logger"),
+                ):
                     harness.handler.on_duplicate_requested(uids)
                 harness.warning.assert_not_called()
                 error.assert_called_once()
@@ -9081,8 +9165,10 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
         harness.script["duplicate_conditions_result"] = WriteReloadResult(
             [], False, False
         )
-        with harness.patched(), patch(f"{_COND_MODULE}.show_error") as error, patch(
-            f"{_COND_MODULE}.logger"
+        with (
+            harness.patched(),
+            patch(f"{_COND_MODULE}.show_error") as error,
+            patch(f"{_COND_MODULE}.logger"),
         ):
             harness.handler.on_duplicate_requested(["c1"])
         harness.warning.assert_not_called()
@@ -9127,8 +9213,9 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
             with self.subTest(label):
                 harness = _SecondPassConditions(sql=False)
                 harness.script["renumber_conditions_result"] = result
-                with harness.patched(), patch(
-                    f"{_COND_MODULE}.confirm", return_value=True
+                with (
+                    harness.patched(),
+                    patch(f"{_COND_MODULE}.confirm", return_value=True),
                 ):
                     harness.handler.on_renumber_requested()
                 self.assertEqual(
@@ -9140,29 +9227,6 @@ class ConditionActionHandlerSecondPassAccessReassignmentTests(unittest.TestCase)
                 else:
                     harness.warning.assert_called_once()
                     self.assertEqual(harness.warning.call_args.args[1:], expected)
-
-
-from ost_visualizer.application.dtos.create_condition_result import (
-    CreatedConditionProjection as _Sp4CreatedConditionProjection,
-)
-from ost_visualizer.presentation.texts import (
-    CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE,
-    CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION,
-    CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_CREATED_BUT_THE_CONDITIONS,
-    CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
-    CONDITION_ACTION_HANDLER_TITLE_DELETE_FOLDER,
-    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
-    CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS,
-    CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
-    CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS,
-    UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
-)
-from tests.helpers.raised import Raised
-from ost_visualizer.shared.texts import (
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
-    COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-)
 
 
 class ConditionActionHandlerSecondPassGuardTests(unittest.TestCase):
@@ -9587,13 +9651,15 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
             raise RuntimeError("abort failed")
 
         harness.plan_handler._abort = broken_abort
-        with patch(f"{_COND_MODULE}.logger") as logger:
-            with self.assertRaises(KeyError) as raised:
-                harness.handler.on_duplicate_requested(
-                    ["c1"],
-                    reassign_takeoffs=_SP4_REASSIGN,
-                    context_is_current=lambda: True,
-                )
+        with (
+            patch(f"{_COND_MODULE}.logger") as logger,
+            self.assertRaises(KeyError) as raised,
+        ):
+            harness.handler.on_duplicate_requested(
+                ["c1"],
+                reassign_takeoffs=_SP4_REASSIGN,
+                context_is_current=lambda: True,
+            )
         self.assertIs(raised.exception, failure)
         self.assertEqual(harness.plan_handler.aborted, 1)
         logger.exception.assert_called_once()

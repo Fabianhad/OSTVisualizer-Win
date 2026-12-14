@@ -1,14 +1,15 @@
 import unittest
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationStatus,
     ResourceRef,
     SynchronizationState,
 )
-from ost_visualizer.application.services.database_capability_service import (
-    DatabaseCapabilityService,
-)
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
+)
+from ost_visualizer.application.services.database_capability_service import (
+    DatabaseCapabilityService,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,

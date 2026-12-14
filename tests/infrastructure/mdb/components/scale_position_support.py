@@ -1,17 +1,5 @@
-import unittest
-from types import SimpleNamespace
-from ost_visualizer.domain.services.coordinate_transformation_service import (
-    OSTCoordinateSystem,
-)
-from ost_visualizer.domain.utils.position import parse_position
 from ost_visualizer.infrastructure.mdb.components.page_operations import (
     PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.serialization import (
-    TEXT_POSITION_TABLES,
-    encode_position,
-    parse_position_storage,
-    serialize_position_for_table,
 )
 
 

@@ -1,11 +1,13 @@
 import asyncio
+import contextlib
 import os
 import sys
 import threading
 import unittest
-from typing import Optional
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
 import pyodbc
+
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
@@ -23,7 +25,6 @@ from ost_visualizer.infrastructure.mdb.connection_manager import (
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from unittest.mock import Mock, patch
 from ost_visualizer.shared.texts import (
     CONNECTION_MANAGER_MESSAGE_CLOSE_ON_SCREEN_TAKEOFF_BEFORE_DATABASE,
     CONNECTION_MANAGER_MESSAGE_THE_DATABASE_IS_TEMPORARILY_CLOSED_FOR,
@@ -124,7 +125,7 @@ class _FakeConnection:
         counts: _LifecycleCounts,
         connection_string: str,
         autocommit: bool,
-        max_active_cursors: Optional[int] = None,
+        max_active_cursors: int | None = None,
     ) -> None:
         self.counts = counts
         self.connection_string = connection_string
@@ -241,9 +242,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
 
     def test_successful_read_releases_cursor_and_shutdown_closes_cache(self):
         manager = MdbConnectionManager()
-        with manager.connection("read.mdb") as connection:
-            with connection.cursor() as cursor:
-                self.assertEqual(cursor.execute("SELECT").fetchall(), [("row",)])
+        with (
+            manager.connection("read.mdb") as connection,
+            connection.cursor() as cursor,
+        ):
+            self.assertEqual(cursor.execute("SELECT").fetchall(), [("row",)])
         self.assert_cursors_released()
         self.assertEqual(self.connect.counts.connections_opened, 1)
         self.assertEqual(self.connect.counts.active_connections, 1)
@@ -285,9 +288,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_failed_write_rolls_back_and_releases_cursor_and_connection(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with writer._connection("write-error.mdb") as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            writer._connection("write-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         self.assertEqual(self.connect.counts.commits, 0)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         self.assert_all_resources_released()
@@ -295,9 +300,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_schema_error_rolls_back_and_reuses_healthy_writer(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"):
-            with writer._connection("schema-error.mdb") as connection:
-                connection.cursor().execute("RAISE_SCHEMA_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"),
+            writer._connection("schema-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_SCHEMA_ERROR")
         with writer._connection("schema-error.mdb") as connection:
             connection.cursor().execute("UPDATE")
         self.assertEqual(self.connect.counts.connections_opened, 1)
@@ -309,9 +316,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_transient_statement_error_reuses_writer_after_successful_rollback(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with self.assertRaisesRegex(pyodbc.OperationalError, "temporarily failed"):
-            with writer._connection("transient-error.mdb") as connection:
-                connection.cursor().execute("RAISE_TRANSIENT_STATEMENT_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "temporarily failed"),
+            writer._connection("transient-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_TRANSIENT_STATEMENT_ERROR")
         with writer._connection("transient-error.mdb") as connection:
             connection.cursor().execute("UPDATE")
         self.assertEqual(self.connect.counts.connections_opened, 1)
@@ -323,9 +332,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_connection_class_error_evicts_even_when_cursor_probe_would_succeed(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with self.assertRaisesRegex(pyodbc.OperationalError, "communication link"):
-            with writer._connection("connection-class-error.mdb") as connection:
-                connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "communication link"),
+            writer._connection("connection-class-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
         with writer._connection("connection-class-error.mdb"):
             pass
         self.assertEqual(self.connect.counts.connections_opened, 2)
@@ -339,10 +350,12 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         with writer._connection("rollback-error.mdb") as connection:
             first_connection = connection._conn
         first_connection.fail_rollback_once = True
-        with self.assertRaisesRegex(pyodbc.OperationalError, "rollback failed"):
-            with writer._connection("rollback-error.mdb") as connection:
-                connection.cursor().execute("INSERT_PENDING")
-                raise ValueError("validation failed after statement")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "rollback failed"),
+            writer._connection("rollback-error.mdb") as connection,
+        ):
+            connection.cursor().execute("INSERT_PENDING")
+            raise ValueError("validation failed after statement")
         with writer._connection("rollback-error.mdb") as connection:
             self.assertIsNot(connection._conn, first_connection)
             visible = connection.cursor().execute("SELECT_VISIBLE_ROWS").fetchall()
@@ -356,10 +369,12 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_successful_rollback_clears_pending_state_before_writer_reuse(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with self.assertRaisesRegex(ValueError, "validation failed"):
-            with writer._connection("rollback-reuse.mdb") as connection:
-                connection.cursor().execute("INSERT_PENDING")
-                raise ValueError("validation failed")
+        with (
+            self.assertRaisesRegex(ValueError, "validation failed"),
+            writer._connection("rollback-reuse.mdb") as connection,
+        ):
+            connection.cursor().execute("INSERT_PENDING")
+            raise ValueError("validation failed")
         with writer._connection("rollback-reuse.mdb") as connection:
             visible = connection.cursor().execute("SELECT_VISIBLE_ROWS").fetchall()
             self.assertEqual(visible, [])
@@ -370,9 +385,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
 
     def test_query_exception_closes_cursor_and_invalidates_connection(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with manager.connection("query-error.mdb") as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            manager.connection("query-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         self.assert_all_resources_released()
         with manager.connection("query-error.mdb") as connection:
             connection.cursor().execute("SELECT")
@@ -424,22 +441,22 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_failed_close_after_connection_error_is_attempted_once_per_release(self):
         manager = MdbConnectionManager()
         close_attempts = []
-        with self.assertRaisesRegex(pyodbc.OperationalError, "communication link"):
-            with manager.connection("double-close.mdb") as connection:
-                first_connection = connection._conn
-                original_close = first_connection.close
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "communication link"),
+            manager.connection("double-close.mdb") as connection,
+        ):
+            first_connection = connection._conn
+            original_close = first_connection.close
 
-                def fail_close_once():
-                    close_attempts.append(True)
-                    if len(close_attempts) == 1:
-                        raise pyodbc.OperationalError(
-                            "HY000", "connection close failed"
-                        )
-                    original_close()
+            def fail_close_once():
+                close_attempts.append(True)
+                if len(close_attempts) == 1:
+                    raise pyodbc.OperationalError("HY000", "connection close failed")
+                original_close()
 
-                first_connection.close = fail_close_once
-                first_connection.fail_next_cursor_close = True
-                connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+            first_connection.close = fail_close_once
+            first_connection.fail_next_cursor_close = True
+            connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
         # One release: one close attempt, even though both the connection
         # error and the cursor-cleanup failure ask for the handle to go.
         self.assertEqual(len(close_attempts), 1)
@@ -459,9 +476,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
 
     def test_read_statement_error_reuses_healthy_connection(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"):
-            with manager.connection("read-schema-error.mdb") as connection:
-                connection.cursor().execute("RAISE_SCHEMA_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"),
+            manager.connection("read-schema-error.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_SCHEMA_ERROR")
         with manager.connection("read-schema-error.mdb") as connection:
             connection.cursor().execute("SELECT")
         self.assertEqual(self.connect.counts.connections_opened, 1)
@@ -470,11 +489,13 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
 
     def test_result_parsing_exception_releases_cursor_and_keeps_healthy_cache(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(ValueError, "parse failed"):
-            with manager.connection("parse-error.mdb") as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT").fetchall()
-                    raise ValueError("parse failed")
+        with (
+            self.assertRaisesRegex(ValueError, "parse failed"),
+            manager.connection("parse-error.mdb") as connection,
+            connection.cursor() as cursor,
+        ):
+            cursor.execute("SELECT").fetchall()
+            raise ValueError("parse failed")
         self.assert_cursors_released()
         self.assertEqual(self.connect.counts.active_connections, 1)
         manager.close()
@@ -484,9 +505,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         manager = MdbConnectionManager()
 
         def read_first_row():
-            with manager.connection("early-return.mdb") as connection:
-                with connection.cursor() as cursor:
-                    return cursor.execute("SELECT").fetchall()[0]
+            with (
+                manager.connection("early-return.mdb") as connection,
+                connection.cursor() as cursor,
+            ):
+                return cursor.execute("SELECT").fetchall()[0]
 
         self.assertEqual(read_first_row(), ("row",))
         self.assert_cursors_released()
@@ -562,9 +585,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_nested_mixed_mode_lease_is_rejected_without_closing_outer_lease(self):
         manager = MdbConnectionManager()
         with manager.connection("nested-mode.mdb") as outer:
-            with self.assertRaisesRegex(RuntimeError, "same mode"):
-                with manager.connection("nested-mode.mdb", autocommit=False):
-                    pass
+            with (
+                self.assertRaisesRegex(RuntimeError, "same mode"),
+                manager.connection("nested-mode.mdb", autocommit=False),
+            ):
+                pass
             outer.cursor().execute("SELECT")
         self.assert_cursors_released()
         manager.close()
@@ -665,9 +690,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         second_key = os.path.normcase(os.path.abspath("second.mdb"))
         second_read = manager._read_conns[second_key]
         second_write = manager._write_conns[second_key]
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with writer._connection("first.mdb") as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            writer._connection("first.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         self.assertIs(manager._read_conns[second_key], second_read)
         self.assertIs(
             manager._write_conns[second_key],
@@ -687,9 +714,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         with manager.connection(path):
             pass
         original_reader = manager._read_conns[path_key]
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with writer._connection(path) as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            writer._connection(path) as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         with manager.connection(path) as connection:
             self.assertIs(connection._conn, original_reader)
         with writer._connection(path):
@@ -708,9 +737,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         with manager.connection(path, autocommit=False):
             pass
         original_writer = manager._write_conns[path_key]
-        with self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"):
-            with manager.connection(path) as connection:
-                connection.cursor().execute("RAISE_QUERY_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "connection failed"),
+            manager.connection(path) as connection,
+        ):
+            connection.cursor().execute("RAISE_QUERY_ERROR")
         with writer._connection(path) as connection:
             self.assertIs(connection._conn, original_writer)
         self.assertEqual(self.connect.counts.connections_opened, 2)
@@ -733,9 +764,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             self.assertTrue(old_read.closed)
             self.assertTrue(old_write.closed)
             self.assertEqual(self.connect.counts.active_connections, 0)
-            with self.assertRaisesRegex(RuntimeError, "temporarily closed"):
-                with manager.connection(path):
-                    pass
+            with (
+                self.assertRaisesRegex(RuntimeError, "temporarily closed"),
+                manager.connection(path),
+            ):
+                pass
         with manager.connection(path):
             pass
         with writer._connection(path):
@@ -837,12 +870,14 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_client_task_exhaustion_is_classified_without_retry(self):
         self.connect.max_opens = 0
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(
-            DatabaseConnectionUnavailableError,
-            "restart OST Visualizer",
+        with (
+            self.assertRaisesRegex(
+                DatabaseConnectionUnavailableError,
+                "restart OST Visualizer",
+            ),
+            manager.connection("exhausted.mdb", autocommit=False),
         ):
-            with manager.connection("exhausted.mdb", autocommit=False):
-                pass
+            pass
         self.assertEqual(self.connect.connect_attempts, 1)
         self.assertEqual(self.connect.counts.connections_opened, 0)
         self.assertEqual(manager._read_conns, {})
@@ -862,9 +897,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
                     side_effect=failure,
                 ):
                     manager = MdbConnectionManager()
-                    with self.assertRaises(pyodbc.Error) as raised:
-                        with manager.connection("failing.mdb"):
-                            self.fail("connection lease granted")
+                    with (
+                        self.assertRaises(pyodbc.Error) as raised,
+                        manager.connection("failing.mdb"),
+                    ):
+                        self.fail("connection lease granted")
                 self.assertIs(raised.exception, failure)
                 self.assertNotIsInstance(
                     raised.exception, DatabaseConnectionUnavailableError
@@ -885,9 +922,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         self.assertTrue(writer.closed)
         self.assertFalse(reader.closed)
         self.assertEqual(manager._write_conns, {})
-        with self.assertRaises(WriteBlockedError):
-            with manager.connection("blocked.mdb", autocommit=False):
-                self.fail("writer lease granted while writes are blocked")
+        with (
+            self.assertRaises(WriteBlockedError),
+            manager.connection("blocked.mdb", autocommit=False),
+        ):
+            self.fail("writer lease granted while writes are blocked")
         self.assertEqual(manager._active_leases, {})
         with manager.connection("blocked.mdb") as connection:
             self.assertIs(connection._conn, reader)
@@ -904,9 +943,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         for path in ("first.mdb", "second.mdb", "third.mdb"):
             with manager.connection(path):
                 pass
-        connections = {
-            key: connection for key, connection in manager._read_conns.items()
-        }
+        connections = dict(manager._read_conns.items())
         failing_keys = [key for key in connections if not key.endswith("third.mdb")]
         for key in failing_keys:
             connections[key].fail_close = True
@@ -946,9 +983,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         with manager.connection("usable.mdb"):
             pass
         self.connect.max_opens = 1
-        with self.assertRaises(DatabaseConnectionUnavailableError):
-            with manager.connection("exhausted.mdb"):
-                pass
+        with (
+            self.assertRaises(DatabaseConnectionUnavailableError),
+            manager.connection("exhausted.mdb"),
+        ):
+            pass
         with manager.connection("usable.mdb"):
             pass
         self.assertEqual(self.connect.connect_attempts, 2)
@@ -968,12 +1007,16 @@ class ConnectionMaintenanceExclusionTests(unittest.TestCase):
             read.close.assert_called_once()
             write.close.assert_called_once()
             for mode in (True, False):
-                with self.assertRaisesRegex(RuntimeError, "maintenance"):
-                    with manager.connection(path.upper(), autocommit=mode):
-                        self.fail("lease granted during maintenance")
-            with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
-                with manager.maintenance(path):
-                    self.fail("overlapping maintenance")
+                with (
+                    self.assertRaisesRegex(RuntimeError, "maintenance"),
+                    manager.connection(path.upper(), autocommit=mode),
+                ):
+                    self.fail("lease granted during maintenance")
+            with (
+                self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"),
+                manager.maintenance(path),
+            ):
+                self.fail("overlapping maintenance")
         self.assertFalse(manager._maintenance_paths)
         self.assertFalse(manager._read_conns)
         self.assertFalse(manager._write_conns)
@@ -981,19 +1024,23 @@ class ConnectionMaintenanceExclusionTests(unittest.TestCase):
     def test_active_lease_and_failed_close_prevent_maintenance(self):
         manager = MdbConnectionManager()
         path = os.path.normcase(os.path.abspath("sample.mdb"))
-        with patch(
-            "ost_visualizer.infrastructure.mdb.connection_manager.pyodbc.connect",
-            return_value=Mock(),
+        with (
+            patch(
+                "ost_visualizer.infrastructure.mdb.connection_manager.pyodbc.connect",
+                return_value=Mock(),
+            ),
+            manager.connection(path),
+            self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"),
+            manager.maintenance(path),
         ):
-            with manager.connection(path):
-                with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
-                    with manager.maintenance(path):
-                        self.fail("active lease compacted")
+            self.fail("active lease compacted")
         conn = manager._read_conns[path]
         conn.close.side_effect = pyodbc.Error("close failed")
-        with self.assertRaisesRegex(pyodbc.Error, "close failed"):
-            with manager.maintenance(path):
-                self.fail("failed close permitted maintenance")
+        with (
+            self.assertRaisesRegex(pyodbc.Error, "close failed"),
+            manager.maintenance(path),
+        ):
+            self.fail("failed close permitted maintenance")
         conn.close.assert_called_once_with()
         self.assertIs(manager._read_conns[path], conn)
         self.assertFalse(manager._maintenance_paths)
@@ -1031,10 +1078,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             first_connection = connection._conn
         failure = pyodbc.OperationalError("HY000", "rollback refused")
         first_connection.rollback_error = failure
-        with self.assertRaises(pyodbc.OperationalError) as raised:
-            with writer._connection("rollback-hy000.mdb") as connection:
-                connection.cursor().execute("INSERT_PENDING")
-                raise ValueError("validation failed after statement")
+        with (
+            self.assertRaises(pyodbc.OperationalError) as raised,
+            writer._connection("rollback-hy000.mdb") as connection,
+        ):
+            connection.cursor().execute("INSERT_PENDING")
+            raise ValueError("validation failed after statement")
         self.assertIs(raised.exception, failure)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         with writer._connection("rollback-hy000.mdb") as connection:
@@ -1061,10 +1110,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             pass
         writer_connection = manager._write_conns[path_key]
         failure = pyodbc.OperationalError("HY000", "rollback refused")
-        with self.assertRaises(pyodbc.OperationalError) as raised:
-            with manager.connection(path) as connection:
-                self.assertIs(connection._conn, writer_connection)
-                writer_connection.rollback_error = failure
+        with (
+            self.assertRaises(pyodbc.OperationalError) as raised,
+            manager.connection(path) as connection,
+        ):
+            self.assertIs(connection._conn, writer_connection)
+            writer_connection.rollback_error = failure
         self.assertIs(raised.exception, failure)
         self.assertTrue(writer_connection.closed)
         self.assertEqual(manager._write_conns, {})
@@ -1088,10 +1139,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 committed_before = len(counts.committed_rows)
                 rollbacks_before = counts.rollbacks
                 interrupt = interrupt_type()
-                with self.assertRaises(interrupt_type) as raised:
-                    with writer._connection(path) as connection:
-                        connection.cursor().execute("INSERT_PENDING")
-                        raise interrupt
+                with (
+                    self.assertRaises(interrupt_type) as raised,
+                    writer._connection(path) as connection,
+                ):
+                    connection.cursor().execute("INSERT_PENDING")
+                    raise interrupt
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(counts.rollbacks, rollbacks_before + 1)
                 with writer._connection(path) as connection:
@@ -1111,11 +1164,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         failure = pyodbc.OperationalError("HY000", "rollback refused")
         first_connection.rollback_error = failure
         interrupt = KeyboardInterrupt()
-        with self.assertLogs(writer.logger, level="ERROR") as logged:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                with writer._connection(path) as connection:
-                    connection.cursor().execute("INSERT_PENDING")
-                    raise interrupt
+        with (
+            self.assertLogs(writer.logger, level="ERROR") as logged,
+            self.assertRaises(KeyboardInterrupt) as raised,
+            writer._connection(path) as connection,
+        ):
+            connection.cursor().execute("INSERT_PENDING")
+            raise interrupt
         self.assertIs(raised.exception, interrupt)
         self.assertIn("KeyboardInterrupt", logged.records[0].getMessage())
         self.assertIs(logged.records[0].exc_info[1], failure)
@@ -1143,12 +1198,14 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         writer_connection = manager._write_conns[path_key]
         failure = pyodbc.OperationalError("HY000", "rollback refused")
         interrupt = KeyboardInterrupt()
-        with self.assertLogs(_MANAGER_MODULE, level="ERROR") as logged:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                with manager.connection(path) as connection:
-                    self.assertIs(connection._conn, writer_connection)
-                    writer_connection.rollback_error = failure
-                    raise interrupt
+        with (
+            self.assertLogs(_MANAGER_MODULE, level="ERROR") as logged,
+            self.assertRaises(KeyboardInterrupt) as raised,
+            manager.connection(path) as connection,
+        ):
+            self.assertIs(connection._conn, writer_connection)
+            writer_connection.rollback_error = failure
+            raise interrupt
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(len(logged.records), 1)
         self.assertEqual(
@@ -1175,10 +1232,9 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         writer_connection = manager._write_conns[path_key]
         second = SystemExit(2)
         first = KeyboardInterrupt()
-        with self.assertRaises(SystemExit) as raised:
-            with manager.connection(path):
-                writer_connection.rollback_error = second
-                raise first
+        with self.assertRaises(SystemExit) as raised, manager.connection(path):
+            writer_connection.rollback_error = second
+            raise first
         self.assertIs(raised.exception, second)
         self.assertIs(raised.exception.__context__, first)
         self.assertEqual(manager._active_leases, {})
@@ -1209,10 +1265,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 path = f"rollback-interrupted-{type(first).__name__}.mdb"
                 handle = self._warm_writer_handle(writer, path)
                 handle.rollback_error = second
-                with self.assertRaises(type(second)) as raised:
-                    with writer._connection(path) as connection:
-                        connection.cursor().execute("INSERT_PENDING")
-                        raise first
+                with (
+                    self.assertRaises(type(second)) as raised,
+                    writer._connection(path) as connection,
+                ):
+                    connection.cursor().execute("INSERT_PENDING")
+                    raise first
                 self.assertIs(raised.exception, second)
                 self.assertTrue(handle.closed)
                 self.assertEqual(self._committed_by_next_write(writer, path), 1)
@@ -1230,10 +1288,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 handle = self._warm_writer_handle(writer, path)
                 interrupt = interrupt_type()
                 handle.rollback_error = interrupt
-                with self.assertRaises(interrupt_type) as raised:
-                    with writer._connection(path) as connection:
-                        connection.cursor().execute("INSERT_PENDING")
-                        raise ValueError("validation failed")
+                with (
+                    self.assertRaises(interrupt_type) as raised,
+                    writer._connection(path) as connection,
+                ):
+                    connection.cursor().execute("INSERT_PENDING")
+                    raise ValueError("validation failed")
                 self.assertIs(raised.exception, interrupt)
                 self.assertTrue(handle.closed)
                 self.assertEqual(self._committed_by_next_write(writer, path), 1)
@@ -1255,11 +1315,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 failure = pyodbc.OperationalError("HY000", "rollback refused")
                 handle.rollback_error = failure
                 abort = exception_type()
-                with self.assertLogs(writer.logger, level="ERROR") as logged:
-                    with self.assertRaises(exception_type) as raised:
-                        with writer._connection(path) as connection:
-                            connection.cursor().execute("INSERT_PENDING")
-                            raise abort
+                with (
+                    self.assertLogs(writer.logger, level="ERROR") as logged,
+                    self.assertRaises(exception_type) as raised,
+                    writer._connection(path) as connection,
+                ):
+                    connection.cursor().execute("INSERT_PENDING")
+                    raise abort
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(
                     logged.records[0].getMessage(),
@@ -1290,12 +1352,14 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                         pass
                     writer_connection = manager._write_conns[path_key]
                     abort = exception_type()
-                    with self.assertLogs(_MANAGER_MODULE, level="ERROR") as logged:
-                        with self.assertRaises(exception_type) as raised:
-                            with manager.connection(path) as connection:
-                                self.assertIs(connection._conn, writer_connection)
-                                writer_connection.rollback_error = failure
-                                raise abort
+                    with (
+                        self.assertLogs(_MANAGER_MODULE, level="ERROR") as logged,
+                        self.assertRaises(exception_type) as raised,
+                        manager.connection(path) as connection,
+                    ):
+                        self.assertIs(connection._conn, writer_connection)
+                        writer_connection.rollback_error = failure
+                        raise abort
                     self.assertIs(raised.exception, abort)
                     self.assertEqual(len(logged.records), 1)
                     self.assertEqual(
@@ -1323,9 +1387,11 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             pass
         writer_connection = manager._write_conns[path_key]
         failure = RuntimeError("driver bug")
-        with self.assertRaises(RuntimeError) as raised:
-            with manager.connection(path):
-                writer_connection.rollback_error = failure
+        with (
+            self.assertRaises(RuntimeError) as raised,
+            manager.connection(path),
+        ):
+            writer_connection.rollback_error = failure
         self.assertIs(raised.exception, failure)
         self.assertEqual(manager._active_leases, {})
         manager.close()
@@ -1340,10 +1406,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 writer = MdbWriter(conn_manager=manager)
                 path = f"dead-{interrupt_type.__name__}.mdb"
                 handle = self._warm_writer_handle(writer, path)
-                with self.assertRaises(interrupt_type):
-                    with manager.connection(path, autocommit=False):
-                        handle.unhealthy = True
-                        raise interrupt_type()
+                with (
+                    self.assertRaises(interrupt_type),
+                    manager.connection(path, autocommit=False),
+                ):
+                    handle.unhealthy = True
+                    raise interrupt_type()
                 self.assertFalse(handle.closed)
                 with writer._connection(path) as connection:
                     self.assertIsNot(connection._conn, handle)
@@ -1364,11 +1432,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             pass
         writer_connection = manager._write_conns[path_key]
         failure = pyodbc.OperationalError("HY000", "rollback refused")
-        with self.assertNoLogs(_MANAGER_MODULE, level="ERROR"):
-            with self.assertRaises(pyodbc.OperationalError) as raised:
-                with manager.connection(path):
-                    writer_connection.rollback_error = failure
-                    raise ValueError("body failed")
+        with (
+            self.assertNoLogs(_MANAGER_MODULE, level="ERROR"),
+            self.assertRaises(pyodbc.OperationalError) as raised,
+            manager.connection(path),
+        ):
+            writer_connection.rollback_error = failure
+            raise ValueError("body failed")
         self.assertIs(raised.exception, failure)
         self.assertIsInstance(raised.exception.__context__, ValueError)
         self.assertTrue(writer_connection.closed)
@@ -1384,17 +1454,15 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 writer = MdbWriter(conn_manager=manager)
                 path = f"ordinary-after-failed-rollback-{error_type.__name__}.mdb"
                 handle = self._warm_writer_handle(writer, path)
-                with self.assertRaises(error_type):
-                    with manager.connection(path, autocommit=False) as connection:
-                        handle.rollback_error = pyodbc.OperationalError(
-                            "HY000", "refused"
-                        )
-                        try:
-                            connection.rollback()
-                        except pyodbc.Error:
-                            pass
-                        self.assertTrue(connection.rollback_failed)
-                        raise error_type("not a driver error")
+                with (
+                    self.assertRaises(error_type),
+                    manager.connection(path, autocommit=False) as connection,
+                ):
+                    handle.rollback_error = pyodbc.OperationalError("HY000", "refused")
+                    with contextlib.suppress(pyodbc.Error):
+                        connection.rollback()
+                    self.assertTrue(connection.rollback_failed)
+                    raise error_type("not a driver error")
                 self.assertFalse(handle.closed)
                 manager.close()
         self.assert_all_resources_released()
@@ -1404,10 +1472,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             "08004", "[Microsoft][ODBC] Too many client tasks. (-1036)"
         )
         manager = MdbConnectionManager()
-        with patch(f"{_MANAGER_MODULE}.pyodbc.connect", side_effect=failure):
-            with self.assertRaises(pyodbc.ProgrammingError) as raised:
-                with manager.connection("untranslated.mdb"):
-                    pass
+        with (
+            patch(f"{_MANAGER_MODULE}.pyodbc.connect", side_effect=failure),
+            self.assertRaises(pyodbc.ProgrammingError) as raised,
+            manager.connection("untranslated.mdb"),
+        ):
+            pass
         self.assertIs(raised.exception, failure)
         manager.close()
 
@@ -1417,10 +1487,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         writer = MdbWriter(conn_manager=manager)
         path = "ordinary-valueerror.mdb"
         handle = self._warm_writer_handle(writer, path)
-        with self.assertRaises(ValueError):
-            with manager.connection(path, autocommit=False):
-                handle.unhealthy = True
-                raise ValueError("not a driver error")
+        with (
+            self.assertRaises(ValueError),
+            manager.connection(path, autocommit=False),
+        ):
+            handle.unhealthy = True
+            raise ValueError("not a driver error")
         self.assertFalse(handle.closed)
         manager.close()
         self.assert_all_resources_released()
@@ -1436,9 +1508,8 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             pass
         writer_connection = manager._write_conns[path_key]
         before = self.connect.counts.rollbacks
-        with self.assertRaises(SystemExit):
-            with manager.connection(path):
-                raise SystemExit(3)
+        with self.assertRaises(SystemExit), manager.connection(path):
+            raise SystemExit(3)
         self.assertEqual(self.connect.counts.rollbacks, before + 1)
         self.assertIs(manager._write_conns[path_key], writer_connection)
         self.assertFalse(writer_connection.closed)
@@ -1476,11 +1547,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         )
         first_connection = None
         for spelling in spellings:
-            with self.subTest(spelling=spelling):
-                with manager.connection(spelling) as connection:
-                    if first_connection is None:
-                        first_connection = connection._conn
-                    self.assertIs(connection._conn, first_connection)
+            with (
+                self.subTest(spelling=spelling),
+                manager.connection(spelling) as connection,
+            ):
+                if first_connection is None:
+                    first_connection = connection._conn
+                self.assertIs(connection._conn, first_connection)
         self.assertEqual(self.connect.counts.connections_opened, 1)
         self.assertEqual(list(manager._read_conns), [os.path.normcase(absolute)])
         self.assertEqual(list(manager._path_locks), [os.path.normcase(absolute)])
@@ -1543,11 +1616,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
     def test_nested_read_leases_share_one_handle_at_any_depth(self):
         manager = MdbConnectionManager()
         path_key = os.path.normcase(os.path.abspath("nested-read.mdb"))
-        with manager.connection("nested-read.mdb") as outer:
-            with manager.connection("nested-read.mdb"):
-                with manager.connection("nested-read.mdb") as inner:
-                    self.assertIs(outer._conn, inner._conn)
-                self.assertEqual(manager._active_leases[path_key], (True, 2))
+        with (
+            manager.connection("nested-read.mdb") as outer,
+            manager.connection("nested-read.mdb"),
+        ):
+            with manager.connection("nested-read.mdb") as inner:
+                self.assertIs(outer._conn, inner._conn)
+            self.assertEqual(manager._active_leases[path_key], (True, 2))
         self.assertEqual(manager._active_leases, {})
         self.assertEqual(self.connect.counts.connections_opened, 1)
         manager.close()
@@ -1690,9 +1765,11 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         attempts = []
         self._fail_close_once(first_connection, attempts)
         first_connection.fail_cursor_open_once = True
-        with self.assertRaisesRegex(pyodbc.OperationalError, "close failed"):
-            with manager.connection("flaky.mdb"):
-                self.fail("lease granted on a handle that failed its probe")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "close failed"),
+            manager.connection("flaky.mdb"),
+        ):
+            self.fail("lease granted on a handle that failed its probe")
         self.assertEqual(manager._active_leases, {})
         self.assertIs(manager._read_conns[path_key], first_connection)
         self.assertIn(id(first_connection), manager._unhealthy_connection_ids)
@@ -1713,11 +1790,13 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
             first_connection = connection._conn
         attempts = []
         self._fail_close_once(first_connection, attempts)
-        with self.assertRaisesRegex(
-            pyodbc.OperationalError, "communication link"
-        ) as raised:
-            with manager.connection("owned.mdb") as connection:
-                connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+        with (
+            self.assertRaisesRegex(
+                pyodbc.OperationalError, "communication link"
+            ) as raised,
+            manager.connection("owned.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
         self.assertIn(
             "The invalid MDB connection could not be closed: "
             "('HY000', 'connection close failed')",
@@ -1738,10 +1817,12 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
 
     def test_statement_error_on_a_dead_handle_replaces_it_via_the_probe(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(pyodbc.OperationalError, "statement failed"):
-            with manager.connection("dead-statement.mdb") as connection:
-                first_connection = connection._conn
-                connection.cursor().execute("RAISE_DEAD_CONNECTION_STATEMENT_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "statement failed"),
+            manager.connection("dead-statement.mdb") as connection,
+        ):
+            first_connection = connection._conn
+            connection.cursor().execute("RAISE_DEAD_CONNECTION_STATEMENT_ERROR")
         self.assertTrue(first_connection.closed)
         self.assertEqual(manager._read_conns, {})
         with manager.connection("dead-statement.mdb") as connection:
@@ -1751,9 +1832,11 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
 
     def test_statement_error_on_a_healthy_handle_closes_its_probe_cursor_at_once(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"):
-            with manager.connection("healthy-statement.mdb") as connection:
-                connection.cursor().execute("RAISE_SCHEMA_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.ProgrammingError, "table does not exist"),
+            manager.connection("healthy-statement.mdb") as connection,
+        ):
+            connection.cursor().execute("RAISE_SCHEMA_ERROR")
         self.assertEqual(self.connect.counts.active_cursors, 0)
         self.assertEqual(self.connect.counts.connections_opened, 1)
         manager.close()
@@ -1836,9 +1919,11 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         self.assertEqual(self.connect.counts.rollbacks, rollbacks + 1)
         self.assertIs(manager._write_conns[path_key], writer_connection)
         failure = pyodbc.OperationalError("HY000", "rollback refused")
-        with self.assertRaises(pyodbc.OperationalError) as raised:
-            with manager.connection("borrow.mdb") as connection:
-                writer_connection.rollback_error = failure
+        with (
+            self.assertRaises(pyodbc.OperationalError) as raised,
+            manager.connection("borrow.mdb") as connection,
+        ):
+            writer_connection.rollback_error = failure
         self.assertIs(raised.exception, failure)
         self.assertTrue(writer_connection.closed)
         self.assertEqual((manager._read_conns, manager._write_conns), ({}, {}))
@@ -1905,11 +1990,13 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
                     side_effect=failure,
                 ) as connect:
                     manager = MdbConnectionManager()
-                    with self.assertRaisesRegex(
-                        DatabaseConnectionUnavailableError, "restart OST Visualizer"
-                    ) as raised:
-                        with manager.connection("exhausted-variants.mdb"):
-                            self.fail("lease granted")
+                    with (
+                        self.assertRaisesRegex(
+                            DatabaseConnectionUnavailableError, "restart OST Visualizer"
+                        ) as raised,
+                        manager.connection("exhausted-variants.mdb"),
+                    ):
+                        self.fail("lease granted")
                 self.assertIs(raised.exception.__cause__, failure)
                 self.assertEqual(connect.call_count, 1)
 
@@ -1920,23 +2007,27 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         manager = MdbConnectionManager()
         with manager.connection("double-failure.mdb") as connection:
             first_connection = connection._conn
-        with self.assertRaisesRegex(pyodbc.OperationalError, "communication link"):
-            with manager.connection("double-failure.mdb") as connection:
-                connection._conn.fail_next_cursor_close = True
-                connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+        with (
+            self.assertRaisesRegex(pyodbc.OperationalError, "communication link"),
+            manager.connection("double-failure.mdb") as connection,
+        ):
+            connection._conn.fail_next_cursor_close = True
+            connection.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
         self.assertTrue(first_connection.closed)
         self.assertEqual(manager._read_conns, {})
         self.assertEqual(manager._unhealthy_connection_ids, set())
         # A failed rollback of a borrowed writer plus a failed cursor close.
         with manager.connection("double-failure.mdb", autocommit=False) as connection:
             writer_connection = connection._conn
-        with self.assertRaises(pyodbc.OperationalError):
-            with manager.connection("double-failure.mdb") as connection:
-                writer_connection.fail_next_cursor_close = True
-                connection.cursor().execute("SELECT")
-                writer_connection.rollback_error = pyodbc.OperationalError(
-                    "HY000", "rollback refused"
-                )
+        with (
+            self.assertRaises(pyodbc.OperationalError),
+            manager.connection("double-failure.mdb") as connection,
+        ):
+            writer_connection.fail_next_cursor_close = True
+            connection.cursor().execute("SELECT")
+            writer_connection.rollback_error = pyodbc.OperationalError(
+                "HY000", "rollback refused"
+            )
         self.assertTrue(writer_connection.closed)
         self.assertEqual(manager._write_conns, {})
         self.assertEqual(manager._unhealthy_connection_ids, set())
@@ -2025,9 +2116,11 @@ class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
             closes = self._count_closes(shared)
             with manager.connection("nested-refused.mdb") as inner:
                 self._fail_inner_cursor_cleanup(inner)
-            with self.assertRaisesRegex(RuntimeError, "cursor cleanup failed"):
-                with manager.connection("nested-refused.mdb"):
-                    self.fail("nested lease granted on a condemned handle")
+            with (
+                self.assertRaisesRegex(RuntimeError, "cursor cleanup failed"),
+                manager.connection("nested-refused.mdb"),
+            ):
+                self.fail("nested lease granted on a condemned handle")
             # The refusal neither opened a second handle, closed the shared one
             # under the outer lease, nor unbalanced the lease depth.
             self.assertFalse(shared.closed)
@@ -2143,14 +2236,16 @@ class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
 
     def test_outer_error_and_nested_cleanup_failure_close_the_handle_once(self):
         manager = MdbConnectionManager()
-        with self.assertRaisesRegex(ValueError, "outer failed"):
-            with manager.connection("nested-error.mdb") as outer:
-                shared = outer._conn
-                closes = self._count_closes(shared)
-                with manager.connection("nested-error.mdb") as inner:
-                    self._fail_inner_cursor_cleanup(inner)
-                self.assertFalse(shared.closed)
-                raise ValueError("outer failed")
+        with (
+            self.assertRaisesRegex(ValueError, "outer failed"),
+            manager.connection("nested-error.mdb") as outer,
+        ):
+            shared = outer._conn
+            closes = self._count_closes(shared)
+            with manager.connection("nested-error.mdb") as inner:
+                self._fail_inner_cursor_cleanup(inner)
+            self.assertFalse(shared.closed)
+            raise ValueError("outer failed")
         self.assertTrue(shared.closed)
         self.assertEqual(len(closes), 1)
         self.assertEqual(manager._unhealthy_connection_ids, set())
@@ -2204,23 +2299,27 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
     def _trigger(self, name, open_lease, shared):
         """Run one nested lease that hits the failure and contain its error."""
         if name == "connection_error":
-            with self.assertRaisesRegex(pyodbc.OperationalError, "communication link"):
-                with open_lease() as inner:
-                    inner.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+            with (
+                self.assertRaisesRegex(pyodbc.OperationalError, "communication link"),
+                open_lease() as inner,
+            ):
+                inner.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
         elif name == "failed_rollback":
             failure = pyodbc.OperationalError("HY000", "rollback refused")
-            with self.assertRaises(pyodbc.OperationalError) as raised:
-                with open_lease() as inner:
-                    shared.rollback_error = failure
-                    inner.rollback()
+            with (
+                self.assertRaises(pyodbc.OperationalError) as raised,
+                open_lease() as inner,
+            ):
+                shared.rollback_error = failure
+                inner.rollback()
             self.assertIs(raised.exception, failure)
         else:
             shared.fail_cursor_open_once = True
-            with self.assertRaisesRegex(
-                RuntimeError, "cursor cleanup failed"
-            ) as raised:
-                with open_lease():
-                    self.fail("nested lease granted on a handle that failed its probe")
+            with (
+                self.assertRaisesRegex(RuntimeError, "cursor cleanup failed") as raised,
+                open_lease(),
+            ):
+                self.fail("nested lease granted on a handle that failed its probe")
             self.assertIsInstance(raised.exception.__cause__, pyodbc.OperationalError)
 
     def _matrix(self, test):
@@ -2263,9 +2362,11 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 outer_cursor.execute("SELECT")
                 self.assertEqual(outer_cursor.fetchall(), [("row",)])
                 # No further nested lease is granted on the condemned handle.
-                with self.assertRaisesRegex(RuntimeError, "cursor cleanup failed"):
-                    with open_lease():
-                        self.fail("nested lease granted on a condemned handle")
+                with (
+                    self.assertRaisesRegex(RuntimeError, "cursor cleanup failed"),
+                    open_lease(),
+                ):
+                    self.fail("nested lease granted on a condemned handle")
                 self.assertFalse(shared.closed)
                 self.assertEqual(closes, [])
                 self.assertEqual(manager._active_leases[path_key], (autocommit, 1))
@@ -2308,7 +2409,11 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 with manager.connection(path) as outer:
                     shared = outer._conn
                     closes = self._count_closes(shared, fail_first=True)
-                    self._trigger(trigger, lambda: manager.connection(path), shared)
+                    self._trigger(
+                        trigger,
+                        lambda *, manager=manager, path=path: manager.connection(path),
+                        shared,
+                    )
                     self.assertEqual(closes, [])
                 # One close attempt at the outermost release; it failed, so the
                 # handle stays owned and flagged and nothing is raised over the
@@ -2336,12 +2441,14 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 self.connect.counts = _LifecycleCounts()
                 manager = MdbConnectionManager()
                 path_key = os.path.normcase(os.path.abspath("nested-propagate.mdb"))
-                with self.assertRaisesRegex(pyodbc.OperationalError, "communication"):
-                    with manager.connection("nested-propagate.mdb") as outer:
-                        shared = outer._conn
-                        closes = self._count_closes(shared, fail_first=fail_first)
-                        with manager.connection("nested-propagate.mdb") as inner:
-                            inner.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+                with (
+                    self.assertRaisesRegex(pyodbc.OperationalError, "communication"),
+                    manager.connection("nested-propagate.mdb") as outer,
+                ):
+                    shared = outer._conn
+                    closes = self._count_closes(shared, fail_first=fail_first)
+                    with manager.connection("nested-propagate.mdb") as inner:
+                        inner.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
                 self.assertEqual(len(closes), 1)
                 self.assertEqual(shared.closed, not fail_first)
                 self.assertEqual(manager._deferred_eviction_ids, set())
@@ -2369,12 +2476,16 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 open_lease, pool, autocommit = self._prepare(manager, path, kind)
                 with open_lease() as outer:
                     shared = outer._conn
-                    with self.assertRaisesRegex(pyodbc.ProgrammingError, "table"):
-                        with open_lease() as inner:
-                            inner.cursor().execute("RAISE_SCHEMA_ERROR")
-                    with self.assertRaisesRegex(ValueError, "plain"):
-                        with open_lease():
-                            raise ValueError("plain")
+                    with (
+                        self.assertRaisesRegex(pyodbc.ProgrammingError, "table"),
+                        open_lease() as inner,
+                    ):
+                        inner.cursor().execute("RAISE_SCHEMA_ERROR")
+                    with (
+                        self.assertRaisesRegex(ValueError, "plain"),
+                        open_lease(),
+                    ):
+                        raise ValueError("plain")
                     self.assertEqual(manager._unhealthy_connection_ids, set())
                     self.assertEqual(manager._deferred_eviction_ids, set())
                     with open_lease() as again:
@@ -2395,11 +2506,13 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
         path_key = os.path.normcase(os.path.abspath("nested-unowned.mdb"))
         with manager.connection("nested-unowned.mdb") as outer:
             shared = outer._conn
-            with self.assertRaisesRegex(pyodbc.OperationalError, "communication"):
-                with manager.connection("nested-unowned.mdb"):
-                    manager.close_database("nested-unowned.mdb")
-                    self.assertTrue(shared.closed)
-                    raise pyodbc.OperationalError("08S01", "communication link failed")
+            with (
+                self.assertRaisesRegex(pyodbc.OperationalError, "communication"),
+                manager.connection("nested-unowned.mdb"),
+            ):
+                manager.close_database("nested-unowned.mdb")
+                self.assertTrue(shared.closed)
+                raise pyodbc.OperationalError("08S01", "communication link failed")
             self.assertEqual(manager._unhealthy_connection_ids, set())
             self.assertEqual(manager._deferred_eviction_ids, set())
             self.assertEqual(manager._read_conns, {})
@@ -2419,10 +2532,12 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
         closes = self._count_closes(writer_connection)
         failure = pyodbc.OperationalError("HY000", "rollback refused")
         with manager.connection("nested-end-rollback.mdb") as outer:
-            with self.assertRaises(pyodbc.OperationalError) as raised:
-                with manager.connection("nested-end-rollback.mdb"):
-                    # The borrowed lease rolls the writer back when it ends.
-                    writer_connection.rollback_error = failure
+            with (
+                self.assertRaises(pyodbc.OperationalError) as raised,
+                manager.connection("nested-end-rollback.mdb"),
+            ):
+                # The borrowed lease rolls the writer back when it ends.
+                writer_connection.rollback_error = failure
             self.assertIs(raised.exception, failure)
             self.assertFalse(writer_connection.closed)
             self.assertEqual(closes, [])
@@ -2490,9 +2605,11 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
     def test_client_task_exhaustion_message_is_the_exact_user_guidance(self):
         self.connect.max_opens = 0
         manager = MdbConnectionManager()
-        with self.assertRaises(DatabaseConnectionUnavailableError) as raised:
-            with manager.connection("exhausted-text.mdb"):
-                self.fail("lease granted")
+        with (
+            self.assertRaises(DatabaseConnectionUnavailableError) as raised,
+            manager.connection("exhausted-text.mdb"),
+        ):
+            self.fail("lease granted")
         self.assertEqual(str(raised.exception), self.EXHAUSTED_MESSAGE)
         self.assertIsInstance(raised.exception.__cause__, pyodbc.OperationalError)
 
@@ -2503,9 +2620,11 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             pass
         reader = manager._read_conns[path_key]
         manager.set_write_blocked(True)
-        with self.assertRaises(WriteBlockedError) as raised:
-            with manager.maintenance("blocked-maintenance.mdb"):
-                self.fail("maintenance granted while writes are blocked")
+        with (
+            self.assertRaises(WriteBlockedError) as raised,
+            manager.maintenance("blocked-maintenance.mdb"),
+        ):
+            self.fail("maintenance granted while writes are blocked")
         self.assertEqual(
             str(raised.exception),
             CONNECTION_MANAGER_MESSAGE_CLOSE_ON_SCREEN_TAKEOFF_BEFORE_DATABASE,
@@ -2524,34 +2643,44 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
         manager = MdbConnectionManager()
         busy = "The database has active operations; try again when they finish."
         with manager.connection("messages.mdb"):
-            with self.assertRaises(DatabaseMaintenanceError) as active:
-                with manager.maintenance("messages.mdb"):
-                    self.fail("maintenance granted under an active lease")
+            with (
+                self.assertRaises(DatabaseMaintenanceError) as active,
+                manager.maintenance("messages.mdb"),
+            ):
+                self.fail("maintenance granted under an active lease")
             self.assertEqual(str(active.exception), busy)
-            with self.assertRaises(RuntimeError) as mixed:
-                with manager.connection("messages.mdb", autocommit=False):
-                    self.fail("mixed-mode nested lease granted")
+            with (
+                self.assertRaises(RuntimeError) as mixed,
+                manager.connection("messages.mdb", autocommit=False),
+            ):
+                self.fail("mixed-mode nested lease granted")
             self.assertEqual(
                 str(mixed.exception),
                 "Nested MDB connection leases must use the same mode",
             )
         self.assertEqual(manager._maintenance_paths, set())
         with manager.maintenance("messages.mdb"):
-            with self.assertRaises(DatabaseMaintenanceError) as overlap:
-                with manager.maintenance("messages.mdb"):
-                    self.fail("overlapping maintenance granted")
+            with (
+                self.assertRaises(DatabaseMaintenanceError) as overlap,
+                manager.maintenance("messages.mdb"),
+            ):
+                self.fail("overlapping maintenance granted")
             self.assertEqual(str(overlap.exception), busy)
-            with self.assertRaises(RuntimeError) as closed:
-                with manager.connection("messages.mdb"):
-                    self.fail("lease granted during maintenance")
+            with (
+                self.assertRaises(RuntimeError) as closed,
+                manager.connection("messages.mdb"),
+            ):
+                self.fail("lease granted during maintenance")
             self.assertEqual(
                 str(closed.exception),
                 CONNECTION_MANAGER_MESSAGE_THE_DATABASE_IS_TEMPORARILY_CLOSED_FOR,
             )
         manager.set_write_blocked(True)
-        with self.assertRaises(WriteBlockedError) as blocked:
-            with manager.connection("messages.mdb", autocommit=False):
-                self.fail("writer lease granted while writes are blocked")
+        with (
+            self.assertRaises(WriteBlockedError) as blocked,
+            manager.connection("messages.mdb", autocommit=False),
+        ):
+            self.fail("writer lease granted while writes are blocked")
         self.assertEqual(
             str(blocked.exception), "Database writes are blocked while OST is active"
         )
@@ -2566,17 +2695,21 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             with manager.connection("condemned-text.mdb") as inner:
                 inner._conn.fail_next_cursor_close = True
                 inner.cursor().execute("SELECT")
-            with self.assertRaises(RuntimeError) as unusable:
-                with manager.connection("condemned-text.mdb"):
-                    self.fail("nested lease granted on a condemned handle")
+            with (
+                self.assertRaises(RuntimeError) as unusable,
+                manager.connection("condemned-text.mdb"),
+            ):
+                self.fail("nested lease granted on a condemned handle")
             self.assertEqual(str(unusable.exception), self.UNUSABLE_MESSAGE)
             self.assertFalse(shared.closed)
         self.assertTrue(shared.closed)
         with manager.connection("probe-text.mdb") as outer:
             outer._conn.fail_cursor_open_once = True
-            with self.assertRaises(RuntimeError) as probe:
-                with manager.connection("probe-text.mdb"):
-                    self.fail("nested lease granted on a handle that failed its probe")
+            with (
+                self.assertRaises(RuntimeError) as probe,
+                manager.connection("probe-text.mdb"),
+            ):
+                self.fail("nested lease granted on a handle that failed its probe")
             self.assertEqual(str(probe.exception), self.PROBE_MESSAGE)
             self.assertIsInstance(probe.exception.__cause__, pyodbc.OperationalError)
             self.assertEqual(
@@ -2595,7 +2728,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             pyodbc.OperationalError("HY000", "close b failed"),
         ]
         handles = list(manager._read_conns.values())
-        for handle, error in zip(handles, errors):
+        for handle, error in zip(handles, errors, strict=False):
             self._failing_close(handle, error)
         with self.assertRaises(ExceptionGroup) as raised:
             manager.close()
@@ -2616,32 +2749,38 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             return errors
 
         manager = MdbConnectionManager()
-        with patch.object(ConnectionWrapper, "close_cursors", spying_close_cursors):
-            with manager.connection("annotated.mdb") as lease:
-                first = lease._conn
-                self._failing_close(
-                    first, pyodbc.OperationalError("HY000", "connection close failed")
-                )
-                first.fail_next_cursor_close = True
-                lease.cursor().execute("SELECT")
+        with (
+            patch.object(ConnectionWrapper, "close_cursors", spying_close_cursors),
+            manager.connection("annotated.mdb") as lease,
+        ):
+            first = lease._conn
+            self._failing_close(
+                first, pyodbc.OperationalError("HY000", "connection close failed")
+            )
+            first.fail_next_cursor_close = True
+            lease.cursor().execute("SELECT")
         # The lease itself succeeded; the swallowed cleanup error carries the note.
         self.assertEqual(len(captured), 1)
         self.assertEqual(len(captured[0]), 1)
         self.assertEqual(
             captured[0][0].__notes__,
             [
-                "The MDB connection with an unclosed cursor could not be closed: "
-                "('HY000', 'connection close failed')"
+                (
+                    "The MDB connection with an unclosed cursor could not be closed: "
+                    "('HY000', 'connection close failed')"
+                )
             ],
         )
         self.assertFalse(first.closed)
         del first.close
         # Positive control: a close that works leaves the cleanup error unannotated.
         captured.clear()
-        with patch.object(ConnectionWrapper, "close_cursors", spying_close_cursors):
-            with manager.connection("annotated.mdb") as lease:
-                lease._conn.fail_next_cursor_close = True
-                lease.cursor().execute("SELECT")
+        with (
+            patch.object(ConnectionWrapper, "close_cursors", spying_close_cursors),
+            manager.connection("annotated.mdb") as lease,
+        ):
+            lease._conn.fail_next_cursor_close = True
+            lease.cursor().execute("SELECT")
         self.assertEqual(len(captured[0]), 1)
         self.assertFalse(hasattr(captured[0][0], "__notes__"))
         manager.close()
@@ -2666,15 +2805,17 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 path_key = os.path.normcase(os.path.abspath("unowned-outer.mdb"))
                 replacement = None
-                with self.assertRaisesRegex(pyodbc.OperationalError, "communication"):
-                    with manager.connection("unowned-outer.mdb") as lease:
-                        shared = lease._conn
-                        manager.close_database("unowned-outer.mdb")
-                        self.assertTrue(shared.closed)
-                        if replaced:
-                            with manager.connection("unowned-outer.mdb") as nested:
-                                replacement = nested._conn
-                        raise pyodbc.OperationalError("08S01", "communication link")
+                with (
+                    self.assertRaisesRegex(pyodbc.OperationalError, "communication"),
+                    manager.connection("unowned-outer.mdb") as lease,
+                ):
+                    shared = lease._conn
+                    manager.close_database("unowned-outer.mdb")
+                    self.assertTrue(shared.closed)
+                    if replaced:
+                        with manager.connection("unowned-outer.mdb") as nested:
+                            replacement = nested._conn
+                    raise pyodbc.OperationalError("08S01", "communication link")
                 self.assertEqual(manager._unhealthy_connection_ids, set())
                 self.assertEqual(manager._deferred_eviction_ids, set())
                 self.assertEqual(manager._active_leases, {})
@@ -2775,9 +2916,11 @@ class MdbConnectionManagerConnectContractTests(unittest.TestCase):
             outer.cursor().execute("INSERT_PENDING")
             writer = outer._conn
             self.assertEqual(writer.pending_rows, ["pending"])
-            with self.assertRaises(RuntimeError) as refused:
-                with manager.connection("nest-wr.mdb"):
-                    self.fail("read lease granted inside a write lease")
+            with (
+                self.assertRaises(RuntimeError) as refused,
+                manager.connection("nest-wr.mdb"),
+            ):
+                self.fail("read lease granted inside a write lease")
             self.assertEqual(
                 str(refused.exception),
                 "Nested MDB connection leases must use the same mode",
@@ -3373,34 +3516,44 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
         with manager.connection("audit.mdb"):
             with manager.connection("audit.mdb"):
                 pass
-            with self.assertRaises(RuntimeError):
-                with manager.connection("audit.mdb", autocommit=False):
-                    pass
+            with (
+                self.assertRaises(RuntimeError),
+                manager.connection("audit.mdb", autocommit=False),
+            ):
+                pass
         with writer._connection("audit.mdb") as lease:
             lease.cursor().execute("INSERT_PENDING")
         with manager.connection("audit.mdb"):
             pass
         # Connection error, statement error and failed rollback evictions.
-        with self.assertRaises(pyodbc.OperationalError):
-            with manager.connection("audit.mdb") as lease:
-                lease.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
-        with self.assertRaises(pyodbc.ProgrammingError):
-            with manager.connection("audit.mdb") as lease:
-                lease.cursor().execute("RAISE_SCHEMA_ERROR")
+        with (
+            self.assertRaises(pyodbc.OperationalError),
+            manager.connection("audit.mdb") as lease,
+        ):
+            lease.cursor().execute("RAISE_CONNECTION_CLASS_ERROR")
+        with (
+            self.assertRaises(pyodbc.ProgrammingError),
+            manager.connection("audit.mdb") as lease,
+        ):
+            lease.cursor().execute("RAISE_SCHEMA_ERROR")
         with writer._connection("audit.mdb"):
             pass
-        with self.assertRaises(pyodbc.OperationalError):
-            with manager.connection("audit.mdb") as lease:
-                lease._conn.rollback_error = failure
+        with (
+            self.assertRaises(pyodbc.OperationalError),
+            manager.connection("audit.mdb") as lease,
+        ):
+            lease._conn.rollback_error = failure
         # Cursor-cleanup failure under a nested lease (deferred close), a
         # failed idle probe and a condemned nested lease.
-        with manager.connection("audit.mdb") as outer:
+        with manager.connection("audit.mdb"):
             with manager.connection("audit.mdb") as inner:
                 inner._conn.fail_next_cursor_close = True
                 inner.cursor().execute("SELECT")
-            with self.assertRaises(RuntimeError):
-                with manager.connection("audit.mdb"):
-                    pass
+            with (
+                self.assertRaises(RuntimeError),
+                manager.connection("audit.mdb"),
+            ):
+                pass
         with manager.connection("audit.mdb") as lease:
             lease._conn.unhealthy = True
         with manager.connection("audit.mdb"):
@@ -3409,25 +3562,35 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
         manager.use_committed_writer_for_reads("audit.mdb")
         manager.set_write_blocked(True)
         self.assertTrue(manager.is_write_blocked())
-        with self.assertRaises(WriteBlockedError):
-            with manager.connection("audit.mdb", autocommit=False):
-                pass
-        with self.assertRaises(WriteBlockedError):
-            with manager.maintenance("audit.mdb"):
-                pass
+        with (
+            self.assertRaises(WriteBlockedError),
+            manager.connection("audit.mdb", autocommit=False),
+        ):
+            pass
+        with (
+            self.assertRaises(WriteBlockedError),
+            manager.maintenance("audit.mdb"),
+        ):
+            pass
         manager.set_write_blocked(False)
         self.assertFalse(manager.is_write_blocked())
         with manager.maintenance("audit.mdb"):
-            with self.assertRaises(RuntimeError):
-                with manager.connection("audit.mdb"):
-                    pass
-            with self.assertRaises(DatabaseMaintenanceError):
-                with manager.maintenance("audit.mdb"):
-                    pass
-        with manager.connection("audit.mdb"):
-            with self.assertRaises(DatabaseMaintenanceError):
-                with manager.maintenance("audit.mdb"):
-                    pass
+            with (
+                self.assertRaises(RuntimeError),
+                manager.connection("audit.mdb"),
+            ):
+                pass
+            with (
+                self.assertRaises(DatabaseMaintenanceError),
+                manager.maintenance("audit.mdb"),
+            ):
+                pass
+        with (
+            manager.connection("audit.mdb"),
+            self.assertRaises(DatabaseMaintenanceError),
+            manager.maintenance("audit.mdb"),
+        ):
+            pass
         # Pool teardown, including a close that fails and is retried.
         with writer._connection("audit.mdb"):
             pass
@@ -3443,9 +3606,11 @@ class MdbConnectionManagerLockDisciplineTests(unittest.TestCase):
             manager.close()
         handle.close = original_close
         self.connect.max_opens = self.connect.counts.connections_opened
-        with self.assertRaises(DatabaseConnectionUnavailableError):
-            with manager.connection("other.mdb"):
-                pass
+        with (
+            self.assertRaises(DatabaseConnectionUnavailableError),
+            manager.connection("other.mdb"),
+        ):
+            pass
         manager.close()
         self.assertEqual(manager.audit.violations, [])
         # The audit really looked: every guarded structure was touched by the
@@ -3522,7 +3687,7 @@ class MdbConnectionManagerCrossThreadWaitTests(unittest.TestCase):
         return manager, key, handle, waiting, finished
 
     def test_close_database_waits_for_the_lease_held_by_another_thread(self):
-        manager, key, handle, waiting, finished = self._run_while_a_lease_is_held(
+        manager, _key, handle, waiting, finished = self._run_while_a_lease_is_held(
             lambda manager, path: manager.close_database(path)
         )
         self.assertEqual(waiting, (False, False))
@@ -3531,7 +3696,7 @@ class MdbConnectionManagerCrossThreadWaitTests(unittest.TestCase):
         self.assertEqual(manager._read_conns, {})
 
     def test_close_write_connections_waits_for_a_write_lease_held_elsewhere(self):
-        manager, key, handle, waiting, finished = self._run_while_a_lease_is_held(
+        manager, _key, handle, waiting, finished = self._run_while_a_lease_is_held(
             lambda manager, path: manager.close_write_connections(),
             autocommit=False,
         )
@@ -3617,14 +3782,16 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
         self,
     ):
         manager = MdbConnectionManager()
-        with patch.object(
-            ConnectionWrapper,
-            "close_cursors",
-            side_effect=RuntimeError("cleanup exploded"),
+        with (
+            patch.object(
+                ConnectionWrapper,
+                "close_cursors",
+                side_effect=RuntimeError("cleanup exploded"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "cleanup exploded"),
+            manager.connection("explode.mdb"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "cleanup exploded"):
-                with manager.connection("explode.mdb"):
-                    pass
+            pass
         self.assertEqual(manager._active_leases, {})
         self.assertEqual(manager._deferred_eviction_ids, set())
         with manager.connection("explode.mdb") as lease:
@@ -3693,9 +3860,11 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
                 with manager.connection("busy.mdb") as nested:
                     self.assertIs(nested._conn, busy._conn)
             # The same database is refused whatever the spelling of its path.
-            with self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"):
-                with manager.maintenance(os.path.abspath("BUSY.MDB")):
-                    self.fail("maintenance granted under a lease on that database")
+            with (
+                self.assertRaisesRegex(DatabaseMaintenanceError, "active operations"),
+                manager.maintenance(os.path.abspath("BUSY.MDB")),
+            ):
+                self.fail("maintenance granted under a lease on that database")
             self.assertFalse(busy._conn.closed)
         self.assertEqual(manager._maintenance_paths, set())
         manager.close()
@@ -3730,14 +3899,16 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
         manager = MdbConnectionManager()
         with manager.connection("nested-replaced.mdb") as outer:
             condemned = outer._conn
-            with self.assertRaisesRegex(pyodbc.OperationalError, "communication"):
-                with manager.connection("nested-replaced.mdb"):
-                    manager.close_database("nested-replaced.mdb")
-                    self.assertTrue(condemned.closed)
-                    with manager.connection("nested-replaced.mdb") as third:
-                        replacement = third._conn
-                    self.assertIsNot(replacement, condemned)
-                    raise pyodbc.OperationalError("08S01", "communication link failed")
+            with (
+                self.assertRaisesRegex(pyodbc.OperationalError, "communication"),
+                manager.connection("nested-replaced.mdb"),
+            ):
+                manager.close_database("nested-replaced.mdb")
+                self.assertTrue(condemned.closed)
+                with manager.connection("nested-replaced.mdb") as third:
+                    replacement = third._conn
+                self.assertIsNot(replacement, condemned)
+                raise pyodbc.OperationalError("08S01", "communication link failed")
             self.assertNotIn(id(condemned), manager._unhealthy_connection_ids)
             self.assertNotIn(id(condemned), manager._deferred_eviction_ids)
         self.assertFalse(replacement.closed)
@@ -3756,9 +3927,11 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
                 self.assertEqual(len(manager._maintenance_paths), 2)
             # Ending the second maintenance releases only the second database.
             self.assertEqual(manager._maintenance_paths, {first_key})
-            with self.assertRaisesRegex(RuntimeError, "maintenance"):
-                with manager.connection("first.mdb"):
-                    self.fail("lease granted during maintenance of that database")
+            with (
+                self.assertRaisesRegex(RuntimeError, "maintenance"),
+                manager.connection("first.mdb"),
+            ):
+                self.fail("lease granted during maintenance of that database")
         self.assertEqual(manager._maintenance_paths, set())
         with manager.connection("first.mdb"):
             pass
@@ -3775,10 +3948,12 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
         with manager.connection("probe-bug.mdb"):
             pass
         cached = manager._read_conns[key]
-        with patch.object(cached, "cursor", side_effect=RuntimeError("probe bug")):
-            with self.assertRaisesRegex(RuntimeError, "probe bug"):
-                with manager.connection("probe-bug.mdb"):
-                    self.fail("lease granted although the probe raised")
+        with (
+            patch.object(cached, "cursor", side_effect=RuntimeError("probe bug")),
+            self.assertRaisesRegex(RuntimeError, "probe bug"),
+            manager.connection("probe-bug.mdb"),
+        ):
+            self.fail("lease granted although the probe raised")
         self.assertIs(manager._read_conns[key], cached)
         self.assertFalse(cached.closed)
         self.assertEqual(manager._unhealthy_connection_ids, set())

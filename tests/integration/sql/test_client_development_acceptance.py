@@ -3,8 +3,7 @@ import secrets
 import subprocess
 import unittest
 import uuid
-from pathlib import Path
-from tests.paths import REPO_ROOT
+
 from ost_visualizer.application.dtos.collaboration_dtos import PresenceMode, ResourceRef
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -26,8 +25,9 @@ from ost_visualizer.infrastructure.sql.permissions import SqlDatabasePermissionP
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
-from tools.manage_sql_development import DATABASE_MARKER_PROPERTY, read_secrets
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
+from tools.manage_sql_development import DATABASE_MARKER_PROPERTY, read_secrets
 
 
 def _same_secret(actual, expected) -> bool:
@@ -79,14 +79,16 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             password=cls.development.password,
             read_only=True,
         )
-        with SqlConnectionManager().connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT CONVERT(nvarchar(128), value) FROM "
-                    "sys.extended_properties WHERE class=0 AND name=?",
-                    DATABASE_MARKER_PROPERTY,
-                )
-                row = cursor.fetchone()
+        with (
+            SqlConnectionManager().connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(128), value) FROM "
+                "sys.extended_properties WHERE class=0 AND name=?",
+                DATABASE_MARKER_PROPERTY,
+            )
+            row = cursor.fetchone()
         if row is None or not _same_secret(row[0], cls.development.ownership_marker):
             raise RuntimeError(
                 "Refusing client integration tests: the SQL development database "
@@ -147,40 +149,42 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
         self.assertEqual(inventory.schema_checksum, SQL_SCHEMA_V1.checksum)
         manager = SqlConnectionManager()
         request = SqlConnectionRequest(location, password=self.development.password)
-        with manager.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT IS_SRVROLEMEMBER(N'sysadmin'), "
-                    "IS_SRVROLEMEMBER(N'dbcreator'), "
-                    "COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, "
-                    "N'CREATE ANY DATABASE'), 0), "
-                    "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER'), "
-                    "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DEFINITION'), "
-                    "HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'VIEW DEFINITION'), "
-                    "HAS_PERMS_BY_NAME(N'ostv', N'SCHEMA', N'VIEW DEFINITION'), "
-                    "HAS_PERMS_BY_NAME(N'dbo.Settings', N'OBJECT', N'SELECT'), "
-                    "HAS_PERMS_BY_NAME(N'dbo.Settings', N'OBJECT', N'UPDATE'), "
-                    "IS_ROLEMEMBER(N'db_datareader'), "
-                    "IS_ROLEMEMBER(N'db_datawriter'), "
-                    "HAS_PERMS_BY_NAME(N'ostv.DatabaseMetadata', N'OBJECT', "
-                    "N'UPDATE'), "
-                    "HAS_PERMS_BY_NAME(N'ostv.SchemaMigrations', N'OBJECT', "
-                    "N'INSERT'), "
-                    "HAS_PERMS_BY_NAME(N'ostv.ExternalAdapterState', N'OBJECT', "
-                    "N'DELETE')"
-                )
-                permissions = tuple(map(int, cursor.fetchone()))
-                cursor.execute(
-                    "SELECT CASE WHEN DATABASE_PRINCIPAL_ID(N'ostv_client_editor') "
-                    "IS NULL THEN 0 ELSE 1 END"
-                )
-                obsolete_role_exists = bool(cursor.fetchone()[0])
-                cursor.execute(
-                    "SELECT CONVERT(nvarchar(128), value) FROM "
-                    "sys.extended_properties WHERE class=0 AND name=?",
-                    DATABASE_MARKER_PROPERTY,
-                )
-                marker = str(cursor.fetchone()[0])
+        with (
+            manager.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT IS_SRVROLEMEMBER(N'sysadmin'), "
+                "IS_SRVROLEMEMBER(N'dbcreator'), "
+                "COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, "
+                "N'CREATE ANY DATABASE'), 0), "
+                "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER'), "
+                "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DEFINITION'), "
+                "HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'VIEW DEFINITION'), "
+                "HAS_PERMS_BY_NAME(N'ostv', N'SCHEMA', N'VIEW DEFINITION'), "
+                "HAS_PERMS_BY_NAME(N'dbo.Settings', N'OBJECT', N'SELECT'), "
+                "HAS_PERMS_BY_NAME(N'dbo.Settings', N'OBJECT', N'UPDATE'), "
+                "IS_ROLEMEMBER(N'db_datareader'), "
+                "IS_ROLEMEMBER(N'db_datawriter'), "
+                "HAS_PERMS_BY_NAME(N'ostv.DatabaseMetadata', N'OBJECT', "
+                "N'UPDATE'), "
+                "HAS_PERMS_BY_NAME(N'ostv.SchemaMigrations', N'OBJECT', "
+                "N'INSERT'), "
+                "HAS_PERMS_BY_NAME(N'ostv.ExternalAdapterState', N'OBJECT', "
+                "N'DELETE')"
+            )
+            permissions = tuple(map(int, cursor.fetchone()))
+            cursor.execute(
+                "SELECT CASE WHEN DATABASE_PRINCIPAL_ID(N'ostv_client_editor') "
+                "IS NULL THEN 0 ELSE 1 END"
+            )
+            obsolete_role_exists = bool(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(128), value) FROM "
+                "sys.extended_properties WHERE class=0 AND name=?",
+                DATABASE_MARKER_PROPERTY,
+            )
+            marker = str(cursor.fetchone()[0])
         self.assertEqual(
             permissions,
             (0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0),
@@ -191,20 +195,22 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             "The database ownership marker does not match the secrets file.",
         )
         try:
-            with self.assertRaises(SqlInfrastructureError):
-                with manager.connection(request, autocommit=False) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "CREATE TABLE [dbo].[ForbiddenClientDdl] ([Id] int)"
-                        )
+            with (
+                self.assertRaises(SqlInfrastructureError),
+                manager.connection(request, autocommit=False) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute("CREATE TABLE [dbo].[ForbiddenClientDdl] ([Id] int)")
         finally:
-            with manager.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT CASE WHEN OBJECT_ID(N'dbo.ForbiddenClientDdl') "
-                        "IS NULL THEN 0 ELSE 1 END"
-                    )
-                    self.assertEqual(int(cursor.fetchone()[0]), 0)
+            with (
+                manager.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT CASE WHEN OBJECT_ID(N'dbo.ForbiddenClientDdl') "
+                    "IS NULL THEN 0 ELSE 1 END"
+                )
+                self.assertEqual(int(cursor.fetchone()[0]), 0)
 
     def test_client_catalog_recognizes_the_canonical_schema(self):
         entry = SqlDatabaseCatalog().get_database(
@@ -279,16 +285,15 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
                     # Positive control: the rolled-back statement really matched.
                     self.assertEqual(cursor.rowcount, 1)
                 lease.rollback()
-            with manager.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT [ActivityMode] FROM [ostv].[Presence] "
-                        "WHERE [SessionId]=?",
-                        session.session_id,
-                    )
-                    self.assertEqual(
-                        str(cursor.fetchone()[0]), PresenceMode.VIEWING.value
-                    )
+            with (
+                manager.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT [ActivityMode] FROM [ostv].[Presence] WHERE [SessionId]=?",
+                    session.session_id,
+                )
+                self.assertEqual(str(cursor.fetchone()[0]), PresenceMode.VIEWING.value)
         finally:
             if lock is not None:
                 store.release_lock(
@@ -307,19 +312,21 @@ class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
             password=self.development.password,
             read_only=True,
         )
-        with manager.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT "
-                    "(SELECT COUNT(*) FROM [ostv].[Presence] WHERE [SessionId]=?), "
-                    "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [OwnerSessionId]=?), "
-                    "(SELECT COUNT(*) FROM [ostv].[Sessions] WHERE [SessionId]=? "
-                    "AND [DisconnectedAt] IS NULL)",
-                    session.session_id,
-                    session.session_id,
-                    session.session_id,
-                )
-                self.assertEqual(tuple(map(int, cursor.fetchone())), (0, 0, 0))
+        with (
+            manager.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT "
+                "(SELECT COUNT(*) FROM [ostv].[Presence] WHERE [SessionId]=?), "
+                "(SELECT COUNT(*) FROM [ostv].[Locks] WHERE [OwnerSessionId]=?), "
+                "(SELECT COUNT(*) FROM [ostv].[Sessions] WHERE [SessionId]=? "
+                "AND [DisconnectedAt] IS NULL)",
+                session.session_id,
+                session.session_id,
+                session.session_id,
+            )
+            self.assertEqual(tuple(map(int, cursor.fetchone())), (0, 0, 0))
 
     def _location(self):
         return _development_location(self.development)

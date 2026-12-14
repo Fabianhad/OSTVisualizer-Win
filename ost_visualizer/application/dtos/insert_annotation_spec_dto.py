@@ -1,13 +1,13 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 
 @dataclass
 class InsertAnnotationSpec:
     page_uid: str
     annotation_type: str
-    position: List[float]
+    position: list[float]
     color: str
     width: float
-    properties: Dict[str, Any] = field(default_factory=dict)
+    properties: dict[str, Any] = field(default_factory=dict)
     layer_uid: str = ""

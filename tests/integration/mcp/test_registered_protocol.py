@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.mcp_server.registry import DatabaseRegistry
 from ost_visualizer.mcp_server.server import build_mcp_server
 
@@ -169,9 +170,7 @@ class McpRegisteredProtocolTests(unittest.TestCase):
         read = self.request(
             "resources/read",
             {"uri": "ost://databases"},
-        )[
-            "result"
-        ]["contents"]
+        )["result"]["contents"]
         self.assertEqual(read[0]["mimeType"], "application/json")
         payload = json.loads(read[0]["text"])
         self.assertTrue(payload["success"])

@@ -2,6 +2,8 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.condition_quantity_service import (
@@ -9,7 +11,6 @@ from ost_visualizer.domain.services.condition_quantity_service import (
 )
 from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
-from PySide6 import QtWidgets
 
 
 class PageDeletionQuantitySidebarTests(unittest.TestCase):

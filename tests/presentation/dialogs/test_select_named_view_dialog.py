@@ -1,11 +1,12 @@
-from shiboken6 import delete
+import unittest
+from unittest.mock import patch
+
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.dialogs.select_named_view_dialog import (
     SelectNamedViewDialog,
 )
-import unittest
-from unittest.mock import patch
-from PySide6 import QtCore, QtWidgets
 
 
 def _ensure_app():

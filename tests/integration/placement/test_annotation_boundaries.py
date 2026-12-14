@@ -1,7 +1,8 @@
 import math
 import unittest
-from PySide6 import QtCore, QtWidgets
-import tests.integration.placement.test_annotation_keyboard as qt_fixtures
+
+from PySide6 import QtCore
+
 from tests.integration.annotations.family_support import (
     _PlanFixture as _family_support__PlanFixture,
 )
@@ -30,7 +31,7 @@ class DimensionLifecycleTests(_family_support__PlanFixture, unittest.TestCase):
             preview, _ = view._drag_annotation_placement_position(QtCore.QPointF())
             created = []
             view.annotation_created.connect(
-                lambda kind, position, page: created.append(
+                lambda kind, position, page, *, created=created: created.append(
                     (kind, list(position), page)
                 )
             )
@@ -53,7 +54,9 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                 view.activate_annotation_placement(kind)
                 created = []
                 view.annotation_created.connect(
-                    lambda kind, position, page: created.append((kind, position))
+                    lambda kind, position, page, *, created=created: created.append(
+                        (kind, position)
+                    )
                 )
                 position = [10.0, 10.0, 10 + 1 / 25.4, 10 + 1 / 25.4]
                 self.assertTrue(view._commit_annotation_placement(kind, position))
@@ -104,7 +107,9 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                 view._snap_increments = 1.0
                 created = []
                 view.annotation_created.connect(
-                    lambda kind, position, page: created.append((kind, position))
+                    lambda kind, position, page, *, created=created: created.append(
+                        (kind, position)
+                    )
                 )
                 position = [10.0, 10.0, 10.0 + distance, 10.0 + distance]
                 self.assertEqual(
@@ -139,7 +144,9 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                 )
                 created = []
                 view.annotation_created.connect(
-                    lambda kind, position, page: created.append(list(position))
+                    lambda kind, position, page, *, created=created: created.append(
+                        list(position)
+                    )
                 )
                 event = QMouseEvent(
                     QtCore.QEvent.Type.MouseButtonRelease,
@@ -189,7 +196,9 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
                     )
                     created = []
                     view.annotation_created.connect(
-                        lambda kind, position, page: created.append(list(position))
+                        lambda kind, position, page, *, created=created: created.append(
+                            list(position)
+                        )
                     )
                     event = QMouseEvent(
                         QtCore.QEvent.Type.MouseButtonRelease,
@@ -207,6 +216,7 @@ class BoxPlacementBoundaryTests(_family_support__PlanFixture, unittest.TestCase)
 class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestCase):
     def test_real_qt_drag_preview_matches_release_for_linear_families(self):
         from PySide6.QtTest import QTest
+
         from ost_visualizer.presentation.components.plan_view.components.snap_index import (
             GRID,
         )
@@ -221,15 +231,19 @@ class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestC
                         view._snap_increments = increment
                         view._mouse_unpressed_snap_angle = 0.0
                         endpoint = [10.0, 10.0]
-                        view._placement_snap_from_scene = lambda _: (
-                            *endpoint,
-                            0,
-                            0,
-                            GRID,
+                        view._placement_snap_from_scene = (
+                            lambda _, *, endpoint=endpoint: (
+                                *endpoint,
+                                0,
+                                0,
+                                GRID,
+                            )
                         )
                         created = []
                         view.annotation_created.connect(
-                            lambda kind, position, page: created.append(list(position))
+                            lambda kind, position, page, *, created=created: (
+                                created.append(list(position))
+                            )
                         )
                         view.activate_annotation_placement(kind)
                         QTest.mousePress(
@@ -261,6 +275,7 @@ class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestC
 
     def test_escape_cancels_each_started_annotation_without_persistence(self):
         from PySide6.QtTest import QTest
+
         from ost_visualizer.presentation.utils.annotation_defaults import (
             PLACEABLE_ANNOTATION_TYPES,
         )
@@ -272,7 +287,9 @@ class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestC
                 view = self.make_view()
                 created = []
                 view.annotation_created.connect(
-                    lambda kind, position, page: created.append((kind, position))
+                    lambda kind, position, page, *, created=created: created.append(
+                        (kind, position)
+                    )
                 )
                 view.activate_annotation_placement(kind)
                 QTest.mousePress(
@@ -291,9 +308,15 @@ class AnnotationPlacementEventTests(_family_support__PlanFixture, unittest.TestC
             with self.subTest(kind=kind):
                 view = self.make_view()
                 created = []
-                view.annotation_created.connect(lambda *args: created.append(args))
-                view.text_annotation_created.connect(lambda *args: created.append(args))
-                view.named_view_created.connect(lambda *args: created.append(args))
+                view.annotation_created.connect(
+                    lambda *args, created=created: created.append(args)
+                )
+                view.text_annotation_created.connect(
+                    lambda *args, created=created: created.append(args)
+                )
+                view.named_view_created.connect(
+                    lambda *args, created=created: created.append(args)
+                )
                 view.activate_annotation_placement(kind)
                 QTest.mousePress(
                     view.viewport(),

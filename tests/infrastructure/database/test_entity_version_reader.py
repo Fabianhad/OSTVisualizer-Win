@@ -2,6 +2,7 @@ import contextlib
 import sqlite3
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     ResourceRef,

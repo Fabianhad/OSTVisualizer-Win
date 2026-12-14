@@ -1,11 +1,12 @@
 import json
+
 from ...application.dtos.collaboration_dtos import ResourceRef
-from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 from ...shared.texts import (
     SCHEMA_LOCK_MESSAGE_ANOTHER_CLIENT_IS_INITIALIZING_THIS_DATABASE,
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
 )
+from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 
 SQL_SCHEMA_LOCK_RESOURCE = "OSTVisualizer.SchemaInitialization"
 

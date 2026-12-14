@@ -1,6 +1,7 @@
 import math
 import random
 import unittest
+
 from ost_visualizer.presentation.components.plan_view.components import snap_index
 from ost_visualizer.presentation.components.plan_view.components.snap_index import (
     ENDPOINT,

@@ -1,4 +1,7 @@
 import unittest
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.utils.condition_tree_style import (
     CONDITION_TREE_INDENTATION,
     CONDITION_TREE_ROW_HEIGHT,
@@ -6,7 +9,6 @@ from ost_visualizer.presentation.utils.condition_tree_style import (
     apply_tree_indentation,
     set_condition_tree_item_row_height,
 )
-from PySide6 import QtWidgets
 
 
 def _app():

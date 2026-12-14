@@ -4,10 +4,11 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from ost_visualizer.domain.entities.file_state import FileEntry
+
 from ost_visualizer.application.services.working_directory_service import (
     WorkingDirectoryService,
 )
+from ost_visualizer.domain.entities.file_state import FileEntry
 from tests.helpers import skips
 
 
@@ -111,7 +112,10 @@ class WorkingDirectoryServiceTests(unittest.TestCase):
             self.assertEqual(creator.calls, [])
             self.assertEqual(path.read_bytes(), b"existing data")
             creator.result = False
-            progress = lambda _message: None
+
+            def progress(_message):
+                return None
+
             self.assertIsNone(service.create_database("Rejected", progress))
             self.assertEqual(
                 creator.calls, [(Path(temp_dir) / "Rejected.mdb", "Rejected", progress)]
@@ -212,9 +216,9 @@ class WorkingDirectoryNameRuleTests(unittest.TestCase):
     def test_default_names_have_the_unpadded_numeric_shape_and_directory_is_created_with_parents(
         self,
     ):
-        import re
         import tempfile
         from pathlib import Path
+
         from ost_visualizer.application.services.working_directory_service import (
             WorkingDirectoryService,
         )
@@ -266,6 +270,7 @@ class WorkingDirectoryNameRuleTests(unittest.TestCase):
     ):
         import tempfile
         from pathlib import Path
+
         from ost_visualizer.application.services.working_directory_service import (
             WorkingDirectoryService,
         )
@@ -281,6 +286,7 @@ class WorkingDirectoryNameRuleTests(unittest.TestCase):
     ):
         import logging
         from pathlib import Path
+
         from ost_visualizer.application.services.working_directory_service import (
             WorkingDirectoryService,
         )
@@ -320,9 +326,11 @@ class WorkingDirectoryDefaultNameFormatTests(unittest.TestCase):
             (datetime(2026, 4, 30, 1, 2, 3), "4-30-2026 1-2-3"),
         )
         for moment, expected in cases:
-            with self.subTest(expected=expected):
-                with patch(self._CLOCK_TARGET, self._clock(moment)):
-                    self.assertEqual(service._generate_default_name(), expected)
+            with (
+                self.subTest(expected=expected),
+                patch(self._CLOCK_TARGET, self._clock(moment)),
+            ):
+                self.assertEqual(service._generate_default_name(), expected)
 
     def test_an_unnamed_database_is_created_under_the_default_name_for_the_current_time(
         self,

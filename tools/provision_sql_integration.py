@@ -1,12 +1,16 @@
 from __future__ import annotations
+
 import argparse
+import contextlib
 import json
 import os
 import secrets
 import uuid
 import winreg
 from pathlib import Path
+
 import pyodbc
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
@@ -418,10 +422,8 @@ def _set_user_environment(marker: str) -> None:
             "OSTV_SQL_DESTRUCTIVE_TESTS",
             "OSTV_SQL_TEST_PASSWORD",
         ):
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 winreg.DeleteValue(key, name)
-            except FileNotFoundError:
-                pass
 
 
 def _validated_backup_root(value: str) -> str:
@@ -448,13 +450,15 @@ def _executor_login_accepts(password: str) -> bool:
         connection_timeout_seconds=5,
     )
     try:
-        with SqlConnectionManager().connection(
-            SqlConnectionRequest(location, password=password, read_only=True),
-            autocommit=True,
-        ) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                return int(cursor.fetchone()[0]) == 1
+        with (
+            SqlConnectionManager().connection(
+                SqlConnectionRequest(location, password=password, read_only=True),
+                autocommit=True,
+            ) as connection,
+            connection.cursor() as cursor,
+        ):
+            cursor.execute("SELECT 1")
+            return int(cursor.fetchone()[0]) == 1
     except (OSError, RuntimeError, ValueError):
         return False
 

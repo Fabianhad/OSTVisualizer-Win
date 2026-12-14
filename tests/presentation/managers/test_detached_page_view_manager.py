@@ -1,28 +1,28 @@
-import unittest
-from types import SimpleNamespace
-from ost_visualizer.application.dtos.remote_projection_dtos import (
-    RemoteProjectionBarrier,
-)
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.managers.detached_page_view_manager import (
-    DetachedPageViewManager,
-)
 import logging
 import os
+import random
+import traceback
+import unittest
 import uuid
+from dataclasses import FrozenInstanceError, dataclass, replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete, isValid
+
+import tests.integration.pages.test_set_scale_apply as scale_fixture
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
     MutationOutcomeStatus,
     QueuedMutationResult,
-    ResourceLock,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
 )
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
+from ost_visualizer.application.dtos.remote_projection_dtos import (
+    RemoteProjectionBarrier,
+)
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.use_cases.annotation_view.open_annotation_view_use_case import (
     OpenAnnotationViewUseCase,
@@ -32,45 +32,47 @@ from ost_visualizer.domain.entities.annotation import (
     BidAnnotation,
 )
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
+from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
+    HierarchyPageInfo,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.workspace_state import (
-    HeaderLayoutState,
     WorkspaceState,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.persistence.repositories.memory_annotation_view_repository import (
+    MemoryAnnotationViewRepository,
+)
 from ost_visualizer.presentation.managers.detached_page_view_manager import (
+    DetachedPageViewManager,
     _DetachedPlanIdentity,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
     PlanSurfaceAccessState,
     UIAccessManager,
 )
-from ost_visualizer.presentation.windows.components.window import (
-    DetachedPageViewWindow,
+from ost_visualizer.presentation.services.annotation_write_coordinator import (
+    AnnotationWriteCoordinator,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool as _real_get_annotation_style_for_tool,
     set_annotation_style_for_tool as _real_set_annotation_style_for_tool,
 )
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.infrastructure.persistence.repositories.memory_annotation_view_repository import (
-    MemoryAnnotationViewRepository,
-)
-from ost_visualizer.presentation.services.annotation_write_coordinator import (
-    AnnotationWriteCoordinator,
-)
 from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
-from tests.presentation.windows.detached_annotation_support import (
-    FakeAnnotationWriteService,
+from ost_visualizer.presentation.windows.components.window import (
+    DetachedPageViewWindow,
 )
-from tests.presentation.windows.detached_controls_support import (
-    FakeToolbarPlanView,
-    _detached_toolbar_renderers,
+from tests.presentation.coordinators.workspace_restore_support import (
+    FakeDetachedWindow as _detached_support_FakeDetachedWindow,
+    _encoded_geometry as _detached_support__encoded_geometry,
 )
 from tests.presentation.managers.surface_access_support import (
     _Capabilities as _surface_access_support__Capabilities,
@@ -80,49 +82,33 @@ from tests.presentation.managers.surface_access_support import (
     _TransactionMonitor as _surface_access_support__TransactionMonitor,
     _UiState as _surface_access_support__UiState,
 )
-from tests.presentation.windows.detached_lifecycle_support import (
-    FakeConstructedWindow as _detached_support_FakeConstructedWindow,
-    FakeSignal as _detached_support_FakeSignal,
-    TrackableSignal as _detached_support_TrackableSignal,
-)
-from tests.presentation.coordinators.workspace_restore_support import (
-    FakeDetachedWindow as _detached_support_FakeDetachedWindow,
-    _encoded_geometry as _detached_support__encoded_geometry,
-)
 from tests.presentation.windows.detached_access_support import (
     FakePlanSurfaceAccessManager as _detached_support_FakePlanSurfaceAccessManager,
     _full_plan_surface_access as _detached_support__full_plan_surface_access,
 )
+from tests.presentation.windows.detached_annotation_support import (
+    FakeAnnotationWriteService,
+)
 from tests.presentation.windows.detached_controls_support import (
+    FakeToolbarPlanView,
     FakeWindowIconProvider as _detached_support_FakeWindowIconProvider,
+    _detached_toolbar_renderers,
 )
-from unittest.mock import Mock, patch, MagicMock
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-    HierarchyPageInfo,
-    HierarchyFolderInfo,
+from tests.presentation.windows.detached_lifecycle_support import (
+    FakeConstructedWindow as _detached_support_FakeConstructedWindow,
 )
-import tests.integration.pages.test_set_scale_apply as scale_fixture
-import random
-import traceback
-from dataclasses import FrozenInstanceError, dataclass, field, replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    Feature,
-    PlanSurfaceAccessState,
-)
 from PySide6.QtWidgets import QApplication
+
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ost_visualizer.presentation.texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
 from tests.helpers.raised import Raised
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
 DEFAULT_CHAOS_STEPS = 35
@@ -426,6 +412,9 @@ class DetachedWindowChaosHarness:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_NO_WINDOW = object()
+
+
 class DetachedRemotePlanUpdateTests(unittest.TestCase):
     def test_coalescing_requires_the_same_detached_projection_context(self) -> None:
         barrier = RemoteProjectionBarrier(
@@ -607,7 +596,7 @@ class DetachedRemotePlanUpdateTests(unittest.TestCase):
         submissions[0][1](False)
         self.assertEqual(completed, [False])
 
-    def _projection_manager(self, window=object()):
+    def _projection_manager(self, window=_NO_WINDOW):
         view = SimpleNamespace(
             uid="detached-view",
             bid_ref=BidRef("sql-db", "bid-1"),
@@ -839,7 +828,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             get_bid=lambda _bid_ref: None,
             get_current_bid_ref=lambda: bid_ref,
             get_current_bid_file_path=lambda: bid_ref.file_path,
-            get_all_takeoffs=lambda: [],
+            get_all_takeoffs=list,
             get_all_annotations=lambda: [named_view],
             find_hotlinks_targeting=lambda _uids: [],
         )
@@ -1054,7 +1043,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.project_data = SimpleNamespace(
             get_bid=lambda bid_ref: None,
             get_current_bid_file_path=lambda: None,
-            get_all_takeoffs=lambda: [],
+            get_all_takeoffs=list,
             find_hotlinks_targeting=lambda _uids: [],
         )
         manager.config_model = Config()
@@ -1136,7 +1125,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.project_data = SimpleNamespace(
             get_bid=lambda bid_ref: None,
             get_current_bid_file_path=lambda: None,
-            get_all_takeoffs=lambda: [],
+            get_all_takeoffs=list,
             find_hotlinks_targeting=lambda _uids: [],
         )
         manager.config_model = Config()
@@ -1884,14 +1873,22 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             [record.getMessage() for record in logs.records],
             [
                 "Failed to unregister detached-view access listener",
-                f"Failed to unsubscribe {AppEvents.DATABASE_REFRESHED} during "
-                "detached-view manager shutdown",
-                "Failed to clean up the remote plan pipeline during "
-                "detached-view manager shutdown",
-                "Failed to clean up the refresh signaler during "
-                "detached-view manager shutdown",
-                "Failed to close the detached window during "
-                "detached-view manager shutdown",
+                (
+                    f"Failed to unsubscribe {AppEvents.DATABASE_REFRESHED} during "
+                    "detached-view manager shutdown"
+                ),
+                (
+                    "Failed to clean up the remote plan pipeline during "
+                    "detached-view manager shutdown"
+                ),
+                (
+                    "Failed to clean up the refresh signaler during "
+                    "detached-view manager shutdown"
+                ),
+                (
+                    "Failed to close the detached window during "
+                    "detached-view manager shutdown"
+                ),
             ],
         )
         self.assertEqual(len(event_bus.calls), 13)
@@ -2972,10 +2969,9 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         )
         write_service = SimpleNamespace(
             queue_page_setting_if_sql=lambda *_args, **_kwargs: None,
-            save_page_scale=lambda db_path, page_uid, sf1, sf2: calls.append(
-                ("save", db_path, page_uid, sf1, sf2)
-            )
-            or False,
+            save_page_scale=lambda db_path, page_uid, sf1, sf2: (
+                calls.append(("save", db_path, page_uid, sf1, sf2)) or False
+            ),
         )
         manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
         manager._write_service = write_service
@@ -3291,10 +3287,8 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._get_page_data = lambda active_view: PageViewDto(
             page=None, bid_ref=active_view.bid_ref
         )
-        manager._apply_window_page = (
-            lambda active_view, page_data: window_updates.append(
-                ("page", active_view.target_page_uid, page_data.page)
-            )
+        manager._apply_window_page = lambda active_view, page_data: (
+            window_updates.append(("page", active_view.target_page_uid, page_data.page))
         )
         manager._remote_plan_pipeline = SimpleNamespace(
             submit=lambda _snapshot, _completion: self.fail(
@@ -3386,7 +3380,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 manager.logger = logging.getLogger("test.detached_scale_access")
                 manager.repository = SimpleNamespace(get_active_view=lambda: view)
                 manager.project_data = SimpleNamespace(
-                    get_current_bid_ref=lambda: current_ref
+                    get_current_bid_ref=lambda *, current_ref=current_ref: current_ref
                 )
                 manager._ui_access_manager = self._real_access_manager(current_ref)
                 manager._window = SimpleNamespace(page_data=page_data)
@@ -3746,9 +3740,9 @@ class DetachedPlanProjectionTests(unittest.TestCase):
         self.barrier = RemoteProjectionBarrier(
             database_id="sql-db",
             runtime_generation=3,
-            is_runtime_current=lambda _database_id, _generation: (
-                self.runtime_current[0]
-            ),
+            is_runtime_current=lambda _database_id, _generation: self.runtime_current[
+                0
+            ],
             on_complete=lambda _success: None,
         )
         self.manager._window = SimpleNamespace(
@@ -4225,7 +4219,9 @@ class _DetachedWorld:
         self.bridge = _WorldCallbackBridge()
         self.infrastructure = SimpleNamespace(
             get_thread_callback_bridge=lambda: self.bridge,
-            create_plan_view_renderers=lambda _coord, _color: _detached_toolbar_renderers(),
+            create_plan_view_renderers=lambda _coord, _color: (
+                _detached_toolbar_renderers()
+            ),
         )
         self.color_calls = []
         self.color_service = SimpleNamespace(
@@ -4315,11 +4311,9 @@ class _DetachedWorld:
             setattr(
                 window,
                 name,
-                (
-                    lambda original, name: lambda *a, **k: (
-                        calls.append((name, a, k)) or original(*a, **k)
-                    )
-                )(original, name),
+                lambda *a, _name=name, _original=original, **k: (
+                    calls.append((_name, a, k)) or _original(*a, **k)
+                ),
             )
         return calls
 
@@ -5904,22 +5898,22 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             patch(module + "RemotePlanUpdatePipeline", Pipeline),
             patch(module + "QtVoidCallback", Signaler),
             patch(module + "delete_later_if_valid", failing_delete),
+            self.assertRaises(ExceptionGroup) as raised,
         ):
-            with self.assertRaises(ExceptionGroup) as raised:
-                DetachedPageViewManager(
-                    Bus(),
-                    _detached_support_FakeWindowIconProvider(),
-                    repository=object(),
-                    project_data=object(),
-                    config_model=Config(),
-                    coord_factory=object(),
-                    color_service=object(),
-                    infrastructure_provider=SimpleNamespace(
-                        get_thread_callback_bridge=lambda: object()
-                    ),
-                    ui_access_manager=object(),
-                    window_factory=lambda **_options: None,
-                )
+            DetachedPageViewManager(
+                Bus(),
+                _detached_support_FakeWindowIconProvider(),
+                repository=object(),
+                project_data=object(),
+                config_model=Config(),
+                coord_factory=object(),
+                color_service=object(),
+                infrastructure_provider=SimpleNamespace(
+                    get_thread_callback_bridge=lambda: object()
+                ),
+                ui_access_manager=object(),
+                window_factory=lambda **_options: None,
+            )
         self.assertEqual(
             steps,
             ["unsubscribe", "pipeline-cleanup", "signaler-cleanup", "delete"],
@@ -5970,22 +5964,22 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             patch(module + "RemotePlanUpdatePipeline", Pipeline),
             patch(module + "QtVoidCallback", Signaler),
             patch(module + "delete_later_if_valid", deleted.append),
+            self.assertRaisesRegex(ValueError, "first subscription failed"),
         ):
-            with self.assertRaisesRegex(ValueError, "first subscription failed"):
-                DetachedPageViewManager(
-                    Bus(),
-                    _detached_support_FakeWindowIconProvider(),
-                    repository=object(),
-                    project_data=object(),
-                    config_model=Config(),
-                    coord_factory=object(),
-                    color_service=object(),
-                    infrastructure_provider=SimpleNamespace(
-                        get_thread_callback_bridge=lambda: object()
-                    ),
-                    ui_access_manager=object(),
-                    window_factory=lambda **_options: None,
-                )
+            DetachedPageViewManager(
+                Bus(),
+                _detached_support_FakeWindowIconProvider(),
+                repository=object(),
+                project_data=object(),
+                config_model=Config(),
+                coord_factory=object(),
+                color_service=object(),
+                infrastructure_provider=SimpleNamespace(
+                    get_thread_callback_bridge=lambda: object()
+                ),
+                ui_access_manager=object(),
+                window_factory=lambda **_options: None,
+            )
         self.assertEqual(steps, ["pipeline-cleanup", "signaler-cleanup"])
         self.assertEqual(len(deleted), 1)
 
@@ -6022,10 +6016,14 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed to delete the refresh signaler during detached-view "
-                "manager shutdown",
-                "Failed to publish detached visibility during detached-view "
-                "manager shutdown",
+                (
+                    "Failed to delete the refresh signaler during detached-view "
+                    "manager shutdown"
+                ),
+                (
+                    "Failed to publish detached visibility during detached-view "
+                    "manager shutdown"
+                ),
             ],
         )
 
@@ -6115,9 +6113,11 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             _access_listener_registered=True,
             _remote_surface_id="detached:x",
         )
-        with self.assertLogs(manager.logger, level="ERROR"):
-            with self.assertRaisesRegex(RuntimeError, "first"):
-                manager._release_access_tracking()
+        with (
+            self.assertLogs(manager.logger, level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "first"),
+        ):
+            manager._release_access_tracking()
         manager._access_listener_registered = True
         with self.assertLogs(manager.logger, level="ERROR"):
             manager._release_access_tracking(suppress_errors=True)
@@ -6246,7 +6246,8 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 page_data = PageViewDto(page=Page(uid="p2", name="P"))
                 manager = self._new_manager(
                     repository=SimpleNamespace(
-                        get_active_view=lambda: view, update_view=lambda _v: None
+                        get_active_view=lambda *, view=view: view,
+                        update_view=lambda _v: None,
                     ),
                     project_data=SimpleNamespace(
                         get_current_bid_ref=lambda: BidRef("db", "bid-1")
@@ -6260,8 +6261,10 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                         windowState=lambda: QtCore.Qt.WindowState.WindowNoState,
                     ),
                     _opening=False,
-                    _get_page_data=lambda _view: page_data,
-                    _get_access_state=lambda *args: access_args.append(args) or "state",
+                    _get_page_data=lambda _view, *, page_data=page_data: page_data,
+                    _get_access_state=lambda *args, access_args=access_args: (
+                        access_args.append(args) or "state"
+                    ),
                     _update_window_navigation=lambda _view: None,
                     _notify_visibility_changed=lambda: None,
                 )
@@ -6294,7 +6297,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
         created = []
 
         def build():
-            manager = self._new_manager(
+            return self._new_manager(
                 _opening=True,
                 _window=None,
                 _lifecycle_generation=0,
@@ -6315,7 +6318,6 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 _create_window=lambda *_args, **_options: True,
                 _notify_visibility_changed=lambda: None,
             )
-            return manager
 
         bid_ref = BidRef("db", "bid-1")
         self.assertEqual(
@@ -6387,10 +6389,13 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
 
     def test_explicit_fullscreen_request_does_not_use_the_saved_window_state(self):
         calls = []
-        provider = (
-            lambda: calls.append("saved")
-            or WorkspaceState().detached_windows.annotation_view
-        )
+
+        def provider():
+            return (
+                calls.append("saved")
+                or WorkspaceState().detached_windows.annotation_view
+            )
+
         manager = self._new_manager(_saved_window_state_provider=provider)
         self.assertEqual(
             manager._resolve_initial_window_state(None, False, True),
@@ -6423,7 +6428,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             project_data=SimpleNamespace(
                 get_bid=lambda _ref: None,
                 get_current_bid_file_path=lambda: "current.mdb",
-                get_all_takeoffs=lambda: [],
+                get_all_takeoffs=list,
                 find_hotlinks_targeting=lambda _u: [],
             ),
             config_model=Config(),
@@ -6517,7 +6522,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             project_data=SimpleNamespace(
                 get_bid=lambda _ref: None,
                 get_current_bid_file_path=lambda: None,
-                get_all_takeoffs=lambda: [],
+                get_all_takeoffs=list,
                 find_hotlinks_targeting=lambda _u: [],
             ),
             config_model=Config(),
@@ -6540,11 +6545,13 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             _collect_pages_with_takeoffs=lambda _ref: set(),
             _get_page_data=lambda _view: PageViewDto(page=Page(uid="p1", name="P")),
         )
-        with self.assertLogs(manager.logger, level="ERROR") as logs:
-            with self.assertRaisesRegex(RuntimeError, "show failed"):
-                manager._create_window(
-                    view, 0, navigation_source=DetachedViewNavigationSource.RESTORE
-                )
+        with (
+            self.assertLogs(manager.logger, level="ERROR") as logs,
+            self.assertRaisesRegex(RuntimeError, "show failed"),
+        ):
+            manager._create_window(
+                view, 0, navigation_source=DetachedViewNavigationSource.RESTORE
+            )
         messages = [record.getMessage() for record in logs.records]
         self.assertIn("Failed to close partially initialized detached view", messages)
         self.assertIn("Failed to unregister detached-view access listener", messages)
@@ -6559,23 +6566,23 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             view = SimpleNamespace(
                 file_path="db.mdb", bid_ref=bid_ref, target_page_uid="5"
             )
-            attributes = dict(
-                _write_service=SimpleNamespace(
+            attributes = {
+                "_write_service": SimpleNamespace(
                     queue_page_setting_if_sql=lambda *a, **k: None,
                     save_page_scale=lambda *a: saves.append(a) or True,
                 ),
-                _remote_surface_id="detached:x",
-                _ui_access_manager=_detached_support_FakePlanSurfaceAccessManager(
+                "_remote_surface_id": "detached:x",
+                "_ui_access_manager": _detached_support_FakePlanSurfaceAccessManager(
                     PlanSurfaceAccessState(can_edit_page_settings=True)
                 ),
-                _window=SimpleNamespace(
+                "_window": SimpleNamespace(
                     page_data=PageViewDto(page=Page(uid="5", name="P"), bid_ref=bid_ref)
                 ),
-                repository=SimpleNamespace(get_active_view=lambda: view),
-                project_data=SimpleNamespace(get_current_bid_ref=lambda: bid_ref),
-                _refresh_window=lambda: refreshes.append("refresh"),
-                logger=SimpleNamespace(exception=lambda *a, **k: None),
-            )
+                "repository": SimpleNamespace(get_active_view=lambda: view),
+                "project_data": SimpleNamespace(get_current_bid_ref=lambda: bid_ref),
+                "_refresh_window": lambda: refreshes.append("refresh"),
+                "logger": SimpleNamespace(exception=lambda *a, **k: None),
+            }
             attributes.update(overrides)
             return self._new_manager(**attributes), view
 
@@ -6610,10 +6617,9 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
         }
         manager = self._new_manager(
             _write_service=SimpleNamespace(
-                queue_page_setting_if_sql=lambda *a, **k: callbacks.append(
-                    k["callback"]
-                )
-                or True,
+                queue_page_setting_if_sql=lambda *a, **k: (
+                    callbacks.append(k["callback"]) or True
+                ),
                 save_page_scale=lambda *a: True,
             ),
             _remote_surface_id="detached:x",
@@ -6773,7 +6779,10 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
 
     def test_world_shutdown_drops_the_saved_window_state_provider(self):
         world = _DetachedWorld(self)
-        provider = lambda: WorkspaceState().detached_windows.annotation_view
+
+        def provider():
+            return WorkspaceState().detached_windows.annotation_view
+
         world.manager._saved_window_state_provider = provider
         world.manager.shutdown()
         self.assertIsNone(world.manager._saved_window_state_provider)
@@ -6865,9 +6874,11 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
             _access_listener_registered=True,
             _remote_surface_id="detached:x",
         )
-        with self.assertLogs(manager.logger, level="ERROR"):
-            with self.assertRaisesRegex(RuntimeError, "clear failed"):
-                manager._release_access_tracking()
+        with (
+            self.assertLogs(manager.logger, level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "clear failed"),
+        ):
+            manager._release_access_tracking()
         closed = []
         manager = self._new_manager(
             logger=logging.getLogger("test.detached_close_suppresses"),
@@ -6920,10 +6931,9 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
         }
         manager = self._new_manager(
             _write_service=SimpleNamespace(
-                queue_page_setting_if_sql=lambda *a, **k: callbacks.append(
-                    k["callback"]
-                )
-                or True,
+                queue_page_setting_if_sql=lambda *a, **k: (
+                    callbacks.append(k["callback"]) or True
+                ),
                 save_page_scale=lambda *a: saves.append(a) or True,
             ),
             _remote_surface_id="detached:x",
@@ -7329,7 +7339,9 @@ class DetachedDatabasePathIdentityTests(unittest.TestCase):
                     refreshed, refresh_calls = self._manager()
                     refreshed._on_database_refreshed(file_path=candidate)
                     unloaded, unload_calls = self._manager()
-                    unloaded._refresh_window = lambda: unload_calls.append("window")
+                    unloaded._refresh_window = lambda *, unload_calls=unload_calls: (
+                        unload_calls.append("window")
+                    )
                     unloaded._on_file_unloaded(file_path=candidate)
                     self.assertEqual(
                         (bool(refresh_calls), bool(unload_calls)),
@@ -7387,7 +7399,7 @@ class DetachedEventPathIdentityTests(unittest.TestCase):
                 self.assertEqual(calls, ["refresh"])
 
     def test_layer_visibility_for_another_database_or_bid_is_still_ignored(self):
-        for label, other in self.OTHERS + (("empty path", ""),):
+        for label, other in (*self.OTHERS, ("empty path", "")):
             with self.subTest(event_path=label):
                 manager, calls = self._manager()
                 manager._on_layer_visibility_changed(file_path=other, bid_uid="7")

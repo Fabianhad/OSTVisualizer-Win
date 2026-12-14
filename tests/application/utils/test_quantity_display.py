@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.utils.quantity_display import (
     format_quantity_number,
     format_quantity_with_uom,
@@ -62,7 +63,9 @@ class QuantityDisplayFormattingTests(unittest.TestCase):
 class QuantityDisplayLabelTests(unittest.TestCase):
     def test_an_empty_label_leaves_the_bare_number_with_no_trailing_space_or_zero(self):
         # The condition panels default their label function to ``lambda _: ""``.
-        no_label = lambda _code: ""
+        def no_label(_code):
+            return ""
+
         self.assertEqual(
             format_quantity_with_uom(12.6, UOM_LINEAR_FEET, no_label), "13"
         )

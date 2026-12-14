@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.file_extensions import (
     CSV_EXTENSION,
     OSP_IMAGE_EXTENSIONS,

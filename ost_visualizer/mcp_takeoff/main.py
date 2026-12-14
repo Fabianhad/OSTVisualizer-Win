@@ -2,7 +2,8 @@ import argparse
 import logging
 import sys
 from pathlib import Path
-from typing import Optional, TextIO
+from typing import TextIO
+
 from ..application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_DIR_NAME,
     AI_TAKEOFF_OUTPUT_DIR_NAME,
@@ -54,9 +55,7 @@ def _configure_logging(directory: Path, level_name: str) -> logging.Logger:
     return LOGGER
 
 
-def main(
-    argv=None, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None
-) -> int:
+def main(argv=None, stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
     args = parse_args(argv)
     directory = app_data_dir()
     logger = _configure_logging(directory, args.log_level)

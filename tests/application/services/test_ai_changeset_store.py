@@ -3,7 +3,9 @@ import time
 import unittest
 import uuid
 from dataclasses import replace
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.services.ai_changeset_store import (
     MAX_CLOSED_CHANGESETS,
@@ -592,23 +594,27 @@ class ClosedPruningTests(StoreTestCase):
 
 class MonotonicExpiryTests(unittest.TestCase):
     def test_expiry_follows_the_monotonic_clock_not_the_wall_clock(self):
-        with patch.object(time, "monotonic", return_value=1000.0), patch.object(
-            time, "time", return_value=5_000_000.0
+        with (
+            patch.object(time, "monotonic", return_value=1000.0),
+            patch.object(time, "time", return_value=5_000_000.0),
         ):
             store = AiChangesetStore()
             proposals = AiChangesetProposals(store)
             added = proposals.add(_changeset())
-        with patch.object(
-            time, "monotonic", return_value=1000.0 + 1799.0
-        ), patch.object(time, "time", return_value=5_000_000.0 + 7200.0):
+        with (
+            patch.object(time, "monotonic", return_value=1000.0 + 1799.0),
+            patch.object(time, "time", return_value=5_000_000.0 + 7200.0),
+        ):
             self.assertEqual(proposals.get(added.uid).status, "proposed")
-        with patch.object(
-            time, "monotonic", return_value=1000.0 + 1799.0
-        ), patch.object(time, "time", return_value=5_000_000.0 - 7200.0):
+        with (
+            patch.object(time, "monotonic", return_value=1000.0 + 1799.0),
+            patch.object(time, "time", return_value=5_000_000.0 - 7200.0),
+        ):
             self.assertEqual(proposals.get(added.uid).status, "proposed")
-        with patch.object(
-            time, "monotonic", return_value=1000.0 + 1800.0
-        ), patch.object(time, "time", return_value=5_000_000.0):
+        with (
+            patch.object(time, "monotonic", return_value=1000.0 + 1800.0),
+            patch.object(time, "time", return_value=5_000_000.0),
+        ):
             self.assertEqual(proposals.get(added.uid).status, "expired")
 
 
@@ -668,7 +674,7 @@ class StateMachineTests(StoreTestCase):
         self.store.mark_undone(uid)
         return uid
 
-    CLOSED_MESSAGES = {
+    CLOSED_MESSAGES: ClassVar[dict] = {
         "proposed": "The changeset is still a proposal and cannot do that.",
         "pending_approval": "The changeset is waiting for approval and cannot do that.",
         "applying": "The changeset is being applied and cannot do that.",

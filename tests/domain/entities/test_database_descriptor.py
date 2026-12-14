@@ -1,5 +1,6 @@
 import json
 import unittest
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlAuthenticationMode,
@@ -96,7 +97,7 @@ class DatabaseDescriptorCreationPermissionAndNameTests(unittest.TestCase):
 
 
 def _sql_location(**overrides):
-    values = dict(server="localhost", database="OSTV_TEST")
+    values = {"server": "localhost", "database": "OSTV_TEST"}
     values.update(overrides)
     return SqlServerDatabaseLocation(**values)
 
@@ -135,6 +136,7 @@ class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
 
     def test_locations_and_descriptors_are_frozen(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.domain.entities.database_descriptor import (
             AccessDatabaseLocation,
         )
@@ -148,6 +150,7 @@ class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
 
     def test_location_has_no_credential_field_and_repr_names_every_field_value(self):
         import dataclasses
+
         from ost_visualizer.domain.entities.database_descriptor import (
             DatabaseBackend,
             SqlServerDatabaseLocation,
@@ -230,7 +233,7 @@ class DatabaseDescriptorAccessFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(
             TypeError, "^Database descriptor is not for SQL Server$"
         ):
-            descriptor.sql_location
+            _ = descriptor.sql_location
 
 
 class DatabaseDescriptorSqlFactoryTests(unittest.TestCase):
@@ -345,13 +348,15 @@ class DatabaseDescriptorSqlFactoryTests(unittest.TestCase):
             ("server", _sql_location(server="a|b", database="c")),
             ("padded", _sql_location(server=" s ", database=" d| ")),
         ):
-            with self.subTest(label=label):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
                     ValueError,
                     '^SQL Server connection details cannot contain the "[|]" '
                     "character without a database id.$",
-                ):
-                    DatabaseDescriptor.for_sql_server(location, schema_version=1)
+                ),
+            ):
+                DatabaseDescriptor.for_sql_server(location, schema_version=1)
 
     def test_ordinary_punctuation_still_derives_a_stable_id(self):
         sql = SqlAuthenticationMode.SQL_SERVER
@@ -595,11 +600,13 @@ class DatabaseDescriptorSerializationTests(unittest.TestCase):
         for value in (True, 1.0, "1", None, -1):
             payload = sql()
             payload["schema_version"] = value
-            with self.subTest(schema_version=value):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(schema_version=value),
+                self.assertRaisesRegex(
                     ValueError, "^Saved database schema version is invalid$"
-                ):
-                    DatabaseDescriptor.from_dict(payload)
+                ),
+            ):
+                DatabaseDescriptor.from_dict(payload)
         payload = sql()
         payload["schema_version"] = 0
         self.assertEqual(DatabaseDescriptor.from_dict(payload).schema_version, 0)
@@ -607,11 +614,13 @@ class DatabaseDescriptorSerializationTests(unittest.TestCase):
             for value in (1, "true", None):
                 payload = sql()
                 payload["location"][key] = value
-                with self.subTest(key=key, value=value):
-                    with self.assertRaisesRegex(
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(
                         ValueError, f"^Saved SQL Server {key} value is invalid$"
-                    ):
-                        DatabaseDescriptor.from_dict(payload)
+                    ),
+                ):
+                    DatabaseDescriptor.from_dict(payload)
 
     def test_timeouts_accept_one_through_their_maximum_and_reject_outside(self):
         for key, maximum in (
@@ -653,19 +662,23 @@ class DatabaseDescriptorNameValidationTests(unittest.TestCase):
         validate_sql_database_name("a" * 128)
         validate_sql_database_name("a b")
         for name in ("", "a" * 129, " lead", "trail ", " "):
-            with self.subTest(name=name):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(
                     ValueError,
                     "^Database names must be 1 to 128 characters without leading "
                     "or trailing spaces.$",
-                ):
-                    validate_sql_database_name(name)
+                ),
+            ):
+                validate_sql_database_name(name)
         for name in ("a\x00b", "a\nb", "a\x1fb"):
-            with self.subTest(name=name):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(
                     ValueError, "^Database name contains a control character.$"
-                ):
-                    validate_sql_database_name(name)
+                ),
+            ):
+                validate_sql_database_name(name)
         validate_sql_database_name("a\x7fb")
 
     def test_a_pipe_is_rejected_in_a_new_database_name_but_other_punctuation_is_not(
@@ -676,12 +689,14 @@ class DatabaseDescriptorNameValidationTests(unittest.TestCase):
                 validate_sql_database_name,
                 validate_sql_database_creation_name,
             ):
-                with self.subTest(name=name, validate=validate.__name__):
-                    with self.assertRaisesRegex(
+                with (
+                    self.subTest(name=name, validate=validate.__name__),
+                    self.assertRaisesRegex(
                         ValueError,
                         '^Database name cannot contain the "[|]" character.$',
-                    ):
-                        validate(name)
+                    ),
+                ):
+                    validate(name)
         for name in ("a.b", "a-b", "a%b", "a%7Cb", "a\\b", "a]b[", "a_b 1"):
             with self.subTest(name=name):
                 validate_sql_database_name(name)
@@ -689,11 +704,13 @@ class DatabaseDescriptorNameValidationTests(unittest.TestCase):
 
     def test_every_system_database_is_rejected_case_insensitively(self):
         for name in ("master", "MODEL", "MsDb", "tempdb", "TempDB"):
-            with self.subTest(name=name):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(
                     ValueError, "^A SQL Server system database cannot be used.$"
-                ):
-                    validate_sql_database_name(name)
+                ),
+            ):
+                validate_sql_database_name(name)
         validate_sql_database_name("master2")
         validate_sql_database_name("mastered")
 

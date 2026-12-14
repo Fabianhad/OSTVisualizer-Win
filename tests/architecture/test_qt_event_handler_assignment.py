@@ -4,6 +4,7 @@ not to an instance attribute. Subclass or use an event filter instead."""
 
 import ast
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _HANDLERS = frozenset(
@@ -44,9 +45,11 @@ def assigned_event_handlers(source: str) -> list[tuple[int, str]]:
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if isinstance(target, ast.Attribute) and target.attr in _HANDLERS:
-                found.append((node.lineno, ast.unparse(target)))
+        found.extend(
+            (node.lineno, ast.unparse(target))
+            for target in targets
+            if isinstance(target, ast.Attribute) and target.attr in _HANDLERS
+        )
     return found
 
 
@@ -56,14 +59,18 @@ class QtEventHandlerAssignmentTests(unittest.TestCase):
             assigned_event_handlers("edit.mousePressEvent = handler\n"),
             [(1, "edit.mousePressEvent")],
         )
-        self.assertEqual(assigned_event_handlers("def mousePressEvent(self, e): pass\n"), [])
+        self.assertEqual(
+            assigned_event_handlers("def mousePressEvent(self, e): pass\n"), []
+        )
 
     def test_production_code_assigns_no_qt_event_handler(self):
         offenders = []
         for path in sorted((REPO_ROOT / "ost_visualizer").rglob("*.py")):
             source = path.read_text(encoding="utf-8")
             for line, target in assigned_event_handlers(source):
-                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{line}: {target}")
+                offenders.append(
+                    f"{path.relative_to(REPO_ROOT).as_posix()}:{line}: {target}"
+                )
         self.assertEqual(offenders, [])
 
 

@@ -1,4 +1,5 @@
 from types import MappingProxyType
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CALLOUT,

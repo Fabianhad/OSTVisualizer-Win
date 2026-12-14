@@ -136,21 +136,22 @@ _BASE = (
         condition_uid="sloped",
         position=[200.0, 0.0, 260.0, 0.0, 260.0, 60.0, 200.0, 60.0],
     ),
-) + tuple(
-    Takeoff(uid=uid, condition_uid=uid, position=[400.0 + 60.0 * index, 300.0])
-    for index, uid in enumerate(_COUNT_UIDS)
+    *tuple(
+        Takeoff(uid=uid, condition_uid=uid, position=[400.0 + 60.0 * index, 300.0])
+        for index, uid in enumerate(_COUNT_UIDS)
+    ),
 )
 SHAPE_UIDS = tuple(takeoff.uid for takeoff in _BASE)
 SCENES = {
     "no negative": _BASE,
-    "other-type negative apart": _BASE
-    + (
+    "other-type negative apart": (
+        *_BASE,
         Takeoff(
             uid="n", condition_uid="other", position=[900.0, 900.0], is_negative=True
         ),
     ),
-    "same-type negative cutting the slab": _BASE
-    + (
+    "same-type negative cutting the slab": (
+        *_BASE,
         Takeoff(
             uid="n",
             condition_uid="hole",

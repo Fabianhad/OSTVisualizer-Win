@@ -2,6 +2,7 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+
 from ..infrastructure.app_paths import get_app_data_dir
 from .server import run_stdio_server
 

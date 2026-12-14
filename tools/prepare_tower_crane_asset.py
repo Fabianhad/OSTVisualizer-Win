@@ -30,24 +30,26 @@ in ``tools/tower_crane_kit.py``:
 """
 
 from __future__ import annotations
+
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import tower_crane_classic, tower_crane_liebherr
+from tools.tower_crane_kit import KIT_VERSION, MAX_BYTES, write_kit
 
 REPO = Path(__file__).resolve().parents[1]
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
-from tools import tower_crane_classic, tower_crane_liebherr  # noqa: E402
-from tools.tower_crane_kit import KIT_VERSION, MAX_BYTES, write_kit  # noqa: E402
 
 PROFILES = {
     profile.MODEL_ID: profile for profile in (tower_crane_classic, tower_crane_liebherr)
 }
 
 
-def kit_metadata(profile, build_kit_data: Dict) -> Dict:
+def kit_metadata(profile, build_kit_data: dict) -> dict:
     """The kit metadata: the model's identity and credit, then its layout."""
     return {
         "version": KIT_VERSION,
@@ -57,7 +59,7 @@ def kit_metadata(profile, build_kit_data: Dict) -> Dict:
     }
 
 
-def missing_source(model: str, source: Optional[Path] = None) -> Optional[str]:
+def missing_source(model: str, source: Path | None = None) -> str | None:
     """Why ``model`` cannot be built because its source file is not there,
     with where to download it, or None when the file is there."""
     profile = PROFILES[model]
@@ -66,13 +68,13 @@ def missing_source(model: str, source: Optional[Path] = None) -> Optional[str]:
         return None
     return (
         f"the {model} source model {path} is missing: download "
-        f"\"{profile.CREDIT['title']}\" from {profile.CREDIT['source_url']} and "
+        f'"{profile.CREDIT["title"]}" from {profile.CREDIT["source_url"]} and '
         f"save it as {path} (see assets/models/README.md)"
     )
 
 
 def build_kit(
-    model: str, source: Optional[Path] = None, target: Optional[Path] = None
+    model: str, source: Path | None = None, target: Path | None = None
 ) -> dict:
     """Build one model's kit and return the report."""
     profile = PROFILES[model]
@@ -85,7 +87,7 @@ def build_kit(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", choices=sorted(PROFILES) + ["all"], default="all")
+    parser.add_argument("--model", choices=[*sorted(PROFILES), "all"], default="all")
     parser.add_argument("--source", type=Path, default=None)
     parser.add_argument("--target", type=Path, default=None)
     args = parser.parse_args(argv)

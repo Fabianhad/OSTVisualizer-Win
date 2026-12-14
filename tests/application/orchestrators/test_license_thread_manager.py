@@ -1,7 +1,9 @@
 import logging
 import threading
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.application.orchestrators.license_thread_manager import (
     LicenseThreadManager,
 )
@@ -191,13 +193,15 @@ class LicenseThreadManagerTests(unittest.TestCase):
         manager = LicenseThreadManager(logging.getLogger("test"))
         self.addCleanup(manager.cleanup)
         calls = []
-        with patch.object(
-            threading.Thread, "start", side_effect=RuntimeError("no thread")
+        with (
+            patch.object(
+                threading.Thread, "start", side_effect=RuntimeError("no thread")
+            ),
+            self.assertRaisesRegex(RuntimeError, "no thread"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "no thread"):
-                manager.spawn_with_bridge(
-                    lambda: calls.append("operation"), object(), object()
-                )
+            manager.spawn_with_bridge(
+                lambda: calls.append("operation"), object(), object()
+            )
         self.assertEqual(manager._active_threads, [])
         manager.cleanup()
         with self.assertRaisesRegex(RuntimeError, "License operations have stopped"):
@@ -635,7 +639,7 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
             self.requests.append((callback, success, message))
 
     def manager(self):
-        import threading  # noqa: F401
+
         from ost_visualizer.application.orchestrators.license_thread_manager import (
             LicenseThreadManager,
         )
@@ -733,6 +737,7 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
     ):
         import inspect
         import threading
+
         from ost_visualizer.application.orchestrators.license_thread_manager import (
             LicenseThreadManager,
         )
@@ -1001,7 +1006,7 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
     class _InertThread:
         """Thread stand-in that never runs: spawn registers it and the test runs the captured target by hand."""
 
-        created = []
+        created: ClassVar[list] = []
 
         def __init__(self, target=None, daemon=None, name="inert"):
             self.target, self.daemon, self.name = target, daemon, name
@@ -1023,11 +1028,13 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
             with self.subTest(interrupt=kind.__name__):
                 manager = LicenseThreadManager(logging.getLogger("test"))
                 interrupt = kind("start interrupted")
-                with patch.object(threading.Thread, "start", side_effect=interrupt):
-                    with self.assertRaises(kind) as raised:
-                        manager.spawn_with_bridge(
-                            lambda: (True, "ok", None), object(), object()
-                        )
+                with (
+                    patch.object(threading.Thread, "start", side_effect=interrupt),
+                    self.assertRaises(kind) as raised,
+                ):
+                    manager.spawn_with_bridge(
+                        lambda: (True, "ok", None), object(), object()
+                    )
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(manager._active_threads, [])
                 self.assertIs(manager._closed, False)
@@ -1041,7 +1048,9 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
                 interrupt = kind("dispatch interrupted")
 
                 class Bridge:
-                    def request_callback(self, _callback, _success, _message):
+                    def request_callback(
+                        self, _callback, _success, _message, *, interrupt=interrupt
+                    ):
                         raise interrupt
 
                 manager = LicenseThreadManager(logging.getLogger("test"))
@@ -1052,9 +1061,11 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
                     )
                 (worker,) = self._InertThread.created
                 self.assertEqual(manager._active_threads, [worker])
-                with self.assertNoLogs("test"):
-                    with self.assertRaises(kind) as raised:
-                        worker.target()
+                with (
+                    self.assertNoLogs("test"),
+                    self.assertRaises(kind) as raised,
+                ):
+                    worker.target()
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(manager._active_threads, [])
 
@@ -1070,9 +1081,11 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
                 interrupted = self._Worker("interrupted", error=interrupt)
                 last = self._Worker("last")
                 manager._active_threads = [first, interrupted, last]
-                with self.assertNoLogs("test"):
-                    with self.assertRaises(kind) as raised:
-                        manager.cleanup(timeout=0.25)
+                with (
+                    self.assertNoLogs("test"),
+                    self.assertRaises(kind) as raised,
+                ):
+                    manager.cleanup(timeout=0.25)
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(
                     (
@@ -1093,9 +1106,11 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
         stuck = self._Worker("stuck", stays_alive=True)
         interrupt = KeyboardInterrupt("later join")
         manager._active_threads = [stuck, self._Worker("interrupted", error=interrupt)]
-        with self.assertLogs("test", level="WARNING") as logs:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                manager.cleanup(timeout=0.5)
+        with (
+            self.assertLogs("test", level="WARNING") as logs,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            manager.cleanup(timeout=0.5)
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(
             [record.getMessage() for record in logs.records],
@@ -1116,17 +1131,23 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
             broken_after,
             last,
         ]
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                manager.cleanup(timeout=0.25)
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            manager.cleanup(timeout=0.25)
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Error joining a license worker during cleanup;"
-                " the original KeyboardInterrupt is re-raised: join failed before",
-                "Error joining a license worker during cleanup;"
-                " the original KeyboardInterrupt is re-raised: join failed after",
+                (
+                    "Error joining a license worker during cleanup;"
+                    " the original KeyboardInterrupt is re-raised: join failed before"
+                ),
+                (
+                    "Error joining a license worker during cleanup;"
+                    " the original KeyboardInterrupt is re-raised: join failed after"
+                ),
             ],
         )
         self.assertEqual(
@@ -1146,15 +1167,19 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
             self._Worker("two", error=second),
             last,
         ]
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(KeyboardInterrupt) as raised:
-                manager.cleanup(timeout=0.25)
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            manager.cleanup(timeout=0.25)
         self.assertIs(raised.exception, first)
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "SystemExit while joining license worker two during cleanup after"
-                " KeyboardInterrupt; the original KeyboardInterrupt is re-raised"
+                (
+                    "SystemExit while joining license worker two during cleanup after"
+                    " KeyboardInterrupt; the original KeyboardInterrupt is re-raised"
+                )
             ],
         )
         self.assertIs(logs.records[0].exc_info[1], second)
@@ -1168,9 +1193,11 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
             self._Worker("one", error=RuntimeError("one")),
             self._Worker("two", error=ValueError("two")),
         ]
-        with self.assertNoLogs("test"):
-            with self.assertRaises(ExceptionGroup) as raised:
-                manager.cleanup()
+        with (
+            self.assertNoLogs("test"),
+            self.assertRaises(ExceptionGroup) as raised,
+        ):
+            manager.cleanup()
         self.assertEqual(
             [type(error) for error in raised.exception.exceptions],
             [RuntimeError, ValueError],

@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar
 
 ANNOTATION_TYPE_ARROW = "arrow"
 ANNOTATION_TYPE_CALLOUT = "callout"
@@ -18,8 +18,8 @@ ANNOTATION_TYPE_TEXT = "text"
 
 
 def annotation_rotation_index(
-    annotation_type: str, position: List[float]
-) -> Optional[int]:
+    annotation_type: str, position: list[float]
+) -> int | None:
     if annotation_type == ANNOTATION_TYPE_INK:
         return 0 if len(position) % 2 else None
     if annotation_type == ANNOTATION_TYPE_TEXT:
@@ -86,10 +86,10 @@ class BidAnnotation:
     annotation_type: str
     page_uid: str = ""
     layer_uid: str = ""
-    position: List[float] = field(default_factory=list)
+    position: list[float] = field(default_factory=list)
     color: str = "#FF0000"
     width: float = 1.0
-    properties: Dict[str, Any] = field(default_factory=dict)
+    properties: dict[str, Any] = field(default_factory=dict)
     visible: bool = True
 
     @property
@@ -149,7 +149,7 @@ class BidAnnotation:
         return self.annotation_type == ANNOTATION_TYPE_HIGHLIGHT
 
     @property
-    def hotlink_target_view_uid(self) -> Optional[str]:
+    def hotlink_target_view_uid(self) -> str | None:
         if not self.is_hotlink:
             return None
         val = self.properties.get("BidPageViewUID")
@@ -168,7 +168,7 @@ class BidAnnotation:
             return len(self.position) >= 4
         return len(self.position) >= 2
 
-    def get_line_coords(self) -> Optional[Tuple[float, float, float, float]]:
+    def get_line_coords(self) -> tuple[float, float, float, float] | None:
         if len(self.position) >= 4:
             return (
                 self.position[0],
@@ -178,7 +178,7 @@ class BidAnnotation:
             )
         return None
 
-    def get_bbox_ost(self) -> Optional[Tuple[float, float, float, float]]:
+    def get_bbox_ost(self) -> tuple[float, float, float, float] | None:
         pos = self.position
         if self.is_text and len(pos) >= 4:
             cx, cy, w, h = pos[0], pos[1], pos[2], pos[3]
@@ -203,7 +203,7 @@ class BidAnnotation:
 
     def get_oval_geometry_ost(
         self,
-    ) -> Optional[Tuple[float, float, float, float, float]]:
+    ) -> tuple[float, float, float, float, float] | None:
         if not self.is_oval or len(self.position) < 4:
             return None
         x1, y1, x2, y2 = self.position[:4]

@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 from unittest.mock import Mock
+
+import tests.application.services.test_project_write_service as parity
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
@@ -25,7 +27,6 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-import tests.application.services.test_project_write_service as parity
 from tests.helpers.mdb.operations import (
     _SqliteCursorWrapper,
     _SqliteDuplicateOps,
@@ -68,8 +69,8 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
             get_all_takeoffs=self.takeoffs,
         )
         self.service._mutation_executor = SimpleNamespace(
-            verify_plan_items_exist=lambda *args, **kwargs: MdbWriter.verify_plan_items_exist(
-                self.ops, *args, **kwargs
+            verify_plan_items_exist=lambda *args, **kwargs: (
+                MdbWriter.verify_plan_items_exist(self.ops, *args, **kwargs)
             )
         )
         self.service._save_takeoffs_area = SimpleNamespace(
@@ -243,18 +244,18 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
                 payload.takeoff_ownership,
             ),
         ):
-            with self.subTest(label=label):
-                with self.assertRaisesRegex(
-                    ValueError, "cover every validation target"
-                ):
-                    MdbWriter.verify_plan_items_exist(
-                        self.ops,
-                        "database.mdb",
-                        "7",
-                        targets,
-                        [],
-                        takeoff_ownership=ownership,
-                    )
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, "cover every validation target"),
+            ):
+                MdbWriter.verify_plan_items_exist(
+                    self.ops,
+                    "database.mdb",
+                    "7",
+                    targets,
+                    [],
+                    takeoff_ownership=ownership,
+                )
         self.assertEqual(self.snapshot(), before)
 
     def test_late_group_failure_rolls_back_earlier_group(self):
@@ -380,9 +381,8 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
         self.service._sql_collaboration_provider = lambda: SimpleNamespace(
             queue_request=lambda *args: queued.append(args) or 1
         )
-        resources = tuple(
-            ResourceRef("takeoff", str(uid), 7) for uid in (10, 11, 12, 13)
-        ) + (
+        resources = (
+            *tuple(ResourceRef("takeoff", str(uid), 7) for uid in (10, 11, 12, 13)),
             ResourceRef("area", "3", 7),
         )
         current_versions = {
@@ -708,7 +708,9 @@ class PlanPropertyDeclarationAndLockTests(unittest.TestCase):
         self.assertEqual(len(self.capture().takeoff_ownership), 4)
         for current in (BidRef("database.mdb", "8"), None):
             with self.subTest(current=current):
-                self.service._project_data.get_current_bid_ref = lambda: current
+                self.service._project_data.get_current_bid_ref = (
+                    lambda *, current=current: current
+                )
                 with self.assertRaisesRegex(ValueError, "no longer owns the current"):
                     self.capture()
 

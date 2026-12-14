@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 from .file_state import normalize_path
 from .identity_refs import BidRef
 
@@ -11,7 +13,7 @@ class HierarchyPageInfo:
     name: str
     sheet_no: str = ""
     sequence: int = 0
-    image_path: Optional[str] = None
+    image_path: str | None = None
     width: float = 0.0
     height: float = 0.0
     scale_factor1: float = 1.0
@@ -26,9 +28,9 @@ class HierarchyPageInfo:
 class HierarchyFolderInfo:
     name: str
     description: str = ""
-    parent_uid: Optional[str] = None
-    pages: List[HierarchyPageInfo] = field(default_factory=list)
-    subfolders: Dict[str, HierarchyFolderInfo] = field(default_factory=dict)
+    parent_uid: str | None = None
+    pages: list[HierarchyPageInfo] = field(default_factory=list)
+    subfolders: dict[str, HierarchyFolderInfo] = field(default_factory=dict)
 
 
 @dataclass
@@ -37,27 +39,27 @@ class HierarchyBidInfo:
     name: str = ""
     job_id: str = ""
     bid_no: int = 0
-    bid_date: Optional[Any] = None
+    bid_date: Any | None = None
     notes: str = ""
     status: str = ""
-    status_uid: Optional[str] = None
+    status_uid: str | None = None
     estimator: str = ""
     page_count: int = 0
     condition_count: int = 0
     measure_base: int = 0
     takeoff_increments: float = 1.0
-    orig_bid_project_uid: Optional[str] = None
+    orig_bid_project_uid: str | None = None
     copy_from_bid_no: int = 0
-    copy_timestamp: Optional[Any] = None
-    folders: Dict[str, HierarchyFolderInfo] = field(default_factory=dict)
-    pages_without_folder: List[HierarchyPageInfo] = field(default_factory=list)
+    copy_timestamp: Any | None = None
+    folders: dict[str, HierarchyFolderInfo] = field(default_factory=dict)
+    pages_without_folder: list[HierarchyPageInfo] = field(default_factory=list)
 
 
 @dataclass
 class HierarchyProjectInfo:
     name: str
     description: str = ""
-    bids: List[HierarchyBidInfo] = field(default_factory=list)
+    bids: list[HierarchyBidInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -66,20 +68,20 @@ class HierarchyFileEntry:
     created_at: float = 0.0
     display_name: str = ""
     database_name: str = ""
-    bid_projects: Dict[str, HierarchyProjectInfo] = field(default_factory=dict)
-    orphan_bids: List[HierarchyBidInfo] = field(default_factory=list)
+    bid_projects: dict[str, HierarchyProjectInfo] = field(default_factory=dict)
+    orphan_bids: list[HierarchyBidInfo] = field(default_factory=list)
 
 
 @dataclass
 class HierarchyData:
-    loaded_files: List[HierarchyFileEntry] = field(default_factory=list)
+    loaded_files: list[HierarchyFileEntry] = field(default_factory=list)
 
-    def find_bid_info(self, bid_ref: BidRef) -> Optional[HierarchyBidInfo]:
+    def find_bid_info(self, bid_ref: BidRef) -> HierarchyBidInfo | None:
         return self.find_bid_info_for_file(bid_ref.bid_uid, bid_ref.file_path)
 
     def find_bid_info_for_file(
         self, bid_uid: str, file_path: str
-    ) -> Optional[HierarchyBidInfo]:
+    ) -> HierarchyBidInfo | None:
         if not bid_uid or not file_path:
             return None
         for file_entry in self.loaded_files:
@@ -94,7 +96,7 @@ class HierarchyData:
                     return bid
         return None
 
-    def find_bid_uid_for_page(self, page_uid: str, file_path: str) -> Optional[str]:
+    def find_bid_uid_for_page(self, page_uid: str, file_path: str) -> str | None:
         if not page_uid or not file_path:
             return None
         for file_entry in self.loaded_files:
@@ -125,8 +127,8 @@ class HierarchyData:
         return False
 
     def find_file_path_for_project(
-        self, project_uid: str, preferred_file_path: Optional[str] = None
-    ) -> Optional[str]:
+        self, project_uid: str, preferred_file_path: str | None = None
+    ) -> str | None:
         if not project_uid:
             return None
         matched_file_path = None
@@ -150,7 +152,7 @@ class HierarchyData:
 
     @staticmethod
     def _folders_have_page(
-        folders: Dict[str, HierarchyFolderInfo], page_uid: str
+        folders: dict[str, HierarchyFolderInfo], page_uid: str
     ) -> bool:
         for folder in folders.values():
             if any(p.uid == page_uid for p in folder.pages):

@@ -3,23 +3,16 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
-from ost_visualizer.application.services.page_load_strategy_service import (
-    LoadStrategy,
-    PageLoadStrategyService,
+from PySide6 import QtCore, QtTest
+from PySide6.QtWidgets import (
+    QApplication,
 )
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
@@ -29,50 +22,16 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
-    PlanSurfaceAccessState,
+)
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_SELECT,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
-from ost_visualizer.presentation.modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_PASTE_BACKOUT,
-    CURSOR_MODE_PLACE,
-    CURSOR_MODE_SELECT,
-)
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
 from tests.helpers.qt_leaks import guard_top_level_widgets
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
-    FakeColorService,
-    FakeCoordinateSystem,
     FakeLinearGeometry,
     FakeLoadCoordinator,
     FakeRenderingService,
@@ -171,7 +130,7 @@ class PlanSelectionSidebarWorkflowTests(unittest.TestCase):
                 page,
                 page_takeoffs,
                 conditions,
-                {uid: "#000000" for uid in conditions},
+                dict.fromkeys(conditions, "#000000"),
                 page_area_selections={page.uid: "area-1"},
             )
         )
@@ -377,7 +336,7 @@ class PlanSelectionSidebarWorkflowTests(unittest.TestCase):
                 page,
                 page_takeoffs,
                 conditions,
-                {uid: "#000000" for uid in conditions},
+                dict.fromkeys(conditions, "#000000"),
                 page_area_selections={page.uid: "area-1"},
             )
         )

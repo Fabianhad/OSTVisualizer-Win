@@ -1,16 +1,15 @@
 import re
 import weakref
 from dataclasses import dataclass
-from typing import Dict, Tuple, Union
+
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 from shiboken6 import isValid
+
 from ..configurators.window_configurator import resource_path
 
 _FILL_RE = re.compile(r'fill="[^"]*"')
-_ICON_CACHE: Dict[Tuple[str, str], QtGui.QIcon] = {}
-ThemedIconTarget = Union[
-    QtGui.QAction, QtWidgets.QAbstractButton, QtWidgets.QTreeWidgetItem
-]
+_ICON_CACHE: dict[tuple[str, str], QtGui.QIcon] = {}
+ThemedIconTarget = QtGui.QAction | QtWidgets.QAbstractButton | QtWidgets.QTreeWidgetItem
 ThemedIconTargetRef = weakref.ReferenceType[ThemedIconTarget]
 
 
@@ -22,7 +21,7 @@ class _IconBinding:
     column: int | None = None
 
 
-_REGISTRY: Dict[Tuple[int, int | None], _IconBinding] = {}
+_REGISTRY: dict[tuple[int, int | None], _IconBinding] = {}
 
 
 def _discard_dead_targets() -> None:
@@ -41,7 +40,7 @@ def current_text_hex() -> str:
 
 
 def recolor_svg(svg_path: str, hex_color: str) -> bytes:
-    with open(svg_path, "r", encoding="utf-8") as f:
+    with open(svg_path, encoding="utf-8") as f:
         svg_text = f.read()
     recolored = _FILL_RE.sub(f'fill="{hex_color}"', svg_text)
     return recolored.encode("utf-8")

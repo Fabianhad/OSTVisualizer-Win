@@ -3,6 +3,12 @@ import unittest
 from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QMouseEvent, QResizeEvent, QWheelEvent
+from shiboken6 import delete, isValid
+
+import tests.integration.surfaces.test_presentation as presentation_tests
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.pan_sidebar import PanSidebar
@@ -11,11 +17,6 @@ from ost_visualizer.presentation.utils.minimap_geometry import (
     center_for_click,
     scene_to_map_rect,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtCore import QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import QMouseEvent, QResizeEvent, QWheelEvent
-from shiboken6 import delete, isValid
-import tests.integration.surfaces.test_presentation as presentation_tests
 
 BID_REF = BidRef("bid.mdb", "1")
 
@@ -1133,7 +1134,7 @@ class PageShapeTests(PanSidebarTestCase):
         for flips in ({"flip_x": True}, {"flip_y": True}):
             with self.subTest(flips=flips):
                 self.sidebar.unbind_plan_view()
-                self.load(make_page(f"flip-{len(flips)}-{list(flips)[0]}", **flips))
+                self.load(make_page(f"flip-{len(flips)}-{next(iter(flips))}", **flips))
                 self.assert_usable()
                 self.drag_across()
                 self.assert_usable()

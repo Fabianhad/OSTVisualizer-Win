@@ -2,6 +2,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+
 import tests.integration.mdb.text_style_support as access_fixtures
 from tests.helpers import skips
 
@@ -30,6 +31,7 @@ class TextAnnotationAccessRoundtripTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=environment,
+                check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return

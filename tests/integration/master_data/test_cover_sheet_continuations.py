@@ -1,12 +1,14 @@
 import unittest
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
-from PySide6 import QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -25,7 +27,7 @@ class NestedParentCompletionTests(unittest.TestCase):
                     with self.subTest(kind=kind, closed=closed, success=success):
                         callbacks = []
 
-                        def queue(changes, completed):
+                        def queue(changes, completed, *, callbacks=callbacks):
                             callbacks.append(completed)
                             return True
 
@@ -66,7 +68,16 @@ class NestedParentCompletionTests(unittest.TestCase):
                         )
                         executed = []
 
-                        def exercise(child):
+                        def exercise(
+                            child,
+                            *,
+                            callbacks=callbacks,
+                            closed=closed,
+                            executed=executed,
+                            kind=kind,
+                            parent=parent,
+                            success=success,
+                        ):
                             executed.append(child)
                             child.tree.setCurrentItem(child.tree.topLevelItem(0))
                             if kind == "employee":
@@ -161,7 +172,7 @@ class NestedParentCompletionTests(unittest.TestCase):
                         save_bid_areas_fn=lambda changes: {},
                     )
 
-                    def refresh():
+                    def refresh(*, parent=parent):
                         parent.edit_project_name.setText("Reloaded")
                         return True
 
@@ -169,7 +180,14 @@ class NestedParentCompletionTests(unittest.TestCase):
                     parent._refresh_fn = refresh_spy
                     executed = []
 
-                    def exercise(child):
+                    def exercise(
+                        child,
+                        *,
+                        accepted=accepted,
+                        closed=closed,
+                        executed=executed,
+                        parent=parent,
+                    ):
                         executed.append(child)
                         child.tree.topLevelItem(0).setText(0, "Saved Area")
                         self.assertTrue(child.flush_pending_save())

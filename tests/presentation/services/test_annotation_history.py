@@ -6,7 +6,7 @@ page scales and BidRef are the real domain entities.
 
 import inspect
 import unittest
-from dataclasses import replace
+
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
@@ -15,9 +15,9 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.presentation.services.annotation_history import (
+    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
     AnnotationHistoryBinding,
     AnnotationHistoryDependencyError,
-    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
     capture_annotation_page_scales,
     capture_annotation_targets,
     capture_hotlink_view_dependencies,
@@ -179,9 +179,11 @@ class CaptureAndResolveTests(unittest.TestCase):
             "same uid other kind": (_Data([_ann("a1", "text", "p1")]), _target("a1")),
         }
         for label, (data, target) in cases.items():
-            with self.subTest(label):
-                with self.assertRaisesRegex(ValueError, "no longer owns its Page"):
-                    resolve_annotation_updates(data, updates, {("a1", "rect"): target})
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(ValueError, "no longer owns its Page"),
+            ):
+                resolve_annotation_updates(data, updates, {("a1", "rect"): target})
 
     def test_resolve_validates_every_target_before_returning(self):
         data = _Data([_ann("a1", "rect", "p1")])
@@ -306,13 +308,15 @@ class HotlinkDependencyTests(unittest.TestCase):
     def test_resolve_refuses_when_the_current_bid_is_not_the_captured_bid(self):
         dependency = _target("5", "namedview", "p1")
         for bid in (BidRef("other.mdb", "7"), BidRef("bid.mdb", "8"), None):
-            with self.subTest(bid=bid):
-                with self.assertRaises(AnnotationHistoryDependencyError):
-                    resolve_hotlink_view_targets(
-                        _Data([_ann("5", "namedview", "p1")], bid=bid),
-                        [self.link("a", "5")],
-                        (dependency,),
-                    )
+            with (
+                self.subTest(bid=bid),
+                self.assertRaises(AnnotationHistoryDependencyError),
+            ):
+                resolve_hotlink_view_targets(
+                    _Data([_ann("5", "namedview", "p1")], bid=bid),
+                    [self.link("a", "5")],
+                    (dependency,),
+                )
 
     def test_resolve_accepts_a_view_only_when_type_uid_and_page_all_match(self):
         dependency = _target("5", "namedview", "p1")
@@ -322,11 +326,11 @@ class HotlinkDependencyTests(unittest.TestCase):
             _ann("6", "namedview", "p1"),
             _ann("5", "namedview", "p3"),
         ):
-            with self.subTest(annotation=annotation):
-                with self.assertRaises(AnnotationHistoryDependencyError):
-                    resolve_hotlink_view_targets(
-                        _Data([annotation]), [item], (dependency,)
-                    )
+            with (
+                self.subTest(annotation=annotation),
+                self.assertRaises(AnnotationHistoryDependencyError),
+            ):
+                resolve_hotlink_view_targets(_Data([annotation]), [item], (dependency,))
         (resolved,) = resolve_hotlink_view_targets(
             _Data([_ann("5", "namedview", "p1")]), [item], (dependency,)
         )
@@ -393,7 +397,7 @@ class AnnotationHistoryBindingTests(unittest.TestCase):
             binding.updates([("a1", "rect", [1]), ("a2", "rect", [2])]),
             [("r1", "rect", [1]), ("a2", "rect", [2])],
         )
-        self.assertEqual(binding.keys(), [("r1", "rect"), ("a2", "rect")])
+        self.assertEqual(binding.target_keys(), [("r1", "rect"), ("a2", "rect")])
 
     def test_updates_refuse_when_an_annotation_left_its_page(self):
         binding, data, _undo = self.binding()
@@ -402,7 +406,7 @@ class AnnotationHistoryBindingTests(unittest.TestCase):
             binding.updates([("a1", "rect", [1])])
 
     def test_specs_rescale_each_spec_to_its_own_target_page(self):
-        binding, data, _undo = self.binding(
+        binding, _data, _undo = self.binding(
             captured_scales={"p1": (1.0, 1.0), "p2": (1.0, 1.0)}
         )
         specs = [

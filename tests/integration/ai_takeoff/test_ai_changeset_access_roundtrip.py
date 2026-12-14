@@ -1,30 +1,23 @@
 import unittest
+import uuid
 from pathlib import Path
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import (
     AiChangesetUndoPlan,
     AiChangesetWritePlan,
     AiScaleUndoPlan,
     AiTakeoffWrite,
 )
-from ost_visualizer.application.dtos.create_condition_spec_dto import (
-    CreateConditionSpec,
-)
-from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.services.condition_quantity_service import (
-    compute_page_quantities,
-)
-from ost_visualizer.domain.services.uom_service import (
-    CALC_AREA,
-    CALC_AREA_VOLUME,
-    UOM_CUBIC_YARDS,
-    UOM_SQUARE_FEET,
-)
-import uuid
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
+from ost_visualizer.application.dtos.create_condition_spec_dto import (
+    CreateConditionSpec,
+)
+from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
@@ -39,6 +32,16 @@ from ost_visualizer.domain.entities.ai_changeset import (
     ProposedCondition,
     ProposedTakeoff,
 )
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.services.condition_quantity_service import (
+    compute_page_quantities,
+)
+from ost_visualizer.domain.services.uom_service import (
+    CALC_AREA,
+    CALC_AREA_VOLUME,
+    UOM_CUBIC_YARDS,
+    UOM_SQUARE_FEET,
+)
 from ost_visualizer.presentation.services.ai_changeset_applier import (
     AiChangesetApplier,
 )
@@ -47,7 +50,6 @@ from ost_visualizer.presentation.services.ai_undo_refusal_notice import (
     AiUndoRefusalNotice,
 )
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from PySide6 import QtWidgets
 from tests.integration.ai_takeoff.access_app_support import (
     configured_app,
     dump_tables,
@@ -103,7 +105,7 @@ class AiChangesetAccessRoundTripTests(unittest.TestCase):
         before = dump_tables(self.db_path)
         with configured_app(self.home, self.db_path, self.bid_uid) as (
             container,
-            bid_ref,
+            _bid_ref,
         ):
             write_service = container.get("project_write_service")
             project = container.get("project_data_service")
@@ -417,7 +419,7 @@ class AiChangesetApplierAccessTests(unittest.TestCase):
             container,
             bid_ref,
         ):
-            store, proposals, undo, applier = self.harness(container, bid_ref)
+            store, proposals, _undo, applier = self.harness(container, bid_ref)
             uid, record = self.apply(store, proposals, applier, self.changeset())
             write_service = container.get("project_write_service")
             inserted = write_service.insert_takeoffs_result(

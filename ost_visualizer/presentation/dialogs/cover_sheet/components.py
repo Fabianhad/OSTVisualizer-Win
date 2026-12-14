@@ -1,5 +1,7 @@
 import logging
+
 from PySide6 import QtCore, QtWidgets
+
 from ...texts import (
     COVER_SHEET_COMPONENTS_LABEL_TIME_AM,
     COVER_SHEET_COMPONENTS_LABEL_TIME_PM,
@@ -165,7 +167,6 @@ class PlanTreeWidget(QtWidgets.QTreeWidget):
                         target_idx if drop_pos == _AboveItem else target_idx + 1
                     )
             for item in moved_items:
-                item_data = item.data(0, self._ITEM_ROLE)
                 old_parent = item.parent()
                 if old_parent:
                     old_idx = old_parent.indexOfChild(item)
@@ -192,12 +193,11 @@ class PlanTreeWidget(QtWidgets.QTreeWidget):
                     else:
                         new_parent.addChild(item)
                     new_parent.setExpanded(True)
+                elif insert_index is not None:
+                    self.insertTopLevelItem(insert_index, item)
+                    insert_index += 1
                 else:
-                    if insert_index is not None:
-                        self.insertTopLevelItem(insert_index, item)
-                        insert_index += 1
-                    else:
-                        self.addTopLevelItem(item)
+                    self.addTopLevelItem(item)
             if self.on_items_moved:
                 self.on_items_moved(moved_items)
         except Exception:
@@ -228,7 +228,10 @@ class PlanTreeWidget(QtWidgets.QTreeWidget):
             return False
         for item in self._drag_items:
             item_data = item.data(0, self._ITEM_ROLE) or ()
-            if item_data and item_data[0] in ("folder", "new_folder"):
-                if self._is_ancestor(item, target):
-                    return False
+            if (
+                item_data
+                and item_data[0] in ("folder", "new_folder")
+                and self._is_ancestor(item, target)
+            ):
+                return False
         return True

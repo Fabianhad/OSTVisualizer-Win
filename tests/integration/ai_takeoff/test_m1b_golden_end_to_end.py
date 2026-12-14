@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.entities.database_descriptor import DatabaseDescriptor
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
@@ -18,7 +20,6 @@ from ost_visualizer.mcp_takeoff.pipe_client import TakeoffPipeClient
 from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy
 from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.services.ai_takeoff_bridge import TakeoffCommandBridge
-from PySide6 import QtCore, QtWidgets
 from tests.integration.ai_takeoff.access_app_support import (
     dump_tables,
     run_in_access_child,
@@ -183,8 +184,11 @@ F2 = GoldenFixture(
 )
 F3 = GoldenFixture(
     "F3",
-    [(100.0, 200.0, 250.0, 200.0), (250.0 + F3_GAP_PTS, 200.0, 460.0, 200.0)]
-    + _ring_lines(F1_OUTER)[1:],
+    [
+        (100.0, 200.0, 250.0, 200.0),
+        (250.0 + F3_GAP_PTS, 200.0, 460.0, 200.0),
+        *_ring_lines(F1_OUTER)[1:],
+    ],
     F1_OUTER,
     [],
     (280.0, 792.0 - 335.0),
@@ -197,8 +201,11 @@ F3 = GoldenFixture(
 )
 F4 = GoldenFixture(
     "F4",
-    _ring_lines(F1_OUTER)
-    + [(280.0, 200.0, 280.0, 300.0), (280.0, 300.0 + F4_GAP_PTS, 280.0, 470.0)],
+    [
+        *_ring_lines(F1_OUTER),
+        (280.0, 200.0, 280.0, 300.0),
+        (280.0, 300.0 + F4_GAP_PTS, 280.0, 470.0),
+    ],
     F1_OUTER,
     [],
     (200.0, 792.0 - 335.0),
@@ -418,7 +425,7 @@ class M1bGoldenEndToEndTests(unittest.TestCase):
                 fixture.polygon_tol_in,
             )
             self.assertEqual(len(holes), len(fixture.holes))
-            for hole, expected in zip(holes, fixture.holes):
+            for hole, expected in zip(holes, fixture.holes, strict=False):
                 self.assertLessEqual(
                     hausdorff(_pairs(hole.position), _to_ost(expected)),
                     fixture.polygon_tol_in,

@@ -2,10 +2,11 @@ import dataclasses
 import hashlib
 import unittest
 from unittest import mock
-from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
+
 from ost_visualizer.application.dtos import (
     collaboration_resource_catalog as catalog_module,
 )
+from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     AREA_RESOURCE_TYPES,
     BID_CONTENT_ENTITY_RESOURCE_TYPES,
@@ -18,8 +19,8 @@ from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     MASTER_DATA_RESOURCE_TYPES,
     SUPPORTED_REMOTE_RESOURCE_TYPES,
     CollaborationResourceFamily,
-    coalesced_resource_type,
     annotation_resource_id,
+    coalesced_resource_type,
     parse_annotation_resource_id,
     resource_definition,
     resource_families_affect_page,
@@ -73,14 +74,17 @@ class CollaborationResourceCatalogCollaborationTests(unittest.TestCase):
         self.assertEqual(annotation_resource_id("oval", "7"), "oval/7")
         self.assertEqual(parse_annotation_resource_id("rect/7"), ("rect", "7"))
         for invalid in ("", "rect", "/7", "rect/"):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(
-                ValueError, "identity"
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(ValueError, "identity"),
             ):
                 parse_annotation_resource_id(invalid)
         for annotation_type, uid in (("", "7"), ("rect", ""), (None, "7")):
-            with self.subTest(annotation_type=annotation_type, uid=uid):
-                with self.assertRaisesRegex(ValueError, "identity"):
-                    annotation_resource_id(annotation_type, uid)
+            with (
+                self.subTest(annotation_type=annotation_type, uid=uid),
+                self.assertRaisesRegex(ValueError, "identity"),
+            ):
+                annotation_resource_id(annotation_type, uid)
 
     def test_affected_page_classification_distinguishes_unknown_empty_and_unrelated(
         self,
@@ -406,9 +410,11 @@ class AnnotationResourceIdentityMessageTests(unittest.TestCase):
     def test_malformed_identities_use_the_exact_identity_message(self):
         message = "^Invalid annotation collaboration resource identity$"
         for bad in ("", "rect", "rect/", "/7", "/", None, 7):
-            with self.subTest(bad=bad):
-                with self.assertRaisesRegex(ValueError, message):
-                    parse_annotation_resource_id(bad)
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                parse_annotation_resource_id(bad)
         for bad_type, bad_uid in (
             ("", "7"),
             ("rect", ""),
@@ -416,9 +422,11 @@ class AnnotationResourceIdentityMessageTests(unittest.TestCase):
             ("rect", None),
             ("", ""),
         ):
-            with self.subTest(type=bad_type, uid=bad_uid):
-                with self.assertRaisesRegex(ValueError, message):
-                    annotation_resource_id(bad_type, bad_uid)
+            with (
+                self.subTest(type=bad_type, uid=bad_uid),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                annotation_resource_id(bad_type, bad_uid)
         self.assertEqual(annotation_resource_id(5, 6), "5/6")
         self.assertEqual(
             parse_annotation_resource_id(annotation_resource_id("rect", "a/b")),
@@ -449,9 +457,8 @@ class CollaborationResourceCatalogLookupTests(unittest.TestCase):
         # Only a missing key is translated; a caller bug (unhashable value)
         # keeps its own TypeError instead of being masked as an unknown type.
         for bad in (["condition"], {"condition"}):
-            with self.subTest(bad=bad):
-                with self.assertRaises(TypeError):
-                    resource_definition(bad)
+            with self.subTest(bad=bad), self.assertRaises(TypeError):
+                resource_definition(bad)
 
     def test_derived_groupings_are_immutable_containers(self):
         import types

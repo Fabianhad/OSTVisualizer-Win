@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional
+
 from ..entities.file_state import FileEntry, FileState, deduplicate_entries
 from ..repositories.i_file_state_repository import IFileStateRepository
 
@@ -8,7 +8,7 @@ class FileStateAggregate:
     def __init__(
         self,
         repository: IFileStateRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.repository = repository
@@ -36,12 +36,12 @@ class FileStateAggregate:
             raise
 
     @property
-    def file_entries(self) -> List[FileEntry]:
+    def file_entries(self) -> list[FileEntry]:
         return [
             entry.with_checked(entry.is_checked) for entry in self._state.file_entries
         ]
 
-    def update_entries(self, file_entries: List[FileEntry]) -> None:
+    def update_entries(self, file_entries: list[FileEntry]) -> None:
         state = FileState(
             file_entries=[
                 entry.with_checked(entry.is_checked)

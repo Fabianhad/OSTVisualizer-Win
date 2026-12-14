@@ -5,26 +5,27 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
     INCHES_PER_METRE,
     TowerCranePlacement,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.components.section_cut_controls import (
     SectionCutControls,
 )
 from ost_visualizer.presentation.components.tower_crane_toggle import TowerCraneToggle
-from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
+from ost_visualizer.presentation.texts import TOWER_CRANE_TOGGLE_LABEL
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     TowerCraneKit,
     tower_crane_catalog,
     tower_crane_kit,
     tower_crane_layout,
 )
-from ost_visualizer.presentation.texts import TOWER_CRANE_TOGGLE_LABEL
-from PySide6 import QtWidgets
 from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
 
 _MODULE = "ost_visualizer.presentation.components.mesh_view"
@@ -205,13 +206,16 @@ class OpenGLViewerTowerCraneTests(unittest.TestCase):
         for error in (OSError("missing"), ValueError("bad glb")):
             with self.subTest(error=type(error).__name__):
                 self.viewer._tower_crane_kits_loaded = {}
-                with patch.object(
-                    TowerCraneKit,
-                    "read_bytes",
-                    autospec=True,
-                    side_effect=error if isinstance(error, OSError) else None,
-                    return_value=tower_crane_kit("classic").read_bytes(),
-                ), self.assertLogs(_MODULE, "WARNING") as logs:
+                with (
+                    patch.object(
+                        TowerCraneKit,
+                        "read_bytes",
+                        autospec=True,
+                        side_effect=error if isinstance(error, OSError) else None,
+                        return_value=tower_crane_kit("classic").read_bytes(),
+                    ),
+                    self.assertLogs(_MODULE, "WARNING") as logs,
+                ):
                     if isinstance(error, ValueError):
                         self.renderer.instanced_model_error = error
                     self._apply([_crane("t1")])
@@ -232,9 +236,10 @@ class OpenGLViewerTowerCraneTests(unittest.TestCase):
                 raise KeyError("trolley_rope")
             return real(spec)
 
-        with patch(
-            f"{_MODULE}.tower_crane_layout", side_effect=layout
-        ), self.assertLogs(_MODULE, "WARNING") as logs:
+        with (
+            patch(f"{_MODULE}.tower_crane_layout", side_effect=layout),
+            self.assertLogs(_MODULE, "WARNING") as logs,
+        ):
             self._apply([_crane("t1", spec=LIEBHERR), _crane("t2")])
         self.assertIn("could not be laid out", logs.output[0])
         self.assertEqual(self.viewer.tower_crane_count(), 1)

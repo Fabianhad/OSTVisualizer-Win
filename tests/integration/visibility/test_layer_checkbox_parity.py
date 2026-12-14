@@ -3,18 +3,11 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.layer import BidLayer
-from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
-from ost_visualizer.presentation.dialogs.layers_dialog import (
-    LayersDialog as MasterLayersDialog,
-    LayersDialogMode,
-)
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtTest import QTest
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
+
+from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterLayersDialog as _master_data_support_MasterLayersDialog,

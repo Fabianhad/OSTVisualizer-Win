@@ -1,5 +1,5 @@
-from typing import List, Optional, Set
 from PySide6 import QtCore, QtWidgets
+
 from ...domain.entities.cover_sheet import JobStatus
 from ..config import (
     JOB_STATUSES_BUTTON_WIDTH,
@@ -9,10 +9,6 @@ from ..config import (
     RELAXED_SPACING,
 )
 from ..dtos.picker_dialog_result_dto import PickerDialogResult
-from ..utils.dialog import BasePickerDialog, ItemRecord
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
 from ..texts import (
     JOB_STATUSES_DIALOG_BUTTON_MOVE_DOWN,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_UP,
@@ -23,6 +19,10 @@ from ..texts import (
     JOB_STATUSES_DIALOG_TITLE_DELETE_JOB_STATUS,
     JOB_STATUSES_DIALOG_TITLE_JOB_STATUSES,
 )
+from ..utils.dialog import BasePickerDialog, ItemRecord
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "job_statuses"
 
@@ -44,11 +44,11 @@ class JobStatusesDialog(BasePickerDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        job_statuses: Optional[List[JobStatus]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        job_statuses: list[JobStatus] | None = None,
         selected_uid: str = "",
-        used_job_status_uids: Optional[Set[str]] = None,
-        initial_name: Optional[str] = None,
+        used_job_status_uids: set[str] | None = None,
+        initial_name: str | None = None,
         save_fn=None,
         save_async_fn=None,
         menu_mode: bool = False,
@@ -146,7 +146,7 @@ class JobStatusesDialog(BasePickerDialog):
             "is_new": True,
         }
 
-    def _record_by_uid(self, uid: str) -> Optional[_StatusRecord]:
+    def _record_by_uid(self, uid: str) -> _StatusRecord | None:
         for status in self._items:
             if status["uid"] == uid:
                 return status
@@ -178,7 +178,7 @@ class JobStatusesDialog(BasePickerDialog):
         self.btn_move_down.clicked.connect(self._on_move_down)
         layout.addWidget(self.btn_move_down)
 
-    def _visible_indices(self) -> List[int]:
+    def _visible_indices(self) -> list[int]:
         return [
             i
             for i in range(self.tree.topLevelItemCount())

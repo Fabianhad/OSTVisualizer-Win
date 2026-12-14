@@ -1,71 +1,19 @@
 import os
-from pathlib import Path
-import tempfile
-import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
-import xml.etree.ElementTree as ET
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
-from shiboken6 import delete
-from ost_visualizer.application.dtos.condition_summary_dtos import (
-    SUMMARY_COLUMN_UOM1,
-    SUMMARY_COLUMN_UOM2,
-    SUMMARY_COLUMN_UOM3,
-    SUMMARY_NODE_CONDITION,
-    ConditionSummaryGrouping,
-    ConditionSummaryNode,
-    ConditionSummaryValues,
-)
-from ost_visualizer.application.services.project_read_service import ProjectReadService
-from ost_visualizer.application.use_cases.project.load_bid_use_case import (
-    LoadBidUseCase,
-    PreparedBidLoad,
-)
-from ost_visualizer.domain.entities.bid import Bid
+
 from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.file_results import BidLoadResult
-from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-)
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.condition_quantity_service import (
-    compute_page_quantities,
-)
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
     CALC_LINEAR_BOTH_SIDES,
     CALC_LINEAR_LENGTH,
     CALC_VOLUME,
     UOM_CUBIC_FEET,
-    UOM_EACH,
     UOM_LINEAR_FEET,
-    UOM_M,
-    UOM_M2,
-    UOM_M3,
     UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
-    normalize_condition_uoms_for_system,
 )
-from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
-from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-    BidDataReaderMixin,
-)
-from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
-from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
-from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
-from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
-    EditConditionDialog,
-)
-from tests.helpers.workspace_state import make_workspace_state_model
 
 
 def _app():
@@ -93,7 +41,7 @@ def _condition(uid="condition-1"):
 
 
 class _ReaderSchema:
-    _columns = {
+    _columns: ClassVar[dict] = {
         "Bids": {"UID", "MeasureBase"},
         "BidConditions": {
             "UID",

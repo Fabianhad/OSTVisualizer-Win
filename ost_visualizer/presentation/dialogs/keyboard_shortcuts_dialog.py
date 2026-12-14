@@ -1,5 +1,7 @@
-from typing import Mapping, Optional
+from collections.abc import Mapping
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ..config import (
     DIALOG_BUTTON_WIDTH,
     KEYBOARD_SHORTCUTS_ACTION_SHARE,
@@ -13,11 +15,6 @@ from ..managers.shortcut_registry import (
     SHORTCUT_ENTRIES,
     display_keys,
 )
-from ..utils.condition_tree_style import (
-    CONDITION_TREE_INDENTATION,
-    apply_tree_indentation,
-)
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     KEYBOARD_SHORTCUTS_DIALOG_BUTTON_CLOSE,
     KEYBOARD_SHORTCUTS_DIALOG_HEADER_ACTION,
@@ -26,6 +23,11 @@ from ..texts import (
     KEYBOARD_SHORTCUTS_DIALOG_PLACEHOLDER_FILTER,
     KEYBOARD_SHORTCUTS_DIALOG_TITLE_KEYBOARD_SHORTCUTS,
 )
+from ..utils.condition_tree_style import (
+    CONDITION_TREE_INDENTATION,
+    apply_tree_indentation,
+)
+from ..utils.windows import remove_minimize_maximize
 
 _COLUMN_ACTION = 0
 _COLUMN_KEYS = 1
@@ -35,8 +37,8 @@ _COLUMN_CONTEXT = 2
 class KeyboardShortcutsDialog(QtWidgets.QDialog):
     def __init__(
         self,
-        parent: Optional[QtWidgets.QWidget] = None,
-        actions: Optional[Mapping[str, QtGui.QAction]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        actions: Mapping[str, QtGui.QAction] | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle(KEYBOARD_SHORTCUTS_DIALOG_TITLE_KEYBOARD_SHORTCUTS)
@@ -87,7 +89,7 @@ class KeyboardShortcutsDialog(QtWidgets.QDialog):
         self.filter_edit.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
         self.resize(KEYBOARD_SHORTCUTS_WINDOW_WIDTH, KEYBOARD_SHORTCUTS_WINDOW_HEIGHT)
 
-    def _populate(self, actions: Optional[Mapping[str, QtGui.QAction]]) -> None:
+    def _populate(self, actions: Mapping[str, QtGui.QAction] | None) -> None:
         for category in CATEGORY_ORDER:
             category_item = QtWidgets.QTreeWidgetItem(self.tree, [category])
             category_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)

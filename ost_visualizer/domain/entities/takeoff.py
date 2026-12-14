@@ -1,6 +1,7 @@
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from typing import List, Mapping, Optional
+
 from .area import UNASSIGNED_AREA_UID
 from .condition import Condition
 
@@ -63,20 +64,20 @@ class Takeoff:
     condition_uid: str
     page_uid: str = ""
     area_uid: str = UNASSIGNED_AREA_UID
-    position: List[float] = field(default_factory=list)
+    position: list[float] = field(default_factory=list)
     rotation: float = 0.0
     curve: int = -1
     parent_uid: str = "0"
     is_negative: bool = False
-    dimension_font_name: Optional[str] = None
-    dimension_font_color: Optional[int] = None
-    dimension_font_size: Optional[int] = None
+    dimension_font_name: str | None = None
+    dimension_font_color: int | None = None
+    dimension_font_size: int | None = None
     dimension_font_bold: bool = False
     dimension_font_italic: bool = False
     dimension_font_underline: bool = False
-    name_font_name: Optional[str] = None
-    name_font_color: Optional[int] = None
-    name_font_size: Optional[int] = None
+    name_font_name: str | None = None
+    name_font_color: int | None = None
+    name_font_size: int | None = None
     name_font_bold: bool = False
     name_font_italic: bool = False
     name_font_underline: bool = False
@@ -129,7 +130,7 @@ class Takeoff:
             return True
         return condition.layer_visible
 
-    def get_condition(self, conditions: dict) -> Optional[Condition]:
+    def get_condition(self, conditions: dict) -> Condition | None:
         return conditions.get(self.condition_uid)
 
     @property

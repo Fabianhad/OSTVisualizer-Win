@@ -12,7 +12,12 @@ child write, and the resource-shape exemptions.
 import threading
 import unittest
 import uuid
+
 import pyodbc
+
+# the module, not its TestCase class: importing the class here would make test
+# discovery run the acceptance tests of that module a second time
+import tests.integration.sql.test_collaboration_acceptance as _acceptance
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
@@ -29,15 +34,11 @@ from ost_visualizer.infrastructure.sql.collaboration_store import SqlCollaborati
 from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionRequest
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
+from tests.helpers import skips
 from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
-
-# the module, not its TestCase class: importing the class here would make test
-# discovery run the acceptance tests of that module a second time
-import tests.integration.sql.test_collaboration_acceptance as _acceptance
-from tests.helpers import skips
 
 
 class _Client:
@@ -163,25 +164,32 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.REJECTED)
         self.assertEqual(result.rejection_reason, MutationRejectionReason.BID_LOCKED)
         self.assertIsNone(result.conflict)
-        with self._admin_cursor(database, configuration) as lease:
-            with lease.cursor() as cursor:
-                # a refusal rolls back: no ChangeLog row, no operation marker
-                self.assertEqual(self._log_rows(cursor, request.operation_id), (0, 0))
+        with (
+            self._admin_cursor(database, configuration) as lease,
+            lease.cursor() as cursor,
+        ):
+            # a refusal rolls back: no ChangeLog row, no operation marker
+            self.assertEqual(self._log_rows(cursor, request.operation_id), (0, 0))
 
     def test_locked_bid_refuses_child_writes_and_allows_project_level_shapes(self):
         configuration, database = self._scenario()
         with database:
             client = _Client(self, database, configuration, "LOCKED_SHAPES")
-            with self._admin_cursor(database, configuration) as lease:
-                with lease.cursor() as cursor:
-                    locked_status = self._status(cursor, 1)
-                    unlocked_status = self._status(cursor, 0)
-                    null_status = self._status(cursor, None)
-                    locked_bid = self._bid(cursor, locked_status)
-                    unlocked_bid = self._bid(cursor, unlocked_status)
-                    null_bid = self._bid(cursor, null_status)
-                    no_status_bid = self._bid(cursor, None)
-            takeoff = lambda bid: ResourceRef("takeoff", "1", bid)  # noqa: E731
+            with (
+                self._admin_cursor(database, configuration) as lease,
+                lease.cursor() as cursor,
+            ):
+                locked_status = self._status(cursor, 1)
+                unlocked_status = self._status(cursor, 0)
+                null_status = self._status(cursor, None)
+                locked_bid = self._bid(cursor, locked_status)
+                unlocked_bid = self._bid(cursor, unlocked_status)
+                null_bid = self._bid(cursor, null_status)
+                no_status_bid = self._bid(cursor, None)
+
+            def takeoff(bid):
+                return ResourceRef("takeoff", "1", bid)
+
             for label, bid in (("locked", locked_bid), ("NULL Locked", null_bid)):
                 with self.subTest(refused=label):
                     result, request, executed = client.write([takeoff(bid)])
@@ -233,12 +241,14 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
         configuration, database = self._scenario()
         with database:
             client = _Client(self, database, configuration, "DANGLING")
-            with self._admin_cursor(database, configuration) as lease:
-                with lease.cursor() as cursor:
-                    try:
-                        bid = self._bid(cursor, 987654)
-                    except pyodbc.IntegrityError as exc:  # a foreign key forbids it
-                        skips.skip_now(skips.SQL_DANGLING_STATUS_FORBIDDEN)
+            with (
+                self._admin_cursor(database, configuration) as lease,
+                lease.cursor() as cursor,
+            ):
+                try:
+                    bid = self._bid(cursor, 987654)
+                except pyodbc.IntegrityError:  # a foreign key forbids it
+                    skips.skip_now(skips.SQL_DANGLING_STATUS_FORBIDDEN)
             result, _request, executed = client.write(
                 [ResourceRef("takeoff", "1", bid)]
             )
@@ -254,24 +264,28 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
         configuration, database = self._scenario()
         with database:
             client = _Client(self, database, configuration, "FLIP")
-            with self._admin_cursor(database, configuration) as lease:
-                with lease.cursor() as cursor:
-                    locked_status = self._status(cursor, 1)
-                    unlocked_status = self._status(cursor, 0)
-                    bid = self._bid(cursor, unlocked_status)
+            with (
+                self._admin_cursor(database, configuration) as lease,
+                lease.cursor() as cursor,
+            ):
+                locked_status = self._status(cursor, 1)
+                unlocked_status = self._status(cursor, 0)
+                bid = self._bid(cursor, unlocked_status)
             resources = [
                 ResourceRef("bid", str(bid), bid),
                 ResourceRef("cover_sheet", str(bid), bid),
             ]
 
             def lock_the_bid():
-                with client.writer._connection(client.database_id) as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "UPDATE [dbo].[Bids] SET [JobStatusUID]=? WHERE [UID]=?",
-                            locked_status,
-                            bid,
-                        )
+                with (
+                    client.writer._connection(client.database_id) as connection,
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "UPDATE [dbo].[Bids] SET [JobStatusUID]=? WHERE [UID]=?",
+                        locked_status,
+                        bid,
+                    )
 
             result, _request, executed = client.write(
                 resources, before_commit=lock_the_bid
@@ -283,13 +297,15 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
             self.assert_refused(refused, request, database, configuration)
 
             def unlock_the_bid():
-                with client.writer._connection(client.database_id) as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "UPDATE [dbo].[Bids] SET [JobStatusUID]=? WHERE [UID]=?",
-                            unlocked_status,
-                            bid,
-                        )
+                with (
+                    client.writer._connection(client.database_id) as connection,
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "UPDATE [dbo].[Bids] SET [JobStatusUID]=? WHERE [UID]=?",
+                        unlocked_status,
+                        bid,
+                    )
 
             status_change, _request, executed = client.write(
                 [ResourceRef("bid", str(bid), bid)], before_commit=unlock_the_bid
@@ -310,11 +326,13 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
         with database:
             writer_client = _Client(self, database, configuration, "RACE_WRITER")
             status_client = _Client(self, database, configuration, "RACE_STATUS")
-            with self._admin_cursor(database, configuration) as lease:
-                with lease.cursor() as cursor:
-                    locked_status = self._status(cursor, 1)
-                    unlocked_status = self._status(cursor, 0)
-                    bid = self._bid(cursor, unlocked_status)
+            with (
+                self._admin_cursor(database, configuration) as lease,
+                lease.cursor() as cursor,
+            ):
+                locked_status = self._status(cursor, 1)
+                unlocked_status = self._status(cursor, 0)
+                bid = self._bid(cursor, unlocked_status)
             in_flight = threading.Event()
             proceed = threading.Event()
             outcome = {}
@@ -334,16 +352,17 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
                 self.assertTrue(in_flight.wait(timeout=30))
 
                 def lock_the_bid():
-                    with status_client.writer._connection(
-                        status_client.database_id
-                    ) as connection:
-                        with connection.cursor() as cursor:
-                            cursor.execute(
-                                "UPDATE [dbo].[Bids] SET [JobStatusUID]=? "
-                                "WHERE [UID]=?",
-                                locked_status,
-                                bid,
-                            )
+                    with (
+                        status_client.writer._connection(
+                            status_client.database_id
+                        ) as connection,
+                        connection.cursor() as cursor,
+                    ):
+                        cursor.execute(
+                            "UPDATE [dbo].[Bids] SET [JobStatusUID]=? WHERE [UID]=?",
+                            locked_status,
+                            bid,
+                        )
 
                 blocked, _request, executed = status_client.write(
                     [ResourceRef("bid", str(bid), bid)], before_commit=lock_the_bid

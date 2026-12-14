@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ...domain.entities.config import Config
 from ..events.app_events import AppEvents

@@ -1,11 +1,23 @@
 import contextvars
 import logging
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
-from typing import Generator, Optional, Sequence
+
 import pyodbc
+
 from ...application.dtos.collaboration_dtos import PlanTakeoffOwnership
 from ...application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
+)
+from ...shared.texts import (
+    MDB_WRITER_LOG_THE_MDB_TRANSACTION_COULD_NOT_BE,
+    MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
+    MDB_WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    MDB_WRITER_MESSAGE_A_TAKEOFF_CHANGED_PAGE_OR_CONDITION,
+    MDB_WRITER_MESSAGE_A_TAKEOFF_WAS_DELETED_OR_REPLACED,
+    MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
+    MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
+    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
 )
 from ..database.annotation_storage import ANNOTATION_TABLE_BY_TYPE
 from ..database.bid_owned_identity import (
@@ -29,16 +41,6 @@ from .components.settings_operations import SettingsOperationsMixin
 from .components.takeoff_operations import TakeoffOperationsMixin
 from .connection_manager import MdbConnectionManager
 from .schema_compatibility import MdbSchemaInspector, UnsupportedMdbSchemaError
-from ...shared.texts import (
-    MDB_WRITER_LOG_THE_MDB_TRANSACTION_COULD_NOT_BE,
-    MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
-    MDB_WRITER_MESSAGE_A_TAKEOFF_CHANGED_PAGE_OR_CONDITION,
-    MDB_WRITER_MESSAGE_A_TAKEOFF_WAS_DELETED_OR_REPLACED,
-    MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
-    MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
-    MDB_WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
-    MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
-)
 
 
 def _schema_refusal(detail: str) -> UnsupportedMdbSchemaError:
@@ -62,8 +64,8 @@ class MdbWriter(
 ):
     def __init__(
         self,
-        conn_manager: Optional[MdbConnectionManager] = None,
-        logger: Optional[logging.Logger] = None,
+        conn_manager: MdbConnectionManager | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self._conn_manager = conn_manager or MdbConnectionManager()

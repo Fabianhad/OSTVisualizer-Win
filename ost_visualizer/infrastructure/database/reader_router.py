@@ -1,23 +1,24 @@
 from __future__ import annotations
+
 import contextvars
 import logging
 from contextlib import contextmanager
-from typing import Optional
+
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
 from ...domain.entities.database_descriptor import DatabaseBackend
-from ..mdb.connection_manager import MdbConnectionManager
-from ..mdb.mdb_reader import MdbReader
-from ..sql.reader import SqlProjectReader
-from .descriptor_registry import resolve_database_backend
-from .schema_inspector_contract import IDatabaseSchemaInspector
 from ...shared.texts import (
     READER_ROUTER_MESSAGE_DATABASE_READER_ERROR_HANDLING_REQUIRES_AN,
     READER_ROUTER_MESSAGE_DATABASE_READER_OPERATION_HAS_NO_ACTIVE,
     READER_ROUTER_MESSAGE_THE_SQL_SERVER_DATABASE_DESCRIPTOR_IS,
 )
+from ..mdb.connection_manager import MdbConnectionManager
+from ..mdb.mdb_reader import MdbReader
+from ..sql.reader import SqlProjectReader
+from .descriptor_registry import resolve_database_backend
+from .schema_inspector_contract import IDatabaseSchemaInspector
 
 
 class DatabaseProjectReader(SqlProjectReader):
@@ -26,7 +27,7 @@ class DatabaseProjectReader(SqlProjectReader):
         access_connections: MdbConnectionManager,
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(
             descriptor_registry,
@@ -65,7 +66,7 @@ class DatabaseProjectReader(SqlProjectReader):
         return self._current_backend() == DatabaseBackend.SQL_SERVER
 
     def _record_caught_read_error(
-        self, exc: BaseException, locator: Optional[str] = None
+        self, exc: BaseException, locator: str | None = None
     ) -> bool:
         backend = self._active_backend.get()
         if backend is None:
@@ -119,7 +120,7 @@ class DatabaseProjectReader(SqlProjectReader):
             self._active_backend.reset(token)
         return hierarchy, cdn_types
 
-    def close_connection(self, locator: Optional[str] = None) -> None:
+    def close_connection(self, locator: str | None = None) -> None:
         if locator is None:
             self._access_connections.close()
         elif not self._is_sql(locator):

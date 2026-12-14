@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any
 
 MAX_CONDITION_NUMBER = 2147483647
 MIN_ACCESS_LONG = -2147483648
@@ -13,12 +14,12 @@ class ConditionNumberOverflowError(ValueError):
 
 @dataclass
 class UpdateConditionDto:
-    _changes: Dict[str, Any] = field(default_factory=dict, repr=False)
+    _changes: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def set(self, name: str, value: Any) -> None:
         self._changes[name] = value
 
-    def get_changes(self) -> Dict[str, Any]:
+    def get_changes(self) -> dict[str, Any]:
         return dict(self._changes)
 
     def is_empty(self) -> bool:
@@ -31,5 +32,5 @@ class UpdateConditionDto:
 @dataclass
 class UpdateConditionResultDto:
     success: bool = False
-    error: Optional[str] = None
+    error: str | None = None
     error_presented: bool = False

@@ -2,6 +2,7 @@ import logging
 import sqlite3
 import unittest
 from contextlib import contextmanager
+
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
@@ -181,23 +182,31 @@ class ConditionOperationsTests(unittest.TestCase):
                 ),
                 ("SELECT [UID] FROM [Bids] WHERE [UID] IN (?)", (7,)),
                 (
-                    "SELECT [RefNo] FROM [BidConditions] "
-                    "WHERE [UID] = ? AND [BidUID] = ?",
+                    (
+                        "SELECT [RefNo] FROM [BidConditions] "
+                        "WHERE [UID] = ? AND [BidUID] = ?"
+                    ),
                     (11, 7),
                 ),
                 (
-                    "SELECT [UID] FROM [BidConditions] "
-                    "WHERE [BidUID] = ? AND [RefNo] = ? AND [UID] <> ?",
+                    (
+                        "SELECT [UID] FROM [BidConditions] "
+                        "WHERE [BidUID] = ? AND [RefNo] = ? AND [UID] <> ?"
+                    ),
                     (7, 4, 11),
                 ),
                 (
-                    "SELECT MAX([RefNo]) FROM [BidConditions] "
-                    "WHERE [BidUID] = ? AND [RefNo] >= ? AND [UID] <> ?",
+                    (
+                        "SELECT MAX([RefNo]) FROM [BidConditions] "
+                        "WHERE [BidUID] = ? AND [RefNo] >= ? AND [UID] <> ?"
+                    ),
                     (7, 4, 11),
                 ),
                 (
-                    "UPDATE [BidConditions] SET [RefNo] = [RefNo] + 1 "
-                    "WHERE [BidUID] = ? AND [RefNo] >= ? AND [UID] <> ?",
+                    (
+                        "UPDATE [BidConditions] SET [RefNo] = [RefNo] + 1 "
+                        "WHERE [BidUID] = ? AND [RefNo] >= ? AND [UID] <> ?"
+                    ),
                     (7, 4, 11),
                 ),
                 (TARGET_UPDATE_MARKER, (11, 7)),

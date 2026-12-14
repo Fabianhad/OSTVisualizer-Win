@@ -1,19 +1,19 @@
 import logging
-from typing import Optional
+
 from ....domain.aggregates.license_aggregate import LicenseAggregate
 from ....domain.entities.license import LicenseStatus
 from ....domain.repositories.i_license_api_client import ILicenseApiClient
+from ....shared.texts import (
+    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONTACT_THE_LICENSE_SERVER_PLEASE,
+    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_NO_ACTIVE_LICENSE_TO_DEACTIVATE,
+    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_STORED_LICENSE_DATA_IS_INVALID_PLEASE,
+)
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .utils.license_use_case import (
     clean_hwid,
     clean_license_key,
     parse_deactivate_success_response,
     parse_failure_response,
-)
-from ....shared.texts import (
-    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONTACT_THE_LICENSE_SERVER_PLEASE,
-    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_NO_ACTIVE_LICENSE_TO_DEACTIVATE,
-    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_STORED_LICENSE_DATA_IS_INVALID_PLEASE,
 )
 
 
@@ -22,7 +22,7 @@ class DeactivateLicenseUseCase:
         self,
         model: LicenseAggregate,
         api_client: ILicenseApiClient,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self.api_client = api_client
@@ -62,7 +62,7 @@ class DeactivateLicenseUseCase:
             return self._failure_result(response)
         return self._failure_result(response)
 
-    def _failure_result(self, response: Optional[dict]) -> LicenseOperationResultDto:
+    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="deactivate",

@@ -1,5 +1,6 @@
 import re
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _TREE_CONSTRUCTION = re.compile(

@@ -1,7 +1,7 @@
 from __future__ import annotations
+
 import ctypes
 from ctypes import wintypes
-from typing import Optional
 
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -76,7 +76,7 @@ class WindowsCredentialStore:
         finally:
             ctypes.memset(ctypes.addressof(blob), 0, len(encoded))
 
-    def read_password(self, target: str) -> Optional[str]:
+    def read_password(self, target: str) -> str | None:
         _validate_target(target)
         pointer = ctypes.POINTER(_CREDENTIALW)()
         if not self._api.CredReadW(

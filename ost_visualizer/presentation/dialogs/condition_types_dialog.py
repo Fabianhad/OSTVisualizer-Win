@@ -1,7 +1,10 @@
-from typing import Callable, Dict, List, Optional, Set
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.entities.cdn_type import CdnType
+from ...domain.services.file_error_reasons import user_failure_message
 from ..config import (
     CDNTYPE_BUTTON_WIDTH,
     CDNTYPE_WINDOW_HEIGHT,
@@ -10,13 +13,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.dialog import save_result_succeeded
-from ..utils.messagebox import confirm_multi_delete, show_warning
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
-from ...domain.services.file_error_reasons import user_failure_message
 from ..texts import (
     CONDITION_TYPES_DIALOG_HEADER_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_LABEL_CANCEL,
@@ -35,6 +31,12 @@ from ..texts import (
     CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.dialog import save_result_succeeded
+from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "condition_types"
 
@@ -46,15 +48,15 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        condition_types: Optional[List[CdnType]] = None,
+        parent: QtWidgets.QWidget | None = None,
+        condition_types: list[CdnType] | None = None,
         current_name: str = "",
         current_uid: str = "",
-        save_fn: Optional[Callable[[dict], Optional[Dict[str, str]]]] = None,
+        save_fn: Callable[[dict], dict[str, str] | None] | None = None,
         save_async_fn=None,
-        blocked_delete_uids_fn: Optional[Callable[[List[str]], Set[str]]] = None,
-        delete_fn: Optional[Callable[[List[str]], object]] = None,
-        reload_fn: Optional[Callable[[], List[CdnType]]] = None,
+        blocked_delete_uids_fn: Callable[[list[str]], set[str]] | None = None,
+        delete_fn: Callable[[list[str]], object] | None = None,
+        reload_fn: Callable[[], list[CdnType]] | None = None,
         has_license: bool = True,
         menu_mode: bool = False,
     ) -> None:
@@ -74,8 +76,8 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         self._operation_pending = False
         self._menu_mode = menu_mode
         self._building = False
-        self._pending_new_item: Optional[QtWidgets.QTreeWidgetItem] = None
-        self._pending_new_prev_uid: Optional[str] = None
+        self._pending_new_item: QtWidgets.QTreeWidgetItem | None = None
+        self._pending_new_prev_uid: str | None = None
         self._pending_new_editor_connected = False
         self._setup_ui()
         self._populate(
@@ -171,9 +173,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         button.clicked.connect(slot)
         return button
 
-    def _populate(
-        self, select_uid: Optional[str] = None, select_name: str = ""
-    ) -> None:
+    def _populate(self, select_uid: str | None = None, select_name: str = "") -> None:
         self._building = True
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -194,9 +194,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         self._apply_filter(self.edit_find.text())
         self._update_button_states()
 
-    def _select_matching_item(
-        self, select_uid: Optional[str], select_name: str
-    ) -> None:
+    def _select_matching_item(self, select_uid: str | None, select_name: str) -> None:
         wanted_name = select_name.strip().lower()
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
@@ -216,7 +214,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             item.setHidden(bool(text_lower) and text_lower not in item.text(0).lower())
         self._update_button_states()
 
-    def _reload_items(self, select_uid: Optional[str] = None, select_name: str = ""):
+    def _reload_items(self, select_uid: str | None = None, select_name: str = ""):
         selected_uids = {
             str(item.data(0, self._UID_ROLE)) for item in self._valid_selected_items()
         }
@@ -458,17 +456,17 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         self._reload_items(select_uid=new_uid, select_name=name)
         return True
 
-    def _find_uid_by_name(self, name: str) -> Optional[str]:
+    def _find_uid_by_name(self, name: str) -> str | None:
         target = name.strip().lower()
         return next(
             (item.uid for item in self._items if item.name.strip().lower() == target),
             None,
         )
 
-    def _name_by_uid(self, uid: str) -> Optional[str]:
+    def _name_by_uid(self, uid: str) -> str | None:
         return next((item.name for item in self._items if item.uid == uid), None)
 
-    def _valid_selected_items(self) -> List[QtWidgets.QTreeWidgetItem]:
+    def _valid_selected_items(self) -> list[QtWidgets.QTreeWidgetItem]:
         return [
             item
             for item in self.tree.selectedItems()
@@ -538,12 +536,12 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             return
         self._reload_items()
 
-    def _blocked_delete_uids(self, uids: List[str]) -> Set[str]:
+    def _blocked_delete_uids(self, uids: list[str]) -> set[str]:
         if self._blocked_delete_uids_fn is None:
             return set()
         return {str(uid) for uid in self._blocked_delete_uids_fn(uids)}
 
-    def _delete_condition_types(self, uids: List[str]):
+    def _delete_condition_types(self, uids: list[str]):
         if self._delete_fn is not None:
             return self._delete_fn(uids)
         return self._save_fn({"new": [], "updated": [], "deleted_uids": uids})

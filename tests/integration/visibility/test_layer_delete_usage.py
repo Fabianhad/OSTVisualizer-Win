@@ -4,17 +4,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
+from tests.helpers.dialog_log import records_for_shown_box
 from tests.presentation.dialogs.master_data_support import (
     _app as _master_data_support__app,
 )
-from tests.helpers.dialog_log import records_for_shown_box
 
 
 class LayerDeleteUsageProjectionTests(unittest.TestCase):

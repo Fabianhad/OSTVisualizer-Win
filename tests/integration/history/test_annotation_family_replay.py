@@ -1,5 +1,5 @@
-import math
 import unittest
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
@@ -93,7 +93,7 @@ class AnnotationFamilyHistoryTests(unittest.TestCase):
         ) in _family_support_AnnotationFamilyGeometry.POSITIONS.items():
             with self.subTest(kind=kind):
                 fixture = fixtures.TextAnnotationHistoryTests()
-                handler, data, writer, write, undo = fixture.make_handler(True)
+                handler, data, _writer, write, undo = fixture.make_handler(True)
                 original = data.annotations[0]
                 original.annotation_type = kind
                 original.position = list(position)
@@ -111,7 +111,7 @@ class MixedAnnotationFailureTests(unittest.TestCase):
         import tests.integration.history.test_annotation_lifetimes as fixtures
 
         fixture = fixtures.TextAnnotationHistoryTests()
-        handler, data, writer, write, undo = fixture.make_handler()
+        handler, data, writer, write, _undo = fixture.make_handler()
         data.annotations.clear()
         saved = [
             BidAnnotation(
@@ -149,7 +149,7 @@ class MixedAnnotationFailureTests(unittest.TestCase):
             fixtures._named_view_annotation("view", "View"),
             fixtures._hotlink_annotation("link", "view"),
         ]
-        window, plan, writer = fixture._make_annotation_clipboard_window(
+        window, plan, _writer = fixture._make_annotation_clipboard_window(
             saved, undo_service=fixtures.FakeUndoService()
         )
         plan.set_selected_uids({"view", "link"})
@@ -166,13 +166,14 @@ class CrossFamilyReplayTests(unittest.TestCase):
         self,
     ):
         from unittest.mock import patch
+
         import tests.integration.history.test_annotation_lifetimes as fixtures
         from ost_visualizer.presentation.utils.annotation_paste import (
             translate_annotation_position,
         )
 
         fixture = fixtures.TextAnnotationHistoryTests()
-        handler, data, writer, write, undo = fixture.make_handler()
+        handler, data, writer, _write, undo = fixture.make_handler()
         originals = [
             BidAnnotation(
                 "1",
@@ -211,7 +212,7 @@ class CrossFamilyReplayTests(unittest.TestCase):
             with patch.object(
                 writer,
                 "insert_annotations",
-                side_effect=lambda _db, _bid, specs, *args: [
+                side_effect=lambda _db, _bid, specs, *args, cycle=cycle: [
                     f"restored-{cycle}" for _ in specs
                 ],
             ):
@@ -249,8 +250,8 @@ class CrossFamilyReplayTests(unittest.TestCase):
             data.annotations.clear()
 
     def test_restore_failure_uses_one_application_mutation_and_no_success_event(self):
-        import tests.integration.history.test_annotation_lifetimes as fixtures
         import tests.application.services.test_project_write_service as parity
+        import tests.integration.history.test_annotation_lifetimes as fixtures
 
         fixture = fixtures.TextAnnotationHistoryTests()
         handler, data, _writer, _write, _undo = fixture.make_handler()

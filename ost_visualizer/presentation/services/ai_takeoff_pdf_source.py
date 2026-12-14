@@ -1,9 +1,11 @@
 import logging
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+
 from PySide6.QtGui import QImage
+
 from ...application.dtos.pdf_metadata_dtos import (
     PdfPageInfoDto,
     PdfPathStyleDto,
@@ -33,7 +35,7 @@ class PageCachePdfSource:
         self._page_cache = page_cache
         self._renderer_factory = renderer_factory
         self._geometry_reader_factory = geometry_reader_factory
-        self._paths: "OrderedDict[tuple, PdfVectorSegmentsDto]" = OrderedDict()
+        self._paths: OrderedDict[tuple, PdfVectorSegmentsDto] = OrderedDict()
         self._paths_lock = threading.Lock()
 
     def release(self) -> None:
@@ -61,7 +63,7 @@ class PageCachePdfSource:
             intrinsic_rotation=int(info.get("intrinsic_rotation") or 0),
         )
 
-    def get_text_runs(self, file_path: str, page_index: int) -> List[PdfTextRunDto]:
+    def get_text_runs(self, file_path: str, page_index: int) -> list[PdfTextRunDto]:
         if _file_status(file_path) is not None:
             return []
         origin_x, origin_y = self._visible_origin(file_path, page_index)
@@ -78,11 +80,11 @@ class PageCachePdfSource:
 
     def get_vector_segments(
         self, file_path: str, page_index: int
-    ) -> List[PdfVectorSegmentDto]:
+    ) -> list[PdfVectorSegmentDto]:
         return list(self.get_path_segments(file_path, page_index).segments)
 
     def get_path_segments(
-        self, file_path: str, page_index: int, box: Optional[tuple] = None
+        self, file_path: str, page_index: int, box: tuple | None = None
     ) -> PdfVectorSegmentsDto:
         if _file_status(file_path) is not None:
             return PdfVectorSegmentsDto()
@@ -95,7 +97,7 @@ class PageCachePdfSource:
                 float(box[2]) + origin_x,
                 float(box[3]) + origin_y,
             )
-        key = _cache_key(file_path, page_index) + (native_box,)
+        key = (*_cache_key(file_path, page_index), native_box)
         with self._paths_lock:
             cached = self._paths.get(key)
             if cached is not None:
@@ -105,7 +107,7 @@ class PageCachePdfSource:
         if extraction is None:
             return PdfVectorSegmentsDto()
         origin_x, origin_y = self._visible_origin(file_path, page_index)
-        styles: Dict[tuple, PdfPathStyleDto] = {}
+        styles: dict[tuple, PdfPathStyleDto] = {}
         segments = tuple(
             PdfVectorSegmentDto(
                 float(item.x1) - origin_x,
@@ -127,7 +129,7 @@ class PageCachePdfSource:
                 self._paths.popitem(last=False)
         return result
 
-    def _extract(self, file_path: str, page_index: int, box: Optional[tuple]):
+    def _extract(self, file_path: str, page_index: int, box: tuple | None):
         renderer = self._renderer_factory()
         opened = False
         try:
@@ -155,7 +157,7 @@ class PageCachePdfSource:
         page_index: int,
         scale: float,
         frame_pts: tuple,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if _file_status(file_path) is not None:
             return None
         left, top, width, height = frame_pts
@@ -164,12 +166,12 @@ class PageCachePdfSource:
         )
 
 
-def _cache_key(file_path: str, page_index: int) -> Tuple:
+def _cache_key(file_path: str, page_index: int) -> tuple:
     stat = Path(file_path).stat()
     return (str(file_path), int(page_index), stat.st_mtime_ns, stat.st_size)
 
 
-def _style(item, styles: Dict[tuple, PdfPathStyleDto]) -> PdfPathStyleDto:
+def _style(item, styles: dict[tuple, PdfPathStyleDto]) -> PdfPathStyleDto:
     key = (
         float(item.stroke_width),
         tuple(float(value) for value in item.dash),
@@ -185,7 +187,7 @@ def _style(item, styles: Dict[tuple, PdfPathStyleDto]) -> PdfPathStyleDto:
     return style
 
 
-def _file_status(file_path: str) -> Optional[str]:
+def _file_status(file_path: str) -> str | None:
     if not file_path:
         return "not_configured"
     path = Path(file_path)

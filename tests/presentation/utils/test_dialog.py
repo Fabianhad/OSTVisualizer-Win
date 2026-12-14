@@ -1,8 +1,10 @@
 import os
 import unittest
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
-from ost_visualizer.domain.entities.employee import Employee, PayClass
-from PySide6 import QtCore, QtWidgets
+from ost_visualizer.domain.entities.employee import PayClass
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPayrollClassListDialog as _master_data_support_MasterPayrollClassListDialog,
@@ -10,7 +12,7 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.utils.dialog import BaseListDialog, exec_transient_menu
+from ost_visualizer.presentation.utils.dialog import BaseListDialog
 
 
 class BasePickerSaveRejectionTests(unittest.TestCase):

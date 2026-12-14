@@ -1,31 +1,12 @@
 import ctypes
 import os
-import tempfile
 import time
-import unittest
 from collections import deque
 from ctypes import wintypes
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
-from shiboken6 import delete, isValid
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.components.project_tree_view import ProjectView
-from ost_visualizer.presentation.utils.windows import (
-    remove_minimize,
-    remove_minimize_maximize,
-)
-from tests.presentation.dialogs.cover_sheet.path_support import (
-    CoverSheetDialog,
-    _FakeIconProvider,
-    _ManualRunnablePool,
-    _cover_sheet_data,
-)
-import tests.presentation.components.test_project_tree_view as project_fixture
 
 
 class _CursorTrace(QtCore.QObject):

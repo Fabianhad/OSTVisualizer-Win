@@ -1,7 +1,9 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import NamedTuple, Optional, Sequence
+from typing import NamedTuple
+
 from ..entities.overlay import InitialOverlayPlacement, initial_overlay_placement
 from ..entities.page import Page
 
@@ -94,7 +96,7 @@ class OverlayStorage:
     resized: bool
 
 
-def page_overlay_placement(page: Page) -> Optional[OverlayPlacement]:
+def page_overlay_placement(page: Page) -> OverlayPlacement | None:
     if not page.overlay_image_path:
         return None
     rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
@@ -106,7 +108,7 @@ def page_overlay_placement(page: Page) -> Optional[OverlayPlacement]:
     return placement if placement.is_usable() else None
 
 
-def initial_page_overlay_placement(page: Page) -> Optional[InitialOverlayPlacement]:
+def initial_page_overlay_placement(page: Page) -> InitialOverlayPlacement | None:
     if not page.overlay_image_path:
         return None
     try:
@@ -133,11 +135,13 @@ def overlay_is_at_initial_placement(page: Page) -> bool:
         len(rect) == 4
         and all(
             math.isclose(value, target, rel_tol=0.0, abs_tol=1e-6)
-            for value, target in zip(rect, initial.rect)
+            for value, target in zip(rect, initial.rect, strict=False)
         )
         and all(
             math.isclose(angle, target, rel_tol=0.0, abs_tol=1e-9)
-            for angle, target in zip(angles, (initial.rotation, initial.deskew))
+            for angle, target in zip(
+                angles, (initial.rotation, initial.deskew), strict=False
+            )
         )
         and bool(page.overlay_resized) == initial.resized
     )
@@ -145,7 +149,7 @@ def overlay_is_at_initial_placement(page: Page) -> bool:
 
 def overlay_storage_for(
     page: Page, placement: OverlayPlacement
-) -> Optional[OverlayStorage]:
+) -> OverlayStorage | None:
     page_w = page.effective_width_pts
     page_h = page.effective_height_pts
     origin = page.canvas_point_to_overlay_rect_units(
@@ -169,7 +173,7 @@ def overlay_storage_for(
     )
 
 
-def alignment_error_inches(page: Page, error_pts: float) -> Optional[float]:
+def alignment_error_inches(page: Page, error_pts: float) -> float | None:
     units = page.overlay_units_per_sheet_inch
     if units is None:
         return None
@@ -205,7 +209,7 @@ def solve_overlay_alignment(
     _require_reasonable_scale(current, placement)
     errors = tuple(
         math.dist(placement.to_page(*uv), target)
-        for uv, target in zip(normalized, page_points)
+        for uv, target in zip(normalized, page_points, strict=False)
     )
     return AlignmentResult(placement, errors)
 
@@ -374,10 +378,16 @@ def _line_fit(
     mean_out = sum(outputs) / count
     spread = sum((value - mean_in) ** 2 for value in inputs)
     slope = (
-        sum((a - mean_in) * (b - mean_out) for a, b in zip(inputs, outputs)) / spread
+        sum(
+            (a - mean_in) * (b - mean_out)
+            for a, b in zip(inputs, outputs, strict=False)
+        )
+        / spread
     )
     offset = mean_out - slope * mean_in
-    cost = sum((b - offset - slope * a) ** 2 for a, b in zip(inputs, outputs))
+    cost = sum(
+        (b - offset - slope * a) ** 2 for a, b in zip(inputs, outputs, strict=False)
+    )
     return slope, offset, cost
 
 

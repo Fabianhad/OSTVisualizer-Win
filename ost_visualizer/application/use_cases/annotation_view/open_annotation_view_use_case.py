@@ -1,13 +1,13 @@
 import logging
-from typing import Optional
+
 from ....domain.entities.config import Config
 from ....domain.entities.named_view import build_named_view_from_annotation
 from ....domain.services.project_data_service import ProjectDataService
-from ...events.app_events import AppEvents
-from ...interfaces.i_annotation_view_manager import IAnnotationViewManager
 from ...dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
+from ...events.app_events import AppEvents
+from ...interfaces.i_annotation_view_manager import IAnnotationViewManager
 
 
 class OpenAnnotationViewUseCase:
@@ -16,9 +16,9 @@ class OpenAnnotationViewUseCase:
         view_manager: IAnnotationViewManager,
         project_data: ProjectDataService,
         config_model=None,
-        view_window_manager: Optional[IAnnotationViewManager] = None,
-        main_view_manager: Optional[IAnnotationViewManager] = None,
-        logger: Optional[logging.Logger] = None,
+        view_window_manager: IAnnotationViewManager | None = None,
+        main_view_manager: IAnnotationViewManager | None = None,
+        logger: logging.Logger | None = None,
     ):
         self.view_manager = view_manager
         self.project_data = project_data
@@ -61,7 +61,7 @@ class OpenAnnotationViewUseCase:
             return self.view_window_manager
         return self.view_manager
 
-    def _resolve_target_page(self, target_view_uid: Optional[str]) -> Optional[str]:
+    def _resolve_target_page(self, target_view_uid: str | None) -> str | None:
         if not target_view_uid:
             return None
         all_annotations = self.project_data.get_all_annotations()

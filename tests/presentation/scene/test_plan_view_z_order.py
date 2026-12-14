@@ -2,6 +2,14 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsRectItem,
+    QGraphicsScene,
+)
+
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     ANNOTATION_BODY_Z,
     FOREGROUND_OVERLAY_Z,
@@ -20,18 +28,9 @@ from ost_visualizer.presentation.scene.plan_view_z_order import (
     takeoff_z_value,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_BOTH,
     SHOW_ORIGINAL,
     SHOW_OVERLAY,
-    SHOW_BOTH,
-)
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
 )
 
 

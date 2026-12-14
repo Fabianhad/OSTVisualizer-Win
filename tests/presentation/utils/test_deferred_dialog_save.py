@@ -2,10 +2,11 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtTest
+
 from ost_visualizer.presentation.utils.deferred_dialog_save import (
     DeferredDialogSaveController,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
 from tests.presentation.dialogs.master_data_support import (
     _app as _master_data_support__app,
 )

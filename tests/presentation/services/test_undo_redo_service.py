@@ -1,6 +1,10 @@
 import unittest
-from unittest.mock import patch
 import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
@@ -10,26 +14,14 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.presentation.services.selection_commands import (
+    InsertTakeoffsCommand,
+)
 from ost_visualizer.presentation.services.undo_redo_service import (
     MutationHistoryState,
     TakeoffHistoryTarget,
     UndoRedoService,
 )
-from types import SimpleNamespace
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    DatabaseMutationResult,
-    EditLeaseHandle,
-    MutationOutcomeStatus,
-    PlanItemsPastePayload,
-    ProjectWritePayload,
-    QueuedMutationResult,
-    ResourceRef,
-)
-from ost_visualizer.presentation.services.selection_commands import (
-    InsertTakeoffsCommand,
-)
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from PySide6 import QtWidgets
 from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
@@ -138,8 +130,9 @@ class UndoRedoServiceTests(unittest.TestCase):
             raise RuntimeError("submit failed")
 
         self.service.push(explode, lambda _complete: None)
-        with patch.object(QtWidgets.QMessageBox, "critical") as dialog, self.assertLogs(
-            self.service.logger, level="ERROR"
+        with (
+            patch.object(QtWidgets.QMessageBox, "critical") as dialog,
+            self.assertLogs(self.service.logger, level="ERROR"),
         ):
             self.service.undo()
         dialog.assert_called_once()
@@ -341,7 +334,7 @@ class UndoRedoServiceTests(unittest.TestCase):
             ("text", "10"),
         }
         unrelated = ("takeoff", "99")
-        before = {identity: (0.0, 0.0) for identity in selected}
+        before = dict.fromkeys(selected, (0.0, 0.0))
         before[unrelated] = (99.0, 99.0)
         after = dict(before)
         for identity in selected:
@@ -551,7 +544,9 @@ class UndoRedoServiceLabelTests(unittest.TestCase):
                 entry = self.service.push_for_bid(
                     bid_ref, lambda complete: None, lambda complete: None
                 )
-                self.service.set_change_callback(lambda: changes.append("changed"))
+                self.service.set_change_callback(
+                    lambda *, changes=changes: changes.append("changed")
+                )
                 entry.state = state
                 self.assertIs(self.service.discard_entry(entry), False)
                 self.assertIs(self.service._undo_stack[-1], entry)
@@ -649,10 +644,10 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
 
 class AnnotationDeletionScopeTests(unittest.TestCase):
     def test_deletion_invalidation_requires_database_bid_page_and_type(self):
+        from ost_visualizer.domain.entities.identity_refs import BidRef
         from ost_visualizer.presentation.services.undo_redo_service import (
             AnnotationHistoryTarget,
         )
-        from ost_visualizer.domain.entities.identity_refs import BidRef
 
         bid = BidRef("one.mdb", "7")
         history = UndoRedoService()
@@ -841,7 +836,7 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
     def _submit(self, label):
         def submit(complete):
             if self.locked:
-                raise ActiveBidLockedError()
+                raise ActiveBidLockedError
             self.submitted.append((label, complete))
 
         return submit
@@ -955,9 +950,10 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
             raise RuntimeError("submit failed")
 
         self.history.push(failing, failing)
-        with patch(f"{_UNDO_MODULE}.show_error") as dialog, self.assertLogs(
-            self.history.logger, "ERROR"
-        ) as logged:
+        with (
+            patch(f"{_UNDO_MODULE}.show_error") as dialog,
+            self.assertLogs(self.history.logger, "ERROR") as logged,
+        ):
             self.assertIs(self.history.undo(user_initiated=False), False)
         dialog.assert_not_called()
         self.assertEqual(
@@ -986,8 +982,9 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
 
         self.history.push(committed, failing)
         self.history.undo()
-        with patch(f"{_UNDO_MODULE}.show_error") as dialog, self.assertLogs(
-            self.history.logger, "ERROR"
+        with (
+            patch(f"{_UNDO_MODULE}.show_error") as dialog,
+            self.assertLogs(self.history.logger, "ERROR"),
         ):
             self.assertIs(self.history.redo(user_initiated=False), False)
         dialog.assert_not_called()

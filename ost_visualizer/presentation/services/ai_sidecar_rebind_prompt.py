@@ -1,7 +1,9 @@
 import logging
-from typing import Callable, Optional, Set
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.ai_takeoff_dtos import (
     SIDECAR_CORRUPT,
     SIDECAR_EMPTY,
@@ -43,18 +45,18 @@ class AiSidecarRebindPrompt(QtCore.QObject):
     def __init__(
         self,
         sidecars,
-        parent_widget: Callable[[], Optional[QtWidgets.QWidget]] = lambda: None,
-        parent: Optional[QtCore.QObject] = None,
+        parent_widget: Callable[[], QtWidgets.QWidget | None] = lambda: None,
+        parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
         self._sidecars = sidecars
         self._parent_widget = parent_widget
-        self._offered: Set[str] = set()
-        self._box: Optional[QtWidgets.QMessageBox] = None
-        self.notice: Optional[QtWidgets.QMessageBox] = None
+        self._offered: set[str] = set()
+        self._box: QtWidgets.QMessageBox | None = None
+        self.notice: QtWidgets.QMessageBox | None = None
         self.last_message = ""
 
-    def offer(self) -> Optional[QtWidgets.QMessageBox]:
+    def offer(self) -> QtWidgets.QMessageBox | None:
         context = self._sidecars.context()
         if context.status != SIDECAR_REBIND_REQUIRED or not context.bid_key:
             return None

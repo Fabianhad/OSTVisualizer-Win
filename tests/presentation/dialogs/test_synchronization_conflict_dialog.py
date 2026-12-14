@@ -5,6 +5,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 from shiboken6 import delete
+
 from ost_visualizer.application.dtos.conflict_resolution_dtos import (
     ConflictResolutionAction,
 )

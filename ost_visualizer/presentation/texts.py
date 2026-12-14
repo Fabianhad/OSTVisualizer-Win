@@ -194,7 +194,7 @@ OPTIONS_MOUSE_SNAP_ANGLE_LABELS = (
     "Mouse pressed angle:",
 )
 OPTIONS_DEFERRED_CONFIRMATION_CHECKS = ("Turn on all confirmation dialogs",)
-# Dialogs: dialogs.about_dialog
+# Dialogs, module dialogs.about_dialog
 ABOUT_DIALOG_TITLE_ABOUT_OST_VISUALIZER = "About OST Visualizer"
 ABOUT_DIALOG_LABEL_LEARN_MORE_ABOUT_OST_VISUALIZER = "Learn more about OST Visualizer"
 ABOUT_DIALOG_BUTTON_CLOSE = "Close"
@@ -233,17 +233,16 @@ ABOUT_DIALOG_ITEMS_THIRD_PARTY_LIBRARIES = (
 )
 ABOUT_DIALOG_TITLE_3D_MODELS = "3D Models"
 ABOUT_DIALOG_LABEL_MODEL_CREDIT = (
-    '"{title}" by {author} on {site}, licensed under {license}. '
-    "Modified: {modified}."
+    '"{title}" by {author} on {site}, licensed under {license}. Modified: {modified}.'
 )
-# Dialogs: dialogs.keyboard_shortcuts_dialog
+# Dialogs, module dialogs.keyboard_shortcuts_dialog
 KEYBOARD_SHORTCUTS_DIALOG_TITLE_KEYBOARD_SHORTCUTS = "Keyboard Shortcuts"
 KEYBOARD_SHORTCUTS_DIALOG_HEADER_ACTION = "Action"
 KEYBOARD_SHORTCUTS_DIALOG_HEADER_KEYS = "Keys"
 KEYBOARD_SHORTCUTS_DIALOG_HEADER_CONTEXT = "Context"
 KEYBOARD_SHORTCUTS_DIALOG_PLACEHOLDER_FILTER = "Filter by action, key or category"
 KEYBOARD_SHORTCUTS_DIALOG_BUTTON_CLOSE = "Close"
-# Managers: managers.shortcut_registry
+# Managers, module managers.shortcut_registry
 SHORTCUTS_LABEL_CATEGORY_FILE = "File"
 SHORTCUTS_LABEL_CATEGORY_EDIT = "Edit"
 SHORTCUTS_LABEL_CATEGORY_SELECTION = "Selection"
@@ -329,7 +328,7 @@ SHORTCUTS_LABEL_GESTURE_CTRL_CLICK = "Ctrl+click"
 SHORTCUTS_LABEL_GESTURE_SHIFT_OR_CTRL_CLICK = "Shift+click or Ctrl+click"
 SHORTCUTS_LABEL_GESTURE_DRAG = "Drag"
 SHORTCUTS_LABEL_GESTURE_CLICK_OR_RIGHT_CLICK = "Click or right-click"
-# Dialogs: dialogs.adjust_images_dialog
+# Dialogs, module dialogs.adjust_images_dialog
 ADJUST_IMAGES_DIALOG_TITLE_ADJUST_IMAGES = "Adjust Images"
 ADJUST_IMAGES_DIALOG_OPTION_APPLY_TO_ALL_PAGES = "Apply to all pages"
 ADJUST_IMAGES_DIALOG_GROUP_ORIENTATION = "Orientation"
@@ -345,7 +344,7 @@ ADJUST_IMAGES_DIALOG_TITLE_SAVE_FAILED = "Save Failed"
 ADJUST_IMAGES_DIALOG_MESSAGE_FAILED_TO_SAVE_IMAGE_ADJUSTMENTS = (
     "Failed to save image adjustments."
 )
-# Dialogs: dialogs.ai_changeset_review_dialog
+# Dialogs, module dialogs.ai_changeset_review_dialog
 AI_CHANGESET_REVIEW_DIALOG_PLACEHOLDER_VALUE = "Value"
 AI_CHANGESET_REVIEW_DIALOG_SUMMARY_SET_PAGE_SCALE = (
     "Set the page scale to {sf1:g} : {sf2:g} (was {previous_sf1:g} : {previous_sf2:g})."
@@ -366,7 +365,7 @@ AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_VALUE_IN_INCHES = (
     "Enter a valid value in inches."
 )
 AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_NUMBER = "Enter a valid number."
-# Dialogs: dialogs.areas_dialog
+# Dialogs, module dialogs.areas_dialog
 AREAS_DIALOG_HEADER_AREA_NAME = "Area Name"
 AREAS_DIALOG_BUTTON_NEW = "New"
 AREAS_DIALOG_BUTTON_DELETE = "Delete"
@@ -382,7 +381,7 @@ AREAS_DIALOG_BUTTON_SELECT = "Select"
 AREAS_DIALOG_BUTTON_CANCEL = "Cancel"
 AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE = "Failed to validate area usage."
 AREAS_DIALOG_TITLE_BID_AREAS = "Bid Areas"
-# Dialogs: dialogs.condition_types_dialog
+# Dialogs, module dialogs.condition_types_dialog
 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES = "Condition Types"
 CONDITION_TYPES_DIALOG_HEADER_CONDITION_TYPE = "Condition Type"
 CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE = "Delete Condition Type"
@@ -403,7 +402,7 @@ CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE = (
 CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION = (
     "Failed to validate condition type deletion."
 )
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_PAGE_SIZE = (
     '{name} ({short_side:.{precision}f}" x {long_side:.{precision}f}")'
 )
@@ -461,17 +460,16 @@ COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE = (
 )
 COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
 COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
-    "The bid areas could not be loaded. Close and reopen the database, then try "
-    "again."
+    "The bid areas could not be loaded. Close and reopen the database, then try again."
 )
-# Dialogs: dialogs.create_database_dialog
+# Dialogs, module dialogs.create_database_dialog
 CREATE_DATABASE_DIALOG_TITLE_CREATE_A_DATABASE_FOR_ME = "Create a Database for Me"
 CREATE_DATABASE_DIALOG_LABEL_CLICK_HERE_IF_YOU_WOULD_LIKE = (
     "Click here if you would like OST Visualizer to create a database for you.\nIt "
     "will be stored in the default location."
 )
 CREATE_DATABASE_DIALOG_BUTTON_CREATE_A_DATABASE_FOR_ME = "Create a Database for Me"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_TOOLTIP_DROP_RUN = (
     "In the 3D view, adds a block at the end of each segment that reaches above "
     "the top by the Add Length, or below the bottom when the Add Length is "
@@ -553,13 +551,13 @@ EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_FINITE_NUMBER = (
 )
 EDIT_CONDITION_DIALOG_MESSAGE_RISE_MUST_BE_A_NUMBER = "Rise must be a number."
 EDIT_CONDITION_DIALOG_MESSAGE_RUN_MUST_BE_A_NUMBER = "Run must be a number."
-# Dialogs: dialogs.employee_detail_dialog
+# Dialogs, module dialogs.employee_detail_dialog
 EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL = "Employee Detail"
 EMPLOYEE_DETAIL_DIALOG_BUTTON_OK = "OK"
 EMPLOYEE_DETAIL_DIALOG_BUTTON_CANCEL = "Cancel"
 EMPLOYEE_DETAIL_DIALOG_BUTTON_PREVIOUS = "Previous"
 EMPLOYEE_DETAIL_DIALOG_BUTTON_NEXT = "Next"
-# Dialogs: dialogs.employees_dialog
+# Dialogs, module dialogs.employees_dialog
 EMPLOYEES_DIALOG_TITLE_EMPLOYEES = "Employees"
 EMPLOYEES_DIALOG_HEADER_EMP_NO = "Emp. No."
 EMPLOYEES_DIALOG_HEADER_NAME = "Name"
@@ -575,14 +573,14 @@ EMPLOYEES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_USAGE = "Failed to validate usage."
 EMPLOYEES_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW = (
     "These records changed while saving. Review the current values and try again."
 )
-# Dialogs: dialogs.job_statuses_dialog
+# Dialogs, module dialogs.job_statuses_dialog
 JOB_STATUSES_DIALOG_HEADER_LOCK_PROJECT = "Lock Project"
 JOB_STATUSES_DIALOG_HEADER_DESCRIPTION = "Description"
 JOB_STATUSES_DIALOG_BUTTON_MOVE_UP = "Move Up"
 JOB_STATUSES_DIALOG_BUTTON_MOVE_DOWN = "Move Down"
 JOB_STATUSES_DIALOG_BUTTON_OK = "OK"
 JOB_STATUSES_DIALOG_BUTTON_SELECT = "Select"
-# Dialogs: dialogs.layers_dialog
+# Dialogs, module dialogs.layers_dialog
 LAYERS_DIALOG_TITLE_LAYERS = "Layers"
 LAYERS_DIALOG_HEADER_SHOW = "Show"
 LAYERS_DIALOG_HEADER_LAYER = "Layer"
@@ -598,7 +596,7 @@ LAYERS_DIALOG_MESSAGE_LAYER_IS_NO_LONGER_AVAILABLE = "Layer is no longer availab
 LAYERS_DIALOG_TITLE_MOVE_LAYER = "Move Layer"
 LAYERS_DIALOG_TITLE_LAYER_UPDATE = "Layer Update"
 LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE = "Failed to validate layer usage."
-# Dialogs: dialogs.license_dialog
+# Dialogs, module dialogs.license_dialog
 LICENSE_DIALOG_TITLE_LICENSE_AUTHORIZATION = "License Authorization"
 LICENSE_DIALOG_LABEL_LICENSE_OVERVIEW = "License overview"
 LICENSE_DIALOG_LABEL_STATUS_UNKNOWN = "Status: Unknown"
@@ -623,9 +621,9 @@ LICENSE_DIALOG_TITLE_ACTIVATION_FAILED = "Activation Failed"
 LICENSE_DIALOG_TITLE_LICENSE_DEACTIVATED = "License Deactivated"
 LICENSE_DIALOG_MESSAGE_LICENSE_HAS_BEEN_DEACTIVATED = "License has been deactivated."
 LICENSE_DIALOG_TITLE_DEACTIVATION_FAILED = "Deactivation Failed"
-# Dialogs: dialogs.new_database_type_dialog
+# Dialogs, module dialogs.new_database_type_dialog
 NEW_DATABASE_TYPE_DIALOG_TITLE_NEW_DATABASE_TYPE = "New Database Type"
-# Dialogs: dialogs.open_files_dialog
+# Dialogs, module dialogs.open_files_dialog
 OPEN_FILES_DIALOG_TITLE_OPEN_DATABASES = "Open Databases"
 OPEN_FILES_DIALOG_HEADER_OPEN = "Open"
 OPEN_FILES_DIALOG_HEADER_TYPE = "Type"
@@ -655,14 +653,14 @@ OPEN_FILES_DIALOG_MESSAGE_THIS_FILE_IS_ALREADY_IN_THE = (
 OPEN_FILES_DIALOG_MESSAGE_THE_SQL_SERVER_CONNECTION_COULD_NOT = (
     "The SQL Server connection could not be saved."
 )
-# Dialogs: dialogs.options.dialog
+# Dialogs, module dialogs.options.dialog
 OPTIONS_DIALOG_MESSAGE_FAILED_TO_RESET_SETTINGS_REOPEN_OPTIONS = (
     "Failed to reset settings. Reopen Options and try again."
 )
 OPTIONS_DIALOG_MESSAGE_FAILED_TO_APPLY_SETTINGS_REOPEN_OPTIONS = (
     "Failed to apply settings. Reopen Options and try again."
 )
-# Dialogs: dialogs.options.font_dialog
+# Dialogs, module dialogs.options.font_dialog
 FONT_DIALOG_TITLE_FONT = "Font"
 FONT_DIALOG_BUTTON_OK = "OK"
 FONT_DIALOG_BUTTON_CANCEL = "Cancel"
@@ -670,14 +668,14 @@ FONT_DIALOG_GROUP_SAMPLE = "Sample"
 FONT_DIALOG_LABEL_FONT = "Font:"
 FONT_DIALOG_LABEL_FONT_STYLE = "Font style:"
 FONT_DIALOG_LABEL_SIZE = "Size:"
-# Dialogs: dialogs.options.fonts_colors_tab
+# Dialogs, module dialogs.options.fonts_colors_tab
 FONTS_COLORS_TAB_GROUP_DEFAULT_FONT = "Default Font"
 FONTS_COLORS_TAB_BUTTON_CHANGE_FONT = "Change Font..."
 FONTS_COLORS_TAB_GROUP_DEFAULT_COLOR = "Default Color"
 FONTS_COLORS_TAB_BUTTON_CHANGE_COLOR = "Change Color..."
 FONTS_COLORS_TAB_LABEL_AABBYYZZ_PT = "AaBbYyZz\n{family}, {style_name}, {point_size} pt"
 FONTS_COLORS_TAB_TITLE_COLOR = "Color"
-# Dialogs: dialogs.options.mcp_setup_tab
+# Dialogs, module dialogs.options.mcp_setup_tab
 MCP_SETUP_TAB_LABEL_CONNECT_AI_TOOLS = "Connect AI tools"
 MCP_SETUP_TAB_LABEL_COPY_ONE_SETUP_OPTION_BELOW_THEN = (
     "Copy one setup option below, then restart that AI tool."
@@ -695,13 +693,13 @@ MCP_SETUP_TAB_LABEL_LETS_AN_AI_TOOL_READ_SHEETS = (
 MCP_SETUP_TAB_OPTION_ALLOW_AI_TAKEOFF_TOOLS_WHILE_OST = (
     "Allow AI takeoff tools while OST Visualizer is open"
 )
-# Dialogs: dialogs.options.takeoff_toolbar_tab
+# Dialogs, module dialogs.options.takeoff_toolbar_tab
 TAKEOFF_TOOLBAR_TAB_BUTTON_RESTORE_DEFAULT_TOOLBAR = "Restore Default Toolbar"
-# Dialogs: dialogs.payroll_class_dialog
+# Dialogs, module dialogs.payroll_class_dialog
 PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS = "Payroll Class"
 PAYROLL_CLASS_DIALOG_BUTTON_OK = "OK"
 PAYROLL_CLASS_DIALOG_BUTTON_SELECT = "Select"
-# Dialogs: dialogs.rename_page_dialog
+# Dialogs, module dialogs.rename_page_dialog
 RENAME_PAGE_DIALOG_TITLE_RENAME_PAGE = "Rename Page"
 RENAME_PAGE_DIALOG_BUTTON_OK = "OK"
 RENAME_PAGE_DIALOG_BUTTON_CANCEL = "Cancel"
@@ -716,17 +714,17 @@ RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_LONGER_THAN = (
 )
 RENAME_PAGE_DIALOG_TITLE_SAVE_FAILED = "Save Failed"
 RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE = "Failed to rename page."
-# Dialogs: dialogs.select_database_type_dialog
+# Dialogs, module dialogs.select_database_type_dialog
 SELECT_DATABASE_TYPE_DIALOG_TITLE_SELECT_DATABASE_TYPE = "Select Database Type"
 SELECT_DATABASE_TYPE_DIALOG_OPTION_MICROSOFT_ACCESS = "Microsoft Access"
 SELECT_DATABASE_TYPE_DIALOG_OPTION_MICROSOFT_SQL_SERVER = "Microsoft SQL Server"
 SELECT_DATABASE_TYPE_DIALOG_LABEL_SELECT_DATABASE_TYPE = "Select database type:"
-# Dialogs: dialogs.select_named_view_dialog
+# Dialogs, module dialogs.select_named_view_dialog
 SELECT_NAMED_VIEW_DIALOG_TITLE_SELECT_NAMED_VIEW = "Select Named View"
 SELECT_NAMED_VIEW_DIALOG_OPTION_TO_AN_EXISTING_NAMED_VIEW = "To an existing Named View"
 SELECT_NAMED_VIEW_DIALOG_OPTION_CREATE_A_NEW_NAMED_VIEW = "Create a new Named View"
 SELECT_NAMED_VIEW_DIALOG_LABEL_CONNECT_HOTLINK = "Connect Hotlink"
-# Dialogs: dialogs.set_scale_dialog
+# Dialogs, module dialogs.set_scale_dialog
 SET_SCALE_DIALOG_TITLE_SET_SCALE = "Set Scale"
 SET_SCALE_DIALOG_LABEL_SCALE_STYLE = "Scale style:"
 SET_SCALE_DIALOG_OPTION_PRE_DEFINED_SCALE = "Predefined scale"
@@ -750,7 +748,7 @@ SET_SCALE_DIALOG_MESSAGE_THE_SECOND_CUSTOM_SCALE_VALUE_IS_NOT = (
 SET_SCALE_DIALOG_MESSAGE_THE_FIRST_CUSTOM_SCALE_VALUE_IS_NOT = (
     'The first custom scale value "{entered_value}" is not a valid number.'
 )
-# Dialogs: dialogs.sql_connection_dialog
+# Dialogs, module dialogs.sql_connection_dialog
 SQL_CONNECTION_DIALOG_PLACEHOLDER_LOCALHOST_SERVER_INSTANCE_OR_HOST_PORT = (
     "localhost, server\\instance, or host,port"
 )
@@ -777,7 +775,7 @@ SQL_CONNECTION_DIALOG_TITLE_SQL_SERVER_AUTHENTICATION = "SQL Server Authenticati
 SQL_CONNECTION_DIALOG_MESSAGE_ENTER_BOTH_A_LOGIN_NAME_AND = (
     "Enter both a login name and password."
 )
-# Dialogs: dialogs.sql_database_dialog
+# Dialogs, module dialogs.sql_database_dialog
 SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER = (
     "Database Properties (SQL Server)"
 )
@@ -794,9 +792,9 @@ SQL_DATABASE_DIALOG_MESSAGE_YOU_DO_NOT_HAVE_PERMISSION_TO = (
 SQL_DATABASE_DIALOG_MESSAGE_DATABASE_SETUP_DID_NOT_COMPLETE_INSPECT = (
     "Database setup did not complete. Inspect the server before retrying creation."
 )
-# Dialogs: dialogs.synchronization_conflict_dialog
+# Dialogs, module dialogs.synchronization_conflict_dialog
 SYNCHRONIZATION_CONFLICT_DIALOG_TITLE_SQL_EDIT_CONFLICT = "SQL Edit Conflict"
-# Dialogs: dialogs.update_dialog
+# Dialogs, module dialogs.update_dialog
 UPDATE_DIALOG_TITLE_UPDATE_AVAILABLE = "Update Available"
 UPDATE_DIALOG_LABEL_UPDATE_AVAILABLE = "Update Available"
 UPDATE_DIALOG_LABEL_A_NEW_VERSION_OF_OST_VISUALIZER = (
@@ -813,7 +811,7 @@ UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE = (
 UPDATE_DIALOG_LABEL_A_HREF_VIEW_FULL_RELEASE_NOTES = (
     '<a href="{escape}">View full release notes</a>'
 )
-# Handlers: handlers.condition_action_handler
+# Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR = "Refresh Error"
 CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE = (
     "The layer was created, but the layer list could not be refreshed. Reopen the "
@@ -871,8 +869,7 @@ CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_CREATED_BUT_THE = (
 )
 CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS = "Renumber Conditions"
 CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE = (
-    "Renumber all the conditions using the current sort order?\nThis cannot be "
-    "undone."
+    "Renumber all the conditions using the current sort order?\nThis cannot be undone."
 )
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENUMBER_CONDITIONS = (
     "Failed to renumber conditions. {db_locked_hint}"
@@ -892,7 +889,7 @@ CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF = (
 )
 CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS = "Paste Conditions"
 CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_CONDITIONS = "Duplicate Conditions"
-# Handlers: handlers.cover_sheet_handler
+# Handlers, module handlers.cover_sheet_handler
 COVER_SHEET_HANDLER_TITLE_ADD_PAGE = "Add Page"
 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE = "Failed to add page. {db_locked_hint}"
 COVER_SHEET_HANDLER_TITLE_COVER_SHEET = "Cover Sheet"
@@ -911,7 +908,7 @@ COVER_SHEET_HANDLER_TITLE_BID_AREAS = "Bid Areas"
 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA = (
     "Failed to save cover sheet data. {db_locked_hint}"
 )
-# Handlers: handlers.export_handler
+# Handlers, module handlers.export_handler
 EXPORT_HANDLER_LABEL_PAGES_PDF = "{bid_name} - {page_count} Pages.pdf"
 EXPORT_HANDLER_LABEL_BID_AND_PAGE = "{bid_name} - {page_name}"
 EXPORT_HANDLER_TITLE_EXPORT_CANCELLED = "Export Cancelled"
@@ -970,7 +967,7 @@ EXPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT_OF = (
     "again or choose a different destination; if the problem continues, contact "
     "support."
 )
-# Handlers: handlers.file_operation_handler
+# Handlers, module handlers.file_operation_handler
 FILE_OPERATION_HANDLER_TITLE_SQL_DATABASE_NOT_READY = "SQL Database Not Ready"
 FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE = (
     "Reconnect SQL Server Database"
@@ -1047,14 +1044,13 @@ FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_COULD_NOT_BE_UNLOADED = (
     "be restored."
 )
 FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE = (
-    "The SQL credentials could not be finalized, so no database changes were "
-    "applied."
+    "The SQL credentials could not be finalized, so no database changes were applied."
 )
 FILE_OPERATION_HANDLER_MESSAGE_THE_SQL_CREDENTIALS_COULD_NOT_BE_2 = (
     "The SQL credentials could not be finalized and the previous Open Files state "
     "could not be restored."
 )
-# Handlers: handlers.import_handler
+# Handlers, module handlers.import_handler
 IMPORT_HANDLER_TITLE_IMPORT_FILE = "Import {format_name} File"
 IMPORT_HANDLER_FILE_FILTER_FILES = "{format_name} Files (*.{extension})"
 IMPORT_HANDLER_TITLE_IMPORT_ERROR = "Import Error"
@@ -1096,7 +1092,7 @@ IMPORT_HANDLER_MESSAGE_SUCCESSFULLY_IMPORTED_BUT_THE_DATABASE_VIEW = (
     'Successfully imported "{filename}", but the database view could not be '
     "refreshed. Reopen the database to see the imported project."
 )
-# Handlers: handlers.plan_view_action_handler
+# Handlers, module handlers.plan_view_action_handler
 PLAN_VIEW_ACTION_HANDLER_TITLE_TAKEOFF_PLACEMENT = "Takeoff Placement"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED = (
     "1 takeoff was not placed. {reason}"
@@ -1118,7 +1114,7 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
 PLAN_VIEW_ACTION_HANDLER_TITLE_HOT_LINK_HISTORY = "Hotlink History"
 PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE = "Paste"
 PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW = "Delete Named View"
-# Handlers: handlers.project_write_handler
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR = "Paste Error"
 PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_PASTE_BID = (
     "Failed to paste bid. {db_locked_hint}"
@@ -1179,12 +1175,12 @@ PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_MOVED_TO_DELETED = (
     "The bid was moved to Deleted Bids, but the project tree could not be "
     "refreshed. Reopen the database to see the change."
 )
-# Components: components.condition_summary
+# Components, module components.condition_summary
 CONDITION_SUMMARY_ACTION_COPY = "Copy"
 CONDITION_SUMMARY_ACTION_DELETE = "Delete"
 CONDITION_SUMMARY_ACTION_EXPAND_ALL = "Expand All"
 CONDITION_SUMMARY_ACTION_COLLAPSE_ALL = "Collapse All"
-# Components: components.conditions_sidebar
+# Components, module components.conditions_sidebar
 CONDITIONS_SIDEBAR_HEADER_NO = "No."
 CONDITIONS_SIDEBAR_HEADER_NAME = "Name"
 CONDITIONS_SIDEBAR_HEADER_QTY_1 = "Qty 1"
@@ -1196,26 +1192,25 @@ CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION = "Duplicate Condition"
 CONDITIONS_SIDEBAR_MESSAGE_CONDITION_ALREADY_EXISTS = "Condition {name} already exists."
 CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER = "Duplicate Folder"
 CONDITIONS_SIDEBAR_MESSAGE_FOLDER_ALREADY_EXISTS = "Folder {name} already exists."
-# Components: components.layers_sidebar
+# Components, module components.layers_sidebar
 LAYERS_SIDEBAR_HEADER_SHOW = "Show"
 LAYERS_SIDEBAR_HEADER_LAYER = "Layer"
 LAYERS_SIDEBAR_TITLE_DELETE_LAYER = "Delete Layer"
 LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER = "Duplicate Layer"
 LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS = "Layer {name} already exists."
-# Components: components.mesh_view
+# Components, module components.mesh_view
 MESH_VIEW_ACTION_SET_AS_CURVED_SEGMENT = "Set as Curved Segment"
 MESH_VIEW_ACTION_ASSIGN_TO_CURRENT_AREA = "Assign to Current Area"
 MESH_VIEW_ACTION_COUNT_AS_NEGATIVE_QUANTITY = "Count as Negative Quantity"
-# Managers: managers.detached_page_view_manager
+# Managers, module managers.detached_page_view_manager
 DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE = "Set Scale"
 DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE = (
     "The page scale could not be saved, so the previous scale is kept."
 )
-# Components: components.page_settings_bar
+# Components, module components.page_settings_bar
 PAGE_SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
 PAGE_SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
-    "The bid areas could not be loaded. Close and reopen the database, then try "
-    "again."
+    "The bid areas could not be loaded. Close and reopen the database, then try again."
 )
 PAGE_SETTINGS_BAR_CHOICE_CUSTOM_SCALE = "Custom scale"
 PAGE_SETTINGS_BAR_TOOLTIP_AREA = "Area"
@@ -1224,14 +1219,14 @@ PAGE_SETTINGS_BAR_TITLE_BID_AREAS = "Bid Areas"
 PAGE_SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD = (
     "The areas were saved, but could not be refreshed. Reopen the bid to reload them."
 )
-# Components: components.plan_view.components.input_handler
+# Components, module components.plan_view.components.input_handler
 INPUT_HANDLER_ACTION_COPY = "Copy"
 INPUT_HANDLER_ACTION_SET_AS_CURVED_SEGMENT = "Set as Curved Segment"
 INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA = "Assign to Current Area"
 INPUT_HANDLER_ACTION_COUNT_AS_NEGATIVE_QUANTITY = "Count as Negative Quantity"
 INPUT_HANDLER_ACTION_ADD_CONTROL_POINT = "Add Control Point"
 INPUT_HANDLER_ACTION_SUBTRACT_CONTROL_POINT = "Subtract Control Point"
-# Components: components.plan_view.view
+# Components, module components.plan_view.view
 PLAN_VIEW_VIEW_TOOLTIP_TEXT_COLOR = "Text color"
 PLAN_VIEW_VIEW_MESSAGE_PAGE_IMAGE_CANNOT_BE_ACCESSED = (
     "Page image/PDF cannot be accessed."
@@ -1275,16 +1270,14 @@ PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_COULD_NOT_BE = (
     "The overlay position could not be saved."
 )
 PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_POSITION_WAS_QUEUED_FOR = (
-    "The overlay position was queued for saving, but the page could not be "
-    "refreshed."
+    "The overlay position was queued for saving, but the page could not be refreshed."
 )
 PLAN_VIEW_VIEW_TITLE_ALIGN_OVERLAY_IMAGE = "Align Overlay Image"
 PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_ALIGNMENT_COULD_NOT_BE_SAVED = (
     "The overlay alignment could not be saved."
 )
 PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_ALIGNMENT_WAS_QUEUED_FOR = (
-    "The overlay alignment was queued for saving, but the page could not be "
-    "refreshed."
+    "The overlay alignment was queued for saving, but the page could not be refreshed."
 )
 PLAN_VIEW_ALIGN_STEP_OVERLAY_POINT = "Click point {number} on the overlay (blue)."
 PLAN_VIEW_ALIGN_STEP_DRAWING_POINT = (
@@ -1318,8 +1311,7 @@ PLAN_VIEW_ALIGN_MESSAGE_POINTS_TOO_CLOSE = (
     "The points are too close together. Click points that are farther apart."
 )
 PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_LINE = (
-    "The three points are almost in a line. Click points near three different "
-    "corners."
+    "The three points are almost in a line. Click points near three different corners."
 )
 PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_DIFFERENT_ORDER = (
     "The points are in a different order on the overlay and the drawing. Click "
@@ -1329,7 +1321,7 @@ PLAN_VIEW_ALIGN_MESSAGE_THE_OVERLAY_WOULD_STRETCH_TOO_MUCH = (
     "These points would stretch the overlay image too much. Check that each pair "
     "marks the same spot."
 )
-# Components: components.progress_dialog
+# Components, module components.progress_dialog
 PROGRESS_DIALOG_TITLE_WORKING = "Working..."
 PROGRESS_DIALOG_LABEL_PROCESSING = "Processing: <b>{name}</b>..."
 PROGRESS_DIALOG_LABEL_EXPORTING = "Exporting: <b>{name}</b>..."
@@ -1340,7 +1332,7 @@ PROGRESS_DIALOG_LABEL_PASTING = "Pasting: <b>{name}</b>..."
 PROGRESS_DIALOG_LABEL_IMPORTING = "Importing: <b>{name}</b>..."
 PROGRESS_DIALOG_LABEL_DATABASE_SETUP = "Database setup: <b>{name}</b>..."
 PROGRESS_DIALOG_NAME_NEW_DATABASE = "New database"
-# Components: components.project_tree_view
+# Components, module components.project_tree_view
 PROJECT_TREE_VIEW_ACTION_RENAME = "Rename"
 PROJECT_TREE_VIEW_ACTION_RENUMBER_CONDITIONS = "Renumber Conditions"
 PROJECT_TREE_VIEW_ACTION_EMPTY_DELETED_BIDS_FOLDER = "Empty Deleted Bids Folder"
@@ -1357,7 +1349,7 @@ PROJECT_TREE_VIEW_MESSAGE_NO_PROJECTS_MATCH_THE_FILTERS = (
 )
 PROJECT_TREE_VIEW_STATUS_SHOWN_OF_ONE_PROJECT = "{shown} of 1 project"
 PROJECT_TREE_VIEW_STATUS_SHOWN_OF_TOTAL_PROJECTS = "{shown} of {total} projects"
-# Components: components.project_filter_bar
+# Components, module components.project_filter_bar
 PROJECT_FILTER_BAR_LABEL_PROJECT_NAME = "Project Name"
 PROJECT_FILTER_BAR_LABEL_ESTIMATOR = "Estimator"
 PROJECT_FILTER_BAR_LABEL_JOB_NO = "Job No."
@@ -1375,12 +1367,12 @@ PROJECT_FILTER_BAR_TOOLTIP_JOB_STATUS = "Show the projects with one job status."
 PROJECT_FILTER_BAR_TOOLTIP_CLEAR = "Clear the box."
 PROJECT_TREE_VIEW_ACTION_COPY = "Copy"
 PROJECT_TREE_VIEW_ACTION_PASTE = "Paste"
-# Components: components.toolbar_overflow
+# Components, module components.toolbar_overflow
 TOOLBAR_OVERFLOW_LABEL_SCALE = "Scale"
 TOOLBAR_OVERFLOW_LABEL_AREA = "Area"
-# Utils: utils.combo_identity
+# Utils, module utils.combo_identity
 COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM = '"{entered_name}" matches more than one item. Select the intended item from the list.'
-# Utils: utils.annotation_style_controls
+# Utils, module utils.annotation_style_controls
 ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR = "Select Color..."
 ANNOTATION_STYLE_CONTROLS_TOOLTIP_FONT_FAMILY = "Font family"
 ANNOTATION_STYLE_CONTROLS_MENU_FONT_SIZE = "Font Size"
@@ -1390,7 +1382,7 @@ ANNOTATION_STYLE_CONTROLS_ACTION_UNDERLINE = "Underline"
 ANNOTATION_STYLE_CONTROLS_TOOLTIP_DEFAULT_ANNOTATION_STYLE = "Default annotation style"
 ANNOTATION_STYLE_CONTROLS_ACTION_PX = "{width} px"
 ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT = "Alignment"
-# Utils: utils.dialog
+# Utils, module utils.dialog
 UTILS_DIALOG_BUTTON_NEW = "New"
 UTILS_DIALOG_BUTTON_DELETE = "Delete"
 UTILS_DIALOG_LABEL_FIND = "Find:"
@@ -1399,12 +1391,12 @@ UTILS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_USAGE = "Failed to validate usage."
 UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW = (
     "These records changed while saving. Review the current values and try again."
 )
-# Utils: utils.messagebox
+# Utils, module utils.messagebox
 MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN = (
     "(not shown: the application is shutting down)"
 )
 MESSAGEBOX_LOG_THE_EXCEPTION_TEXT_BELOW = "(the exception text below)"
-# Utils: utils.qt_log_handler
+# Utils, module utils.qt_log_handler
 QT_LOG_HANDLER_LOG_QT_COULD_NOT_PAINT_ON_AN_EMPTY_IMAGE = (
     "Qt could not paint on an empty image ({message}) while painting from "
     "{frame}; {repeats} more since the last report were not logged."
@@ -1428,19 +1420,19 @@ MESSAGEBOX_LABEL_YOU_ARE_DELETING_CONDITIONS = (
 MESSAGEBOX_BUTTON_YES_TO_ALL = "Yes to All"
 MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM = "Delete {item_count} item?"
 MESSAGEBOX_MESSAGE_DELETE_ITEMS = "Delete {item_count} items?"
-# Utils: utils.named_view_validation
+# Utils, module utils.named_view_validation
 NAMED_VIEW_VALIDATION_TITLE_NAMED_VIEW = "Named View"
-# Utils: utils.overlay_context_menu
+# Utils, module utils.overlay_context_menu
 OVERLAY_CONTEXT_MENU_TITLE_SELECT_OVERLAY_IMAGE = "Select Overlay Image"
-# Utils: utils.view_context_menu
+# Utils, module utils.view_context_menu
 VIEW_CONTEXT_MENU_MENU_REASSIGN_CONDITION = "Reassign Condition"
 VIEW_CONTEXT_MENU_MENU_LINE_WIDTH = "Line Width"
 VIEW_CONTEXT_MENU_ACTION_PX = "{width} px"
 VIEW_CONTEXT_MENU_ACTION_SELECT_COLOR = "Select Color..."
-# Utils: utils.window_title
+# Utils, module utils.window_title
 WINDOW_TITLE_TITLE_DATABASE = "{database_name} - {app_title}"
 WINDOW_TITLE_TITLE_BID_AND_DATABASE = "{bid_label}; {database_name} - {app_title}"
-# Builders: builders.component_builder
+# Builders, module builders.component_builder
 COMPONENT_BUILDER_TAB_PROJECTS = "Projects"
 COMPONENT_BUILDER_ACTION_BACKOUT_MODE = "Backout Mode"
 COMPONENT_BUILDER_ACTION_PROJECT = "Project"
@@ -1477,7 +1469,7 @@ COMPONENT_BUILDER_TOOLTIP_HIDE_SHOW_PAN_SIDEBAR = "Hide/show pan sidebar"
 COMPONENT_BUILDER_ACCESSIBLE_PAN_SIDEBAR = "Pan Sidebar"
 COMPONENT_BUILDER_TAB_TAKEOFF = "Takeoff"
 COMPONENT_BUILDER_TAB_SUMMARY = "Summary"
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION = "SQL Synchronization"
 UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR = "Refresh Error"
 UI_EVENT_COORDINATOR_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED = (
@@ -1558,7 +1550,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE = (
     "This layer is a locked template layer that other bids share, so it cannot be "
     "shown or hidden from this bid."
 )
-# Controllers: controllers.menu_controller
+# Controllers, module controllers.menu_controller
 MENU_CONTROLLER_LABEL_NEW_PROJECT_NUMBERED = "New Project {bid_number}"
 MENU_CONTROLLER_LABEL_PAGE_1 = "Page 1"
 MENU_CONTROLLER_TITLE_SELECT_OBJECTS_IN_CURRENT_AREA = "Select Objects in Current Area"
@@ -1582,11 +1574,11 @@ MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE = (
     "database to see the created bid."
 )
 MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID = "Failed to create bid."
-# Services: services.ai_undo_refusal_notice
+# Services, module services.ai_undo_refusal_notice
 AI_UNDO_REFUSAL_NOTICE_LABEL_COULD_NOT_BE_UNDONE = (
     "{action_label} could not be undone.\n\n{reason}"
 )
-# Windows: windows.components.window
+# Windows, module windows.components.window
 COMPONENTS_WINDOW_TITLE_HOT_LINK_HISTORY = "Hotlink History"
 COMPONENTS_WINDOW_TITLE_OPEN_PAGE = "Open Page"
 COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN = (
@@ -1614,12 +1606,12 @@ MAIN_WINDOW_MESSAGE_OST_VISUALIZER_WILL_CLOSE_NOW_SQL = (
     "and its edit locks automatically within about a minute."
 )
 MAIN_WINDOW_TITLE_IMPORT_ERROR = "Import Error"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION = "Failed to save condition."
-# Dialogs: dialogs.license_dialog
+# Dialogs, module dialogs.license_dialog
 LICENSE_DIALOG_MESSAGE_UNABLE_TO_ACTIVATE_LICENSE = "Failed to activate license."
 LICENSE_DIALOG_MESSAGE_UNABLE_TO_DEACTIVATE_LICENSE = "Failed to deactivate license."
-# Handlers: handlers.condition_action_handler
+# Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION = (
     "Failed to create condition."
 )
@@ -1638,16 +1630,16 @@ CONDITION_ACTION_HANDLER_MESSAGE_THE_COMMITTED_CONDITION_RESULT_WAS_INCOMPLETE =
 CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION = (
     "The active bid or authoritative condition family changed."
 )
-# Handlers: handlers.cover_sheet_handler
+# Handlers, module handlers.cover_sheet_handler
 COVER_SHEET_HANDLER_MESSAGE_THE_UPDATE_FAILED = "The update failed."
-# Handlers: handlers.export_handler
+# Handlers, module handlers.export_handler
 EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_SUMMARY_TO = (
     "Successfully exported Summary to {filename}{elevation_collision_note}"
 )
 EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO = (
     "Successfully exported bid to {filename}{elevation_collision_note}"
 )
-# Handlers: handlers.file_operation_handler
+# Handlers, module handlers.file_operation_handler
 FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_WAS_CREATED_AND_ITS = (
     "The database was created and its connection saved, but it is not ready for "
     "editing. {detail} Reconnect through Open Files. The server database and saved "
@@ -1675,7 +1667,7 @@ FILE_OPERATION_HANDLER_MESSAGE_THE_DATABASE_WAS_CREATED_BUT_ITS_CREDENTIAL = (
     "server database was not deleted. The temporary Windows credential could not be "
     "removed; remove it through Windows Credential Manager."
 )
-# Utils: utils.messagebox
+# Utils, module utils.messagebox
 MESSAGEBOX_TITLE_NOT_FOUND = "Not Found"
 MESSAGEBOX_MESSAGE_WAS_NOT_FOUND_WOULD_YOU_LIKE = (
     '"{name}" was not found.\n\nWould you like to add it?'
@@ -1686,7 +1678,7 @@ MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEM = (
 MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEMS = (
     "{in_use_lines}\n\nDelete the other {item_count} items?"
 )
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_MESSAGE_THE_COMMITTED_UPDATE_REQUIRES_AUTHORITATIVE_SQL = (
     "The committed update requires authoritative SQL recovery."
 )
@@ -1699,7 +1691,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
 UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_BECAUSE_ITS = (
     "The edit was cancelled because its original context changed."
 )
-# Services: services.modal_edit_lease_session
+# Services, module services.modal_edit_lease_session
 MODAL_EDIT_LEASE_SESSION_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
     "The edit was cancelled while the dialog was closing."
 )
@@ -1707,24 +1699,24 @@ MODAL_EDIT_LEASE_SESSION_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
 MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT = (
     "A critical database setting could not be saved before shutdown."
 )
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_TITLE_NEW_PROJECT = "New Project"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_3_2_M = "e.g. 3.2 m"
 EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_10_6 = "e.g. 10' 6\""
-# Dialogs: dialogs.employees_dialog
+# Dialogs, module dialogs.employees_dialog
 EMPLOYEES_DIALOG_BUTTON_OK = "OK"
 EMPLOYEES_DIALOG_BUTTON_SELECT = "Select"
-# Dialogs: dialogs.license_dialog
+# Dialogs, module dialogs.license_dialog
 LICENSE_DIALOG_LABEL_DEACTIVATE = "Deactivate"
 LICENSE_DIALOG_LABEL_ACTIVATE = "Activate"
-# Dialogs: dialogs.sql_connection_dialog
+# Dialogs, module dialogs.sql_connection_dialog
 SQL_CONNECTION_DIALOG_TITLE_CONNECT_TO_SQL_SERVER_DATABASE_CREATOR = (
     "Connect to SQL Server - Database Creator"
 )
 SQL_CONNECTION_DIALOG_TITLE_CONNECT_TO_SQL_SERVER = "Connect to SQL Server"
-# Dialogs: dialogs.cover_sheet.dialog
-# Dialogs: dialogs.sql_database_dialog
+# Dialogs, module dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.sql_database_dialog
 SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING = (
     "An unexpected error stopped opening the database. Please try again; if the "
     "problem continues, contact support."
@@ -1737,11 +1729,11 @@ SQL_DATABASE_DIALOG_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE_REACHED = (
     "The SQL Server could not be reached. Check the server name and the network "
     "connection, then try again."
 )
-# Builders: builders.component_builder
+# Builders, module builders.component_builder
 COMPONENT_BUILDER_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO = (
     "Select a visible area takeoff to create a backout."
 )
-# Components: components.menu_builder
+# Components, module components.menu_builder
 MENU_BUILDER_ACTION_TO_FILE = "To .{fmt} File"
 MENU_BUILDER_ACTION_TO_CSV_FILE = "To .csv File"
 MENU_BUILDER_ACTION_TO_PDF_FILE = "To .pdf File"
@@ -1806,7 +1798,7 @@ MENU_BUILDER_MENU_IMAGE = "Image"
 MENU_BUILDER_MENU_PROJECT = "Project"
 MENU_BUILDER_MENU_MASTER = "Master"
 MENU_BUILDER_MENU_HELP = "Help"
-# Components: components.project_tree_view
+# Components, module components.project_tree_view
 PROJECT_TREE_VIEW_HEADER_NO = "No."
 PROJECT_TREE_VIEW_HEADER_NAME = "Name"
 PROJECT_TREE_VIEW_HEADER_STATUS = "Status"
@@ -1820,7 +1812,7 @@ PROJECT_TREE_VIEW_HEADER_COPY_FROM = "Copy From"
 PROJECT_TREE_VIEW_HEADER_COPY_TIMESTAMP = "Copy Timestamp"
 PROJECT_TREE_VIEW_ACTION_RESTORE = "Restore"
 PROJECT_TREE_VIEW_ACTION_RESTORE_BIDS = "Restore {bid_count} Bids"
-# Components: components.status_panel
+# Components, module components.status_panel
 STATUS_PANEL_STATUS_NOT_ACTIVATED = "NOT ACTIVATED"
 STATUS_PANEL_STATUS_ACTIVATED = "ACTIVATED"
 STATUS_PANEL_STATUS_SQL_CONNECTING = "SQL: CONNECTING"
@@ -1843,33 +1835,33 @@ STATUS_PANEL_TOOLTIP_USER_EDITING = "{user_name} (editing, {application_version}
 STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE = (
     "{message}\nClick to reload the database."
 )
-# Coordinators: coordinators.toolbar_state_coordinator
+# Coordinators, module coordinators.toolbar_state_coordinator
 TOOLBAR_STATE_COORDINATOR_TOOLTIP_CREATE_A_BACKOUT_IN_THE_SELECTED = (
     "Create a backout in the selected area takeoff"
 )
 TOOLBAR_STATE_COORDINATOR_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO = (
     "Select a visible area takeoff to create a backout."
 )
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED = (
     "The operation could not be completed."
 )
-# Dialogs: dialogs.ai_changeset_review_dialog
+# Dialogs, module dialogs.ai_changeset_review_dialog
 AI_CHANGESET_REVIEW_DIALOG_TITLE_REVIEW_AI_CHANGESET = "Review AI Changeset"
-# Dialogs: dialogs.areas_dialog
+# Dialogs, module dialogs.areas_dialog
 AREAS_DIALOG_ITEM_EMPTY = "(empty)"
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_X = '{name} ({lh:.1f}" x {lw:.1f}")'
 COVER_SHEET_DIALOG_ITEM_X_2 = "{name} ({lh:.0f} x {lw:.0f})"
 COVER_SHEET_DIALOG_NAME_FILES = "{total} files"
-# Dialogs: dialogs.cover_sheet.components
+# Dialogs, module dialogs.cover_sheet.components
 COVER_SHEET_COMPONENTS_LABEL_TIME_AM = "{hour}:{minute:02d} AM"
 COVER_SHEET_COMPONENTS_LABEL_TIME_PM = "{hour}:{minute:02d} PM"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_TOOLTIP_CONDITION_STYLE_CANNOT_BE_CHANGED_AFTER = (
     "Condition style cannot be changed after takeoffs have been placed."
 )
-# Dialogs: dialogs.layers_dialog
+# Dialogs, module dialogs.layers_dialog
 LAYERS_DIALOG_MESSAGE_FAILED_TO_RENAME_LAYER = "Failed to rename layer."
 LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH = (
     "Layers were deleted, but the refresh failed."
@@ -1886,7 +1878,7 @@ LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE = (
     "The layer was moved, but the layer list could not be refreshed. Reopen the "
     "database to see the change."
 )
-# Dialogs: dialogs.open_files_dialog
+# Dialogs, module dialogs.open_files_dialog
 OPEN_FILES_DIALOG_FILE_FILTER_MICROSOFT_ACCESS_DATABASE_MDB = (
     "Microsoft Access Database (*.mdb)"
 )
@@ -1897,14 +1889,14 @@ OPEN_FILES_DIALOG_MESSAGE_THIS_REMOVES_ONLY_THE_SAVED_CONNECTION = (
 OPEN_FILES_DIALOG_MESSAGE_ARE_YOU_SURE_YOU_WANT_TO = (
     'Are you sure you want to remove "{item_name}" from the list?'
 )
-# Dialogs: dialogs.options.dialog
+# Dialogs, module dialogs.options.dialog
 OPTIONS_DIALOG_MESSAGE_THIS_WILL_RESET_ALL_THE_PROGRAM = (
     "This will reset all the program options and window settings\nto the original "
     "defaults.\nThis cannot be undone. Do you want to reset these now?"
 )
-# Dialogs: dialogs.options.font_dialog
+# Dialogs, module dialogs.options.font_dialog
 FONT_DIALOG_LABEL_AABBYYZZ = "AaBbYyZz"
-# Dialogs: dialogs.options.fonts_colors_tab
+# Dialogs, module dialogs.options.fonts_colors_tab
 FONTS_COLORS_TAB_ITEM_TEXT = "Text"
 FONTS_COLORS_TAB_ITEM_AREA_LABEL = "Area Label"
 FONTS_COLORS_TAB_ITEM_DIMENSION_LINE = "Dimension Line"
@@ -1912,20 +1904,20 @@ FONTS_COLORS_TAB_ITEM_DEFAULT_STYLE_LABEL = "Default Style Label"
 FONTS_COLORS_TAB_ITEM_HIGHLIGHT = "Highlight"
 FONTS_COLORS_TAB_ITEM_HOTLINK = "Hotlink"
 FONTS_COLORS_TAB_ITEM_INACTIVE_OBJECTS = "Inactive Objects"
-# Dialogs: dialogs.set_scale_dialog
+# Dialogs, module dialogs.set_scale_dialog
 SET_SCALE_DIALOG_TITLE_INVALID_SCALE = "Invalid Scale"
-# Dialogs: dialogs.synchronization_conflict_dialog
+# Dialogs, module dialogs.synchronization_conflict_dialog
 SYNCHRONIZATION_CONFLICT_DIALOG_BUTTON_RELOAD = "Reload"
 SYNCHRONIZATION_CONFLICT_DIALOG_BUTTON_DISCARD_DRAFT = "Discard Draft"
 SYNCHRONIZATION_CONFLICT_DIALOG_BUTTON_CANCEL = "Cancel"
-# Handlers: handlers.export_handler
+# Handlers, module handlers.export_handler
 EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGE_TO = (
     "Successfully exported page to {filename}"
 )
 EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF = "Export {valid_pages_count} Pages as PDF"
 EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF = "Export Page as PDF"
 EXPORT_HANDLER_FILE_FILTER_ALL_FILES = "{format_name} (*.{extension});;All files (*.*)"
-# Handlers: handlers.project_write_handler
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_BUT_THE = (
     "Some bids were pasted, but the paste did not finish and the project tree "
     "could not be refreshed. Reopen the database before retrying."
@@ -1950,13 +1942,13 @@ PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_THIS_EMPTY_PROJECT_THIS = (
 PROJECT_WRITE_HANDLER_MESSAGE_PERMANENTLY_DELETE_EMPTY_PROJECTS_THIS_CANNOT = (
     "Permanently delete {project_count} empty projects?\nThis cannot be undone."
 )
-# Services: services.ai_sidecar_rebind_prompt
+# Services, module services.ai_sidecar_rebind_prompt
 AI_SIDECAR_REBIND_PROMPT_LABEL_AI_TAKEOFF_LEVELS_AND_ASSUMPTIONS_WERE = (
     "AI takeoff levels and assumptions were saved for a bid with the same name and "
     "page count in another database file. Use them for this database?"
 )
 AI_SIDECAR_REBIND_PROMPT_TITLE_AI_TAKEOFF_DATA = "AI Takeoff Data"
-# Services: services.ai_undo_refusal_notice
+# Services, module services.ai_undo_refusal_notice
 AI_UNDO_REFUSAL_NOTICE_BUTTON_DISCARD_ENTRY = "Discard Entry"
 AI_UNDO_REFUSAL_NOTICE_MESSAGE_YOUR_OLDER_UNDO_STEPS_STAY_BLOCKED = (
     "Your older undo steps stay blocked while this entry is on top of the undo "
@@ -1968,7 +1960,7 @@ AI_UNDO_REFUSAL_NOTICE_MESSAGE_THE_ENTRY_COULD_NOT_BE_DISCARDED = (
     "The entry could not be discarded because another undo or redo is still "
     "running. Try again when it has finished."
 )
-# Services: services.undo_redo_service
+# Services, module services.undo_redo_service
 UNDO_REDO_SERVICE_TITLE_UNDO = "Undo"
 UNDO_REDO_SERVICE_TITLE_REDO = "Redo"
 UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE = (
@@ -1988,15 +1980,15 @@ UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE = (
 UNDO_REDO_SERVICE_MESSAGE_THE_LOCAL_HISTORY_MUTATION_FAILED_BEFORE = (
     "The local history mutation failed before completion."
 )
-# Utils: utils.annotation_style_controls
+# Utils, module utils.annotation_style_controls
 ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_FONT_COLOR = "Select Font Color..."
-# Utils: utils.dialog
+# Utils, module utils.dialog
 UTILS_DIALOG_TITLE_DELETE_ITEM = "Delete Item"
-# Utils: utils.image_show_mode
+# Utils, module utils.image_show_mode
 IMAGE_SHOW_MODE_ITEM_ORIGINAL = "Original"
 IMAGE_SHOW_MODE_ITEM_OVERLAY = "Overlay"
 IMAGE_SHOW_MODE_ITEM_BOTH = "Both"
-# Utils: utils.messagebox
+# Utils, module utils.messagebox
 MESSAGEBOX_BUTTON_GO_BACK = "Go Back"
 MESSAGEBOX_BUTTON_SAVE_ANYWAY = "Save Anyway"
 MESSAGEBOX_MESSAGE_THE_PAGE_CONTAINS_TAKEOFF_ANNOTATION_OR = (
@@ -2005,25 +1997,25 @@ MESSAGEBOX_MESSAGE_THE_PAGE_CONTAINS_TAKEOFF_ANNOTATION_OR = (
     "Alternates or Change Orders.\n\nDeleting a page cannot be undone. Are you "
     "sure you want to delete this page?"
 )
-# Utils: utils.named_view_validation
+# Utils, module utils.named_view_validation
 NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_SHOULD_HAVE_A_UNIQUE = (
     "Named view should have a unique name."
 )
-# Utils: utils.overlay_context_menu
+# Utils, module utils.overlay_context_menu
 OVERLAY_CONTEXT_MENU_FILE_FILTER_IMAGES_PDF_TIF_TIFF_ALL_FILES = (
     "Images (*.pdf *.tif *.tiff);;All Files (*)"
 )
-# Builders: builders.component_builder
+# Builders, module builders.component_builder
 COMPONENT_BUILDER_LABEL_PAGE_SETTINGS = "Page settings"
 COMPONENT_BUILDER_LABEL_ZOOM = "Zoom"
-# Components: components.area_combo
+# Components, module components.area_combo
 AREA_COMBO_LABEL_UNASSIGNED = "(Unassigned)"
 AREA_COMBO_LABEL_ALL_AREAS = "(All Areas)"
-# Components: components.condition_summary
+# Components, module components.condition_summary
 CONDITION_SUMMARY_LABEL_GROUP_BY_PAGE = "Group By Page"
 CONDITION_SUMMARY_LABEL_GROUP_BY_TYPE = "Group By Type"
 CONDITION_SUMMARY_LABEL_GROUP_BY_AREA = "Group By Area"
-# Components: components.conditions_sidebar
+# Components, module components.conditions_sidebar
 CONDITIONS_SIDEBAR_LABEL_SELECT_OBJECTS = "Select Objects"
 CONDITIONS_SIDEBAR_LABEL_FOLDER = "Folder"
 CONDITIONS_SIDEBAR_LABEL_CONDITION = "Condition"
@@ -2044,14 +2036,14 @@ CONDITIONS_SIDEBAR_LABEL_EXPAND_ALL_FOLDERS = "Expand All Folders"
 CONDITIONS_SIDEBAR_LABEL_COLLAPSE_ALL_TYPES = "Collapse All Types"
 CONDITIONS_SIDEBAR_LABEL_EXPAND_ALL_TYPES = "Expand All Types"
 CONDITIONS_SIDEBAR_LABEL_GROUP_BY_TYPE = "Group by Type"
-# Components: components.plan_view.view
+# Components, module components.plan_view.view
 PLAN_VIEW_VIEW_TOOLTIP_ALIGN_RIGHT = "Align right"
 PLAN_VIEW_VIEW_TOOLTIP_ALIGN_CENTER = "Align center"
 PLAN_VIEW_VIEW_TOOLTIP_ALIGN_LEFT = "Align left"
 PLAN_VIEW_VIEW_TOOLTIP_UNDERLINE = "Underline"
 PLAN_VIEW_VIEW_TOOLTIP_ITALIC = "Italic"
 PLAN_VIEW_VIEW_TOOLTIP_BOLD = "Bold"
-# Components: components.project_tree_view
+# Components, module components.project_tree_view
 PROJECT_TREE_VIEW_LABEL_DELETE = "Delete"
 PROJECT_TREE_VIEW_LABEL_DUPLICATE = "Duplicate"
 PROJECT_TREE_VIEW_LABEL_CLOSE = "Close"
@@ -2064,7 +2056,7 @@ PROJECT_TREE_VIEW_LABEL_TO_OSP_FILE = "To .osp File"
 PROJECT_TREE_VIEW_LABEL_TO_OST_FILE = "To .ost File"
 PROJECT_TREE_VIEW_LABEL_TO_PDF_FILE = "To .pdf File"
 PROJECT_TREE_VIEW_LABEL_TO_FILE = "To .{fmt} File"
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_TITLE_DEFAULT_LAYERS = "Default Layers"
 UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION = (
     "This item changed in another session. Reload the database before saving again."
@@ -2085,7 +2077,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_COULD_NOT_BE_RENAMED = (
 )
 UI_EVENT_COORDINATOR_TITLE_LAYER_CREATION = "Layer Creation"
 UI_EVENT_COORDINATOR_TITLE_LAYER_UPDATE = "Layer Update"
-# Dialogs: dialogs.ai_changeset_review_dialog
+# Dialogs, module dialogs.ai_changeset_review_dialog
 AI_CHANGESET_REVIEW_DIALOG_LABEL_ACCEPT = "Accept"
 AI_CHANGESET_REVIEW_DIALOG_LABEL_REJECT = "Reject"
 AI_CHANGESET_REVIEW_DIALOG_LABEL_LEVELS_AND_ASSUMPTIONS_ARE_STORED_ON = (
@@ -2098,13 +2090,13 @@ AI_CHANGESET_REVIEW_DIALOG_LABEL_AN_AI_CLIENT_ASKED_TO_APPLY = (
     "received."
 )
 AI_CHANGESET_REVIEW_DIALOG_LABEL_OVERRIDE = "Override"
-# Dialogs: dialogs.condition_types_dialog
+# Dialogs, module dialogs.condition_types_dialog
 CONDITION_TYPES_DIALOG_LABEL_DELETE = "Delete"
 CONDITION_TYPES_DIALOG_LABEL_NEW = "New"
 CONDITION_TYPES_DIALOG_LABEL_CANCEL = "Cancel"
 CONDITION_TYPES_DIALOG_LABEL_OK = "OK"
 CONDITION_TYPES_DIALOG_LABEL_SELECT = "Select"
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_LABEL_BID_TIME = "Bid time:"
 COVER_SHEET_DIALOG_LABEL_BID_DATE = "Bid date:"
 COVER_SHEET_DIALOG_LABEL_ESTIMATOR = "Estimator:"
@@ -2117,7 +2109,7 @@ COVER_SHEET_DIALOG_TOOLTIP_DUPLICATE_PAGES = "Duplicate pages"
 COVER_SHEET_DIALOG_TOOLTIP_INSERT_NEW_IMAGE_PAGE = "Insert new image page"
 COVER_SHEET_DIALOG_TOOLTIP_INSERT_NEW_BLANK_PAGE = "Insert new blank page"
 COVER_SHEET_DIALOG_TOOLTIP_NEW_FOLDER = "New folder"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_LABEL_COND_NO = "Cond. No."
 EDIT_CONDITION_DIALOG_LABEL_ELEVATION = "Elevation"
 EDIT_CONDITION_DIALOG_LABEL_LAYER = "Layer"
@@ -2137,7 +2129,7 @@ EDIT_CONDITION_DIALOG_LABEL_GAP = "Gap"
 EDIT_CONDITION_DIALOG_LABEL_TILE = "Tile"
 EDIT_CONDITION_DIALOG_LABEL_ROUND_TO = "Round to"
 EDIT_CONDITION_DIALOG_LABEL_ADD_LENGTH = "Add Length"
-# Dialogs: dialogs.employee_detail_dialog
+# Dialogs, module dialogs.employee_detail_dialog
 EMPLOYEE_DETAIL_DIALOG_LABEL_E_MAIL = "E-mail:"
 EMPLOYEE_DETAIL_DIALOG_LABEL_MOBILE_PHONE = "Mobile phone:"
 EMPLOYEE_DETAIL_DIALOG_LABEL_HOME_PHONE = "Home phone:"
@@ -2150,7 +2142,7 @@ EMPLOYEE_DETAIL_DIALOG_LABEL_PAY_CLASS = "Pay class:"
 EMPLOYEE_DETAIL_DIALOG_LABEL_LAST_NAME = "Last name:"
 EMPLOYEE_DETAIL_DIALOG_LABEL_EMP_NO = "Emp. No.:"
 EMPLOYEE_DETAIL_DIALOG_LABEL_FIRST_NAME = "First name:"
-# Dialogs: dialogs.layers_dialog
+# Dialogs, module dialogs.layers_dialog
 LAYERS_DIALOG_LABEL_MOVE_DOWN = "Move Down"
 LAYERS_DIALOG_LABEL_MOVE_UP = "Move Up"
 LAYERS_DIALOG_LABEL_DELETE = "Delete"
@@ -2160,7 +2152,7 @@ LAYERS_DIALOG_LABEL_CHECK_ALL = "Check All"
 LAYERS_DIALOG_LABEL_CANCEL = "Cancel"
 LAYERS_DIALOG_LABEL_SELECT = "Select"
 LAYERS_DIALOG_LABEL_OK = "OK"
-# Dialogs: dialogs.new_database_type_dialog
+# Dialogs, module dialogs.new_database_type_dialog
 NEW_DATABASE_TYPE_DIALOG_TITLE_MICROSOFT_SQL_SERVER_DATABASE = (
     "Microsoft SQL Server Database"
 )
@@ -2174,7 +2166,7 @@ NEW_DATABASE_TYPE_DIALOG_TITLE_MICROSOFT_ACCESS_DATABASE_MOST_USERS = (
 NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A_2 = (
     "Click here if you are a standard user and are not sure which\noption is best."
 )
-# Dialogs: dialogs.options.mcp_setup_tab
+# Dialogs, module dialogs.options.mcp_setup_tab
 MCP_SETUP_TAB_LABEL_AI_TAKEOFF_FOR_CLAUDE_DESKTOP_OR = (
     "AI takeoff for Claude Desktop or Cursor"
 )
@@ -2187,13 +2179,13 @@ MCP_SETUP_TAB_BUTTON_COPY_CODEX_TOML = "Copy Codex TOML"
 MCP_SETUP_TAB_LABEL_CODEX = "Codex"
 MCP_SETUP_TAB_LABEL_CLAUDE_DESKTOP_OR_CURSOR = "Claude Desktop or Cursor"
 MCP_SETUP_TAB_BUTTON_COPY_SETUP_JSON = "Copy Setup JSON"
-# Dialogs: dialogs.options.takeoff_toolbar_tab
+# Dialogs, module dialogs.options.takeoff_toolbar_tab
 TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_SETTINGS = "Page Settings"
 TAKEOFF_TOOLBAR_TAB_LABEL_VIEW_CONTROLS = "View controls"
 TAKEOFF_TOOLBAR_TAB_LABEL_CURSOR_TOOLS = "Cursor tools"
 TAKEOFF_TOOLBAR_TAB_LABEL_PAGE_NAVIGATION = "Page navigation"
 TAKEOFF_TOOLBAR_TAB_LABEL_ANNOTATION_TOOLS = "Annotation tools"
-# Handlers: handlers.condition_action_handler
+# Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_CONDITION_TYPES = "Condition Types"
 CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION = "Create Condition"
 CONDITION_ACTION_HANDLER_TITLE_MOVE_CONDITIONS = "Move Conditions"
@@ -2205,38 +2197,38 @@ CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITION_FOLDERS = "Delete Condition Fold
 CONDITION_ACTION_HANDLER_TITLE_MOVE_CONDITION = "Move Condition"
 CONDITION_ACTION_HANDLER_TITLE_UPDATE_CONDITIONS = "Update Conditions"
 CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION = "Save Condition"
-# Handlers: handlers.export_handler
+# Handlers, module handlers.export_handler
 EXPORT_HANDLER_TITLE_EXPORT_BID_AS_OST = "Export Bid as OST"
 EXPORT_HANDLER_TITLE_EXPORT_BID_AS_OSP_PACKAGE = "Export Bid as OSP Package"
-# Handlers: handlers.project_write_handler
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_TITLE_DUPLICATE_BID = "Duplicate Bid"
 PROJECT_WRITE_HANDLER_TITLE_RENAME_PROJECT = "Rename Project"
 PROJECT_WRITE_HANDLER_TITLE_NEW_PROJECT = "New Project"
 PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS = "Move Bids"
 PROJECT_WRITE_HANDLER_TITLE_PASTE_BIDS = "Paste Bids"
 PROJECT_WRITE_HANDLER_TITLE_RESTORE_BIDS = "Restore Bids"
-# Services: services.ai_changeset_applier
+# Services, module services.ai_changeset_applier
 AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE = "AI: page scale {sf1:g} : {sf2:g}"
 AI_CHANGESET_APPLIER_LABEL_AI_SUMMARY = "AI: {summary}"
 AI_CHANGESET_APPLIER_LABEL_AI_TAKEOFFS = "AI: takeoffs"
 AI_CHANGESET_APPLIER_MESSAGE_AI_CHANGESETS_CANNOT_BE_REDONE_ASK = (
     "AI changesets cannot be redone. Ask the AI to propose it again."
 )
-# Utils: utils.overlay_context_menu
+# Utils, module utils.overlay_context_menu
 OVERLAY_CONTEXT_MENU_LABEL_OVERLAY = "Overlay"
-# Utils: utils.view_context_menu
+# Utils, module utils.view_context_menu
 VIEW_CONTEXT_MENU_TITLE_ROTATE_FLIP = "Rotate/Flip"
 VIEW_CONTEXT_MENU_TITLE_ZOOM = "Zoom"
 VIEW_CONTEXT_MENU_TITLE_TOOLS = "Tools"
-# Components: components.mesh_view
+# Components, module components.mesh_view
 MESH_VIEW_LABEL_PASTE = "Paste"
-# Components: components.plan_view.components.input_handler
+# Components, module components.plan_view.components.input_handler
 INPUT_HANDLER_LABEL_DELETE = "Delete"
 INPUT_HANDLER_LABEL_PASTE = "Paste"
-# Utils: utils.view_context_menu
+# Utils, module utils.view_context_menu
 VIEW_CONTEXT_MENU_LABEL_DELETE_PAGE = "Delete Page"
 VIEW_CONTEXT_MENU_LABEL_RENAME_PAGE = "Rename Page..."
-# Components: components.condition_summary
+# Components, module components.condition_summary
 CONDITION_SUMMARY_HEADER_NO = "No."
 CONDITION_SUMMARY_HEADER_NAME = "Name"
 CONDITION_SUMMARY_HEADER_HEIGHT = "Height"
@@ -2245,36 +2237,36 @@ CONDITION_SUMMARY_HEADER_QUANTITY_1 = "Quantity 1"
 CONDITION_SUMMARY_HEADER_QUANTITY_2 = "Quantity 2"
 CONDITION_SUMMARY_HEADER_QUANTITY_3 = "Quantity 3"
 CONDITION_SUMMARY_HEADER_NOTES = "Notes"
-# Components: components.pan_sidebar
+# Components, module components.pan_sidebar
 PAN_SIDEBAR_LABEL_NO_PAGE_OPEN = "No page open"
-# Components: components.splash_screen
+# Components, module components.splash_screen
 SPLASH_SCREEN_TITLE_OST_VISUALIZER = "OST Visualizer"
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_ACTION_REPLACE_OVERLAY_IMAGE = "Replace Overlay Image"
 UI_EVENT_COORDINATOR_ACTION_REMOVE_OVERLAY_IMAGE = "Remove Overlay Image"
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_CUSTOM = "Custom"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_MESSAGE_USE_METERS_OR_CENTIMETERS_FOR_EXAMPLE = (
     'Use meters or centimeters, for example "3.2 m" or "320 cm".'
 )
 EDIT_CONDITION_DIALOG_MESSAGE_USE_FEET_AND_INCHES_WITH_UNIT = (
     "Use feet and inches with unit marks, for example 10' 6\"."
 )
-# Dialogs: dialogs.job_statuses_dialog
+# Dialogs, module dialogs.job_statuses_dialog
 JOB_STATUSES_DIALOG_TITLE_JOB_STATUSES = "Job Statuses"
-# Dialogs: dialogs.license_dialog
+# Dialogs, module dialogs.license_dialog
 LICENSE_DIALOG_STATUS_HARDWARE_ID_UNAVAILABLE = "Hardware ID Unavailable"
 LICENSE_DIALOG_STATUS_ACTIVATED = "Activated"
 LICENSE_DIALOG_STATUS_NOT_ACTIVATED = "Not Activated"
-# Dialogs: dialogs.payroll_class_dialog
+# Dialogs, module dialogs.payroll_class_dialog
 PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST = "Payroll Class List"
-# Services: services.ai_changeset_approval
+# Services, module services.ai_changeset_approval
 AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGE_COULD_NOT_BE_APPLIED = (
     "The change could not be applied. Nothing was accepted; ask the AI to propose "
     "it again."
 )
-# Services: services.ai_sidecar_rebind_prompt
+# Services, module services.ai_sidecar_rebind_prompt
 AI_SIDECAR_REBIND_PROMPT_MESSAGE_THE_OPEN_BID_CHANGED_BEFORE_YOU = (
     "The open bid changed before you confirmed, so nothing was rebound. You will "
     "be asked again for that bid."
@@ -2298,7 +2290,7 @@ AI_SIDECAR_REBIND_PROMPT_MESSAGE_THE_AI_TAKEOFF_DATA_COULD_NOT = (
     "The AI takeoff data could not be rebound."
 )
 AI_SIDECAR_REBIND_PROMPT_MESSAGE_REBOUND = "Rebound."
-# Services: services.ai_takeoff_bridge
+# Services, module services.ai_takeoff_bridge
 AI_TAKEOFF_BRIDGE_MESSAGE_NO_COMPLETE_REQUEST_WAS_RECEIVED_IN = (
     "No complete request was received in time."
 )
@@ -2318,18 +2310,18 @@ AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED = "The command failed."
 AI_TAKEOFF_BRIDGE_MESSAGE_OST_VISUALIZER_IS_BUSY_WITH_OTHER = (
     "OST Visualizer is busy with other AI takeoff requests. Try again shortly."
 )
-# Services: services.annotation_history
+# Services, module services.annotation_history
 ANNOTATION_HISTORY_MESSAGE_A_HOTLINK_CANNOT_BE_RESTORED_BECAUSE = (
     "A hotlink cannot be restored because the Named View it points to is no longer "
     "the same Named View: it was deleted without being restored, or another Named "
     "View took its place."
 )
-# Utils: utils.annotation_delete
+# Utils, module utils.annotation_delete
 ANNOTATION_DELETE_MESSAGE_THIS_NAMED_VIEW_HAS_HOTLINKS_CONNECTED = (
     "This named view has hotlinks connected to it.\nDo you want to delete it and "
     "the associated hotlinks?"
 )
-# Utils: utils.messagebox
+# Utils, module utils.messagebox
 MESSAGEBOX_MESSAGE_THE_DATABASE_MAY_BE_LOCKED_BY = (
     "The database may be locked by another application."
 )
@@ -2337,7 +2329,7 @@ MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE = (
     "An unexpected error stopped the save. Please try again; if the problem continues, "
     "contact support."
 )
-# Utils: utils.view_context_menu
+# Utils, module utils.view_context_menu
 VIEW_CONTEXT_MENU_ACTION_BACKOUT = "Backout"
 VIEW_CONTEXT_MENU_ACTION_ROTATE_TAKEOFF_LEFT = "Rotate Takeoff Left"
 VIEW_CONTEXT_MENU_ACTION_ROTATE_TAKEOFF_RIGHT = "Rotate Takeoff Right"
@@ -2350,7 +2342,7 @@ VIEW_CONTEXT_MENU_ACTION_FLIP_IMAGE_VERTICAL = "Flip Image Vertical"
 VIEW_CONTEXT_MENU_ACTION_CUT = "Cut"
 VIEW_CONTEXT_MENU_ACTION_COPY = "Copy"
 VIEW_CONTEXT_MENU_ACTION_PASTE = "Paste"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_ITEM_LINEAR = "Linear"
 EDIT_CONDITION_DIALOG_ITEM_AREA = "Area"
 EDIT_CONDITION_DIALOG_ITEM_COUNT = "Count"
@@ -2372,47 +2364,47 @@ EDIT_CONDITION_DIALOG_ITEM_FORWARD_DIAGONAL = "Forward Diagonal"
 EDIT_CONDITION_DIALOG_ITEM_CROSSHATCH = "Crosshatch"
 EDIT_CONDITION_DIALOG_ITEM_DIAGONAL_CROSSHATCH = "Diagonal Crosshatch"
 EDIT_CONDITION_DIALOG_ITEM_TRANSPARENT = "Transparent"
-# Dialogs: dialogs.set_scale_dialog
+# Dialogs, module dialogs.set_scale_dialog
 SET_SCALE_DIALOG_ITEM_ARCHITECTURAL = "Architectural"
 SET_SCALE_DIALOG_ITEM_CIVIL = "Civil"
 SET_SCALE_DIALOG_ITEM_METRIC = "Metric"
-# Dialogs: dialogs.update_dialog
-# Handlers: handlers.project_write_handler
+# Dialogs, module dialogs.update_dialog
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_LABEL_PROJECT_DATA = "Reloading project data"
 PROJECT_WRITE_HANDLER_LABEL_BID_DATA = "Writing bid data"
 PROJECT_WRITE_HANDLER_LABEL_PROJECT_ASSIGNMENT = "Assigning the project"
 PROJECT_WRITE_HANDLER_LABEL_BID_OF = "Bid {index} of {total}"
-# Controllers: controllers.menu_controller
+# Controllers, module controllers.menu_controller
 MENU_CONTROLLER_TITLE_JOB_STATUSES = "Job Statuses"
 MENU_CONTROLLER_TITLE_EMPLOYEES = "Employees"
 MENU_CONTROLLER_TITLE_PAYROLL_CLASSES = "Payroll Classes"
-# Coordinators: coordinators.ui_event_coordinator
+# Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_TITLE_EMPLOYEES = "Employees"
 UI_EVENT_COORDINATOR_TITLE_PAYROLL_CLASSES = "Payroll Classes"
 UI_EVENT_COORDINATOR_TITLE_JOB_STATUSES = "Job Statuses"
 UI_EVENT_COORDINATOR_TITLE_NEW_DEFAULT_LAYER = "New Default Layer"
 UI_EVENT_COORDINATOR_TITLE_DELETE_DEFAULT_LAYER = "Delete Default Layer"
-# Dialogs: dialogs.adjust_images_dialog
+# Dialogs, module dialogs.adjust_images_dialog
 ADJUST_IMAGES_DIALOG_ITEM_ORIGINAL_ROTATION = "Original rotation"
 ADJUST_IMAGES_DIALOG_ITEM_90_COUNTERCLOCKWISE = "90 (counterclockwise)"
 ADJUST_IMAGES_DIALOG_ITEM_270_90_CLOCKWISE = "270 (90 clockwise)"
-# Handlers: handlers.condition_action_handler
+# Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_NEW_LAYER = "New Layer"
 CONDITION_ACTION_HANDLER_TITLE_DELETE_LAYER = "Delete Layer"
 CONDITION_ACTION_HANDLER_TITLE_RENAME_LAYER = "Rename Layer"
 CONDITION_ACTION_HANDLER_TITLE_MOVE_LAYER = "Move Layer"
-# Handlers: handlers.cover_sheet_handler
+# Handlers, module handlers.cover_sheet_handler
 COVER_SHEET_HANDLER_TITLE_JOB_STATUSES = "Job Statuses"
 COVER_SHEET_HANDLER_TITLE_EMPLOYEES = "Employees"
 COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES = "Payroll Classes"
-# Services: services.ai_changeset_approval
+# Services, module services.ai_changeset_approval
 AI_CHANGESET_APPROVAL_MESSAGE_THE_CHANGESET_COULD_NOT_BE_APPLIED = (
     "The changeset could not be applied."
 )
-# Components: components.project_tree_view
+# Components, module components.project_tree_view
 PROJECT_TREE_VIEW_ITEM_BID = "Bid {uid}"
-# Coordinators: coordinators.ui_event_coordinator
-# Dialogs: dialogs.ai_changeset_review_dialog
+# Coordinators, module coordinators.ui_event_coordinator
+# Dialogs, module dialogs.ai_changeset_review_dialog
 AI_CHANGESET_REVIEW_DIALOG_HEADER_SUBJECT = "Subject"
 AI_CHANGESET_REVIEW_DIALOG_HEADER_IMPACT = "Impact"
 AI_CHANGESET_REVIEW_DIALOG_HEADER_PROPOSED = "Proposed"
@@ -2423,12 +2415,12 @@ AI_CHANGESET_REVIEW_DIALOG_HEADER_CONDITION = "Condition"
 AI_CHANGESET_REVIEW_DIALOG_HEADER_TAKEOFFS = "Takeoffs"
 AI_CHANGESET_REVIEW_DIALOG_HEADER_AREA_SF = "Area (SF)"
 AI_CHANGESET_REVIEW_DIALOG_HEADER_VOLUME_CY = "Volume (CY)"
-# Dialogs: dialogs.cover_sheet.dialog
+# Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_UNAVAILABLE = "{page_index} (Unavailable)"
-# Dialogs: dialogs.edit_condition_dialog
+# Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_LABEL_TILE_X = "Tile X"
 EDIT_CONDITION_DIALOG_LABEL_TILE_Y = "Tile Y"
-# Dialogs: dialogs.employee_detail_dialog
+# Dialogs, module dialogs.employee_detail_dialog
 EMPLOYEE_DETAIL_DIALOG_MESSAGE_FIRST_NAME_IS_REQUIRED = "First Name is required."
 EMPLOYEE_DETAIL_DIALOG_MESSAGE_LAST_NAME_IS_REQUIRED = "Last Name is required."
 EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_REQUIRED = (
@@ -2437,11 +2429,11 @@ EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_REQUIRED = (
 EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_ALREADY_IN_USE = (
     "Employee Number is already in use by another employee."
 )
-# Dialogs: dialogs.open_files_dialog
+# Dialogs, module dialogs.open_files_dialog
 OPEN_FILES_DIALOG_ITEM_ACCESS = "Access"
 OPEN_FILES_DIALOG_ITEM_KB = "{size_kb:,} KB"
 OPEN_FILES_DIALOG_ITEM_KB_2 = "{size_kb:,.2f} KB"
-# Dialogs: dialogs.options.mcp_setup_tab
+# Dialogs, module dialogs.options.mcp_setup_tab
 MCP_SETUP_TAB_STATUS_READY_TO_CONNECT_CHECKED_OST_VISUALIZER = (
     "Ready to connect checked OST Visualizer files."
 )
@@ -2452,13 +2444,13 @@ MCP_SETUP_TAB_STATUS_MCP_HELPER_IS_NOT_INSTALLED_YET = (
     "MCP helper is not installed yet."
 )
 MCP_SETUP_TAB_STATUS_COPIED_TO_CLIPBOARD = "Copied to clipboard."
-# Dialogs: dialogs.options.options_tab
+# Dialogs, module dialogs.options.options_tab
 OPTIONS_TAB_TITLE_CROSSHAIR_COLOR = "Crosshair Color"
-# Handlers: handlers.condition_action_handler
+# Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION = "Failed to save condition."
-# Handlers: handlers.export_handler
+# Handlers, module handlers.export_handler
 EXPORT_HANDLER_ITEM_PAGE = "Page"
-# Handlers: handlers.file_operation_handler
+# Handlers, module handlers.file_operation_handler
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_COULD_NOT_COMPLETE = (
     "Opening could not complete."
 )
@@ -2468,15 +2460,15 @@ FILE_OPERATION_HANDLER_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT_4 = (
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE = (
     "Opening has not completed within the waiting period."
 )
-# Handlers: handlers.project_write_handler
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_LABEL_SELECTED_BID = "Selected bid"
-# Main window: main_window
+# Main window, module main_window
 MAIN_WINDOW_LABEL_AI_SESSION_FOLDER = "AI %Y-%m-%d %H:%M"
 MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_PROJECT_FILES_INTO_THE = (
     "Successfully imported {count} project files into the database."
 )
 MAIN_WINDOW_MESSAGE_IMPORTED_AS_ORPHANED_BECAUSE_CANNOT_BE = (
-    "Imported as orphaned because {project_name} cannot be used as an import " "target."
+    "Imported as orphaned because {project_name} cannot be used as an import target."
 )
 MAIN_WINDOW_NAME_PROJECT_FILES = "{files_count} project files"
 MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_INTO_THE_DATABASE = (
@@ -2499,7 +2491,7 @@ MAIN_WINDOW_MESSAGE_SQL_COLLABORATION_RESOURCES_COULD_NOT_BE = (
 MAIN_WINDOW_MESSAGE_IMPORT_IS_NOT_AVAILABLE_FOR_THE = (
     "Import is not available for the selected database."
 )
-# Services: services.ai_changeset_applier
+# Services, module services.ai_changeset_applier
 AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGE_WAS_NOT_SAVED = "The change was not saved."
 AI_CHANGESET_APPLIER_MESSAGE_A_PROPOSED_CHANGESET_CANNOT_BE_UNDONE = (
     "The changeset is still a proposal, so there is nothing to undo."
@@ -2524,8 +2516,7 @@ AI_CHANGESET_APPLIER_MESSAGE_AN_EXPIRED_CHANGESET_CANNOT_BE_UNDONE = (
     "The changeset expired before it was applied, so there is nothing to undo."
 )
 AI_CHANGESET_APPLIER_MESSAGE_A_STALE_CHANGESET_CANNOT_BE_UNDONE = (
-    "The changeset is out of date and was never applied, so there is nothing to "
-    "undo."
+    "The changeset is out of date and was never applied, so there is nothing to undo."
 )
 AI_CHANGESET_APPLIER_MESSAGE_A_FAILED_CHANGESET_CANNOT_BE_UNDONE = (
     "The changeset failed to apply, so there is nothing to undo."
@@ -2537,15 +2528,15 @@ AI_CHANGESET_APPLIER_MESSAGE_SOMETHING_THIS_CHANGESET_CREATED_WAS_EDITED = (
     "Something this changeset created was edited since. Undo it by hand."
 )
 AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED = "The scale was not saved."
-# Utils: utils.annotation_style_controls
+# Utils, module utils.annotation_style_controls
 ANNOTATION_STYLE_CONTROLS_ACTION_LEFT = "Left"
 ANNOTATION_STYLE_CONTROLS_ACTION_CENTER = "Center"
 ANNOTATION_STYLE_CONTROLS_ACTION_RIGHT = "Right"
-# Utils: utils.plan_tool_registry
+# Utils, module utils.plan_tool_registry
 PLAN_TOOL_REGISTRY_LABEL_PAGE_SELECTOR = "Page selector"
 PLAN_TOOL_REGISTRY_LABEL_ZOOM_PERCENTAGE = "Zoom percentage"
 PLAN_TOOL_REGISTRY_LABEL_PAGE_SETTINGS_SCALE_AND_AREA = "Page Settings (Scale and Area)"
-# Visualization: visualization.exporters.osp_exporter
+# Visualization, module visualization.exporters.osp_exporter
 OSP_EXPORTER_LABEL_COLLECTING = "Collecting {file_name}"
 OSP_EXPORTER_STATUS_BUILDING_OST = "Building OST"
 OSP_EXPORTER_STATUS_WRITING_METADATA = "Writing metadata"
@@ -2558,7 +2549,7 @@ OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING_AND_MORE = (
     "Cannot export OSP because referenced drawing files are missing: {preview}; and "
     "{more_count} more."
 )
-# Visualization: visualization.exporters.pdf_exporter
+# Visualization, module visualization.exporters.pdf_exporter
 PDF_EXPORTER_LABEL_TAKEOFF = "Takeoff"
 PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING = (
     "The drawing file for page {page_name} is missing or no longer has that page. "
@@ -2577,29 +2568,29 @@ PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE = (
     "kept as lines and text, so it looks less sharp when zoomed and its text "
     "cannot be searched."
 )
-# Visualization: visualization.renderers.threejs.threejs_renderer
+# Visualization, module visualization.renderers.threejs.threejs_renderer
 THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION = "OST Takeoff 3D Visualization"
-# Visualization: visualization.renderers.threejs.hover_text
+# Visualization, module visualization.renderers.threejs.hover_text
 HOVER_TEXT_LABEL_ELEVATION_RANGE = "{low} to {high}"
-# Components: components.page_combo
+# Components, module components.page_combo
 PAGE_COMBO_LABEL_PAGES = "{page_count} pages"
-# Handlers: handlers.project_write_handler
+# Handlers, module handlers.project_write_handler
 PROJECT_WRITE_HANDLER_NAME_BIDS = "{bid_count} bids"
-# Components: components.color_button
+# Components, module components.color_button
 COLOR_BUTTON_TITLE_SELECT_COLOR = "Select Color"
-# Controllers: controllers.menu_controller
+# Controllers, module controllers.menu_controller
 MENU_CONTROLLER_ACTION_DELETE_PAGE = "Delete Page"
-# Dialogs: dialogs.job_statuses_dialog
+# Dialogs, module dialogs.job_statuses_dialog
 JOB_STATUSES_DIALOG_TITLE_DELETE_JOB_STATUS = "Delete Job Status"
-# Dialogs: dialogs.payroll_class_dialog
+# Dialogs, module dialogs.payroll_class_dialog
 PAYROLL_CLASS_DIALOG_TITLE_DELETE_PAY_CLASS = "Delete Pay Class"
-# Utils: utils.dialog
+# Utils, module utils.dialog
 UTILS_DIALOG_BUTTON_SELECT = "Select"
-# Visualization: visualization.renderers.threejs.mesh_processor
+# Visualization, module visualization.renderers.threejs.mesh_processor
 MESH_PROCESSOR_LABEL_ELEMENT = "Element {uid}"
-# Visualization: visualization.renderers.threejs.two_d_takeoff_processor
+# Visualization, module visualization.renderers.threejs.two_d_takeoff_processor
 TWO_D_TAKEOFF_PROCESSOR_LABEL_TAKEOFF = "Takeoff {uid}"
-# Visualization: visualization.renderers.threejs.adapters.threejs_mesh_adapter
+# Visualization, module visualization.renderers.threejs.adapters.threejs_mesh_adapter
 THREEJS_MESH_ADAPTER_LABEL_MESH = "Mesh"
 # Log texts (developer log explanations, not shown to users)
 BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES = (

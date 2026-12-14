@@ -3,11 +3,15 @@
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
-from tools import prepare_tower_crane_asset as prepare
-from tools import tower_crane_classic as classic
-from tools import tower_crane_kit as kit
+
 from tests.helpers import skips
+from tools import (
+    prepare_tower_crane_asset as prepare,
+    tower_crane_classic as classic,
+    tower_crane_kit as kit,
+)
 
 NEEDS_SOURCE = skips.unless(
     not prepare.missing_source("classic"), skips.TOWER_CRANE_SOURCE
@@ -15,8 +19,8 @@ NEEDS_SOURCE = skips.unless(
 
 
 class BaseOriginTests(unittest.TestCase):
-    FOOTING = [(-3.0, -1.4, -4.0), (3.0, -0.55, 1.2)]
-    LEGS = [(-0.77, -0.9, -2.63), (1.58, 38.2, -0.19)]
+    FOOTING: ClassVar[list] = [(-3.0, -1.4, -4.0), (3.0, -0.55, 1.2)]
+    LEGS: ClassVar[list] = [(-0.77, -0.9, -2.63), (1.58, 38.2, -0.19)]
 
     def test_the_origin_is_the_centre_of_the_mast_legs_on_the_footing_top(self):
         x, y, z = classic.base_origin(self.LEGS, self.FOOTING)
@@ -49,13 +53,13 @@ class BaseOriginTests(unittest.TestCase):
 
 def _sheared(triangles, rise):
     """Triangles leaned so that y climbs by ``rise`` per metre of x."""
-    out = []
-    for triangle in triangles:
-        out.append(
-            tuple(((p[0], p[1] + rise * p[0], p[2]), n) for p, n in triangle[:3])
-            + (triangle[3],)
+    return [
+        (
+            *tuple(((p[0], p[1] + rise * p[0], p[2]), n) for p, n in triangle[:3]),
+            triangle[3],
         )
-    return out
+        for triangle in triangles
+    ]
 
 
 def _slope(triangles):
@@ -79,7 +83,7 @@ class TipBraceTests(unittest.TestCase):
         moved = [p for p in pieces if kit.extent(p, 2)[1] - kit.extent(p, 2)[0] < 0.06]
         self.assertEqual(len(moved), 2)
         for piece, original in zip(
-            sorted(moved, key=lambda p: kit.extent(p, 2)[0]), braces
+            sorted(moved, key=lambda p: kit.extent(p, 2)[0]), braces, strict=False
         ):
             self.assertLess(_slope(piece), 0.0)
             self.assertGreater(_slope(original), 0.0)
@@ -142,14 +146,16 @@ class ClassicProfileTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "kit.glb"
-            with mock.patch.object(classic, "collect_nodes", with_stranger):
-                with self.assertRaisesRegex(
-                    ValueError, r"unassigned \['Mystery.001'\]"
-                ):
-                    prepare.build_kit("classic", target=target)
-            with mock.patch.object(classic, "collect_nodes", without_head_cap):
-                with self.assertRaisesRegex(ValueError, r"missing \['Cube.059'\]"):
-                    prepare.build_kit("classic", target=target)
+            with (
+                mock.patch.object(classic, "collect_nodes", with_stranger),
+                self.assertRaisesRegex(ValueError, r"unassigned \['Mystery.001'\]"),
+            ):
+                prepare.build_kit("classic", target=target)
+            with (
+                mock.patch.object(classic, "collect_nodes", without_head_cap),
+                self.assertRaisesRegex(ValueError, r"missing \['Cube.059'\]"),
+            ):
+                prepare.build_kit("classic", target=target)
             self.assertEqual(list(Path(folder).iterdir()), [])
 
     @NEEDS_SOURCE
@@ -162,13 +168,13 @@ class ClassicProfileTests(unittest.TestCase):
             ):
                 with self.subTest(constant=name):
                     expected = dict(classic.EXPECTED, **{name: value})
-                    with mock.patch.object(classic, "EXPECTED", expected):
-                        with self.assertRaisesRegex(
+                    with (
+                        mock.patch.object(classic, "EXPECTED", expected),
+                        self.assertRaisesRegex(
                             ValueError, f"model {name} is .* but the classic profile"
-                        ):
-                            prepare.build_kit(
-                                "classic", target=Path(folder) / "kit.glb"
-                            )
+                        ),
+                    ):
+                        prepare.build_kit("classic", target=Path(folder) / "kit.glb")
             self.assertEqual(list(Path(folder).iterdir()), [])
 
 

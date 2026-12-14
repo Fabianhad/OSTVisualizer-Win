@@ -1,10 +1,13 @@
 import logging
 import threading
-from typing import Dict, List, Optional, Tuple
+
 from ...domain.dtos.page_render_info_dto import PageRenderInfo
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.entities.identity_refs import BidRef
 from ...domain.services.project_data_service import ProjectDataService
+from ...shared.texts import (
+    VISUALIZATION_SERVICE_MESSAGE_MESH_GENERATION_WORKER_DID_NOT_STOP,
+)
 from ..dtos.mesh_geometry_dto import (
     MeshGeometry,
     MeshSceneIdentity,
@@ -17,9 +20,6 @@ from ..interfaces.i_thread_scene_notifier import IThreadSceneNotifier
 from ..interfaces.i_transaction_monitor import ITransactionMonitor
 from ..interfaces.i_visualization_provider import IVisualizationProvider
 from .project_operations_service import ProjectOperationsService
-from ...shared.texts import (
-    VISUALIZATION_SERVICE_MESSAGE_MESH_GENERATION_WORKER_DID_NOT_STOP,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +52,12 @@ class VisualizationService:
             on_full_refresh=self._on_full_refresh_ready,
         )
         self._database_monitor_generation = 0
-        self._monitored_access_locator: Optional[str] = None
+        self._monitored_access_locator: str | None = None
         self._mesh_generation_id = 0
-        self._mesh_generation_identity: Optional[MeshSceneIdentity] = None
+        self._mesh_generation_identity: MeshSceneIdentity | None = None
         self._mesh_generation_delivered = True
         self._mesh_generation_lock = threading.Lock()
-        self._mesh_pending_task: Optional[Tuple] = None
+        self._mesh_pending_task: tuple | None = None
         self._mesh_task_event = threading.Event()
         self._mesh_shutdown = threading.Event()
         self._mesh_worker = threading.Thread(
@@ -79,7 +79,7 @@ class VisualizationService:
                 and generation == self._mesh_generation_id
             )
 
-    def get_pending_mesh_scene_identity(self) -> Optional[MeshSceneIdentity]:
+    def get_pending_mesh_scene_identity(self) -> MeshSceneIdentity | None:
         with self._mesh_generation_lock:
             identity = self._mesh_generation_identity
             if (
@@ -91,7 +91,7 @@ class VisualizationService:
                 return None
             return identity
 
-    def _claim_mesh_result(self, generation: int) -> Optional[MeshSceneIdentity]:
+    def _claim_mesh_result(self, generation: int) -> MeshSceneIdentity | None:
         with self._mesh_generation_lock:
             if (
                 self._mesh_shutdown.is_set()
@@ -105,7 +105,7 @@ class VisualizationService:
             return self._mesh_generation_identity
 
     def _start_mesh_generation_locked(
-        self, bid_ref: BidRef, page_uids: List[str]
+        self, bid_ref: BidRef, page_uids: list[str]
     ) -> MeshSceneIdentity:
         self._mesh_generation_id += 1
         identity = MeshSceneIdentity(
@@ -117,7 +117,7 @@ class VisualizationService:
         self._mesh_generation_delivered = False
         return identity
 
-    def refresh_mesh_view(self, page_uids: List[str]) -> None:
+    def refresh_mesh_view(self, page_uids: list[str]) -> None:
         bid_ref = self.project_data.get_current_bid_ref()
         if bid_ref is None:
             self.cancel_mesh_view_refresh()
@@ -151,9 +151,9 @@ class VisualizationService:
         self._mesh_task_event.set()
 
     def _snapshot_page_render_info(
-        self, page_uids: List[str]
-    ) -> Dict[str, PageRenderInfo]:
-        page_infos: Dict[str, PageRenderInfo] = {}
+        self, page_uids: list[str]
+    ) -> dict[str, PageRenderInfo]:
+        page_infos: dict[str, PageRenderInfo] = {}
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
             if page is None:
@@ -170,7 +170,7 @@ class VisualizationService:
             }
         return page_infos
 
-    def _publish_empty_mesh_scene(self, bid_ref: BidRef, page_uids: List[str]) -> None:
+    def _publish_empty_mesh_scene(self, bid_ref: BidRef, page_uids: list[str]) -> None:
         with self._mesh_generation_lock:
             identity = self._start_mesh_generation_locked(bid_ref, page_uids)
             self._mesh_pending_task = None
@@ -236,7 +236,7 @@ class VisualizationService:
 
     def _on_scene_ready(
         self,
-        geometries: List[MeshGeometry],
+        geometries: list[MeshGeometry],
         gen_id: int,
         scene_failed: bool,
     ) -> None:

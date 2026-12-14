@@ -1,9 +1,17 @@
 import logging
-from typing import Optional
+
 from ....domain.aggregates.license_aggregate import LicenseAggregate
 from ....domain.entities.license import LicenseStatus
 from ....domain.repositories.i_license_api_client import ILicenseApiClient
 from ....domain.services.hardware_identity import HWID_VERSION
+from ....shared.texts import (
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_YOUR,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_NO_LICENSE_KEY_PROVIDED,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_ACCEPTED_BY_THE,
+    VALIDATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
+)
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .utils.license_use_case import (
     build_success_result,
@@ -13,14 +21,6 @@ from .utils.license_use_case import (
     parse_failure_response,
     parse_signed_success_response,
 )
-from ....shared.texts import (
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_YOUR,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_NO_LICENSE_KEY_PROVIDED,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_ACCEPTED_BY_THE,
-    VALIDATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
-)
 
 
 class ValidateLicenseUseCase:
@@ -28,13 +28,13 @@ class ValidateLicenseUseCase:
         self,
         model: LicenseAggregate,
         api_client: ILicenseApiClient,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self.api_client = api_client
         self.logger = logger or logging.getLogger(__name__)
 
-    def execute(self, license_key: Optional[str] = None) -> LicenseOperationResultDto:
+    def execute(self, license_key: str | None = None) -> LicenseOperationResultDto:
         key_to_use = clean_license_key(license_key or self.model.license_key)
         if not key_to_use:
             return LicenseOperationResultDto(
@@ -97,7 +97,7 @@ class ValidateLicenseUseCase:
             )
         return self._failure_result(response)
 
-    def _failure_result(self, response: Optional[dict]) -> LicenseOperationResultDto:
+    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="validate",

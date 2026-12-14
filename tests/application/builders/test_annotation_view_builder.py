@@ -1,13 +1,14 @@
 import base64
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.builders.annotation_view_builder import (
     AnnotationViewBuilder,
 )
+from ost_visualizer.application.service_container import ServiceContainer
 from ost_visualizer.domain.entities.workspace_state import (
     WorkspaceState,
 )
-from ost_visualizer.application.service_container import ServiceContainer
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
@@ -160,7 +161,7 @@ class AnnotationViewBuilderLoggingAndFallbackTests(unittest.TestCase):
         return container, calls, handler, parent
 
     def test_children_are_given_named_child_loggers_of_the_builder_logger(self):
-        container, calls, handler, parent = self.build(True)
+        _container, calls, handler, _parent = self.build(True)
         self.assertEqual(
             {call["logger"].name for call in calls}, {"view-builder-test.ViewManager"}
         )

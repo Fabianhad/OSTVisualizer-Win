@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import replace
+
 from ...domain.entities.bid import Bid
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.takeoff import (
@@ -8,6 +10,9 @@ from ...domain.entities.takeoff import (
     find_takeoff_parent_page_mismatches,
 )
 from ...domain.services.project_data_service import ProjectDataService
+from ...shared.texts import (
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
+)
 from ..condition_change_impact import condition_changes_require_plan_refresh
 from ..dtos.collaboration_dtos import (
     ChangeOperation,
@@ -33,9 +38,6 @@ from ..layer_change_impact import layer_rename_preserves_rendering
 from .conflict_resolution_service import ConflictResolutionService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
 from .local_draft_registry import LocalDraftRegistry
-from ...shared.texts import (
-    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
-)
 
 
 class RemoteChangeReconciliationService:
@@ -146,17 +148,19 @@ class RemoteChangeReconciliationService:
         )
         conditions = hydrated.conditions_by_bid.get(bid_uid)
         folders = hydrated.condition_folders_by_bid.get(bid_uid)
-        if conditions is not None and folders is not None:
-            if not self._project_data.replace_condition_family(
+        if (
+            conditions is not None
+            and folders is not None
+            and not self._project_data.replace_condition_family(
                 BidRef(batch.database_id, str(bid_uid)), conditions, folders
-            ):
-                return ReconciliationResult(applied=False)
+            )
+        ):
+            return ReconciliationResult(applied=False)
         areas = hydrated.areas_by_bid.get(bid_uid)
-        if areas is not None:
-            if not self._project_data.replace_bid_areas(
-                BidRef(batch.database_id, str(bid_uid)), areas
-            ):
-                return ReconciliationResult(applied=False)
+        if areas is not None and not self._project_data.replace_bid_areas(
+            BidRef(batch.database_id, str(bid_uid)), areas
+        ):
+            return ReconciliationResult(applied=False)
         layer_name_only = bool(active_changes) and all(
             change.resource.resource_type == CollaborationResourceType.LAYER.value
             and change.operation == ChangeOperation.UPDATE
@@ -321,9 +325,8 @@ class RemoteChangeReconciliationService:
             and set(change.changed_fields).issubset({"show_mode", "invert", "bitonal"})
             for change in active_changes
         )
-        mesh_scene_unchanged = (
-            layer_rendering_unchanged
-            or bool(active_changes)
+        mesh_scene_unchanged = layer_rendering_unchanged or (
+            bool(active_changes)
             and all(
                 change.resource.resource_type == CollaborationResourceType.PAGE.value
                 and change.operation == ChangeOperation.UPDATE
@@ -332,9 +335,8 @@ class RemoteChangeReconciliationService:
             )
         )
         if families:
-            image_sources_unchanged = (
-                layer_rendering_unchanged
-                or bool(active_changes)
+            image_sources_unchanged = layer_rendering_unchanged or (
+                bool(active_changes)
                 and all(
                     change.resource.resource_type
                     == CollaborationResourceType.PAGE.value
@@ -657,15 +659,16 @@ class RemoteChangeReconciliationService:
             if change.resource.bid_uid in {None, bid_uid}
         )
         resource_types = {change.resource.resource_type for change in active_changes}
-        if resource_types.intersection(CONDITION_RESOURCE_TYPES):
-            if (
-                bid_uid not in hydrated.conditions_by_bid
-                or bid_uid not in hydrated.condition_folders_by_bid
-            ):
-                return False
-        if resource_types.intersection(AREA_RESOURCE_TYPES):
-            if bid_uid not in hydrated.areas_by_bid:
-                return False
+        if resource_types.intersection(CONDITION_RESOURCE_TYPES) and (
+            bid_uid not in hydrated.conditions_by_bid
+            or bid_uid not in hydrated.condition_folders_by_bid
+        ):
+            return False
+        if (
+            resource_types.intersection(AREA_RESOURCE_TYPES)
+            and bid_uid not in hydrated.areas_by_bid
+        ):
+            return False
         if resource_types.intersection(BID_CONTENT_FAMILY_BY_RESOURCE_TYPE):
             if bid_uid not in hydrated.bid_data_by_bid:
                 return False

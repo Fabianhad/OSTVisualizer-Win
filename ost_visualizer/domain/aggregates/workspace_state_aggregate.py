@@ -1,6 +1,6 @@
 import logging
 from copy import deepcopy
-from typing import Optional
+
 from ..entities.workspace_state import WorkspaceState
 from ..repositories.i_workspace_state_repository import IWorkspaceStateRepository
 
@@ -9,7 +9,7 @@ class WorkspaceStateAggregate:
     def __init__(
         self,
         repository: IWorkspaceStateRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.repository = repository

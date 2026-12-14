@@ -1,12 +1,10 @@
-import logging
 import os
 import unittest
-import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationExecutionResult,
     MutationOutcomeStatus,

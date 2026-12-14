@@ -1,7 +1,14 @@
+import contextlib
 import logging
-from typing import Callable, Dict, Optional, cast
+from collections.abc import Callable
+from typing import ClassVar, cast
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.dtos.condition_summary_dtos import ConditionSummaryGrouping
+from ...application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ...domain.entities.workspace_state import (
     DetachedWindowState,
     ProjectTreeSelectionState,
@@ -9,9 +16,6 @@ from ...domain.entities.workspace_state import (
 )
 from ..interfaces.i_workspace_shell import IWorkspaceShell
 from ..utils.qt_state import decode_byte_array, encode_byte_array
-from ...application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 
 class WorkspaceStateCoordinator(QtCore.QObject):
@@ -20,7 +24,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     _DETACHED_MESH = "mesh_view"
     _DETACHED_ANNOTATION = "annotation_view"
     _DETACHED_VIEW = "view_window"
-    _DROPDOWN_POPUP_KEYS = {
+    _DROPDOWN_POPUP_KEYS: ClassVar[set] = {
         "main_page",
         "main_scale",
         "main_area",
@@ -36,15 +40,15 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     ):
         super().__init__(main_window)
         self._host_window = main_window
-        self._shell = cast(IWorkspaceShell, main_window)
+        self._shell = cast("IWorkspaceShell", main_window)
         self._cleaned_up = False
         self.workspace_state_model = workspace_state_model
         self.logger = logger_ or logging.getLogger(__name__)
         self._state = workspace_state_model.state
         self._tracked_toolbars = tuple(self._shell.get_workspace_toolbars())
-        self._tracked_detached_windows: Dict[str, QtWidgets.QWidget] = {}
-        self._tracked_detached_destroy_callbacks: Dict[str, Callable] = {}
-        self._detached_restore_applied: Dict[str, bool] = {}
+        self._tracked_detached_windows: dict[str, QtWidgets.QWidget] = {}
+        self._tracked_detached_destroy_callbacks: dict[str, Callable] = {}
+        self._detached_restore_applied: dict[str, bool] = {}
         self._pending_mesh_restore = False
         self._pending_annotation_restore = False
         self._pending_view_restore = False
@@ -182,8 +186,8 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             takeoff_sizes = list(self._pending_takeoff_splitter_sizes)
             QtCore.QTimer.singleShot(
                 0,
-                lambda sizes=takeoff_sizes: self._restore_takeoff_splitter_sizes_after_show(
-                    sizes
+                lambda sizes=takeoff_sizes: (
+                    self._restore_takeoff_splitter_sizes_after_show(sizes)
                 ),
             )
         if self._pending_splitter_sizes:
@@ -395,10 +399,8 @@ class WorkspaceStateCoordinator(QtCore.QObject):
 
     @staticmethod
     def _disconnect(signal, slot) -> None:
-        try:
+        with contextlib.suppress(RuntimeError, TypeError):
             signal.disconnect(slot)
-        except (RuntimeError, TypeError):
-            pass
 
     def request_save(self, *_args) -> None:
         if self._cleaned_up:
@@ -611,13 +613,12 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._detached_restore_applied[key] = False
         window.installEventFilter(self)
         if key in (self._DETACHED_ANNOTATION, self._DETACHED_VIEW):
-            try:
+            with contextlib.suppress(RuntimeError):
                 window.dropdown_size_changed.connect(self._on_dropdown_size_changed)
-            except RuntimeError:
-                pass
-        destroyed_callback = lambda *_args, window_key=key, widget=window: self._on_tracked_window_destroyed(
-            window_key, widget
-        )
+
+        def destroyed_callback(*_args, window_key=key, widget=window):
+            return self._on_tracked_window_destroyed(window_key, widget)
+
         self._tracked_detached_destroy_callbacks[key] = destroyed_callback
         window.destroyed.connect(destroyed_callback)
         if key == self._DETACHED_MESH:
@@ -645,21 +646,15 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         self._detached_restore_applied.clear()
 
     def _untrack_detached_window(self, key: str, window: QtWidgets.QWidget) -> None:
-        try:
+        with contextlib.suppress(RuntimeError):
             window.removeEventFilter(self)
-        except RuntimeError:
-            pass
         if key in (self._DETACHED_ANNOTATION, self._DETACHED_VIEW):
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 window.dropdown_size_changed.disconnect(self._on_dropdown_size_changed)
-            except (RuntimeError, TypeError):
-                pass
         callback = self._tracked_detached_destroy_callbacks.pop(key, None)
         if callback is not None:
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 window.destroyed.disconnect(callback)
-            except (RuntimeError, TypeError):
-                pass
 
     def _apply_saved_mesh_window_state(self, window: QtWidgets.QWidget) -> None:
         key = self._DETACHED_MESH
@@ -727,9 +722,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         if (
             previous_takeoff_splitter_sizes
             and not self._shell.get_takeoff_splitter().isVisible()
-        ):
-            takeoff_splitter_sizes = previous_takeoff_splitter_sizes
-        elif sum(takeoff_splitter_sizes) <= 0 and previous_takeoff_splitter_sizes:
+        ) or (sum(takeoff_splitter_sizes) <= 0 and previous_takeoff_splitter_sizes):
             takeoff_splitter_sizes = previous_takeoff_splitter_sizes
         takeoff_splitter_sizes = self._preserve_hidden_takeoff_splitter_sizes(
             takeoff_splitter_sizes,
@@ -737,9 +730,9 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         )
         splitter_sizes = self._shell.get_left_splitter_sizes()
         previous_splitter_sizes = list(previous.takeoff_workspace.left_splitter_sizes)
-        if previous_splitter_sizes and not self._shell.get_left_splitter().isVisible():
-            splitter_sizes = previous_splitter_sizes
-        elif sum(splitter_sizes) <= 0 and previous_splitter_sizes:
+        if (
+            previous_splitter_sizes and not self._shell.get_left_splitter().isVisible()
+        ) or (sum(splitter_sizes) <= 0 and previous_splitter_sizes):
             splitter_sizes = previous_splitter_sizes
         splitter_sizes = self._preserve_hidden_splitter_sizes(
             splitter_sizes,
@@ -752,9 +745,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
         if (
             previous_column_sizes
             and not self._shell.get_left_column_splitter().isVisible()
-        ):
-            column_sizes = previous_column_sizes
-        elif sum(column_sizes) <= 0 and previous_column_sizes:
+        ) or (sum(column_sizes) <= 0 and previous_column_sizes):
             column_sizes = previous_column_sizes
         column_sizes = self._preserve_hidden_column_sizes(
             column_sizes, previous_column_sizes
@@ -921,7 +912,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
     def _capture_detached_window_state(
         self,
         previous_state: DetachedWindowState,
-        window: Optional[QtWidgets.QWidget],
+        window: QtWidgets.QWidget | None,
         is_open: bool,
     ) -> DetachedWindowState:
         if window is None or not window.isVisible():
@@ -938,7 +929,7 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             is_fullscreen=window.isFullScreen(),
         )
 
-    def _get_detached_window(self, key: str) -> Optional[QtWidgets.QWidget]:
+    def _get_detached_window(self, key: str) -> QtWidgets.QWidget | None:
         if key == self._DETACHED_MESH:
             return self._shell.get_mesh_window()
         if key == self._DETACHED_ANNOTATION:
@@ -956,16 +947,16 @@ class WorkspaceStateCoordinator(QtCore.QObject):
             return self._state.detached_windows.view_window
         return DetachedWindowState()
 
-    def _find_tracked_detached_window_key(self, watched) -> Optional[str]:
+    def _find_tracked_detached_window_key(self, watched) -> str | None:
         for key, window in self._tracked_detached_windows.items():
             if window is watched:
                 return key
         return None
 
     @staticmethod
-    def _encode_byte_array(value: QtCore.QByteArray) -> Optional[str]:
+    def _encode_byte_array(value: QtCore.QByteArray) -> str | None:
         return encode_byte_array(value)
 
     @staticmethod
-    def _decode_byte_array(value: Optional[str]) -> QtCore.QByteArray:
+    def _decode_byte_array(value: str | None) -> QtCore.QByteArray:
         return decode_byte_array(value)

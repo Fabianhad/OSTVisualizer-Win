@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from ..domain.services.hardware_identity import HWID_EXTERNAL_LENGTH
 
 

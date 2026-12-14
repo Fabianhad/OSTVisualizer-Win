@@ -1,9 +1,11 @@
 import unittest
 from types import SimpleNamespace
+
+from PySide6.QtCore import QPointF
+
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from PySide6.QtCore import QPointF, Qt
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
 
 
 class AttachmentMovementTests(unittest.TestCase):

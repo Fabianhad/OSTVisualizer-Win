@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import fields
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     ANNOTATION_CAPTION_SPECS,
     ResolvedAnnotationCaptionDto,
@@ -63,6 +64,7 @@ class AnnotationCaptionDtoTests(unittest.TestCase):
 class AnnotationCaptionDtoValueTests(unittest.TestCase):
     def test_dtos_are_immutable_and_resolved_captions_default_to_empty(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.application.dtos.annotation_caption_dto import (
             AnnotationCaptionSettingsDto,
             AnnotationCaptionSpec,

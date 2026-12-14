@@ -2,7 +2,7 @@ import ctypes
 import struct
 import uuid
 from ctypes import wintypes
-from typing import Optional
+
 from ...domain.services.hardware_identity import (
     HardwareIdentityError,
     is_usable_identity_uuid,
@@ -26,7 +26,7 @@ class SmbiosSystemUuidReader:
         )
         self._configure_api()
 
-    def read_system_uuid(self) -> Optional[uuid.UUID]:
+    def read_system_uuid(self) -> uuid.UUID | None:
         raw_smbios = self._read_raw_smbios()
         return parse_smbios_system_uuid(raw_smbios)
 
@@ -85,7 +85,7 @@ def _firmware_api_error(message: str) -> HardwareIdentityError:
     )
 
 
-def parse_smbios_system_uuid(raw_smbios: bytes) -> Optional[uuid.UUID]:
+def parse_smbios_system_uuid(raw_smbios: bytes) -> uuid.UUID | None:
     if len(raw_smbios) < _RAW_SMBIOS_HEADER_SIZE:
         raise HardwareIdentityError("The SMBIOS firmware table header is malformed")
     major, minor, table_length = _parse_raw_header(raw_smbios)
@@ -150,7 +150,7 @@ def _parse_system_information_uuid(
     structure: bytes,
     major: int,
     minor: int,
-) -> Optional[uuid.UUID]:
+) -> uuid.UUID | None:
     uuid_end = _SYSTEM_UUID_OFFSET + _SYSTEM_UUID_LENGTH
     if len(structure) < uuid_end:
         raise HardwareIdentityError("The SMBIOS System UUID field is truncated")

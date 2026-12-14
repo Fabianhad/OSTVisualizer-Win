@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.use_cases.project.swap_layer_sequence_use_case import (
     SwapLayerSequenceUseCase,
 )

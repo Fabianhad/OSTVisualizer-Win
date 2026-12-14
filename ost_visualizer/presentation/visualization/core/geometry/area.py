@@ -1,10 +1,10 @@
 import math
-from typing import List, Optional, Tuple
+
 from ...utils.mesh import get_slope_factor
 from . import ost_earcut as earcut
 
 
-def _calc_poly_orient(verts: List[Tuple[float, float]]) -> float:
+def _calc_poly_orient(verts: list[tuple[float, float]]) -> float:
     n = len(verts)
     return (
         sum(
@@ -16,29 +16,29 @@ def _calc_poly_orient(verts: List[Tuple[float, float]]) -> float:
 
 
 def calc_area_mesh_verts(
-    vertices: List[Tuple[float, float]],
+    vertices: list[tuple[float, float]],
     thickness: float,
     z_offset: float = 0,
-    holes: Optional[List[List[Tuple[float, float]]]] = None,
-    rise: Optional[float] = None,
-    run: Optional[float] = None,
+    holes: list[list[tuple[float, float]]] | None = None,
+    rise: float | None = None,
+    run: float | None = None,
     rotation: float = 0.0,
-) -> Tuple[
-    List[List[float]],
-    List[List[float]],
-    List[List[List[float]]],
-    List[List[List[float]]],
+) -> tuple[
+    list[list[float]],
+    list[list[float]],
+    list[list[list[float]]],
+    list[list[list[float]]],
     bool,
 ]:
     if not vertices or len(vertices) < 3:
         return [], [], [], [], False
     verts = vertices
-    holes = holes if holes else None
+    holes = holes or None
     rise_v, run_v, _, has_slope = get_slope_factor(rise, run)
     z_bot = z_offset
     bot_verts = [[x, y, z_bot] for x, y in verts]
     if has_slope and rise_v and run_v:
-        xs, ys = zip(*verts)
+        xs, ys = zip(*verts, strict=False)
         cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         rot = -rotation
         dx, dy = math.cos(rot), math.sin(rot)
@@ -67,17 +67,17 @@ def calc_area_mesh_verts(
 
 
 def calc_area_faces(
-    bot_verts: List[List[float]],
-    top_verts: List[List[float]],
-    bot_holes: List[List[List[float]]] = None,
-    top_holes: List[List[List[float]]] = None,
-) -> Tuple[List[List[float]], List[List[int]]]:
+    bot_verts: list[list[float]],
+    top_verts: list[list[float]],
+    bot_holes: list[list[list[float]]] | None = None,
+    top_holes: list[list[list[float]]] | None = None,
+) -> tuple[list[list[float]], list[list[int]]]:
     all_v = bot_verts + top_verts
     faces = []
     b_start, t_start = 0, len(bot_verts)
     h_b_starts, h_t_starts = [], []
     if bot_holes and top_holes:
-        for bh, th in zip(bot_holes, top_holes):
+        for bh, th in zip(bot_holes, top_holes, strict=False):
             h_b_starts.append(len(all_v))
             all_v.extend(bh)
             h_t_starts.append(len(all_v))
@@ -121,7 +121,7 @@ def calc_area_faces(
         else:
             faces.extend([[bi, bj, tj], [bi, tj, ti]])
     if bot_holes and top_holes:
-        for idx, (bh, th) in enumerate(zip(bot_holes, top_holes)):
+        for idx, (bh, _th) in enumerate(zip(bot_holes, top_holes, strict=False)):
             h_ccw = _calc_poly_orient([(v[0], v[1]) for v in bh]) > 0
             n_h = len(bh)
             hb_s, ht_s = h_b_starts[idx], h_t_starts[idx]
@@ -136,10 +136,10 @@ def calc_area_faces(
 
 
 def get_area_mesh_edges(
-    bot_verts: List[List[float]],
-    bot_holes: List[List[List[float]]] = None,
-    top_holes: List[List[List[float]]] = None,
-) -> List[List[int]]:
+    bot_verts: list[list[float]],
+    bot_holes: list[list[list[float]]] | None = None,
+    top_holes: list[list[list[float]]] | None = None,
+) -> list[list[int]]:
     edges = []
     n = len(bot_verts)
     t_s = n
@@ -148,7 +148,7 @@ def get_area_mesh_edges(
     edges.extend([[i, t_s + i] for i in range(n)])
     if bot_holes and top_holes:
         v_idx = t_s + n
-        for bh, th in zip(bot_holes, top_holes):
+        for bh, _th in zip(bot_holes, top_holes, strict=False):
             h_n = len(bh)
             hb_s, ht_s = v_idx, v_idx + h_n
             edges.extend([[hb_s + i, hb_s + (i + 1) % h_n] for i in range(h_n)])

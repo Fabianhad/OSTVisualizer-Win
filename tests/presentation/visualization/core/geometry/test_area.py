@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.presentation.visualization.core.geometry.area import (
     calc_area_mesh_verts,
 )

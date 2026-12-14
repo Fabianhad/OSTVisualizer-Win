@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.mcp_server import main as mcp_main
 from ost_visualizer.mcp_server.main import _configure_logging, _parse_args, main
 
@@ -13,9 +14,10 @@ from ost_visualizer.mcp_server.main import _configure_logging, _parse_args, main
 class McpCliTests(unittest.TestCase):
     def parse_rejected(self, argv):
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr), self.assertRaises(
-            SystemExit
-        ) as raised:
+        with (
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as raised,
+        ):
             _parse_args(argv)
         self.assertEqual(raised.exception.code, 2)
         return stderr.getvalue()
@@ -30,9 +32,10 @@ class McpCliTests(unittest.TestCase):
 
     def test_help_lists_only_the_log_level_option(self):
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout), self.assertRaises(
-            SystemExit
-        ) as raised:
+        with (
+            contextlib.redirect_stdout(stdout),
+            self.assertRaises(SystemExit) as raised,
+        ):
             _parse_args(["--help"])
         self.assertEqual(raised.exception.code, 0)
         help_text = stdout.getvalue()
@@ -111,9 +114,10 @@ class McpMainTests(unittest.TestCase):
         def fake_run_stdio_server(app_data_dir=None, logger=None):
             calls.append((app_data_dir, logger))
 
-        with patch.object(
-            mcp_main, "get_app_data_dir", return_value=self.app_data_dir
-        ), patch.object(mcp_main, "run_stdio_server", fake_run_stdio_server):
+        with (
+            patch.object(mcp_main, "get_app_data_dir", return_value=self.app_data_dir),
+            patch.object(mcp_main, "run_stdio_server", fake_run_stdio_server),
+        ):
             result = main(["--log-level", "ERROR"])
         self.assertEqual(result, 0)
         self.assertEqual(calls, [(self.app_data_dir, mcp_main.LOGGER)])
@@ -170,9 +174,11 @@ class McpLoggingContractTests(unittest.TestCase):
         import os
 
         stdout = io.StringIO()
-        with patch.dict(os.environ, {"COLUMNS": "300"}), contextlib.redirect_stdout(
-            stdout
-        ), self.assertRaises(SystemExit):
+        with (
+            patch.dict(os.environ, {"COLUMNS": "300"}),
+            contextlib.redirect_stdout(stdout),
+            self.assertRaises(SystemExit),
+        ):
             _parse_args(["--help"])
         lines = [line.strip() for line in stdout.getvalue().splitlines()]
         self.assertIn("Run the OST Visualizer read-only MCP stdio server.", lines)
@@ -183,6 +189,7 @@ class McpLoggingContractTests(unittest.TestCase):
 
     def test_running_the_module_as_a_script_parses_its_arguments(self):
         import subprocess
+
         from tests.paths import REPO_ROOT
 
         completed = subprocess.run(
@@ -191,6 +198,7 @@ class McpLoggingContractTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         self.assertEqual(completed.returncode, 0)
         self.assertIn("--log-level", completed.stdout)

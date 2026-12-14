@@ -7,6 +7,8 @@ import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
@@ -15,7 +17,6 @@ from ost_visualizer.domain.entities.database_descriptor import DatabaseDescripto
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEET
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
-import tests.helpers.mdb.schema_support as access
 from tests.helpers import skips
 
 CHILD_ENV = "OSTV_AI_TAKEOFF_ACCESS_CHILD"
@@ -38,6 +39,7 @@ def run_in_access_child(testcase) -> bool:
         text=True,
         timeout=600,
         env=dict(os.environ, **{CHILD_ENV: "1", "QT_QPA_PLATFORM": "offscreen"}),
+        check=False,
     )
     testcase.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     return True
@@ -74,15 +76,15 @@ def seed_access_bid(path: Path, pages, image_path: str = ""):
             {
                 "job_name": "AI takeoff",
                 "pages": [
-                    dict(
-                        name=name,
-                        width=width,
-                        height=height,
-                        scale_factor1=sf1,
-                        scale_factor2=sf2,
-                        image_path=image_path,
-                        index=1,
-                    )
+                    {
+                        "name": name,
+                        "width": width,
+                        "height": height,
+                        "scale_factor1": sf1,
+                        "scale_factor2": sf2,
+                        "image_path": image_path,
+                        "index": 1,
+                    }
                     for name, width, height, sf1, sf2 in pages
                 ],
             },
@@ -114,7 +116,10 @@ def dump_tables(path: Path) -> dict:
         for table in DUMP_TABLES:
             cursor.execute(f"SELECT * FROM [{table}] ORDER BY [UID]")
             columns = [column[0] for column in cursor.description]
-            dump[table] = [dict(zip(columns, tuple(row))) for row in cursor.fetchall()]
+            dump[table] = [
+                dict(zip(columns, tuple(row), strict=False))
+                for row in cursor.fetchall()
+            ]
         return dump
     finally:
         connection.close()

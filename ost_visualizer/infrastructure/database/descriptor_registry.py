@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import os
 import threading
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, Optional
+
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
@@ -33,7 +35,7 @@ class DatabaseDescriptorRegistry:
         for descriptor in descriptors:
             self.register(descriptor)
 
-    def resolve(self, locator: str) -> Optional[DatabaseDescriptor]:
+    def resolve(self, locator: str) -> DatabaseDescriptor | None:
         with self._lock:
             descriptor = self._descriptors.get(locator)
             if descriptor is not None:

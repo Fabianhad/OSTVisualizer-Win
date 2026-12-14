@@ -3,6 +3,10 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtWidgets import QGraphicsItem
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
@@ -18,9 +22,6 @@ from ost_visualizer.presentation.scene.plan_view_z_order import (
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtWidgets import QGraphicsItem
-from shiboken6 import delete, isValid
 from tests.integration.annotations.dimension_support import _page_info
 from tests.integration.placement.test_preview_stacking import (
     _BlockTakeoffRenderer,

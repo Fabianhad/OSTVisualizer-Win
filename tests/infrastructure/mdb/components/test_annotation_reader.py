@@ -2,34 +2,31 @@ import os
 import sqlite3
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
+
 import pyodbc
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import (
+    QApplication,
+)
+
 from ost_visualizer.domain.entities.layer import Layer
 from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
     AnnotationReaderMixin,
 )
 from ost_visualizer.infrastructure.mdb.components.serialization import (
     encode_position,
-    parse_position_storage,
-    serialize_position_for_table,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
 )
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
     _SqliteSchema,
 )
 from tests.integration.annotations.dimension_support import (
+    _annotation_reader_schema as _dimension_support__annotation_reader_schema,
     _FakeConnection as _dimension_support__FakeConnection,
     _FakeCursor as _dimension_support__FakeCursor,
-    _FakeSchema as _dimension_support__FakeSchema,
     _Reader as _dimension_support__Reader,
-    _annotation_reader_schema as _dimension_support__annotation_reader_schema,
 )
 
 ANNOTATION_TABLES = frozenset(
@@ -130,14 +127,16 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             ),
         )
         for rows, message in fixtures:
-            with self.subTest(message=message):
-                with self.assertRaisesRegex(RuntimeError, message):
-                    _dimension_support__Reader()._parse_bid_annotations_for_bid(
-                        _dimension_support__FakeConnection({"BidNamedViews": rows}),
-                        "1",
-                        {},
-                        _dimension_support__annotation_reader_schema(),
-                    )
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                _dimension_support__Reader()._parse_bid_annotations_for_bid(
+                    _dimension_support__FakeConnection({"BidNamedViews": rows}),
+                    "1",
+                    {},
+                    _dimension_support__annotation_reader_schema(),
+                )
 
     def test_annotation_reader_rejects_non_positive_and_non_numeric_uids_in_any_table(
         self,
@@ -152,19 +151,19 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 Color=255,
                 Width=2,
             )
-            with self.subTest(bad_uid=bad_uid):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(bad_uid=bad_uid),
+                self.assertRaisesRegex(
                     RuntimeError,
                     f"BidAnnotationRects contains malformed UID {rendered}",
-                ):
-                    _dimension_support__Reader()._parse_bid_annotations_for_bid(
-                        _dimension_support__FakeConnection(
-                            {"BidAnnotationRects": [row]}
-                        ),
-                        "1",
-                        {},
-                        _dimension_support__annotation_reader_schema(),
-                    )
+                ),
+            ):
+                _dimension_support__Reader()._parse_bid_annotations_for_bid(
+                    _dimension_support__FakeConnection({"BidAnnotationRects": [row]}),
+                    "1",
+                    {},
+                    _dimension_support__annotation_reader_schema(),
+                )
         duplicate_rows = [
             SimpleNamespace(
                 UID=5,
@@ -929,7 +928,7 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
     ``BidUID`` filter changes what comes back, unlike the fake-cursor tests above.
     """
 
-    LAYERS = {
+    LAYERS: ClassVar[dict] = {
         "99": Layer(uid="99", name="Annotation", visible=False),
         "50": Layer(uid="50", name="Custom", visible=True),
     }
@@ -1462,8 +1461,8 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
 
     def test_zero_or_blank_column_values_read_as_the_documented_defaults(self):
         # A falsy value (0 or '') is replaced by the default, exactly like NULL.
-        for table, columns in _SQLITE_READER_DDL.items():
-            columns = columns.split(", ")
+        for table, column_list in _SQLITE_READER_DDL.items():
+            columns = column_list.split(", ")
             with self.subTest(table=table, column="BidPageUID"):
                 annotation = self._read_single_row(table, BidPageUID=0)
                 self.assertEqual(annotation.page_uid, "")

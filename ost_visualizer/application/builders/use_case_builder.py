@@ -1,4 +1,5 @@
 import logging
+
 from ...domain.aggregates.ost_aggregate import OstAggregate
 from ..interfaces.i_api_client_provider import IApiClientProvider
 from ..service_container import ServiceContainer
@@ -71,11 +72,11 @@ from ..use_cases.project.save_page_name_use_case import SavePageNameUseCase
 from ..use_cases.project.save_page_overlay_image_use_case import (
     SavePageOverlayImageUseCase,
 )
-from ..use_cases.project.save_page_overlay_rect_use_case import (
-    SavePageOverlayRectUseCase,
-)
 from ..use_cases.project.save_page_overlay_placement_use_case import (
     SavePageOverlayPlacementUseCase,
+)
+from ..use_cases.project.save_page_overlay_rect_use_case import (
+    SavePageOverlayRectUseCase,
 )
 from ..use_cases.project.save_page_scale_use_case import SavePageScaleUseCase
 from ..use_cases.project.save_page_show_mode_use_case import SavePageShowModeUseCase

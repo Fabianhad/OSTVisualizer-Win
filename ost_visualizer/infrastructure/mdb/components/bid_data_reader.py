@@ -1,5 +1,7 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
 import pyodbc
+
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.area import UNASSIGNED_AREA_UID, BidArea
 from ....domain.entities.cdn_type import CdnType
@@ -21,6 +23,11 @@ from ....domain.entities.takeoff import (
     find_takeoff_parent_page_mismatches,
 )
 from ....domain.services.uom_service import normalize_condition_uoms_for_system
+from ....shared.texts import (
+    BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE,
+    BID_DATA_READER_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
+    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+)
 from ...database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     IncoherentBidOwnedScopeError,
@@ -38,19 +45,14 @@ from ..schema_contract import PAGE_SECTIONS, RAW_BID_TABLES, RAW_GLOBAL_TABLES
 from .constants import PAGE_DELETE_CONFIRMATION_TABLES
 from .overlay_rect import EMPTY_OVERLAY_RECT, parse_overlay_rect_storage
 from .serialization import decode_text_blob, parse_position_storage
-from ....shared.texts import (
-    BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE,
-    BID_DATA_READER_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
-    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
-)
 
-BidConditions = Dict[str, Condition]
-BidTakeoffs = List[Takeoff]
-BidAreas = Dict[str, BidArea]
-BidPages = Dict[str, BidPageInfo]
-BidPageAreaSelections = Dict[str, Optional[str]]
-CdnTypes = Dict[str, CdnType]
-BidConditionFolders = Dict[str, BidConditionFolder]
+BidConditions = dict[str, Condition]
+BidTakeoffs = list[Takeoff]
+BidAreas = dict[str, BidArea]
+BidPages = dict[str, BidPageInfo]
+BidPageAreaSelections = dict[str, str | None]
+CdnTypes = dict[str, CdnType]
+BidConditionFolders = dict[str, BidConditionFolder]
 _FLAG_TEXTS = frozenset({"-1", "1", "true"})
 
 
@@ -63,7 +65,7 @@ def _is_stored_flag_set(value: Any) -> bool:
 class BidDataReaderMixin:
     def get_condition_family(
         self, file_path: str, bid_uid: str
-    ) -> Tuple[BidConditions, BidConditionFolders]:
+    ) -> tuple[BidConditions, BidConditionFolders]:
         with self._connection(file_path) as connection:
             schema = self._schema(connection)
             with connection.cursor() as cursor:
@@ -82,7 +84,7 @@ class BidDataReaderMixin:
             )
             return conditions, folders
 
-    def get_area_family(self, file_path: str, bid_uid: str) -> List[BidArea]:
+    def get_area_family(self, file_path: str, bid_uid: str) -> list[BidArea]:
         with self._connection(file_path) as connection:
             schema = self._schema(connection)
             with connection.cursor() as cursor:
@@ -104,7 +106,9 @@ class BidDataReaderMixin:
             return 100.0
         return display_size
 
-    def get_bid_data(self, file_path: str, bid_uid: str) -> Tuple[
+    def get_bid_data(
+        self, file_path: str, bid_uid: str
+    ) -> tuple[
         BidConditions,
         BidTakeoffs,
         BidAreas,
@@ -113,10 +117,10 @@ class BidDataReaderMixin:
         CdnTypes,
         list,
         BidConditionFolders,
-        Optional[str],
-        Dict[str, Dict[str, Any]],
-        Optional[CoverSheetData],
-        Optional[frozenset[str]],
+        str | None,
+        dict[str, dict[str, Any]],
+        CoverSheetData | None,
+        frozenset[str] | None,
     ]:
         with self._connection(file_path) as connection:
             schema = self._schema(connection)
@@ -220,7 +224,7 @@ class BidDataReaderMixin:
                 page_delete_content_uids,
             )
 
-    def _parse_bid_selected_page(self, connection, bid_uid: str) -> Optional[str]:
+    def _parse_bid_selected_page(self, connection, bid_uid: str) -> str | None:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidSettings"):
             return None
@@ -310,7 +314,7 @@ class BidDataReaderMixin:
                 raise
         return areas
 
-    def get_database_statistics(self, file_path: str) -> Dict[str, int]:
+    def get_database_statistics(self, file_path: str) -> dict[str, int]:
         with self._connection(file_path) as connection:
             schema = self._schema(connection)
             with connection.cursor() as cursor:
@@ -339,7 +343,7 @@ class BidDataReaderMixin:
         with self._connection(file_path) as connection:
             result = RawBidData()
             result.bid_row = self._select_all_single(connection, "Bids", "UID", bid_uid)
-            bid_tables_with_totals = list(RAW_BID_TABLES) + ["BidTakeoffTotals"]
+            bid_tables_with_totals = [*list(RAW_BID_TABLES), "BidTakeoffTotals"]
             for table in bid_tables_with_totals:
                 result.bid_tables[table] = self._select_all_filtered(
                     connection, table, "BidUID", bid_uid
@@ -361,7 +365,7 @@ class BidDataReaderMixin:
         table: str,
         key_col: str,
         key_val: str,
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         schema = self._schema(connection)
         if schema.optional_table_missing(table) or not schema.column_exists(
             table, key_col
@@ -388,8 +392,8 @@ class BidDataReaderMixin:
         table: str,
         key_col: str,
         key_val: str,
-    ) -> List[Dict[str, str]]:
-        rows_out: List[Dict[str, str]] = []
+    ) -> list[dict[str, str]]:
+        rows_out: list[dict[str, str]] = []
         schema = self._schema(connection)
         if schema.optional_table_missing(table) or not schema.column_exists(
             table, key_col
@@ -403,8 +407,9 @@ class BidDataReaderMixin:
                     key_val,
                 )
                 desc = cursor.description
-                for row in cursor.fetchall():
-                    rows_out.append(serialize_row(row, desc, table=table))
+                rows_out.extend(
+                    serialize_row(row, desc, table=table) for row in cursor.fetchall()
+                )
         except pyodbc.Error as exc:
             if self._record_caught_read_error(exc):
                 raise
@@ -415,8 +420,8 @@ class BidDataReaderMixin:
         connection: "pyodbc.Connection",
         table: str,
         bid_uid: str,
-        page_uids: List[str],
-    ) -> List[Dict[str, str]]:
+        page_uids: list[str],
+    ) -> list[dict[str, str]]:
         schema = self._schema(connection)
         if schema.optional_table_missing(table):
             return []
@@ -430,7 +435,7 @@ class BidDataReaderMixin:
             with connection.cursor() as cursor:
                 if has_bid_uid:
                     cursor.execute(
-                        f"SELECT {select_clause} FROM [{table}] " "WHERE [BidUID] = ?",
+                        f"SELECT {select_clause} FROM [{table}] WHERE [BidUID] = ?",
                         bid_uid,
                     )
                 else:
@@ -451,8 +456,8 @@ class BidDataReaderMixin:
 
     def _select_all_unfiltered(
         self, connection: "pyodbc.Connection", table: str
-    ) -> List[Dict[str, str]]:
-        rows_out: List[Dict[str, str]] = []
+    ) -> list[dict[str, str]]:
+        rows_out: list[dict[str, str]] = []
         schema = self._schema(connection)
         if schema.optional_table_missing(table):
             return rows_out
@@ -463,8 +468,9 @@ class BidDataReaderMixin:
             with connection.cursor() as cursor:
                 cursor.execute(f"SELECT {select_clause} FROM [{table}]{order_clause}")
                 desc = cursor.description
-                for row in cursor.fetchall():
-                    rows_out.append(serialize_row(row, desc, table=table))
+                rows_out.extend(
+                    serialize_row(row, desc, table=table) for row in cursor.fetchall()
+                )
         except pyodbc.Error as exc:
             if self._record_caught_read_error(exc):
                 raise
@@ -529,9 +535,7 @@ class BidDataReaderMixin:
                 raise
         return result
 
-    def get_pages_with_delete_content(
-        self, file_path: str, bid_uid: str
-    ) -> Optional[set]:
+    def get_pages_with_delete_content(self, file_path: str, bid_uid: str) -> set | None:
         try:
             with self._connection(file_path) as connection:
                 return self._parse_pages_with_delete_content(connection, bid_uid)
@@ -578,11 +582,11 @@ class BidDataReaderMixin:
 
     def get_bid_layers_for_sidebar(
         self, file_path: str, bid_uid: str
-    ) -> List[BidLayer]:
+    ) -> list[BidLayer]:
         with self._connection(file_path) as connection:
             return self._parse_bid_layers_for_sidebar(connection, bid_uid)
 
-    def _parse_bid_layers_for_sidebar(self, connection, bid_uid: str) -> List[BidLayer]:
+    def _parse_bid_layers_for_sidebar(self, connection, bid_uid: str) -> list[BidLayer]:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidLayers"):
             return []
@@ -618,11 +622,11 @@ class BidDataReaderMixin:
             require_valid_unique_bid_owned_uids((row.UID for row in rows), "BidLayers")
             return [self._bid_layer_from_row(row) for row in rows]
 
-    def get_default_layers(self, file_path: str) -> List[BidLayer]:
+    def get_default_layers(self, file_path: str) -> list[BidLayer]:
         with self._connection(file_path) as connection:
             return self._parse_default_layers(connection)
 
-    def _parse_default_layers(self, connection) -> List[BidLayer]:
+    def _parse_default_layers(self, connection) -> list[BidLayer]:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidLayers"):
             return []
@@ -780,9 +784,7 @@ class BidDataReaderMixin:
         bid_pages: BidPages,
         schema: IDatabaseSchemaInspector,
     ) -> BidPageAreaSelections:
-        page_area_selections: BidPageAreaSelections = {
-            page_uid: None for page_uid in bid_pages
-        }
+        page_area_selections: BidPageAreaSelections = dict.fromkeys(bid_pages)
         if not bid_pages or schema.optional_table_missing("BidPageSettings"):
             return page_area_selections
         schema.require_column("BidPageSettings", "BidPageUID")
@@ -1089,9 +1091,9 @@ class BidDataReaderMixin:
         connection: "pyodbc.Connection",
         bid_uid: str,
         schema: IDatabaseSchemaInspector,
-    ) -> Tuple[BidTakeoffs, Dict[str, Dict[str, Any]]]:
+    ) -> tuple[BidTakeoffs, dict[str, dict[str, Any]]]:
         bid_takeoffs: BidTakeoffs = []
-        takeoff_extras: Dict[str, Dict[str, Any]] = {}
+        takeoff_extras: dict[str, dict[str, Any]] = {}
         try:
             with connection.cursor() as cursor:
                 takeoff_columns = schema.get_columns("BidTakeoffs")
@@ -1122,7 +1124,7 @@ class BidDataReaderMixin:
                     "BidTakeoffs",
                 )
                 for row in rows:
-                    row_data = dict(zip(col_names, row))
+                    row_data = dict(zip(col_names, row, strict=False))
                     uid = str(row_data["UID"])
                     condition_uid = str(row_data["BidConditionUID"])
                     bid_page_uid = str(row_data["BidPageUID"])

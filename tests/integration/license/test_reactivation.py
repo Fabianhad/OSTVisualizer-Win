@@ -5,6 +5,7 @@ import unittest
 import urllib.error
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,
@@ -24,16 +25,11 @@ from ost_visualizer.application.use_cases.license.utils.license_use_case import 
     ERROR_CONTRACT,
     ERROR_DEVICE_ACTIVATION_INACTIVE,
     ERROR_INVALID_HWID,
-    ERROR_INVALID_ACTIVATION_IDENTITY,
-    ERROR_LICENSE_NOT_FOUND,
     ERROR_MAX_ACTIVATIONS_REACHED,
-    parse_failure_response,
-    parse_signed_success_response,
 )
-from ost_visualizer.domain.entities.license import License, LicenseStatus
+from ost_visualizer.domain.entities.license import LicenseStatus
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
-    HardwareIdentityError,
 )
 from ost_visualizer.infrastructure.external.license_api_client import LicenseApiClient
 
@@ -241,8 +237,10 @@ class LicenseActivationContractTests(unittest.TestCase):
             publisher.invalidated,
             [
                 (
-                    "License activation limit reached. This license is active on "
-                    "the maximum number of devices.",
+                    (
+                        "License activation limit reached. This license is active on "
+                        "the maximum number of devices."
+                    ),
                     LicenseStatus.INVALID,
                 )
             ],

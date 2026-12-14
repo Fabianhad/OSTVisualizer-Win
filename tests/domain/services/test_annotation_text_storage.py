@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.annotation_text_storage import (
     first_unstorable_annotation_character,
     first_unstorable_character_in_annotations,

@@ -1,21 +1,22 @@
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
+import unittest
+from types import MappingProxyType
+
+from ost_visualizer.infrastructure.mdb.components import constants
+from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
+    AnnotationOperationsMixin,
 )
 from ost_visualizer.infrastructure.mdb.components.condition_operations import (
     ConditionOperationsMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
-    AnnotationOperationsMixin,
-)
-from types import MappingProxyType, SimpleNamespace
-import unittest
-from ost_visualizer.infrastructure.mdb.components import constants
 from ost_visualizer.infrastructure.mdb.components.constants import (
     BID_TABLES_WRITE_ORDER,
     PAGE_ANNOTATION_TABLES,
     PAGE_CONTENT_TABLES,
     PAGE_DELETE_CONFIRMATION_TABLES,
     hex_to_color_int,
+)
+from ost_visualizer.infrastructure.mdb.components.page_operations import (
+    PageOperationsMixin,
 )
 from ost_visualizer.infrastructure.mdb.database_creator import (
     get_reference_schema_model,
@@ -39,7 +40,7 @@ class ConstantsPersistenceTests(unittest.TestCase):
         self.assertNotIn("injected", ConditionOperationsMixin._FIELD_TO_COLUMN)
         self.assertEqual(
             PageOperationsMixin._POSITION_TABLES,
-            PAGE_CONTENT_TABLES + ("BidTypGroupViews",),
+            (*PAGE_CONTENT_TABLES, "BidTypGroupViews"),
         )
 
     def test_hex_to_color_int_packs_bgr_with_or_without_hash(self):
@@ -69,9 +70,8 @@ class ConstantsPersistenceTests(unittest.TestCase):
             "#XFF0000",
             "XXFF0000",
         ):
-            with self.subTest(value=bad):
-                with self.assertRaises(ValueError):
-                    hex_to_color_int(bad)
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                hex_to_color_int(bad)
 
     def test_bid_write_order_places_pages_before_page_dependents(self):
         self.assertEqual(len(BID_TABLES_WRITE_ORDER), len(set(BID_TABLES_WRITE_ORDER)))

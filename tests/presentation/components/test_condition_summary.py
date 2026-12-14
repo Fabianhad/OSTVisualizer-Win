@@ -1,6 +1,10 @@
-from shiboken6 import delete
+import os
+import unittest
+from unittest.mock import patch
+
 from PySide6 import QtWidgets
-from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_NODE_CONDITION,
     SUMMARY_NODE_FOLDER,
@@ -9,24 +13,15 @@ from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryNode,
     ConditionSummaryValues,
 )
-from unittest.mock import patch
-import unittest
-import os
+from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
-    SUMMARY_GROUP_AREA,
-    SUMMARY_GROUP_PAGE,
-    SUMMARY_GROUP_TYPE,
-    SUMMARY_MULTI_AREA_TOTAL_LABEL,
-    SUMMARY_NO_PAGE_LABEL,
     SUMMARY_NODE_AREA_DETAIL,
-    SUMMARY_NODE_CONDITION,
-    SUMMARY_NODE_FOLDER,
     SUMMARY_NODE_GROUP,
     SUMMARY_NODE_MULTI_AREA_TOTAL,
-    SUMMARY_NODE_ROOT,
-    ConditionSummaryGrouping,
 )
 from ost_visualizer.application.use_cases.project.condition_summary_service import (
     ConditionSummaryService,
@@ -40,6 +35,11 @@ from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
+from ost_visualizer.presentation.texts import (
+    CONDITION_SUMMARY_ACTION_COPY,
+    CONDITION_SUMMARY_ACTION_DELETE,
+    CONDITIONS_SIDEBAR_HEADER_NAME,
+)
 from ost_visualizer.presentation.utils.condition_tree_style import (
     CONDITION_TREE_INDENTATION,
     CONDITION_TREE_ROW_HEIGHT,
@@ -47,13 +47,7 @@ from ost_visualizer.presentation.utils.condition_tree_style import (
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.helpers.workspace_state import make_workspace_state_model
-from ost_visualizer.presentation.texts import (
-    CONDITIONS_SIDEBAR_HEADER_NAME,
-    CONDITION_SUMMARY_ACTION_COPY,
-    CONDITION_SUMMARY_ACTION_DELETE,
-)
 
 
 def _app():
@@ -280,6 +274,7 @@ class ConditionSummaryTabTests(unittest.TestCase):
             if self.tab.tree.headerItem().text(index) == header_text:
                 return index
         self.fail(f"Missing Summary column {header_text!r}")
+        return None
 
     def _show_and_process(self):
         self.tab.resize(900, 400)
@@ -588,9 +583,9 @@ class ConditionSummaryTabTests(unittest.TestCase):
         parent.setExpanded(False)
         self.takeoffs[0].x = 12.0
         self.assertTrue(
-            [item for item in _top_level_items(self.tab.tree) if item is not parent][
-                0
-            ].isExpanded()
+            next(
+                item for item in _top_level_items(self.tab.tree) if item is not parent
+            ).isExpanded()
         )
         parent_label = parent.text(0)
         self._load(grouping)

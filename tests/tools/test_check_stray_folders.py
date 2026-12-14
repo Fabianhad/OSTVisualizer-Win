@@ -16,8 +16,9 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from tools import check_stray_folders as stray
+
 from tests.helpers import skips
+from tools import check_stray_folders as stray
 
 _NS = 1_000_000_000
 
@@ -568,13 +569,15 @@ class FingerprintTests(_Case):
             with self.subTest(os_name=os_name):
                 seen = []
 
-                def spy(path, windows):
+                def spy(path, windows, *, seen=seen):
                     seen.append(windows)
                     return path
 
-                with patch.object(stray, "_long_path", spy):
-                    with patch.object(stray.os, "name", os_name):
-                        stray.fingerprint_tree(top)
+                with (
+                    patch.object(stray, "_long_path", spy),
+                    patch.object(stray.os, "name", os_name),
+                ):
+                    stray.fingerprint_tree(top)
                 self.assertEqual(seen, [expected])
         with patch.object(stray, "_long_path", spy):
             stray.fingerprint_tree(top, windows=True)
@@ -759,8 +762,10 @@ class CompareSnapshotTests(unittest.TestCase):
         self.assertEqual(
             findings,
             [
-                f"STRAY top-level entry: OSTVTemp ({stray.STRAY_NAMES['ostvtemp']}"
-                ", new since the snapshot)"
+                (
+                    f"STRAY top-level entry: OSTVTemp ({stray.STRAY_NAMES['ostvtemp']}"
+                    ", new since the snapshot)"
+                )
             ],
         )
 
@@ -788,9 +793,11 @@ class CompareSnapshotTests(unittest.TestCase):
                 self.assertEqual(
                     stray.compare_snapshots(before, after, frozenset()),
                     [
-                        f"STRAY top-level entry: outside ({cause}, content "
-                        "changed since the snapshot (entries counted: "
-                        f"{expected_entries}))"
+                        (
+                            f"STRAY top-level entry: outside ({cause}, content "
+                            "changed since the snapshot (entries counted: "
+                            f"{expected_entries}))"
+                        )
                     ],
                 )
 
@@ -1184,8 +1191,10 @@ class MainTests(_Case):
         self.assertEqual(
             out.splitlines(),
             [
-                f"STRAY top-level entry: outside ({cause}, content changed since "
-                "the snapshot (entries counted: 4 -> 4))",
+                (
+                    f"STRAY top-level entry: outside ({cause}, content changed since "
+                    "the snapshot (entries counted: 4 -> 4))"
+                ),
                 "1 stray finding(s)",
             ],
         )
@@ -1427,8 +1436,9 @@ class MainTests(_Case):
                 ]
                 argv[argv.index(option) + 1] = value
                 err = io.StringIO()
-                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(
-                    io.StringIO()
+                with (
+                    contextlib.redirect_stderr(err),
+                    contextlib.redirect_stdout(io.StringIO()),
                 ):
                     code = stray.main(argv, windows=False, repo_root=self.repo)
                 self.assertEqual(code, 2)
@@ -1477,7 +1487,8 @@ class MainTests(_Case):
     @staticmethod
     def _open_error(path, mode):
         try:
-            open(path, mode)
+            with open(path, mode):
+                pass
         except OSError as exc:
             return str(exc)
         raise AssertionError("expected an OSError")
@@ -1600,9 +1611,11 @@ class MainTests(_Case):
 
     def test_a_snapshot_that_cannot_be_serialised_leaves_no_state_file(self):
         bad = {"entries": {}, "osp_folder_count": 0, "bad": object()}
-        with patch.object(stray, "take_snapshot", return_value=bad):
-            with self.assertRaises(TypeError):
-                self._run("snapshot")
+        with (
+            patch.object(stray, "take_snapshot", return_value=bad),
+            self.assertRaises(TypeError),
+        ):
+            self._run("snapshot")
         self.assertFalse(os.path.exists(self.state))
 
     def test_without_an_explicit_windows_flag_the_operating_system_decides(self):
@@ -1612,17 +1625,21 @@ class MainTests(_Case):
         argv = ["compare", "--state", self.state, "--root", self.root]
         argv += ["--temp", self.temp]
         for os_name, expected in (("nt", 0), ("posix", 1)):
-            with self.subTest(os_name=os_name):
-                with patch.object(stray.os, "name", os_name):
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        self.assertEqual(stray.main(argv), expected)
+            with (
+                self.subTest(os_name=os_name),
+                patch.object(stray.os, "name", os_name),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(stray.main(argv), expected)
 
     def test_the_state_option_is_required_and_a_command_is_required(self):
         for argv in (["snapshot"], ["compare"], []):
             with self.subTest(argv=argv):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    with self.assertRaises(SystemExit) as caught:
-                        stray.main(argv)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    stray.main(argv)
                 self.assertEqual(caught.exception.code, 2)
 
     def test_defaults_resolve_the_real_root_and_temp_without_scanning_them(self):
@@ -1638,15 +1655,17 @@ class MainTests(_Case):
                 "entries": {},
             }
 
-        with patch.object(stray, "take_snapshot", fake_snapshot):
-            with patch.object(stray, "system_drive_root", return_value="<root>"):
-                with patch.object(stray.tempfile, "gettempdir", return_value="<tmp>"):
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        code = stray.main(
-                            ["snapshot", "--state", self.state],
-                            windows=False,
-                            repo_root=self.repo,
-                        )
+        with (
+            patch.object(stray, "take_snapshot", fake_snapshot),
+            patch.object(stray, "system_drive_root", return_value="<root>"),
+            patch.object(stray.tempfile, "gettempdir", return_value="<tmp>"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = stray.main(
+                ["snapshot", "--state", self.state],
+                windows=False,
+                repo_root=self.repo,
+            )
         self.assertEqual(code, 0)
         self.assertEqual(seen["args"], ("<root>", "<tmp>"))
 
@@ -1662,9 +1681,11 @@ class MainTests(_Case):
         inside = os.path.join(self.repo, "state.json")
         argv = ["snapshot", "--state", inside, "--root", self.root]
         argv += ["--temp", self.temp]
-        with patch.object(stray, "REPO_ROOT", self.repo):
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(stray.main(argv, windows=False), 2)
+        with (
+            patch.object(stray, "REPO_ROOT", self.repo),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(stray.main(argv, windows=False), 2)
         self.assertFalse(os.path.exists(inside))
 
 

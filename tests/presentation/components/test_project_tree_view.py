@@ -2,37 +2,25 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.cover_sheet import JobStatus
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.loaded_file import LoadedFile
 from ost_visualizer.domain.entities.project import Project
-from ost_visualizer.presentation.components.project_tree_view import ProjectView
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
-from ost_visualizer.domain.entities.cover_sheet import JobStatus
 from ost_visualizer.presentation.components.project_tree_view import (
     _BID_STATUS_UID_ROLE,
     _DELETED_PROJECT_UID,
     ProjectView,
     SortableTreeWidgetItem,
+    _BidTreeWidget,
 )
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete, isValid
-from tests.presentation.components.project_tree_support import (
-    _EventBus as _project_tree_support__EventBus,
-    _app as _project_tree_support__app,
-)
-from ost_visualizer.presentation.components.project_tree_view import _BidTreeWidget
 from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
-    MAIN_PLAN_SURFACE_ID,
     Feature,
-    UIAccessManager,
-)
-from PySide6 import QtWidgets
-from tests.presentation.managers.permission_support import (
-    _FakeAccess as _permissions__FakeAccess,
 )
 from ost_visualizer.presentation.texts import (
     PROJECT_TREE_VIEW_ACTION_EMPTY_DELETED_BIDS_FOLDER,
@@ -42,6 +30,13 @@ from ost_visualizer.presentation.texts import (
     PROJECT_TREE_VIEW_MENU_EXPORT,
     PROJECT_TREE_VIEW_MENU_IMPORT,
     PROJECT_TREE_VIEW_MENU_NEW,
+)
+from tests.presentation.components.project_tree_support import (
+    _app as _project_tree_support__app,
+    _EventBus as _project_tree_support__EventBus,
+)
+from tests.presentation.managers.permission_support import (
+    _FakeAccess as _permissions__FakeAccess,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -651,10 +646,8 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         bid_selections = []
         multi_selections = []
         self.view.on_bid_selection = lambda bid_ref: bid_selections.append(bid_ref)
-        self.view.on_multi_selection = (
-            lambda bids, projects, file_path: multi_selections.append(
-                (list(bids), list(projects), file_path)
-            )
+        self.view.on_multi_selection = lambda bids, projects, file_path: (
+            multi_selections.append((list(bids), list(projects), file_path))
         )
         self.view.build_complete_structure(self._loaded_file(["bid-1", "bid-2"]))
         bid_1 = self._find_item("bid-1")
@@ -870,7 +863,9 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         for completion in ("enter", "focus_loss", "escape"):
             with self.subTest(completion=completion):
                 calls = []
-                self.view.on_rename_project = lambda *args: calls.append(args) or False
+                self.view.on_rename_project = lambda *args, calls=calls: (
+                    calls.append(args) or False
+                )
                 self.view.build_complete_structure(self._loaded_file([]))
                 self.view.show()
                 item = self._find_item("project-1")
@@ -932,7 +927,9 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 calls = []
-                self.view.on_rename_project = lambda *args: calls.append(args)
+                self.view.on_rename_project = lambda *args, calls=calls: calls.append(
+                    args
+                )
                 item = self._rename_project_through_editor(text)
                 self.assertEqual(calls, expected_calls)
                 self.assertEqual(item.text(0), expected_label)
@@ -1056,10 +1053,8 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
     def test_context_import_targets_right_clicked_project(self):
         imports = []
         active_target = ("C:/jobs/active.mdb", "active-project")
-        self.view.on_import_project_file = (
-            lambda format_key, file_path, project_uid: imports.append(
-                (format_key, file_path, project_uid)
-            )
+        self.view.on_import_project_file = lambda format_key, file_path, project_uid: (
+            imports.append((format_key, file_path, project_uid))
         )
         self.view.on_can_import_project_file = (
             lambda _format_key, _file_path, _project_uid: True
@@ -1186,8 +1181,8 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
 
     def test_nonactive_bid_context_disables_active_only_export_and_renumber(self):
         active_ref = ("C:/jobs/test.mdb", "bid-1")
-        self.view.on_is_active_bid_context = (
-            lambda bid_ref: (
+        self.view.on_is_active_bid_context = lambda bid_ref: (
+            (
                 bid_ref.file_path,
                 bid_ref.bid_uid,
             )
@@ -1230,12 +1225,12 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
     def test_active_bid_export_rechecks_owner_before_trigger(self):
         active = {"uid": "bid-1"}
         commands = []
-        self.view.on_is_active_bid_context = (
-            lambda bid_ref: bid_ref.bid_uid == active["uid"]
+        self.view.on_is_active_bid_context = lambda bid_ref: (
+            bid_ref.bid_uid == active["uid"]
         )
         self.view.on_menu_command_enabled = lambda _command: True
         self.view.on_menu_command = commands.append
-        self.view.on_export_formats = lambda: []
+        self.view.on_export_formats = list
         self.view.build_complete_structure(self._loaded_file(["bid-1", "bid-2"]))
         bid_1 = self._find_item("bid-1")
         self.view._prepare_context_menu_selection(bid_1)
@@ -1415,9 +1410,8 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
     def test_context_menu_paste_target_uses_right_clicked_project(self):
         self.view.build_complete_structure(self._loaded_file(["bid-1"]))
         target_project = self._find_item("project-2")
-        self.view.on_can_paste_bids = (
-            lambda file_path, project_uid: file_path == "C:/jobs/test.mdb"
-            and project_uid == "project-2"
+        self.view.on_can_paste_bids = lambda file_path, project_uid: (
+            file_path == "C:/jobs/test.mdb" and project_uid == "project-2"
         )
         self.assertEqual(
             self.view._paste_target_for_item(target_project),
@@ -1671,8 +1665,10 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
                 ignored = []
                 event = SimpleNamespace(
                     position=lambda: QtCore.QPointF(),
-                    acceptProposedAction=lambda: accepted.append(True),
-                    ignore=lambda: ignored.append(True),
+                    acceptProposedAction=lambda *, accepted=accepted: accepted.append(
+                        True
+                    ),
+                    ignore=lambda *, ignored=ignored: ignored.append(True),
                 )
                 tree.dropEvent(event)
                 self.assertEqual(accepted, [True] if expect_move else [])
@@ -1948,7 +1944,7 @@ class ProjectTreeViewExpansionTests(unittest.TestCase):
             Bid(uid="b", name="alpha", bid_no=2),
             Bid(uid="c", name="Mid", bid_no=33),
         ]
-        for bid, pages in zip(bids, (3, 12, 100)):
+        for bid, pages in zip(bids, (3, 12, 100), strict=False):
             bid.page_count = pages
         loaded = self._loaded_file([])
         loaded[0].projects[0].bids = bids
@@ -2376,7 +2372,9 @@ class ProjectTreeFilterTests(unittest.TestCase):
                 LoadedFile(
                     file_path="C:/jobs/one.mdb",
                     display_name="one.mdb",
-                    projects=[Project(uid="p", name="P", bids=[Bid(uid="x", name="X")])],
+                    projects=[
+                        Project(uid="p", name="P", bids=[Bid(uid="x", name="X")])
+                    ],
                 )
             ]
         )

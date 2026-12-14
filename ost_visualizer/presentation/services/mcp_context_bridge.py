@@ -1,8 +1,10 @@
+import contextlib
 import json
 import logging
-from typing import Optional
+
 from PySide6 import QtCore
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
 from ...application.dtos.mcp_context_dtos import MCP_BRIDGE_SERVER_NAME
 from ...domain.entities.identity_refs import BidRef
 
@@ -16,7 +18,7 @@ class McpContextBridge(QtCore.QObject):
         ui_state_manager,
         project_data_service,
         plan_view,
-        parent: Optional[QtCore.QObject] = None,
+        parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
         self._main_window = main_window
@@ -37,21 +39,15 @@ class McpContextBridge(QtCore.QObject):
 
     def cleanup(self) -> None:
         if self._server is not None:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._server.newConnection.disconnect(self._on_new_connection)
-            except (TypeError, RuntimeError):
-                pass
             self._server.close()
             self._server.removeServer(MCP_BRIDGE_SERVER_NAME)
         for socket in self.findChildren(QLocalSocket):
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 socket.readyRead.disconnect()
-            except (TypeError, RuntimeError):
-                pass
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 socket.disconnected.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             socket.abort()
             socket.deleteLater()
         self._main_window = None
@@ -158,7 +154,7 @@ class McpContextBridge(QtCore.QObject):
         return result
 
     @staticmethod
-    def _bid_ref_to_dict(ref: Optional[BidRef]) -> Optional[dict]:
+    def _bid_ref_to_dict(ref: BidRef | None) -> dict | None:
         if ref is None:
             return None
         return {

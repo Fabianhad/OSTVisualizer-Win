@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.layer_change_impact import (
     layer_rename_preserves_rendering,
 )

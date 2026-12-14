@@ -1,8 +1,11 @@
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...domain.entities.area import BidArea, BidAreaChangeset
 from ...domain.entities.identity_refs import BidRef
+from ...domain.services.file_error_reasons import user_failure_message
 from ..config import (
     BID_AREAS_BUTTON_WIDTH,
     BID_AREAS_WINDOW_HEIGHT,
@@ -11,19 +14,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.deferred_dialog_save import DeferredDialogSaveController
-from ..utils.dialog import (
-    BaseListDialog,
-    save_result_mapping,
-    save_result_refresh_failed,
-    save_result_succeeded,
-)
-from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
-from ...domain.services.file_error_reasons import user_failure_message
 from ..texts import (
     AREAS_DIALOG_BUTTON_CANCEL,
     AREAS_DIALOG_BUTTON_DELETE,
@@ -43,6 +33,18 @@ from ..texts import (
     AREAS_DIALOG_TITLE_DUPLICATE_AREA,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.deferred_dialog_save import DeferredDialogSaveController
+from ..utils.dialog import (
+    BaseListDialog,
+    save_result_mapping,
+    save_result_refresh_failed,
+    save_result_succeeded,
+)
+from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "bid_areas"
 
@@ -54,32 +56,32 @@ class BidAreasDialog(BaseListDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        bid_areas: Optional[List[BidArea]] = None,
-        save_fn: Optional[Callable[[dict], Optional[dict]]] = None,
-        used_uids: Optional[Set[str]] = None,
-        on_saved_fn: Optional[Callable] = None,
+        parent: QtWidgets.QWidget | None = None,
+        bid_areas: list[BidArea] | None = None,
+        save_fn: Callable[[dict], dict | None] | None = None,
+        used_uids: set[str] | None = None,
+        on_saved_fn: Callable | None = None,
         has_license: bool = True,
-        bid_ref: Optional[BidRef] = None,
+        bid_ref: BidRef | None = None,
         *,
         save_async_fn=None,
-        used_uids_fn: Optional[Callable[[], Set[str]]] = None,
+        used_uids_fn: Callable[[], set[str]] | None = None,
     ):
         super().__init__(icon_provider, parent, save_fn)
         self._bid_ref = bid_ref
-        self._initial_areas: List[BidArea] = bid_areas or []
-        self._new_uids: Set[str] = set()
-        self._deleted_uids: List[str] = []
-        self._used_uids: Set[str] = used_uids or set()
+        self._initial_areas: list[BidArea] = bid_areas or []
+        self._new_uids: set[str] = set()
+        self._deleted_uids: list[str] = []
+        self._used_uids: set[str] = used_uids or set()
         self._used_uids_fn = used_uids_fn
         self._on_saved_fn = on_saved_fn
         self._has_license: bool = has_license
         self._is_interactive: bool = has_license
-        self._saved_area_state: Dict[str, Tuple[str, str, int]] = {}
+        self._saved_area_state: dict[str, tuple[str, str, int]] = {}
         self._has_saved_changes = False
         self._save_async_fn = save_async_fn
         self._save_in_progress = False
-        self._requested_done_result: Optional[int] = None
+        self._requested_done_result: int | None = None
         self._save_controller = DeferredDialogSaveController(
             self._live_save, parent=self
         )
@@ -180,7 +182,7 @@ class BidAreasDialog(BaseListDialog):
     def _populate(self) -> None:
         self.tree.blockSignals(True)
         self.tree.clear()
-        by_parent: Dict[str, List[BidArea]] = {}
+        by_parent: dict[str, list[BidArea]] = {}
         for area in self._initial_areas:
             key = area.parent_uid or ""
             by_parent.setdefault(key, []).append(area)
@@ -194,7 +196,7 @@ class BidAreasDialog(BaseListDialog):
     def _add_items(
         self,
         parent_widget: QtWidgets.QTreeWidgetItem,
-        by_parent: Dict[str, List[BidArea]],
+        by_parent: dict[str, list[BidArea]],
         parent_uid: str,
     ) -> None:
         for area in by_parent.get(parent_uid, []):
@@ -308,13 +310,13 @@ class BidAreasDialog(BaseListDialog):
 
         _traverse(self.tree.invisibleRootItem(), "")
 
-    def _single_selected(self) -> Optional[QtWidgets.QTreeWidgetItem]:
+    def _single_selected(self) -> QtWidgets.QTreeWidgetItem | None:
         items = self.tree.selectedItems()
         return items[0] if len(items) == 1 else None
 
     def _item_position(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> Tuple[Optional[QtWidgets.QTreeWidgetItem], int, int]:
+    ) -> tuple[QtWidgets.QTreeWidgetItem | None, int, int]:
         parent = item.parent()
         if parent:
             return parent, parent.indexOfChild(item), parent.childCount()
@@ -330,7 +332,7 @@ class BidAreasDialog(BaseListDialog):
 
     def _insert_item(
         self,
-        parent: Optional[QtWidgets.QTreeWidgetItem],
+        parent: QtWidgets.QTreeWidgetItem | None,
         idx: int,
         item: QtWidgets.QTreeWidgetItem,
     ) -> None:
@@ -340,7 +342,7 @@ class BidAreasDialog(BaseListDialog):
             self.tree.insertTopLevelItem(idx, item)
 
     def _sibling_at(
-        self, parent: Optional[QtWidgets.QTreeWidgetItem], idx: int
+        self, parent: QtWidgets.QTreeWidgetItem | None, idx: int
     ) -> QtWidgets.QTreeWidgetItem:
         if parent:
             return parent.child(idx)
@@ -498,14 +500,16 @@ class BidAreasDialog(BaseListDialog):
             for item in items
         ]
         blocked = self._used_uids | {
-            str(uid) for item, (_name, uid) in zip(items, pairs) if item.childCount()
+            str(uid)
+            for item, (_name, uid) in zip(items, pairs, strict=False)
+            if item.childCount()
         }
         if not confirm_all_or_nothing_delete(
             self, AREAS_DIALOG_TITLE_DELETE_BID_AREA, pairs, blocked
         ):
             return
         next_item = self._item_after_removal(items)
-        for item, (_name, uid) in zip(items, pairs):
+        for item, (_name, uid) in zip(items, pairs, strict=False):
             if not str(uid).startswith("new_"):
                 self._deleted_uids.append(uid)
             self._take_item(item)
@@ -515,7 +519,7 @@ class BidAreasDialog(BaseListDialog):
         self._update_button_states()
         self._schedule_live_save()
 
-    def _selected_in_tree_order(self) -> List[QtWidgets.QTreeWidgetItem]:
+    def _selected_in_tree_order(self) -> list[QtWidgets.QTreeWidgetItem]:
         ordered = []
         iterator = QtWidgets.QTreeWidgetItemIterator(
             self.tree, QtWidgets.QTreeWidgetItemIterator.IteratorFlag.Selected
@@ -526,8 +530,8 @@ class BidAreasDialog(BaseListDialog):
         return ordered
 
     def _item_after_removal(
-        self, removed: List[QtWidgets.QTreeWidgetItem]
-    ) -> Optional[QtWidgets.QTreeWidgetItem]:
+        self, removed: list[QtWidgets.QTreeWidgetItem]
+    ) -> QtWidgets.QTreeWidgetItem | None:
         removed_ids = {id(item) for item in removed}
         for step in (self.tree.itemBelow, self.tree.itemAbove):
             candidate = step(removed[-1])
@@ -599,8 +603,8 @@ class BidAreasDialog(BaseListDialog):
             return True
         if not self._validate_changed_area_names_for_save():
             return False
-        new_areas: List[BidArea] = []
-        updated_areas: List[BidArea] = []
+        new_areas: list[BidArea] = []
+        updated_areas: list[BidArea] = []
 
         def _traverse(
             item: QtWidgets.QTreeWidgetItem, parent_uid: str, seq: int
@@ -690,8 +694,8 @@ class BidAreasDialog(BaseListDialog):
 
     def _apply_saved_result(
         self,
-        new_areas: List[BidArea],
-        uid_map: Dict[str, str],
+        new_areas: list[BidArea],
+        uid_map: dict[str, str],
         *,
         refresh_failed: bool,
     ) -> bool:
@@ -713,11 +717,11 @@ class BidAreasDialog(BaseListDialog):
         self._has_saved_changes = True
         return True
 
-    def _on_uid_map_applied(self, _uid_map: Dict[str, str]) -> None:
+    def _on_uid_map_applied(self, _uid_map: dict[str, str]) -> None:
         pass
 
     def _apply_uid_map(
-        self, parent_item: QtWidgets.QTreeWidgetItem, uid_map: Dict[str, str]
+        self, parent_item: QtWidgets.QTreeWidgetItem, uid_map: dict[str, str]
     ) -> None:
         for i in range(parent_item.childCount()):
             item = parent_item.child(i)
@@ -740,17 +744,17 @@ class BidAreaPickerDialog(BidAreasDialog):
         self,
         icon_provider,
         workspace_state_model,
-        parent: Optional[QtWidgets.QWidget] = None,
-        bid_areas: Optional[List[BidArea]] = None,
-        save_fn: Optional[Callable[[dict], Optional[dict]]] = None,
-        used_uids: Optional[Set[str]] = None,
-        on_saved_fn: Optional[Callable] = None,
-        bid_ref: Optional[BidRef] = None,
+        parent: QtWidgets.QWidget | None = None,
+        bid_areas: list[BidArea] | None = None,
+        save_fn: Callable[[dict], dict | None] | None = None,
+        used_uids: set[str] | None = None,
+        on_saved_fn: Callable | None = None,
+        bid_ref: BidRef | None = None,
         *,
         save_async_fn=None,
-        used_uids_fn: Optional[Callable[[], Set[str]]] = None,
+        used_uids_fn: Callable[[], set[str]] | None = None,
     ):
-        self._selected_uid: Optional[str] = None
+        self._selected_uid: str | None = None
         super().__init__(
             icon_provider=icon_provider,
             workspace_state_model=workspace_state_model,
@@ -800,9 +804,9 @@ class BidAreaPickerDialog(BidAreasDialog):
             self._selected_uid = item.data(0, self._UID_ROLE)
         self.accept()
 
-    def get_selected_uid(self) -> Optional[str]:
+    def get_selected_uid(self) -> str | None:
         return self._selected_uid
 
-    def _on_uid_map_applied(self, uid_map: Dict[str, str]) -> None:
+    def _on_uid_map_applied(self, uid_map: dict[str, str]) -> None:
         if self._selected_uid in uid_map:
             self._selected_uid = uid_map[self._selected_uid]

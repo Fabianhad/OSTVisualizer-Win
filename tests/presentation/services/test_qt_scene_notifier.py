@@ -3,8 +3,9 @@ import threading
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.services.qt_scene_notifier import QtSceneNotifier
 from PySide6.QtCore import QCoreApplication
+
+from ost_visualizer.presentation.services.qt_scene_notifier import QtSceneNotifier
 
 
 class QtSceneNotifierLifecycleTests(unittest.TestCase):
@@ -16,8 +17,8 @@ class QtSceneNotifierLifecycleTests(unittest.TestCase):
         notifier = QtSceneNotifier()
         scene_calls = []
         notifier.set_handlers(
-            on_scene_ready=lambda geometries, generation, scene_failed: scene_calls.append(
-                (geometries, generation, scene_failed)
+            on_scene_ready=lambda geometries, generation, scene_failed: (
+                scene_calls.append((geometries, generation, scene_failed))
             ),
             on_full_refresh=lambda _file_path: None,
         )

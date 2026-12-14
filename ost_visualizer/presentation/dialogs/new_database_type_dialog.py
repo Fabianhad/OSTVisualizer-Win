@@ -1,4 +1,7 @@
+import contextlib
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ..config import (
@@ -8,7 +11,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A,
     NEW_DATABASE_TYPE_DIALOG_LABEL_CLICK_HERE_IF_YOU_ARE_A_2,
@@ -16,6 +18,7 @@ from ..texts import (
     NEW_DATABASE_TYPE_DIALOG_TITLE_MICROSOFT_SQL_SERVER_DATABASE,
     NEW_DATABASE_TYPE_DIALOG_TITLE_NEW_DATABASE_TYPE,
 )
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 
 class NewDatabaseTypeDialog(QtWidgets.QDialog):
@@ -86,7 +89,5 @@ class NewDatabaseTypeDialog(QtWidgets.QDialog):
 
     def cleanup(self) -> None:
         for button in (self.access_button, self.sql_server_button):
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 button.clicked.disconnect()
-            except (TypeError, RuntimeError):
-                pass

@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import multiprocessing
 import os
 import queue
@@ -7,7 +8,6 @@ from dataclasses import dataclass
 from enum import Enum
 from multiprocessing.process import BaseProcess
 from multiprocessing.queues import Queue
-from typing import Optional
 
 _MAX_TEXT_LENGTH = 512
 
@@ -64,7 +64,7 @@ class ClientProcessResult:
         }
 
     @classmethod
-    def from_payload(cls, payload: dict[str, object]) -> "ClientProcessResult":
+    def from_payload(cls, payload: dict[str, object]) -> ClientProcessResult:
         known_fields = {
             "client_id",
             "process_id",
@@ -211,7 +211,7 @@ class _InMemoryCredentialAdapter:
     def __init__(self) -> None:
         self._passwords: dict[str, str] = {}
 
-    def read_password(self, target: str) -> Optional[str]:
+    def read_password(self, target: str) -> str | None:
         return self._passwords.get(target)
 
     def write_password(self, target: str, _username: str, password: str) -> None:
@@ -240,6 +240,8 @@ class _PendingOperationJournal:
 
 
 def _construct_independent_application_stack() -> None:
+    from PySide6.QtCore import QCoreApplication
+
     from ost_visualizer.application.services.conflict_resolution_service import (
         ConflictResolutionService,
     )
@@ -290,7 +292,6 @@ def _construct_independent_application_stack() -> None:
     )
     from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
     from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
-    from PySide6.QtCore import QCoreApplication
 
     application = QCoreApplication.instance() or QCoreApplication([])
     credentials = _InMemoryCredentialAdapter()

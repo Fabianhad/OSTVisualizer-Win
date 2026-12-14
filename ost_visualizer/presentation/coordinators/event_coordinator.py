@@ -1,17 +1,17 @@
-from typing import Dict, Iterable, List, Tuple
+from collections.abc import Iterable
 
 
 class EventCoordinator:
     def __init__(self, event_bus):
         self.event_bus = event_bus
-        self._subscriptions: List[Tuple[type, callable]] = []
+        self._subscriptions: list[tuple[type, callable]] = []
 
     def register(self, event_type: type, callback) -> None:
         self.event_bus.subscribe(event_type, callback)
         self._subscriptions.append((event_type, callback))
 
     def register_many(
-        self, subscriptions: Dict[type, callable] | Iterable[Tuple[type, callable]]
+        self, subscriptions: dict[type, callable] | Iterable[tuple[type, callable]]
     ) -> None:
         if isinstance(subscriptions, dict):
             items = subscriptions.items()

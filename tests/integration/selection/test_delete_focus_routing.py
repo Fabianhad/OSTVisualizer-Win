@@ -3,6 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtTest, QtWidgets
+
 from tests.integration.selection.real_window_support import (
     RealWindow,
     in_access_child,

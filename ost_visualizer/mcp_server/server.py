@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ..application.dtos.mcp_context_dtos import (
     MCP_BID_COMPARISON_DEFAULT_LIMIT,
     MCP_PDF_SOURCE_AUTO,
@@ -47,7 +47,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def create_read_service(
-    registry: DatabaseRegistry, logger: Optional[logging.Logger] = None
+    registry: DatabaseRegistry, logger: logging.Logger | None = None
 ) -> McpReadService:
     base_logger = logger or LOGGER
     reader_logger = base_logger.getChild("MdbReader")
@@ -68,7 +68,7 @@ def create_read_service(
 
 def build_mcp_server(
     registry: DatabaseRegistry,
-    logger: Optional[logging.Logger] = None,
+    logger: logging.Logger | None = None,
     name: str = "ost-visualizer",
 ) -> OstMcpServer:
     log = logger or LOGGER
@@ -164,7 +164,7 @@ def build_mcp_server(
     @mcp.tool()
     def list_bids(
         database_id: str,
-        project_uid: Optional[str] = None,
+        project_uid: str | None = None,
         limit: int = 500,
     ) -> dict:
         """List bids in a checked database, optionally scoped to one project."""
@@ -396,8 +396,8 @@ def build_mcp_server(
     def list_takeoffs(
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         visible_only: bool = False,
         include_geometry: bool = False,
         limit: int = 500,
@@ -520,8 +520,8 @@ def build_mcp_server(
     def summarize_quantities(
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         limit: int = 500,
     ) -> dict:
         """Summarize quantities with bounded condition rows (ost-visualizer server,
@@ -568,7 +568,7 @@ def build_mcp_server(
     def list_named_views(
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
+        page_uid: str | None = None,
         limit: int = 250,
     ) -> dict:
         """List named views as page navigation summaries with bounds."""
@@ -584,7 +584,7 @@ def build_mcp_server(
     def list_hotlinks(
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
+        page_uid: str | None = None,
         limit: int = 250,
     ) -> dict:
         """List hotlinks and resolved target views without raw annotation details."""
@@ -616,8 +616,8 @@ def build_mcp_server(
         database_id: str,
         bid_uid: str,
         query: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         limit: int = 50,
     ) -> dict:
         """Search takeoffs, hidden layers included, by safe page, condition, area,
@@ -824,7 +824,7 @@ def build_mcp_server(
     def review_markup_and_links(
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
+        page_uid: str | None = None,
     ) -> str:
         """Guide a read-only markup, named-view, and hotlink review."""
         scope = (
@@ -914,7 +914,7 @@ def build_mcp_server(
 
 def run_stdio_server(
     app_data_dir=None,
-    logger: Optional[logging.Logger] = None,
+    logger: logging.Logger | None = None,
 ) -> None:
     registry = DatabaseRegistry(
         app_data_dir=app_data_dir,

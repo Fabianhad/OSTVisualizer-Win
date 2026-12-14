@@ -1,8 +1,13 @@
 import math
 import os
 import unittest
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import (
+    QApplication,
+)
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     CLOUD_SCALLOP_SIZE_SCALE,
@@ -23,12 +28,6 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer
     create_cloud_path_points,
     format_dimension_distance,
     highlight_position_coordinates,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
 )
 
 
@@ -250,7 +249,7 @@ class HighlightQuadGeometryTests(unittest.TestCase):
             (-c, -c),
         ]
         self.assertEqual(len(path), 8)
-        for actual, wanted in zip(path, expected):
+        for actual, wanted in zip(path, expected, strict=False):
             self.assertAlmostEqual(actual[0], wanted[0], places=9)
             self.assertAlmostEqual(actual[1], wanted[1], places=9)
 
@@ -259,7 +258,7 @@ class HighlightQuadGeometryTests(unittest.TestCase):
         rotated = tuple((-y, x) for x, y in quad)  # 90 degrees about the origin
         base = calculate_highlight_quad_path(quad)
         turned = calculate_highlight_quad_path(rotated)
-        for actual, original in zip(turned, base):
+        for actual, original in zip(turned, base, strict=False):
             self.assertAlmostEqual(actual[0], -original[1], places=9)
             self.assertAlmostEqual(actual[1], original[0], places=9)
 
@@ -512,7 +511,7 @@ class AnnotationGeometryTests(unittest.TestCase):
                 "rotation": 0.0,
             },
         )
-        turned = self._geometry("rect", corners + [math.pi / 3])["shape"]
+        turned = self._geometry("rect", [*corners, math.pi / 3])["shape"]
         self.assertEqual(turned["corners"], flat["corners"])
         self.assertAlmostEqual(turned["rotation"], 60.0)
 
@@ -649,7 +648,12 @@ class AnnotationGeometryTests(unittest.TestCase):
 
 
 class CloudPathGeometryTests(unittest.TestCase):
-    SQUARE_400 = [(0.0, 0.0), (400.0, 0.0), (400.0, 400.0), (0.0, 400.0)]
+    SQUARE_400: ClassVar[list] = [
+        (0.0, 0.0),
+        (400.0, 0.0),
+        (400.0, 400.0),
+        (0.0, 400.0),
+    ]
 
     def test_each_scallop_is_two_quarter_arcs_that_bulge_outward_by_the_radius(self):
         # side 400 -> radius 12.5, 40 scallops of chord 40: half circles of radius 20
@@ -862,7 +866,7 @@ class CloudHelperTests(unittest.TestCase):
         samples = _sample_along_perimeter(ring, 8)
         self.assertEqual(len(samples), 8)
         expected = [(0, 0), (2, 0), (4, 0), (4, 2), (4, 4), (2, 4), (0, 4), (0, 2)]
-        for actual, wanted in zip(samples, expected):
+        for actual, wanted in zip(samples, expected, strict=False):
             self.assertAlmostEqual(actual[0], wanted[0])
             self.assertAlmostEqual(actual[1], wanted[1])
         self.assertEqual(_sample_along_perimeter([(1.0, 1.0)], 5), [])
@@ -892,7 +896,7 @@ def _rotate(point, degrees, origin=(0.0, 0.0)):
 
 def _assert_points_close(testcase, actual, expected, places=9):
     testcase.assertEqual(len(actual), len(expected))
-    for got, wanted in zip(actual, expected):
+    for got, wanted in zip(actual, expected, strict=False):
         testcase.assertAlmostEqual(got[0], wanted[0], places=places)
         testcase.assertAlmostEqual(got[1], wanted[1], places=places)
 
@@ -1152,11 +1156,16 @@ class RingHelperExtrasTests(unittest.TestCase):
 
 
 class CloudClosingTests(unittest.TestCase):
-    SQUARE = [(100.0, 200.0), (500.0, 200.0), (500.0, 600.0), (100.0, 600.0)]
+    SQUARE: ClassVar[list] = [
+        (100.0, 200.0),
+        (500.0, 200.0),
+        (500.0, 600.0),
+        (100.0, 600.0),
+    ]
 
     def test_an_open_or_closed_ring_away_from_the_origin_gives_the_same_cloud(self):
         open_ring = create_cloud_path_points(self.SQUARE)
-        closed = create_cloud_path_points(self.SQUARE + [self.SQUARE[0]])
+        closed = create_cloud_path_points([*self.SQUARE, self.SQUARE[0]])
         self.assertEqual(len(open_ring), 80)
         self.assertEqual(open_ring, closed)
         self.assertEqual(open_ring[0][0], (100.0, 200.0))
@@ -1170,7 +1179,7 @@ class CloudClosingTests(unittest.TestCase):
 
     def test_a_last_point_within_the_tolerance_of_the_first_counts_as_closed(self):
         square = [(0.0, 0.0), (400.0, 0.0), (400.0, 400.0), (0.0, 400.0)]
-        near_closed = create_cloud_path_points(square + [(1e-7, 0.0)])
+        near_closed = create_cloud_path_points([*square, (1e-07, 0.0)])
         self.assertEqual(len(near_closed), 80)
         self.assertEqual(near_closed[0][0], (0.0, 0.0))
 
@@ -1191,15 +1200,15 @@ class CloudClosingTests(unittest.TestCase):
         # A last point 1e-6 from the first one (not more) already closes the ring,
         # so a counter-clockwise ring is reversed starting from that last point.
         ring_x = [(0.0, 200.0), (0.0, 600.0), (400.0, 600.0), (400.0, 200.0)]
-        near = create_cloud_path_points(ring_x + [(1e-6, 200.0)])
+        near = create_cloud_path_points([*ring_x, (1e-06, 200.0)])
         self.assertEqual(near[0][0], (1e-6, 200.0))
-        far = create_cloud_path_points(ring_x + [(2e-6, 200.0)])
+        far = create_cloud_path_points([*ring_x, (2e-06, 200.0)])
         self.assertEqual(far[0][0], (0.0, 200.0))
         ring_y = [(200.0, 0.0), (600.0, 0.0), (600.0, 400.0), (200.0, 400.0)]
         ccw_y = [ring_y[0], ring_y[3], ring_y[2], ring_y[1]]
-        near_y = create_cloud_path_points(ccw_y + [(200.0, 1e-6)])
+        near_y = create_cloud_path_points([*ccw_y, (200.0, 1e-06)])
         self.assertEqual(near_y[0][0], (200.0, 1e-6))
-        far_y = create_cloud_path_points(ccw_y + [(200.0, 2e-6)])
+        far_y = create_cloud_path_points([*ccw_y, (200.0, 2e-06)])
         self.assertEqual(far_y[0][0], (200.0, 0.0))
 
 

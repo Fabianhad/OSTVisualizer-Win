@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import List, Optional
+
 from ....domain.entities.database_descriptor import DatabaseBackend
 from ....domain.repositories.i_file_state_repository import IFileStateRepository
 from .load_file_use_case import LoadFileUseCase
@@ -11,13 +11,13 @@ class LoadFilesFromConfigUseCase:
         self,
         load_file_use_case: LoadFileUseCase,
         file_state_repository: IFileStateRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.load_file_use_case = load_file_use_case
         self.file_state_repository = file_state_repository
         self.logger = logger or logging.getLogger(__name__)
 
-    def execute(self, backends: set[DatabaseBackend]) -> List[str]:
+    def execute(self, backends: set[DatabaseBackend]) -> list[str]:
         try:
             file_state = self.file_state_repository.load()
         except FileNotFoundError:

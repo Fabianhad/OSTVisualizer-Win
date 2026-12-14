@@ -1,6 +1,7 @@
 import logging
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Dict, Generator, List, Optional, Tuple
+
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
 from ...domain.entities.hierarchy_data import HierarchyFileEntry
@@ -18,11 +19,11 @@ from .connection_manager import MdbConnectionManager
 from .schema_compatibility import MdbSchemaInspector
 
 ParsedHierarchy = HierarchyFileEntry
-BidPages = Dict[str, BidPageInfo]
-BidConditions = Dict[str, Condition]
-BidTakeoffs = List[Takeoff]
-BidPageAreaSelections = Dict[str, Optional[str]]
-CdnTypes = Dict[str, CdnType]
+BidPages = dict[str, BidPageInfo]
+BidConditions = dict[str, Condition]
+BidTakeoffs = list[Takeoff]
+BidPageAreaSelections = dict[str, str | None]
+CdnTypes = dict[str, CdnType]
 
 
 class MdbReader(
@@ -33,8 +34,8 @@ class MdbReader(
 ):
     def __init__(
         self,
-        conn_manager: Optional[MdbConnectionManager] = None,
-        logger: Optional[logging.Logger] = None,
+        conn_manager: MdbConnectionManager | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self._conn_manager = conn_manager or MdbConnectionManager()
@@ -44,7 +45,7 @@ class MdbReader(
         with self._conn_manager.connection(file_path, autocommit=True) as conn:
             yield conn
 
-    def close_connection(self, db_path: Optional[str] = None) -> None:
+    def close_connection(self, db_path: str | None = None) -> None:
         if db_path:
             self._conn_manager.close_database(db_path)
         else:
@@ -55,7 +56,7 @@ class MdbReader(
 
     @staticmethod
     def _record_caught_read_error(
-        _exc: BaseException, _locator: Optional[str] = None
+        _exc: BaseException, _locator: str | None = None
     ) -> bool:
         return False
 
@@ -65,7 +66,7 @@ class MdbReader(
     def _hydrates_bid_navigation_snapshots(self) -> bool:
         return False
 
-    def parse_file(self, file_path: str) -> Tuple[ParsedHierarchy, CdnTypes]:
+    def parse_file(self, file_path: str) -> tuple[ParsedHierarchy, CdnTypes]:
         with self._connection(file_path) as connection:
             hierarchy = self._parse_hierarchy(connection, file_path)
             cdn_types = self._parse_cdn_types(connection)

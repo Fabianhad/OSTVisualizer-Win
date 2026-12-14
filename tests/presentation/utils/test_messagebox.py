@@ -1,9 +1,19 @@
 import logging
 import os
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
+from ost_visualizer.presentation.texts import (
+    MESSAGEBOX_BUTTON_YES_TO_ALL,
+    MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN,
+    MESSAGEBOX_MESSAGE_DELETE_ITEMS,
+    MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEM,
+    MESSAGEBOX_TITLE_DELETE,
+)
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.presentation.utils.messagebox import (
     application_shutting_down,
@@ -16,16 +26,8 @@ from ost_visualizer.presentation.utils.messagebox import (
     show_info,
     show_warning,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
-)
-from ost_visualizer.presentation.texts import (
-    MESSAGEBOX_BUTTON_YES_TO_ALL,
-    MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN,
-    MESSAGEBOX_MESSAGE_DELETE_ITEMS,
-    MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEM,
-    MESSAGEBOX_TITLE_DELETE,
 )
 
 
@@ -53,7 +55,7 @@ class DialogLifecycleTests(unittest.TestCase):
 
 
 class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
-    NAMES = [("u0", "Zero"), ("u1", "One"), ("u2", "Two")]
+    NAMES: ClassVar[list] = [("u0", "Zero"), ("u1", "One"), ("u2", "Two")]
 
     def _confirm(self, choices):
         _dialog_lifecycle_support__app()
@@ -72,11 +74,11 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
             self.default_buttons.append(box.standardButton(box.defaultButton()))
             choice = next(remaining_choices)
             for button in box.buttons():
-                if choice == "all" and button.text() == MESSAGEBOX_BUTTON_YES_TO_ALL:
-                    selected["button"] = button
-                elif choice == "yes" and box.standardButton(button) == standard.Yes:
-                    selected["button"] = button
-                elif choice == "no" and box.standardButton(button) == standard.No:
+                if (
+                    (choice == "all" and button.text() == MESSAGEBOX_BUTTON_YES_TO_ALL)
+                    or (choice == "yes" and box.standardButton(button) == standard.Yes)
+                    or (choice == "no" and box.standardButton(button) == standard.No)
+                ):
                     selected["button"] = button
             return 0
 
@@ -135,9 +137,11 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
         self.assertEqual(
             self._texts([("u0", "Zero")]),
             [
-                "Deleting this condition will delete all its takeoffs on all pages "
-                "within this bid.\n\nThis cannot be undone.\n\nAre you sure you want "
-                "to delete this condition?"
+                (
+                    "Deleting this condition will delete all its takeoffs on all pages "
+                    "within this bid.\n\nThis cannot be undone.\n\nAre you sure you want "
+                    "to delete this condition?"
+                )
             ],
         )
 
@@ -158,7 +162,7 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
 
 
 class ConfirmMultiDeleteTests(unittest.TestCase):
-    ITEMS = [("Used", "1"), ("Free", "2")]
+    ITEMS: ClassVar[list] = [("Used", "1"), ("Free", "2")]
 
     def test_only_unused_items_are_confirmed_and_returned(self):
         yes = QtWidgets.QMessageBox.StandardButton.Yes
@@ -194,8 +198,10 @@ class ConfirmMultiDeleteTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                'Delete: Cannot delete "Used" because it is in use.\n'
-                'Cannot delete "Free" because it is in use.'
+                (
+                    'Delete: Cannot delete "Used" because it is in use.\n'
+                    'Cannot delete "Free" because it is in use.'
+                )
             ],
         )
         self.assertEqual(warn.call_args.args[1], "Delete")
@@ -443,11 +449,13 @@ class ShowErrorTests(unittest.TestCase):
 
     def test_a_call_stack_shallower_than_expected_falls_back_silently(self):
         self.assertIs(messagebox._caller_logger(None, 100_000), messagebox._LOGGER)
-        with patch.object(
-            messagebox.sys, "_getframe", side_effect=RuntimeError("broken")
+        with (
+            patch.object(
+                messagebox.sys, "_getframe", side_effect=RuntimeError("broken")
+            ),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                messagebox._caller_logger(None, 1)
+            messagebox._caller_logger(None, 1)
 
     def test_without_an_exception_the_record_has_no_traceback(self):
         with (
@@ -554,9 +562,9 @@ class ShowErrorTests(unittest.TestCase):
                 QtWidgets.QMessageBox, "critical", side_effect=KeyboardInterrupt
             ),
             self.assertLogs(CALLER_LOGGER, "ERROR"),
+            self.assertRaises(KeyboardInterrupt),
         ):
-            with self.assertRaises(KeyboardInterrupt):
-                show_error(None, "Save", "Failed to save the bid.")
+            show_error(None, "Save", "Failed to save the bid.")
 
     def test_no_dialog_during_application_shutdown_but_the_failure_is_logged(self):
         probe = _Probe(True)

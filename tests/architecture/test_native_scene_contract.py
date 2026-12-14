@@ -1,8 +1,8 @@
 import inspect
 import unittest
 from dataclasses import fields
+
 from ost_visualizer.application.events.app_events import (
-    AppEvents,
     NativeSceneUpdatedEvent,
 )
 from ost_visualizer.application.interfaces.i_thread_scene_notifier import (

@@ -1,28 +1,24 @@
 from __future__ import annotations
+
 import importlib.util
 import json
 import unittest
 import xml.etree.ElementTree as ET
+
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
-    parse_project_file_args,
 )
 from ost_visualizer.infrastructure.windows.file_associations import (
     ASSOCIATIONS,
-    FileAssociationRegistrar,
-    FileAssociationRegistryError,
-    WinRegRegistry,
-    build_open_command,
 )
-from tests.paths import REPO_ROOT
+from tests.helpers import skips
 from tests.helpers.startup_import import (
     MSI_CREATOR_ROOT as _startup_import_MSI_CREATOR_ROOT,
     OSP_PROG_ID as _startup_import_OSP_PROG_ID,
     OST_PROG_ID as _startup_import_OST_PROG_ID,
     REPO_MSI_CONFIG as _startup_import_REPO_MSI_CONFIG,
 )
-from tests.helpers import skips
 
 
 class InstalledFileAssociationTests(unittest.TestCase):
@@ -69,11 +65,14 @@ class InstalledFileAssociationTests(unittest.TestCase):
         for extension in (PROJECT_IMPORT_EXTENSION_OST, PROJECT_IMPORT_EXTENSION_OSP):
             prog_id, description = ASSOCIATIONS[extension]
             self.assertEqual(
-                entries[("HKLM", f"Software\Classes\{prog_id}", None)]["value"],
+                entries[("HKLM", f"Software\\Classes\\{prog_id}", None)]["value"],
                 description,
             )
 
-    @skips.unless((_startup_import_MSI_CREATOR_ROOT / "ostvisualizer.json").is_file(), skips.MSI_CREATOR)
+    @skips.unless(
+        (_startup_import_MSI_CREATOR_ROOT / "ostvisualizer.json").is_file(),
+        skips.MSI_CREATOR,
+    )
     def test_external_msi_config_matches_checked_in_source_when_available(self):
         external_config = _startup_import_MSI_CREATOR_ROOT / "ostvisualizer.json"
         repo_config = json.loads(
@@ -84,7 +83,9 @@ class InstalledFileAssociationTests(unittest.TestCase):
             builder_config["registry_entries"], repo_config["registry_entries"]
         )
 
-    @skips.unless((_startup_import_MSI_CREATOR_ROOT / "createmsi.py").is_file(), skips.MSI_CREATOR)
+    @skips.unless(
+        (_startup_import_MSI_CREATOR_ROOT / "createmsi.py").is_file(), skips.MSI_CREATOR
+    )
     def test_msi_creator_omits_name_for_default_registry_value(self):
         module_path = _startup_import_MSI_CREATOR_ROOT / "createmsi.py"
         spec = importlib.util.spec_from_file_location("createmsi_external", module_path)

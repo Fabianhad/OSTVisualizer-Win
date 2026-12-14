@@ -1,5 +1,8 @@
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+from collections.abc import Callable
+from typing import Any
+
 import pyodbc
+
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.services.ost_text_values import parse_ost_datetime
 from ...database.connection_wrapper import ConnectionWrapper
@@ -38,14 +41,14 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             [
                 RawBidData,
                 int,
-                Dict[str, str],
-                Dict[str, str],
-                Dict[str, str],
-                Dict[str, str],
+                dict[str, str],
+                dict[str, str],
+                dict[str, str],
+                dict[str, str],
             ],
             RawBidData,
         ],
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> bool:
         try:
             with self._connection(db_path) as conn:
@@ -84,9 +87,13 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
     def _get_max_uid(self, connection: ConnectionWrapper) -> int:
         max_uid = 0
         schema = self._schema(connection)
-        tables_to_check = (
-            ["Bids", "CdnTypes", "JobStatuses"] + RAW_BID_TABLES + list(PAGE_SECTIONS)
-        )
+        tables_to_check = [
+            "Bids",
+            "CdnTypes",
+            "JobStatuses",
+            *RAW_BID_TABLES,
+            *list(PAGE_SECTIONS),
+        ]
         cursor = connection.cursor()
         try:
             for table in tables_to_check:
@@ -95,8 +102,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                     row = cursor.fetchone()
                     if row and row[0] is not None:
                         val = int(row[0])
-                        if val > max_uid:
-                            max_uid = val
+                        max_uid = max(max_uid, val)
                 except pyodbc.Error:
                     pass
             checked_references: set[tuple[str, str]] = set()
@@ -152,8 +158,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         connection: ConnectionWrapper,
         raw_data: RawBidData,
         max_uid: int,
-    ) -> Tuple[Dict[str, str], int]:
-        cdn_uid_map: Dict[str, str] = {}
+    ) -> tuple[dict[str, str], int]:
+        cdn_uid_map: dict[str, str] = {}
         incoming = raw_data.global_tables.get("CdnTypes", [])
         if not incoming:
             return cdn_uid_map, max_uid
@@ -192,8 +198,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         connection: ConnectionWrapper,
         raw_data: RawBidData,
         max_uid: int,
-    ) -> Tuple[Dict[str, str], int]:
-        job_status_uid_map: Dict[str, str] = {}
+    ) -> tuple[dict[str, str], int]:
+        job_status_uid_map: dict[str, str] = {}
         incoming = raw_data.global_tables.get("JobStatuses", [])
         if not incoming:
             return job_status_uid_map, max_uid
@@ -233,8 +239,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         self,
         connection: ConnectionWrapper,
         raw_data: RawBidData,
-    ) -> Dict[str, str]:
-        access_level_uid_map: Dict[str, str] = {}
+    ) -> dict[str, str]:
+        access_level_uid_map: dict[str, str] = {}
         incoming = raw_data.global_tables.get("AccessLevels", [])
         if not incoming:
             return access_level_uid_map
@@ -285,8 +291,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         self,
         connection: ConnectionWrapper,
         raw_data: RawBidData,
-    ) -> Dict[str, str]:
-        pay_class_uid_map: Dict[str, str] = {}
+    ) -> dict[str, str]:
+        pay_class_uid_map: dict[str, str] = {}
         incoming = raw_data.global_tables.get("PayClasses", [])
         if not incoming:
             return pay_class_uid_map
@@ -331,10 +337,10 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         self,
         connection: ConnectionWrapper,
         raw_data: RawBidData,
-        pay_class_uid_map: Dict[str, str],
-        access_level_uid_map: Dict[str, str],
-    ) -> Dict[str, str]:
-        employee_uid_map: Dict[str, str] = {}
+        pay_class_uid_map: dict[str, str],
+        access_level_uid_map: dict[str, str],
+    ) -> dict[str, str]:
+        employee_uid_map: dict[str, str] = {}
         incoming = raw_data.global_tables.get("Employees", [])
         if not incoming:
             return employee_uid_map
@@ -481,7 +487,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             cursor.close()
         return existing_by_key
 
-    def _employee_identity_key(self, row: Dict[str, str]) -> str:
+    def _employee_identity_key(self, row: dict[str, str]) -> str:
         employee_no = (row.get("EmployeeNo") or "").strip().casefold()
         if employee_no:
             return f"no:{employee_no}"
@@ -505,14 +511,14 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
 
     def _get_table_info(
         self, connection: ConnectionWrapper, table: str
-    ) -> Tuple[Set[str], Dict[str, str]]:
+    ) -> tuple[set[str], dict[str, str]]:
         return (
             self._get_table_columns(connection, table),
             self._get_column_types(connection, table),
         )
 
-    def _get_table_columns(self, connection: ConnectionWrapper, table: str) -> Set[str]:
-        cols: Set[str] = set()
+    def _get_table_columns(self, connection: ConnectionWrapper, table: str) -> set[str]:
+        cols: set[str] = set()
         cursor = connection.cursor()
         try:
             rows = cursor.columns(table=table).fetchall()
@@ -526,8 +532,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
 
     def _get_column_types(
         self, connection: ConnectionWrapper, table: str
-    ) -> Dict[str, str]:
-        types: Dict[str, str] = {}
+    ) -> dict[str, str]:
+        types: dict[str, str] = {}
         cursor = connection.cursor()
         try:
             rows = cursor.columns(table=table).fetchall()
@@ -543,8 +549,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         self,
         connection: ConnectionWrapper,
         table: str,
-        row: Dict[str, str],
-        table_info: Tuple[Set[str], Dict[str, str]],
+        row: dict[str, str],
+        table_info: tuple[set[str], dict[str, str]],
     ) -> None:
         db_columns, col_types = table_info
         filtered = {k: v for k, v in row.items() if k in db_columns}
@@ -574,7 +580,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             cursor.close()
 
     def _should_omit_autonumber_uid(
-        self, column: str, value: str, col_types: Dict[str, str]
+        self, column: str, value: str, col_types: dict[str, str]
     ) -> bool:
         return (
             column == "UID"

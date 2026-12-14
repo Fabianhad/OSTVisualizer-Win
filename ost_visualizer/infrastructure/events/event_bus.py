@@ -1,14 +1,16 @@
 from collections import defaultdict
-from typing import Any, Callable, Dict, List, Type
+from collections.abc import Callable
+from typing import Any
+
 from ...application.interfaces.i_event_bus import IEventBus
 
-EventType = Type[Any]
+EventType = type[Any]
 Subscription = tuple[Callable[..., None], object]
 
 
 class EventBus(IEventBus):
     def __init__(self) -> None:
-        self._subscribers: Dict[EventType, List[Subscription]] = defaultdict(list)
+        self._subscribers: dict[EventType, list[Subscription]] = defaultdict(list)
 
     def subscribe(self, event_type: EventType, callback: Callable[..., None]) -> None:
         self._subscribers[event_type].append((callback, object()))

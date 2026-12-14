@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+
 from ....domain.entities.area import UNASSIGNED_AREA_UID, BidArea, normalize_area_uid
 from ....domain.entities.condition import Condition
 from ....domain.entities.condition_folder import BidConditionFolder
@@ -9,6 +11,11 @@ from ....domain.entities.page import Page
 from ....domain.entities.takeoff import Takeoff
 from ....domain.services.condition_quantity_service import compute_page_quantities
 from ....domain.services.dimension_format_service import inches_to_display
+from ....shared.texts import (
+    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS,
+    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
+    PAGE_LABEL_PAGE,
+)
 from ...dtos.condition_summary_dtos import (
     SUMMARY_COLUMN_AREA,
     SUMMARY_GROUP_AREA,
@@ -28,13 +35,8 @@ from ...dtos.condition_summary_dtos import (
     ConditionSummaryNode,
     ConditionSummaryValues,
 )
-from ....shared.texts import (
-    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS,
-    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
-    PAGE_LABEL_PAGE,
-)
 
-_ROOT_FOLDER_UID: Optional[str] = None
+_ROOT_FOLDER_UID: str | None = None
 _PRIMARY_PARENT_VALUES = {"", "0", "None"}
 _NO_PAGE_UID = "NO_PAGE_ID"
 _SORT_LAST_SEQUENCE = 10**9
@@ -45,15 +47,15 @@ class _SummaryTakeoffContext:
     condition_uid: str
     page_uid: str
     area_uid: str
-    takeoffs: Tuple[Takeoff, ...]
+    takeoffs: tuple[Takeoff, ...]
 
 
 class ConditionSummaryService:
     def build_summary(
         self,
         *,
-        conditions: Dict[str, Condition],
-        folders: Dict[str, BidConditionFolder],
+        conditions: dict[str, Condition],
+        folders: dict[str, BidConditionFolder],
         takeoffs: Sequence[Takeoff],
         pages: Sequence[Page],
         areas: Sequence[BidArea],
@@ -109,14 +111,14 @@ class ConditionSummaryService:
         return root
 
     def _build_takeoff_contexts(
-        self, conditions: Dict[str, Condition], takeoffs: Sequence[Takeoff]
-    ) -> List[_SummaryTakeoffContext]:
-        children_by_parent: Dict[str, List[Takeoff]] = defaultdict(list)
+        self, conditions: dict[str, Condition], takeoffs: Sequence[Takeoff]
+    ) -> list[_SummaryTakeoffContext]:
+        children_by_parent: dict[str, list[Takeoff]] = defaultdict(list)
         for takeoff in takeoffs:
             parent_uid = str(takeoff.parent_uid or "")
             if parent_uid not in _PRIMARY_PARENT_VALUES:
                 children_by_parent[parent_uid].append(takeoff)
-        contexts: List[_SummaryTakeoffContext] = []
+        contexts: list[_SummaryTakeoffContext] = []
         for takeoff in takeoffs:
             parent_uid = str(takeoff.parent_uid or "")
             condition_uid = str(takeoff.condition_uid or "")
@@ -141,10 +143,10 @@ class ConditionSummaryService:
 
     def _conditions_by_folder(
         self,
-        conditions: Dict[str, Condition],
-        folders: Dict[str, BidConditionFolder],
-    ) -> Dict[Optional[str], List[Condition]]:
-        result: Dict[Optional[str], List[Condition]] = defaultdict(list)
+        conditions: dict[str, Condition],
+        folders: dict[str, BidConditionFolder],
+    ) -> dict[str | None, list[Condition]]:
+        result: dict[str | None, list[Condition]] = defaultdict(list)
         for condition in conditions.values():
             folder_uid = condition.folder_uid
             key = (
@@ -156,9 +158,9 @@ class ConditionSummaryService:
         return result
 
     def _folders_by_parent(
-        self, folders: Dict[str, BidConditionFolder]
-    ) -> Dict[Optional[str], List[BidConditionFolder]]:
-        result: Dict[Optional[str], List[BidConditionFolder]] = defaultdict(list)
+        self, folders: dict[str, BidConditionFolder]
+    ) -> dict[str | None, list[BidConditionFolder]]:
+        result: dict[str | None, list[BidConditionFolder]] = defaultdict(list)
         for folder in folders.values():
             parent_uid = (
                 folder.parent_uid if folder.parent_uid in folders else _ROOT_FOLDER_UID
@@ -172,16 +174,16 @@ class ConditionSummaryService:
         self,
         parent_node: ConditionSummaryNode,
         *,
-        parent_uid: Optional[str],
-        children_by_parent: Dict[Optional[str], List[BidConditionFolder]],
-        conditions_by_folder: Dict[Optional[str], List[Condition]],
+        parent_uid: str | None,
+        children_by_parent: dict[str | None, list[BidConditionFolder]],
+        conditions_by_folder: dict[str | None, list[Condition]],
         contexts: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         grouping: ConditionSummaryGrouping,
-        page_labels: Dict[str, str],
-        page_sorts: Dict[str, Tuple[int, str]],
-        area_labels: Dict[str, str],
-        area_sorts: Dict[str, Tuple[int, str]],
+        page_labels: dict[str, str],
+        page_sorts: dict[str, tuple[int, str]],
+        area_labels: dict[str, str],
+        area_sorts: dict[str, tuple[int, str]],
         metric: bool,
     ) -> None:
         for folder in children_by_parent.get(parent_uid, []):
@@ -226,14 +228,14 @@ class ConditionSummaryService:
         self,
         scoped_conditions: Sequence[Condition],
         contexts: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         grouping: ConditionSummaryGrouping,
-        page_labels: Dict[str, str],
-        page_sorts: Dict[str, Tuple[int, str]],
-        area_labels: Dict[str, str],
-        area_sorts: Dict[str, Tuple[int, str]],
+        page_labels: dict[str, str],
+        page_sorts: dict[str, tuple[int, str]],
+        area_labels: dict[str, str],
+        area_sorts: dict[str, tuple[int, str]],
         metric: bool,
-    ) -> List[ConditionSummaryNode]:
+    ) -> list[ConditionSummaryNode]:
         condition_uids = {condition.uid for condition in scoped_conditions}
         scoped_contexts = [
             context for context in contexts if context.condition_uid in condition_uids
@@ -253,24 +255,24 @@ class ConditionSummaryService:
     def _build_level_nodes(
         self,
         contexts: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
-        levels: Tuple[str, ...],
+        conditions: dict[str, Condition],
+        levels: tuple[str, ...],
         grouping: ConditionSummaryGrouping,
-        page_labels: Dict[str, str],
-        page_sorts: Dict[str, Tuple[int, str]],
-        area_labels: Dict[str, str],
-        area_sorts: Dict[str, Tuple[int, str]],
+        page_labels: dict[str, str],
+        page_sorts: dict[str, tuple[int, str]],
+        area_labels: dict[str, str],
+        area_sorts: dict[str, tuple[int, str]],
         metric: bool,
-    ) -> List[ConditionSummaryNode]:
+    ) -> list[ConditionSummaryNode]:
         if not levels:
             return self._build_condition_nodes(
                 contexts, conditions, grouping, area_labels, area_sorts, metric
             )
         level = levels[0]
-        buckets: Dict[str, List[_SummaryTakeoffContext]] = defaultdict(list)
+        buckets: dict[str, list[_SummaryTakeoffContext]] = defaultdict(list)
         for context in contexts:
             buckets[self._group_key(context, conditions, level)].append(context)
-        nodes: List[ConditionSummaryNode] = []
+        nodes: list[ConditionSummaryNode] = []
         for key, bucket in sorted(
             buckets.items(),
             key=lambda item: self._group_sort_key(
@@ -310,18 +312,18 @@ class ConditionSummaryService:
     def _build_condition_nodes(
         self,
         contexts: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         grouping: ConditionSummaryGrouping,
-        area_labels: Dict[str, str],
-        area_sorts: Dict[str, Tuple[int, str]],
+        area_labels: dict[str, str],
+        area_sorts: dict[str, tuple[int, str]],
         metric: bool,
-    ) -> List[ConditionSummaryNode]:
-        contexts_by_condition: Dict[str, List[_SummaryTakeoffContext]] = defaultdict(
+    ) -> list[ConditionSummaryNode]:
+        contexts_by_condition: dict[str, list[_SummaryTakeoffContext]] = defaultdict(
             list
         )
         for context in contexts:
             contexts_by_condition[context.condition_uid].append(context)
-        nodes: List[ConditionSummaryNode] = []
+        nodes: list[ConditionSummaryNode] = []
         for condition_uid in sorted(
             contexts_by_condition,
             key=lambda uid: self._condition_sort_key(conditions[uid]),
@@ -338,7 +340,7 @@ class ConditionSummaryService:
                     )
                 )
                 continue
-            contexts_by_area: Dict[str, List[_SummaryTakeoffContext]] = defaultdict(
+            contexts_by_area: dict[str, list[_SummaryTakeoffContext]] = defaultdict(
                 list
             )
             for context in condition_contexts:
@@ -395,10 +397,10 @@ class ConditionSummaryService:
         self,
         condition: Condition,
         area_label: str,
-        quantities: Tuple[float, float, float],
+        quantities: tuple[float, float, float],
         metric: bool,
         kind: str,
-        bold_columns: Tuple[str, ...] = (),
+        bold_columns: tuple[str, ...] = (),
     ) -> ConditionSummaryNode:
         return ConditionSummaryNode(
             kind=kind,
@@ -416,7 +418,7 @@ class ConditionSummaryService:
         self,
         condition: Condition,
         area_label: str,
-        quantities: Tuple[float, float, float],
+        quantities: tuple[float, float, float],
     ) -> ConditionSummaryNode:
         return ConditionSummaryNode(
             kind=SUMMARY_NODE_AREA_DETAIL,
@@ -438,7 +440,7 @@ class ConditionSummaryService:
         self,
         condition: Condition,
         area_label: str,
-        quantities: Tuple[float, float, float],
+        quantities: tuple[float, float, float],
         metric: bool,
     ) -> ConditionSummaryValues:
         return ConditionSummaryValues(
@@ -460,10 +462,10 @@ class ConditionSummaryService:
 
     def _quantities_for_contexts(
         self,
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         condition_uid: str,
         contexts: Sequence[_SummaryTakeoffContext],
-    ) -> Tuple[float, float, float]:
+    ) -> tuple[float, float, float]:
         takeoffs = [takeoff for context in contexts for takeoff in context.takeoffs]
         quantities = compute_page_quantities(conditions, takeoffs, {condition_uid})
         return quantities[condition_uid]
@@ -471,7 +473,7 @@ class ConditionSummaryService:
     def _group_key(
         self,
         context: _SummaryTakeoffContext,
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         level: str,
     ) -> str:
         if level == SUMMARY_GROUP_PAGE:
@@ -487,10 +489,10 @@ class ConditionSummaryService:
         self,
         key: str,
         bucket: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         level: str,
-        page_labels: Dict[str, str],
-        area_labels: Dict[str, str],
+        page_labels: dict[str, str],
+        area_labels: dict[str, str],
     ) -> str:
         if level == SUMMARY_GROUP_PAGE:
             return page_labels.get(key, PAGE_LABEL_PAGE.format(uid=key))
@@ -507,13 +509,13 @@ class ConditionSummaryService:
         self,
         key: str,
         bucket: Sequence[_SummaryTakeoffContext],
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         level: str,
-        page_labels: Dict[str, str],
-        page_sorts: Dict[str, Tuple[int, str]],
-        area_labels: Dict[str, str],
-        area_sorts: Dict[str, Tuple[int, str]],
-    ) -> Tuple:
+        page_labels: dict[str, str],
+        page_sorts: dict[str, tuple[int, str]],
+        area_labels: dict[str, str],
+        area_sorts: dict[str, tuple[int, str]],
+    ) -> tuple:
         if level == SUMMARY_GROUP_PAGE:
             return page_sorts.get(
                 key, (_SORT_LAST_SEQUENCE, page_labels.get(key, key).lower())
@@ -531,7 +533,7 @@ class ConditionSummaryService:
 
     def _page_metadata(
         self, pages: Sequence[Page]
-    ) -> Tuple[Dict[str, str], Dict[str, Tuple[int, str]]]:
+    ) -> tuple[dict[str, str], dict[str, tuple[int, str]]]:
         labels = {_NO_PAGE_UID: SUMMARY_NO_PAGE_LABEL, "": SUMMARY_NO_PAGE_LABEL}
         sorts = {_NO_PAGE_UID: (_SORT_LAST_SEQUENCE, SUMMARY_NO_PAGE_LABEL.lower())}
         for page in pages:
@@ -543,7 +545,7 @@ class ConditionSummaryService:
 
     def _area_metadata(
         self, areas: Sequence[BidArea]
-    ) -> Tuple[Dict[str, str], Dict[str, Tuple[int, str]]]:
+    ) -> tuple[dict[str, str], dict[str, tuple[int, str]]]:
         labels = {
             "": SUMMARY_UNASSIGNED_LABEL,
             UNASSIGNED_AREA_UID: SUMMARY_UNASSIGNED_LABEL,
@@ -560,7 +562,7 @@ class ConditionSummaryService:
         return labels, sorts
 
     @staticmethod
-    def _condition_sort_key(condition: Condition) -> Tuple[int, str, str]:
+    def _condition_sort_key(condition: Condition) -> tuple[int, str, str]:
         return (
             int(condition.ref_no or 0),
             (condition.name or "").lower(),

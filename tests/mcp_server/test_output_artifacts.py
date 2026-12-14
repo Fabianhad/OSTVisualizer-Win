@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.mcp_server import output_artifacts as output_module
 from ost_visualizer.mcp_server.output_artifacts import (
     JSON_OUTPUT_SUFFIX,
@@ -392,9 +394,11 @@ class McpOutputContractTests(unittest.TestCase):
             (formatted.artifact, "path"),
             (output_module._SerializedOutput("a", "b", ".x", "f", "m"), "suffix"),
         ):
-            with self.subTest(type=type(target).__name__):
-                with self.assertRaises(dataclasses.FrozenInstanceError):
-                    setattr(target, field, "changed")
+            with (
+                self.subTest(type=type(target).__name__),
+                self.assertRaises(dataclasses.FrozenInstanceError),
+            ):
+                setattr(target, field, "changed")
 
     def test_the_last_numbered_name_is_still_available(self):
         formatter = self.formatter(inline_max_chars=10)
@@ -455,7 +459,7 @@ class McpOutputContractTests(unittest.TestCase):
 class McpOutputSecondPassTests(unittest.TestCase):
     """Exact messages, error scoping and coercions found open by the 2nd audit."""
 
-    BARE_SUMMARY_KEYS = {
+    BARE_SUMMARY_KEYS: ClassVar[set] = {
         "inline_truncated",
         "inline_char_count",
         "preview",
@@ -514,11 +518,13 @@ class McpOutputSecondPassTests(unittest.TestCase):
         """Characterisation of current behaviour: an unexpected exception type
         from the writer propagates instead of becoming a save_error."""
         formatter = self.formatter()
-        with patch.object(
-            McpOutputFormatter, "_write_artifact", side_effect=KeyError("bug")
+        with (
+            patch.object(
+                McpOutputFormatter, "_write_artifact", side_effect=KeyError("bug")
+            ),
+            self.assertRaises(KeyError),
         ):
-            with self.assertRaises(KeyError):
-                formatter.format_result("tool-x", "y" * 50)
+            formatter.format_result("tool-x", "y" * 50)
 
     def test_envelope_words_inside_long_text_or_lists_are_not_summary_fields(self):
         formatter = self.formatter()

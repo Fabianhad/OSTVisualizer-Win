@@ -1,7 +1,8 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+
 from ...domain.entities.file_state import FileEntry, normalize_path
 from ..interfaces.i_database_creator import IDatabaseCreator
 
@@ -18,7 +19,7 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 
-def _validated_database_name(name: str) -> Optional[str]:
+def _validated_database_name(name: str) -> str | None:
     value = str(name).strip()
     if (
         not value
@@ -35,7 +36,7 @@ class WorkingDirectoryService:
         self,
         database_creator: IDatabaseCreator,
         working_dir: Path,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._database_creator = database_creator
         self._logger = logger or logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class WorkingDirectoryService:
     def ensure_working_dir(self) -> None:
         self._working_dir.mkdir(parents=True, exist_ok=True)
 
-    def discover_databases(self) -> List[Path]:
+    def discover_databases(self) -> list[Path]:
         if not self._working_dir.exists():
             return []
         return sorted(
@@ -56,8 +57,8 @@ class WorkingDirectoryService:
         )
 
     def merge_discovered_into_file_state(
-        self, existing_entries: List[FileEntry]
-    ) -> List[FileEntry]:
+        self, existing_entries: list[FileEntry]
+    ) -> list[FileEntry]:
         discovered = self.discover_databases()
         if not discovered:
             return existing_entries
@@ -71,9 +72,9 @@ class WorkingDirectoryService:
 
     def create_database(
         self,
-        name: Optional[str] = None,
-        progress_callback: Optional[Callable[[str], None]] = None,
-    ) -> Optional[Path]:
+        name: str | None = None,
+        progress_callback: Callable[[str], None] | None = None,
+    ) -> Path | None:
         self.ensure_working_dir()
         if not name:
             name = self._generate_default_name()

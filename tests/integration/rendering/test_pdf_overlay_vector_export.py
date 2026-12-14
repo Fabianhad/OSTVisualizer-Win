@@ -8,7 +8,10 @@ import zlib
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import contextlib
+
 from PySide6.QtGui import QColor, QImage, QPainter, QTransform
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
@@ -90,7 +93,8 @@ def _write_pdf(
         )
         objects[8] = (
             b"<< /Type /XObject /Subtype /Form /BBox [30 90 370 110] "
-            b"/Resources << >> /Length %d >>\nstream\n" % len(appearance)
+            b"/Resources << >> /Length %d >>\nstream\n"
+            % len(appearance)
             + appearance
             + b"\nendstream"
         )
@@ -112,9 +116,7 @@ def _write_pdf(
         + b">> /Contents 4 0 R >>"
     )
     objects[3] = page
-    objects[4] = (
-        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"
-    )
+    objects[4] = b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"
     data = b"%PDF-1.7\n"
     offsets = {}
     for number in sorted(objects):
@@ -199,11 +201,9 @@ def _page_count(path):
 def _pdf_text(path):
     data = Path(path).read_bytes()
     parts = [data.decode("latin-1", errors="ignore")]
-    for match in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
-        try:
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.DOTALL):
+        with contextlib.suppress(zlib.error):
             parts.append(zlib.decompress(match.group(1)).decode("latin-1", "ignore"))
-        except zlib.error:
-            pass
     return "\n".join(parts)
 
 
@@ -212,7 +212,7 @@ def _image_count(path):
 
 
 def _near(rgb, expected, tolerance=10):
-    return all(abs(a - b) <= tolerance for a, b in zip(rgb, expected))
+    return all(abs(a - b) <= tolerance for a, b in zip(rgb, expected, strict=False))
 
 
 def _media_box_size(path):
@@ -227,9 +227,15 @@ def _media_box_size(path):
 def _encrypt_with_unknown_password(path):
     data = Path(path).read_bytes()
     encrypt = (
-        b"/Encrypt << /Filter /Standard /V 1 /R 2 /O <" + b"11" * 32
-        + b"> /U <" + b"22" * 32 + b"> /P -4 >> /ID [<" + b"33" * 16
-        + b"> <" + b"33" * 16 + b">] "
+        b"/Encrypt << /Filter /Standard /V 1 /R 2 /O <"
+        + b"11" * 32
+        + b"> /U <"
+        + b"22" * 32
+        + b"> /P -4 >> /ID [<"
+        + b"33" * 16
+        + b"> <"
+        + b"33" * 16
+        + b">] "
     )
     Path(path).write_bytes(data.replace(b"trailer\n<< ", b"trailer\n<< " + encrypt))
 
@@ -353,7 +359,9 @@ class VectorCompositeExportTests(_OverlayExportCase):
         _write_pdf(self.overlay, 200, 100, b"0 g 10 60 20 20 re f\n")
         rect = (150.0, 100.0, 100.0, 50.0)
         rotation = math.radians(90.0)
-        self.export(_page(self.base, self.overlay, rect=rect, overlay_rotation=rotation))
+        self.export(
+            _page(self.base, self.overlay, rect=rect, overlay_rotation=rotation)
+        )
         transform = QTransform()
         transform.translate(rect[0], rect[1])
         transform.rotate(90.0)
@@ -472,12 +480,16 @@ class VectorCompositeExportTests(_OverlayExportCase):
         rendered = _render(self.output, scale=2.0)
         column = [rendered.rgb(400, y) for y in range(290, 312)]
         self.assertTrue(
-            any(red > 200 and green < 120 and blue < 120 for red, green, blue in column),
+            any(
+                red > 200 and green < 120 and blue < 120 for red, green, blue in column
+            ),
             column,
         )
 
     def test_a_clipped_overlay_keeps_its_clip(self):
-        _write_pdf(self.overlay, 400, 300, b"q 100 100 50 50 re W n 0 g 0 0 400 300 re f Q\n")
+        _write_pdf(
+            self.overlay, 400, 300, b"q 100 100 50 50 re W n 0 g 0 0 400 300 re f Q\n"
+        )
         _write_pdf(self.base, 400, 300, b"")
         self.export(_page(self.base, self.overlay))
         rendered = _render(self.output)
@@ -548,7 +560,9 @@ class VectorCompositeExportTests(_OverlayExportCase):
         painter.end()
         overlay = self.dir / "overlay.tif"
         self.assertTrue(image.save(str(overlay)))
-        _write_pdf(self.base, 400, 300, b"BT /F1 20 Tf 0 g 30 150 Td (BASEMARK) Tj ET\n")
+        _write_pdf(
+            self.base, 400, 300, b"BT /F1 20 Tf 0 g 30 150 Td (BASEMARK) Tj ET\n"
+        )
         with self.assertNoLogs(_LOGGER_NAME, level="WARNING"):
             self.export(_page(self.base, overlay))
         rendered = _render(self.output)
@@ -584,7 +598,9 @@ class VectorCompositeExportTests(_OverlayExportCase):
         self.assertEqual(_image_count(self.output), 0)
         for index in range(2):
             self.assertIn("OVERLAYMARK", _text(self.output, index))
-            self.assertTrue(_near(_render_page(self.output, index).rgb(100, 250), _BLUE))
+            self.assertTrue(
+                _near(_render_page(self.output, index).rgb(100, 250), _BLUE)
+            )
 
 
 class VectorOverlayOnlyExportTests(_OverlayExportCase):

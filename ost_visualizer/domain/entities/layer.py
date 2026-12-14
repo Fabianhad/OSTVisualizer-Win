@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
 
 ANNOTATION_LAYER_NAME = "annotation"
 IMAGE_LAYER_NAME = "image"
@@ -21,15 +20,15 @@ class Layer:
     visible: bool = True
 
 
-BidLayers = Dict[str, Layer]
+BidLayers = dict[str, Layer]
 
 
 @dataclass(frozen=True)
 class LayerVisibility:
-    uid: Optional[str]
+    uid: str | None
     visible: bool
 
-    def as_tuple(self) -> Tuple[Optional[str], bool]:
+    def as_tuple(self) -> tuple[str | None, bool]:
         return self.uid, self.visible
 
 
@@ -37,27 +36,27 @@ class LayerSet:
     def __init__(self, layers: BidLayers) -> None:
         self._layers = layers
 
-    def uid_by_name(self, layer_name: str) -> Optional[str]:
+    def uid_by_name(self, layer_name: str) -> str | None:
         return get_layer_uid_by_name(self._layers, layer_name)
 
-    def is_visible(self, layer_uid: Optional[str]) -> bool:
+    def is_visible(self, layer_uid: str | None) -> bool:
         return is_layer_visible(self._layers, layer_uid)
 
-    def resolve_layer(self, layer_uid: Optional[str]) -> LayerVisibility:
+    def resolve_layer(self, layer_uid: str | None) -> LayerVisibility:
         if layer_uid is None:
             return LayerVisibility(None, True)
         normalized_uid = str(layer_uid)
         return LayerVisibility(normalized_uid, self.is_visible(normalized_uid))
 
     def resolve_layer_or_default(
-        self, layer_uid: Optional[str], default_layer_name: str
+        self, layer_uid: str | None, default_layer_name: str
     ) -> LayerVisibility:
         if layer_uid is not None:
             return self.resolve_layer(str(layer_uid))
         default_uid = self.uid_by_name(default_layer_name)
         return LayerVisibility(default_uid, self.is_visible(default_uid))
 
-    def annotation_layer_uid(self) -> Optional[str]:
+    def annotation_layer_uid(self) -> str | None:
         return self.uid_by_name(ANNOTATION_LAYER_NAME)
 
     def annotation_layer_visible(self) -> bool:
@@ -86,7 +85,7 @@ def is_locked_built_in_default_layer(layer: BidLayer) -> bool:
     )
 
 
-def is_shared_template_layer(layer: BidLayer, bid_uid: Optional[str]) -> bool:
+def is_shared_template_layer(layer: BidLayer, bid_uid: str | None) -> bool:
     return bool(
         layer.is_template
         and layer.is_locked
@@ -94,14 +93,16 @@ def is_shared_template_layer(layer: BidLayer, bid_uid: Optional[str]) -> bool:
     )
 
 
-def merge_layers_for_bid(layers: List[BidLayer]) -> List[BidLayer]:
-    merged: Dict[str, BidLayer] = {}
-    for layer in sorted(layers, key=lambda l: (not l.is_template, l.sequence)):
+def merge_layers_for_bid(layers: list[BidLayer]) -> list[BidLayer]:
+    merged: dict[str, BidLayer] = {}
+    for layer in sorted(
+        layers, key=lambda candidate: (not candidate.is_template, candidate.sequence)
+    ):
         merged[layer.name.lower()] = layer
-    return sorted(merged.values(), key=lambda l: l.sequence)
+    return sorted(merged.values(), key=lambda candidate: candidate.sequence)
 
 
-def get_layer_uid_by_name(layers: BidLayers, layer_name: str) -> Optional[str]:
+def get_layer_uid_by_name(layers: BidLayers, layer_name: str) -> str | None:
     layer_name_lower = normalize_layer_name(layer_name)
     for uid, layer in layers.items():
         if normalize_layer_name(layer.name) == layer_name_lower:
@@ -109,7 +110,7 @@ def get_layer_uid_by_name(layers: BidLayers, layer_name: str) -> Optional[str]:
     return None
 
 
-def is_layer_visible(layers: BidLayers, layer_uid: Optional[str]) -> bool:
+def is_layer_visible(layers: BidLayers, layer_uid: str | None) -> bool:
     if not layer_uid:
         return True
     layer = layers.get(str(layer_uid))

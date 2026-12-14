@@ -1,11 +1,12 @@
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
-from tests.paths import REPO_ROOT
+
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 _INDICATORS = (
     ("checkbox", "PE_IndicatorCheckBox"),
@@ -17,6 +18,7 @@ _INDICATORS = (
 def _indicator_color(app, widget, element, active):
     """Dominant colour of a checked indicator drawn in an active or inactive window."""
     from collections import Counter
+
     from PySide6 import QtCore, QtGui, QtWidgets
 
     option = (
@@ -61,14 +63,16 @@ def _startup_probe(style, platform):
     import ctypes
     from ctypes import wintypes
     from unittest.mock import Mock, patch
+
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from shiboken6 import delete
+
     from ost_visualizer import main as bootstrap
     from ost_visualizer.presentation.main_window import MainWindow
     from ost_visualizer.presentation.windows.annotation_view_window import (
         AnnotationViewWindow,
     )
     from ost_visualizer.presentation.windows.view_window import ViewWindow
-    from PySide6 import QtCore, QtGui, QtWidgets
-    from shiboken6 import delete
 
     class ProbeComplete(Exception):
         pass
@@ -138,38 +142,40 @@ def _startup_probe(style, platform):
                     if result == 0:
                         border = bool(value.value)
                 snapshots.append(
-                    dict(
-                        window=type(window).__name__,
-                        requested=scheme.name,
-                        detected=app.styleHints().colorScheme().name,
-                        colors=colors,
-                        dark_border=border,
-                    )
+                    {
+                        "window": type(window).__name__,
+                        "requested": scheme.name,
+                        "detected": app.styleHints().colorScheme().name,
+                        "colors": colors,
+                        "dark_border": border,
+                    }
                 )
             app.processEvents()
             accents.append(
-                dict(
-                    requested=scheme.name,
-                    indicators={
+                {
+                    "requested": scheme.name,
+                    "indicators": {
                         name: [
                             _indicator_color(app, checkbox, element, active)
                             for active in (True, False)
                         ]
                         for name, element in _INDICATORS
                     },
-                    window=checkbox.palette()
+                    "window": checkbox.palette()
                     .color(
                         QtGui.QPalette.ColorGroup.Active,
                         QtGui.QPalette.ColorRole.Window,
                     )
                     .lightness(),
-                )
+                }
             )
         print(
             json.dumps(
-                dict(
-                    style=app.style().objectName(), snapshots=snapshots, accents=accents
-                )
+                {
+                    "style": app.style().objectName(),
+                    "snapshots": snapshots,
+                    "accents": accents,
+                }
             )
         )
         for window in reversed(windows):
@@ -184,11 +190,9 @@ def _startup_probe(style, platform):
         patch.object(bootstrap, "QLocalSocket", return_value=socket),
         patch.object(bootstrap, "QLocalServer"),
         patch.object(bootstrap, "SplashScreen", side_effect=inspect_before_splash),
+        contextlib.suppress(ProbeComplete),
     ):
-        try:
-            bootstrap.main()
-        except ProbeComplete:
-            pass
+        bootstrap.main()
 
 
 @skips.requires_windows
@@ -202,14 +206,17 @@ class WindowsThemeTests(unittest.TestCase):
                 "-X",
                 "faulthandler",
                 "-c",
-                "from tests.integration.theme.test_windows_startup import _startup_probe; "
-                f"_startup_probe({style!r}, {platform!r})",
+                (
+                    "from tests.integration.theme.test_windows_startup import _startup_probe; "
+                    f"_startup_probe({style!r}, {platform!r})"
+                ),
             ],
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)

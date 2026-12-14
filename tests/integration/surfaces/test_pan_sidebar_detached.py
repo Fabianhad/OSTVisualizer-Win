@@ -2,9 +2,10 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.components.pan_sidebar import PanSidebar
 from PySide6 import QtCore, QtTest
 from shiboken6 import delete, isValid
+
+from ost_visualizer.presentation.components.pan_sidebar import PanSidebar
 from tests.integration.surfaces.test_page_scale_viewport import ViewportHarness
 
 

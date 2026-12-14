@@ -2,6 +2,8 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.presentation.visualization.utils.image_bands import (
     BAND_PIXELS,
     convert_to_format,
@@ -10,7 +12,6 @@ from ost_visualizer.presentation.visualization.utils.image_bands import (
     darkened_premultiplied,
     inverted_rgb,
 )
-from PySide6 import QtGui, QtWidgets
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,

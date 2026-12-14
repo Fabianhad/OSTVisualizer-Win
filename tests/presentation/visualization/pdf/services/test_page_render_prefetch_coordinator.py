@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
@@ -571,15 +572,15 @@ class PrefetchWithScriptedStrategyTests(unittest.TestCase):
 
     class Strategies:
         def __init__(self, **flags):
-            self.values = dict(
-                needs_async_loading=True,
-                load_composite=False,
-                load_main=False,
-                load_overlay=False,
-                pdf_width_pts=612.0,
-                pdf_height_pts=792.0,
-                main_scale=INTERACTIVE_PDF_RENDER_SCALE,
-            )
+            self.values = {
+                "needs_async_loading": True,
+                "load_composite": False,
+                "load_main": False,
+                "load_overlay": False,
+                "pdf_width_pts": 612.0,
+                "pdf_height_pts": 792.0,
+                "main_scale": INTERACTIVE_PDF_RENDER_SCALE,
+            }
             self.values.update(flags)
 
         def determine_load_strategy(self, _page):

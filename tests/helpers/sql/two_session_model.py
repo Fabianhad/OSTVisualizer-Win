@@ -18,6 +18,7 @@ production RemoteChangeReconciliationService.
 """
 
 from __future__ import annotations
+
 import itertools
 import json
 import random
@@ -26,8 +27,8 @@ import time
 import uuid
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
-from typing import Optional
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     ChangeOperation,
@@ -192,7 +193,7 @@ class ModelHydrated(HydratedDatabaseChangeBatch):
 
 
 class ModelDatabase:
-    def __init__(self, server: Optional[_FakeSqlServerState] = None) -> None:
+    def __init__(self, server: _FakeSqlServerState | None = None) -> None:
         self.server = server or _FakeSqlServerState()
         self.guard = self.server.guard
         self.rows: dict[tuple[str, str], dict] = {}
@@ -597,7 +598,7 @@ class Client:
         self.states: list[tuple[str, str]] = []
         self.background_dialogs: list[str] = []
         self.user_dialogs: list[str] = []
-        self.next_fault: Optional[str] = None
+        self.next_fault: str | None = None
         self.events.subscribe(
             AppEvents.COLLABORATION_STATE_CHANGED,
             lambda database_id="", state="", message="", **_p: self.states.append(
@@ -1329,17 +1330,21 @@ def run_sequence(sequence, *, takeoffs: int = 3) -> tuple[list[str], TwoSessionM
                 if (choice >> offset) & 1:
                     target.pump()
         if not model.settle():
-            for client in clients:
-                if not model.quiet(client):
-                    violations.append(f"STUCK before Reload: {describe(client)}")
+            violations.extend(
+                f"STUCK before Reload: {describe(client)}"
+                for client in clients
+                if not model.quiet(client)
+            )
             for client in clients:
                 client.events.publish(
                     AppEvents.DATABASE_REFRESHED, file_path=client.database_id
                 )
             if not model.settle():
-                for client in clients:
-                    if not model.quiet(client):
-                        violations.append(f"STUCK after Reload: {describe(client)}")
+                violations.extend(
+                    f"STUCK after Reload: {describe(client)}"
+                    for client in clients
+                    if not model.quiet(client)
+                )
         for client in clients:
             client.deselect_all()
         model.settle()

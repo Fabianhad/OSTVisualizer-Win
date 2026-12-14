@@ -1,9 +1,10 @@
-from typing import Iterable, Optional
+from collections.abc import Iterable
+
 from .insert_annotation_spec_dto import InsertAnnotationSpec
 
 
 class AnnotationCreationFactory:
-    def __init__(self, annotation_layer_uid: Optional[str]) -> None:
+    def __init__(self, annotation_layer_uid: str | None) -> None:
         self._annotation_layer_uid = str(annotation_layer_uid or "")
 
     def assign_default_layer(self, spec: InsertAnnotationSpec) -> InsertAnnotationSpec:

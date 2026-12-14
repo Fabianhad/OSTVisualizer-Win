@@ -1,11 +1,13 @@
 import math
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Callable, List, Optional, Tuple
+
 from PySide6 import QtCore
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QGraphicsItem, QLabel, QWidget
 from shiboken6 import isValid
+
 from .....domain.entities.page import Page
 from .....domain.services.dimension_format_service import inches_to_display
 from .....domain.services.overlay_alignment import (
@@ -78,14 +80,14 @@ _REJECTION_MESSAGES = {
         PLAN_VIEW_ALIGN_MESSAGE_THE_OVERLAY_WOULD_STRETCH_TOO_MUCH
     ),
 }
-Point = Tuple[float, float]
+Point = tuple[float, float]
 OverlayPlacementSaveHandler = Callable[
-    [Tuple[float, float, float, float], float, bool], bool
+    [tuple[float, float, float, float], float, bool], bool
 ]
 
 
 class AlignmentMarkerItem(QGraphicsItem):
-    def __init__(self, side: str, number: int, rgb: Tuple[int, int, int]) -> None:
+    def __init__(self, side: str, number: int, rgb: tuple[int, int, int]) -> None:
         super().__init__()
         self.side = side
         self.number = number
@@ -123,22 +125,20 @@ class AlignmentMarkerItem(QGraphicsItem):
 
 class OverlayAlignModeMixin:
     def _init_overlay_align_state(self) -> None:
-        self._overlay_placement_save_handler: Optional[OverlayPlacementSaveHandler] = (
-            None
-        )
+        self._overlay_placement_save_handler: OverlayPlacementSaveHandler | None = None
         self._overlay_align_active: bool = False
-        self._overlay_align_start: Optional[OverlayPlacement] = None
-        self._overlay_align_placement: Optional[OverlayPlacement] = None
-        self._overlay_align_pairs: List[List[Optional[Point]]] = []
-        self._overlay_align_result: Optional[AlignmentResult] = None
+        self._overlay_align_start: OverlayPlacement | None = None
+        self._overlay_align_placement: OverlayPlacement | None = None
+        self._overlay_align_pairs: list[list[Point | None]] = []
+        self._overlay_align_result: AlignmentResult | None = None
         self._overlay_align_message: str = ""
-        self._overlay_align_marker_items: List[AlignmentMarkerItem] = []
-        self._overlay_align_banner: Optional[QLabel] = None
-        self._overlay_align_magnifier: Optional[QLabel] = None
-        self._overlay_move_preview_rotation: Optional[float] = None
+        self._overlay_align_marker_items: list[AlignmentMarkerItem] = []
+        self._overlay_align_banner: QLabel | None = None
+        self._overlay_align_magnifier: QLabel | None = None
+        self._overlay_move_preview_rotation: float | None = None
 
     def set_overlay_placement_save_handler(
-        self, handler: Optional[OverlayPlacementSaveHandler]
+        self, handler: OverlayPlacementSaveHandler | None
     ) -> None:
         self._overlay_placement_save_handler = handler
 
@@ -264,9 +264,9 @@ class OverlayAlignModeMixin:
     def project_overlay_placement(
         self,
         page_uid: str,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         overlay_rotation: float,
-        overlay_deskew: Optional[float] = None,
+        overlay_deskew: float | None = None,
     ) -> bool:
         page = self._current_page
         if page is None or page.uid != page_uid:
@@ -280,7 +280,7 @@ class OverlayAlignModeMixin:
 
     def _accept_overlay_placement(
         self,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         overlay_rotation: float,
         overlay_resized: bool,
     ) -> None:
@@ -292,7 +292,7 @@ class OverlayAlignModeMixin:
         self._accept_overlay_move_preview_rect(overlay_rect)
 
     def _overlay_preview_page(
-        self, overlay_rect: Tuple[float, float, float, float]
+        self, overlay_rect: tuple[float, float, float, float]
     ) -> Page:
         page = self._current_page
         changes = {"overlay_rect": tuple(float(value) for value in overlay_rect)}
@@ -325,10 +325,10 @@ class OverlayAlignModeMixin:
         pairs = self._overlay_align_pairs
         return not pairs or pairs[-1][1] is not None
 
-    def _complete_overlay_align_pairs(self) -> List[List[Point]]:
+    def _complete_overlay_align_pairs(self) -> list[list[Point]]:
         return [pair for pair in self._overlay_align_pairs if pair[1] is not None]
 
-    def _overlay_align_page_bounds(self) -> Tuple[float, float, float, float]:
+    def _overlay_align_page_bounds(self) -> tuple[float, float, float, float]:
         page = self._current_page
         return (0.0, 0.0, page.effective_width_pts, page.effective_height_pts)
 
@@ -340,7 +340,7 @@ class OverlayAlignModeMixin:
         tolerance = (0.5 / start.width, 0.5 / start.height)
         if not all(
             -margin <= value <= 1.0 + margin
-            for value, margin in zip(normalized, tolerance)
+            for value, margin in zip(normalized, tolerance, strict=False)
         ):
             return self._reject_overlay_align_point(
                 AlignmentRejection.POINT_OUTSIDE_OVERLAY
@@ -375,7 +375,7 @@ class OverlayAlignModeMixin:
         self._refresh_overlay_align_banner()
         return False
 
-    def _solve_overlay_alignment_pairs(self) -> Optional[AlignmentResult]:
+    def _solve_overlay_alignment_pairs(self) -> AlignmentResult | None:
         pairs = self._complete_overlay_align_pairs()
         if not pairs:
             return None
@@ -394,7 +394,7 @@ class OverlayAlignModeMixin:
             self._overlay_align_message = _REJECTION_MESSAGES[error.reason]
         self._show_overlay_align_result(result)
 
-    def _show_overlay_align_result(self, result: Optional[AlignmentResult]) -> None:
+    def _show_overlay_align_result(self, result: AlignmentResult | None) -> None:
         self._overlay_align_result = result
         placement = result.placement if result is not None else None
         self._set_overlay_align_preview(placement or self._overlay_align_start)
@@ -435,7 +435,7 @@ class OverlayAlignModeMixin:
         length = inches_to_display(inches) or inches_to_display(0.125)
         return PLAN_VIEW_ALIGN_AVERAGE_ERROR.format(length=length)
 
-    def _overlay_align_marker_positions(self) -> List[Tuple[str, int, Point]]:
+    def _overlay_align_marker_positions(self) -> list[tuple[str, int, Point]]:
         placement = self._overlay_align_placement
         positions = []
         for number, (normalized, target) in enumerate(self._overlay_align_pairs, 1):
@@ -576,7 +576,7 @@ class OverlayAlignModeMixin:
         self.add_overlay_alignment_point(point)
         self._update_overlay_align_magnifier(vp_pos)
 
-    def _update_overlay_align_magnifier(self, vp_pos: Optional[QtCore.QPoint]) -> None:
+    def _update_overlay_align_magnifier(self, vp_pos: QtCore.QPoint | None) -> None:
         viewport = self.viewport()
         if not self._overlay_align_active or vp_pos is None or not viewport.isVisible():
             return

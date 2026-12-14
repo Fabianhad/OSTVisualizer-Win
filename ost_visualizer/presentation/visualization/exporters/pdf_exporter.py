@@ -3,7 +3,8 @@ import math
 import os
 import tempfile
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, TypedDict
+
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF
 from PySide6.QtGui import (
     QImage,
@@ -13,6 +14,7 @@ from PySide6.QtGui import (
     QPdfWriter,
     QTransform,
 )
+
 from ....application.dtos.annotation_caption_dto import AnnotationCaptionSettingsDto
 from ....application.dtos.color_dtos import ColorWithOpacity
 from ....application.dtos.export_dto import (
@@ -33,7 +35,6 @@ from ....application.render_quality import (
     RASTER_NATIVE_RENDER_SCALE,
     baseline_render_scale,
 )
-from ....domain.services.file_error_reasons import describe_write_failure
 from ....domain.dtos.page_render_info_dto import PageRenderInfo
 from ....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
@@ -59,6 +60,23 @@ from ....domain.entities.file_extensions import is_pdf_suffix
 from ....domain.entities.page import Page
 from ....domain.entities.takeoff import Takeoff
 from ....domain.services.elevation_callout_service import resolve_elevation_callout
+from ....domain.services.file_error_reasons import describe_write_failure
+from ....shared.texts import (
+    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+    PAGE_LABEL_PAGE,
+)
+from ...texts import (
+    EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
+    IMAGE_SHOW_MODE_ITEM_ORIGINAL,
+    IMAGE_SHOW_MODE_ITEM_OVERLAY,
+    PDF_EXPORTER_LABEL_TAKEOFF,
+    PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
+    PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE,
+)
 from ...utils.image_show_mode import mode_to_flags
 from ..core.geometry.ost_linear_geom import (
     gen_curve_pts,
@@ -86,22 +104,6 @@ from .overlay_composite import (
     COMPARE_OVERLAY_BLEND_MODE,
     COMPARE_OVERLAY_LAYER_RGB,
     overlay_placement_matrix,
-)
-from ...texts import (
-    EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
-    IMAGE_SHOW_MODE_ITEM_ORIGINAL,
-    IMAGE_SHOW_MODE_ITEM_OVERLAY,
-    PDF_EXPORTER_LABEL_TAKEOFF,
-    PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
-    PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
-    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
-    PDF_EXPORTER_MESSAGE_THE_OVERLAY_OF_PAGE_WAS_EXPORTED_AS_A_PICTURE,
-)
-from ....shared.texts import (
-    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-    PAGE_LABEL_PAGE,
 )
 
 logger = logging.getLogger(__name__)
@@ -157,7 +159,7 @@ class PDFExporter:
 
     def export(
         self,
-        pages_data: List[PageExportData],
+        pages_data: list[PageExportData],
         output_path: str,
         display_mode: str,
         grayscale_enabled: bool,
@@ -169,9 +171,9 @@ class PDFExporter:
         elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
         *,
         inactive_object_color: str,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
-        bid_annotations: Optional[List[BidAnnotation]] = None,
-        on_progress: Optional[ExportProgressCallback] = None,
+        page_area_selections: dict[str, str | None] | None = None,
+        bid_annotations: list[BidAnnotation] | None = None,
+        on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         try:
             with tempfile.TemporaryDirectory(prefix="ost_pdf_export_") as temp_dir:
@@ -358,13 +360,14 @@ class PDFExporter:
         temp_dir: str,
     ) -> bool:
         main_visible, overlay_visible = self._visible_layers(page)
-        if overlay_visible and (
-            main_visible or not self._overlay_rect_matches_page(page)
-        ):
-            if self._configure_layered_background(
+        if (
+            overlay_visible
+            and (main_visible or not self._overlay_rect_matches_page(page))
+            and self._configure_layered_background(
                 export_data, page, page_info, temp_dir, with_base=main_visible
-            ):
-                return True
+            )
+        ):
+            return True
         self._configure_raster_page_background(export_data, page, page_info, temp_dir)
         return False
 
@@ -475,7 +478,7 @@ class PDFExporter:
         return float(width) * shrink, float(height) * shrink
 
     @staticmethod
-    def _native_display_size(geometry: Any) -> Optional[tuple[float, float]]:
+    def _native_display_size(geometry: Any) -> tuple[float, float] | None:
         min_x, min_y, max_x, max_y = geometry.visible_box
         user_unit = float(geometry.user_unit)
         width = (max_x - min_x) * user_unit
@@ -500,7 +503,7 @@ class PDFExporter:
         export_data.overlay_layer_name = ""
 
     def _use_raster_overlay_backgrounds(
-        self, layered_pages: List[tuple[Any, Page, PageRenderInfo]], temp_dir: str
+        self, layered_pages: list[tuple[Any, Page, PageRenderInfo]], temp_dir: str
     ) -> tuple[str, ...]:
         warnings = []
         for export_data, page, page_info in layered_pages:
@@ -603,13 +606,13 @@ class PDFExporter:
 
     def _create_overlay_rect_background_pdf(
         self, page: Page, page_info: PageRenderInfo, temp_dir: str
-    ) -> Optional[str]:
+    ) -> str | None:
         image = self._render_positioned_overlay_background(page, page_info)
         return self._write_raster_background_pdf(image, page_info, temp_dir, "overlay")
 
     def _render_positioned_overlay_background(
         self, page: Page, page_info: PageRenderInfo
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not page.overlay_image_path:
             return None
         if page.overlay_units_per_sheet_inch is None:
@@ -682,7 +685,7 @@ class PDFExporter:
 
     def _create_composite_background_pdf(
         self, page: Page, page_info: PageRenderInfo, temp_dir: str
-    ) -> Optional[str]:
+    ) -> str | None:
         export_page = self._page_with_export_geometry(page, page_info)
         image = self._export_composite_renderer.render_composite(
             export_page,
@@ -712,7 +715,7 @@ class PDFExporter:
         page_info: PageRenderInfo,
         temp_dir: str,
         prefix: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         image = self._export_page_cache.get_page(
             source_path,
             page_index,
@@ -723,11 +726,11 @@ class PDFExporter:
 
     def _write_raster_background_pdf(
         self,
-        image: Optional[QImage],
+        image: QImage | None,
         page_info: PageRenderInfo,
         temp_dir: str,
         prefix: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         return self._write_image_pdf(
             image,
             float(page_info["width"]),
@@ -738,12 +741,12 @@ class PDFExporter:
 
     @staticmethod
     def _write_image_pdf(
-        image: Optional[QImage],
+        image: QImage | None,
         page_width: float,
         page_height: float,
         temp_dir: str,
         prefix: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         if image is None or image.isNull():
             return None
         fd, output_path = tempfile.mkstemp(
@@ -861,11 +864,11 @@ class PDFExporter:
 
     def _collect_takeoffs(
         self,
-        bid_takeoffs: List[Takeoff],
-        bid_conditions: Dict[str, Condition],
+        bid_takeoffs: list[Takeoff],
+        bid_conditions: dict[str, Condition],
         page_info: PageRenderInfo,
-        color_map: Optional[Dict[str, Any]] = None,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        color_map: dict[str, Any] | None = None,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
         caption_settings: AnnotationCaptionSettingsDto,
@@ -874,7 +877,7 @@ class PDFExporter:
             DEFAULT_ELEVATION_CALLOUT_SETTINGS
         ),
         elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
-    ) -> tuple[List[Any], List[Any]]:
+    ) -> tuple[list[Any], list[Any]]:
         polygons = []
         elevation_callouts = []
         scale_factor1 = page_info.get("scale_factor1", 1.0)
@@ -891,7 +894,7 @@ class PDFExporter:
             condition = bid_conditions[condition_uid]
             if not condition.layer_visible:
                 continue
-            condition_type = condition.condition_type if condition.condition_type else 0
+            condition_type = condition.condition_type or 0
             if condition_type != Condition.TYPE_AREA:
                 continue
             position = self._coord_system.parse_position(takeoff.position)
@@ -922,16 +925,14 @@ class PDFExporter:
             )
             color_rgb = self._color_service.hex_to_rgb_int(color_entry.hex)
             fill_opacity = color_entry.opacity
-            condition_name = (
-                condition.name if condition.name else PDF_EXPORTER_LABEL_TAKEOFF
-            )
-            ref_no = condition.ref_no if condition.ref_no else ""
+            condition_name = condition.name or PDF_EXPORTER_LABEL_TAKEOFF
+            ref_no = condition.ref_no or ""
             label = f"{ref_no} - {condition_name}" if ref_no else condition_name
             hole_positions = [ht.position for ht in hole_takeoff_list if ht.position]
             area_sf = self._uom_service.calculate_net_area_sf(
                 takeoff.position, hole_positions
             )
-            thickness = max(condition.thickness if condition.thickness else 0, 0)
+            thickness = max(condition.thickness or 0, 0)
             depth_ft = thickness * _INCHES_TO_FEET if thickness > 0 else 0.0
             polygon_data = ost_pdf_writer.PolygonAnnotationData()
             polygon_data.vertices = pdf_vertices
@@ -969,7 +970,7 @@ class PDFExporter:
             condition = bid_conditions[condition_uid]
             if not condition.layer_visible:
                 continue
-            cond_type = condition.condition_type if condition.condition_type else 0
+            cond_type = condition.condition_type or 0
             if cond_type == Condition.TYPE_AREA:
                 continue
             position = self._coord_system.parse_position(takeoff.position)
@@ -981,7 +982,7 @@ class PDFExporter:
             if cond_type == Condition.TYPE_LINEAR:
                 if len(position) < 4:
                     continue
-                thickness = condition.thickness if condition.thickness else 1.0
+                thickness = condition.thickness or 1.0
                 if thickness <= 0:
                     thickness = 1.0
                 x1, y1, x2, y2 = position[0], position[1], position[2], position[3]
@@ -1008,7 +1009,7 @@ class PDFExporter:
                 dx, dy = x2 - x1, y2 - y1
                 length_inches = math.sqrt(dx * dx + dy * dy)
                 area_sf = (length_inches * thickness) / 144.0
-                height = max(condition.height if condition.height else 0, 0)
+                height = max(condition.height or 0, 0)
                 depth_inches = height
             elif cond_type in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT):
                 cx, cy = position[0], position[1]
@@ -1020,7 +1021,7 @@ class PDFExporter:
                 if not verts:
                     continue
                 area_sf = (width_ost * depth_ost) / 144.0
-                depth_inches = max(condition.height if condition.height else 0, 0)
+                depth_inches = max(condition.height or 0, 0)
             else:
                 continue
             flat_pos = [c for pt in verts for c in pt]
@@ -1038,10 +1039,8 @@ class PDFExporter:
             )
             color_rgb = self._color_service.hex_to_rgb_int(color_entry.hex)
             fill_opacity = color_entry.opacity
-            condition_name = (
-                condition.name if condition.name else PDF_EXPORTER_LABEL_TAKEOFF
-            )
-            ref_no = condition.ref_no if condition.ref_no else ""
+            condition_name = condition.name or PDF_EXPORTER_LABEL_TAKEOFF
+            ref_no = condition.ref_no or ""
             label = f"{ref_no} - {condition_name}" if ref_no else condition_name
             polygon_data = ost_pdf_writer.PolygonAnnotationData()
             polygon_data.vertices = pdf_vertices
@@ -1080,8 +1079,8 @@ class PDFExporter:
         self,
         takeoff: Takeoff,
         condition: Condition,
-        color_map: Optional[Dict[str, Any]],
-        page_area_selections: Optional[Dict[str, Optional[str]]],
+        color_map: dict[str, Any] | None,
+        page_area_selections: dict[str, str | None] | None,
         inactive_object_color: str,
     ) -> ColorWithOpacity:
         effective_color_map = color_map
@@ -1107,8 +1106,8 @@ class PDFExporter:
         self,
         condition: Condition,
         takeoff: Takeoff,
-        hole_takeoffs: List[Takeoff],
-        outer_ring: List[tuple[float, float]],
+        hole_takeoffs: list[Takeoff],
+        outer_ring: list[tuple[float, float]],
         settings: ElevationCalloutSettings = DEFAULT_ELEVATION_CALLOUT_SETTINGS,
         color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
     ) -> Any | None:
@@ -1139,7 +1138,7 @@ class PDFExporter:
         polygon_data: Any,
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
+        hole_positions: list[list[float]],
         settings: AnnotationCaptionSettingsDto,
         label: str,
     ) -> None:
@@ -1161,9 +1160,9 @@ class PDFExporter:
     def _collect_arrows(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         arrows = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1194,9 +1193,9 @@ class PDFExporter:
     def _collect_rects(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         rects = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1243,9 +1242,9 @@ class PDFExporter:
     def _collect_lines(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         lines = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1276,9 +1275,9 @@ class PDFExporter:
     def _collect_dimensions(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         dimensions = []
         scale_factor1 = float(page_info.get("scale_factor1", 0.0) or 0.0)
         scale_factor2 = float(page_info.get("scale_factor2", 0.0) or 0.0)
@@ -1322,9 +1321,9 @@ class PDFExporter:
     def _collect_ovals(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         ovals = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1374,9 +1373,9 @@ class PDFExporter:
     def _collect_polygons(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         polygons = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1402,9 +1401,9 @@ class PDFExporter:
     def _collect_inks(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         inks = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1430,9 +1429,9 @@ class PDFExporter:
     def _collect_highlights(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         highlights = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
@@ -1442,7 +1441,7 @@ class PDFExporter:
             position = highlight_position_coordinates(annotation.position)
             if not position:
                 continue
-            ost_points = list(zip(position[::2], position[1::2]))
+            ost_points = list(zip(position[::2], position[1::2], strict=False))
             paths = []
             for ost_quad in canonical_highlight_quads(ost_points):
                 flat_quad = [coordinate for point in ost_quad for coordinate in point]
@@ -1465,9 +1464,9 @@ class PDFExporter:
     def _collect_texts(
         self,
         page_uid: str,
-        bid_annotations: List[BidAnnotation],
+        bid_annotations: list[BidAnnotation],
         page_info: PageRenderInfo,
-    ) -> List[Any]:
+    ) -> list[Any]:
         texts = []
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(

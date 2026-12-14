@@ -1,4 +1,5 @@
 from PySide6 import QtWidgets
+
 from ...texts import OPTIONS_DEFERRED_TOOLTIP
 
 

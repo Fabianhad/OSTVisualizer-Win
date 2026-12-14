@@ -4,8 +4,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+
 import pyodbc
+
 from ....application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
@@ -18,9 +19,6 @@ from ....domain.entities.page import Page, build_pages_from_bid_data
 from ....domain.repositories.i_file_parser import IFileParser
 from ....domain.repositories.i_project_repository import IProjectRepository
 from ....domain.services.file_error_reasons import file_error_reason
-from ...mdb.mdb_reader import MdbReader
-from ...mdb.schema_compatibility import UnsupportedMdbSchemaError
-from ...parsers.position_parser import clear_caches as _clear_position_caches
 from ....shared.texts import (
     FILE_PROJECT_REPOSITORY_MESSAGE_FAILED_TO_RELOAD_DATABASE_FILE,
     FILE_PROJECT_REPOSITORY_MESSAGE_IF_THIS_IS_AN_OLDER_OST,
@@ -29,6 +27,9 @@ from ....shared.texts import (
     FILE_PROJECT_REPOSITORY_MESSAGE_THE_NAVIGATION_DATABASE_WAS_UNLOADED_REOPENED,
     FILE_PROJECT_REPOSITORY_MESSAGE_THE_NAVIGATION_DATABASE_WAS_UNLOADED_WHILE,
 )
+from ...mdb.mdb_reader import MdbReader
+from ...mdb.schema_compatibility import UnsupportedMdbSchemaError
+from ...parsers.position_parser import clear_caches as _clear_position_caches
 
 
 @dataclass
@@ -36,21 +37,21 @@ class _LoadedFileCache:
     file_path: str
     created_at: float
     parsed_hierarchy: HierarchyFileEntry
-    cdn_types: Dict[str, CdnType] = field(default_factory=dict)
-    pages: Dict[str, Page] = field(default_factory=dict)
+    cdn_types: dict[str, CdnType] = field(default_factory=dict)
+    pages: dict[str, Page] = field(default_factory=dict)
     reload_generation: int = 0
 
 
 class MdbFileParser(IFileParser):
     def __init__(
         self,
-        logger: Optional[logging.Logger] = None,
-        parser: Optional[MdbReader] = None,
+        logger: logging.Logger | None = None,
+        parser: MdbReader | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self.parser: MdbReader = parser or MdbReader(logger=self.logger)
 
-    def close_connection(self, file_path: Optional[str] = None) -> None:
+    def close_connection(self, file_path: str | None = None) -> None:
         self.parser.close_connection(file_path)
 
     def refresh_connection(self, file_path: str) -> None:
@@ -71,7 +72,7 @@ class MdbFileParser(IFileParser):
             bid_areas,
             bid_pages,
             page_area_selections,
-            cdn_types,
+            _cdn_types,
             bid_annotations,
             bid_condition_folders,
             selected_page_uid,
@@ -112,7 +113,7 @@ class MdbFileParser(IFileParser):
             )
             return []
 
-    def get_database_statistics(self, file_path: str) -> Dict[str, int]:
+    def get_database_statistics(self, file_path: str) -> dict[str, int]:
         return self.parser.get_database_statistics(file_path)
 
     def get_raw_bid_data(self, file_path: str, bid_uid: str) -> RawBidData:
@@ -123,19 +124,19 @@ class FileProjectRepository(IProjectRepository):
     def __init__(
         self,
         parser: IFileParser,
-        logger: Optional[logging.Logger] = None,
-        descriptor_registry: Optional[IDatabaseDescriptorRegistry] = None,
+        logger: logging.Logger | None = None,
+        descriptor_registry: IDatabaseDescriptorRegistry | None = None,
     ):
         self.parser = parser
         self.logger = logger or logging.getLogger(__name__)
         self._descriptor_registry = descriptor_registry
-        self._active_file_path: Optional[str] = None
+        self._active_file_path: str | None = None
         self._current_hierarchy = Hierarchy()
-        self._loaded_files: Dict[str, _LoadedFileCache] = {}
+        self._loaded_files: dict[str, _LoadedFileCache] = {}
         self._state_lock = threading.RLock()
 
     @property
-    def active_file_path(self) -> Optional[str]:
+    def active_file_path(self) -> str | None:
         with self._state_lock:
             return self._active_file_path
 
@@ -144,7 +145,7 @@ class FileProjectRepository(IProjectRepository):
         with self._state_lock:
             return self._current_hierarchy.data
 
-    def get_cdn_types(self, file_path: Optional[str] = None) -> Dict[str, CdnType]:
+    def get_cdn_types(self, file_path: str | None = None) -> dict[str, CdnType]:
         with self._state_lock:
             target_path = file_path or self._active_file_path
             cache = self._loaded_files.get(target_path) if target_path else None
@@ -153,7 +154,7 @@ class FileProjectRepository(IProjectRepository):
     def register_loaded_hierarchy(
         self,
         file_entry: HierarchyFileEntry,
-        cdn_types: Dict[str, CdnType],
+        cdn_types: dict[str, CdnType],
     ) -> HierarchyData:
         with self._state_lock:
             file_path = file_entry.file_path
@@ -233,7 +234,7 @@ class FileProjectRepository(IProjectRepository):
             self._loaded_files.values(),
             key=lambda c: (c.created_at, os.path.normcase(c.file_path)),
         )
-        file_entries: List[HierarchyFileEntry] = []
+        file_entries: list[HierarchyFileEntry] = []
         for cache in sorted_caches:
             entry = cache.parsed_hierarchy
             entry.file_path = cache.file_path
@@ -252,7 +253,7 @@ class FileProjectRepository(IProjectRepository):
             file_entries.append(entry)
         self._current_hierarchy.set(HierarchyData(loaded_files=file_entries))
 
-    def unload_file(self, file_path: Optional[str] = None) -> bool:
+    def unload_file(self, file_path: str | None = None) -> bool:
         with self._state_lock:
             target_path = file_path or self._active_file_path
             if not target_path or target_path not in self._loaded_files:
@@ -271,7 +272,7 @@ class FileProjectRepository(IProjectRepository):
                 self._current_hierarchy = Hierarchy()
             return True
 
-    def load_bid(self, bid_uid: str, file_path: Optional[str] = None) -> BidLoadResult:
+    def load_bid(self, bid_uid: str, file_path: str | None = None) -> BidLoadResult:
         if not file_path:
             self.logger.error(
                 "file_path is required for load_bid (bid_uid=%s)", bid_uid
@@ -307,7 +308,7 @@ class FileProjectRepository(IProjectRepository):
 
     def reload_database(
         self,
-        file_path: Optional[str] = None,
+        file_path: str | None = None,
         *,
         close_connections: bool = True,
     ) -> FileLoadResult:

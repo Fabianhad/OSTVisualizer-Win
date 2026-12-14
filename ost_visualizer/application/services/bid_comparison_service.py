@@ -1,13 +1,18 @@
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+
 from ...domain.entities.condition import Condition
 from ...domain.entities.file_results import BidLoadResult
 from ...domain.services.condition_quantity_service import compute_page_quantities
 from ...domain.services.takeoff_domain_service import is_takeoff_visible
 from ...domain.services.takeoff_summary_service import summarize_takeoffs_by_page
 from ...domain.services.uom_service import get_uom_label
+from ...shared.texts import (
+    BID_COMPARISON_SERVICE_MESSAGE_ADDITIONAL_WARNINGS_OMITTED,
+    BID_COMPARISON_SERVICE_MESSAGE_AFFECTED_PAGES_TRUNCATED_TO_OF_PAGES,
+    BID_COMPARISON_SERVICE_MESSAGE_CONTAINS_MIXED_UOM_LABELS_REPORTING,
+)
 from ..dtos.mcp_context_dtos import (
     MCP_STATUS_DUPLICATE_REF_NO,
     MCP_STATUS_OK,
@@ -21,11 +26,6 @@ from ..dtos.mcp_context_dtos import (
     McpBidMetadataChangeDto,
     McpDuplicateRefNoDto,
 )
-from ...shared.texts import (
-    BID_COMPARISON_SERVICE_MESSAGE_ADDITIONAL_WARNINGS_OMITTED,
-    BID_COMPARISON_SERVICE_MESSAGE_AFFECTED_PAGES_TRUNCATED_TO_OF_PAGES,
-    BID_COMPARISON_SERVICE_MESSAGE_CONTAINS_MIXED_UOM_LABELS_REPORTING,
-)
 
 _QUANTITY_COMPARISON_ABS_TOLERANCE = 1e-9
 
@@ -34,12 +34,12 @@ _QUANTITY_COMPARISON_ABS_TOLERANCE = 1e-9
 class _ConditionSnapshot:
     condition_name: str
     cdn_type_name: str
-    metadata: Tuple[object, ...]
-    quantities: Tuple[float, float, float]
-    uom_labels: Tuple[str, str, str]
+    metadata: tuple[object, ...]
+    quantities: tuple[float, float, float]
+    uom_labels: tuple[str, str, str]
     takeoff_count: int
     visible_takeoff_count: int
-    page_counts: Dict[str, int]
+    page_counts: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -47,9 +47,9 @@ class _ComparisonRecord:
     ref_no: int
     classification: str
     group_name: str
-    old: Optional[_ConditionSnapshot]
-    new: Optional[_ConditionSnapshot]
-    affected_pages: Tuple[str, ...] = ()
+    old: _ConditionSnapshot | None
+    new: _ConditionSnapshot | None
+    affected_pages: tuple[str, ...] = ()
     metadata_changed: bool = False
     quantity_changed: bool = False
     takeoff_count_changed: bool = False
@@ -58,14 +58,14 @@ class _ComparisonRecord:
 
 @dataclass
 class _GroupAccumulator:
-    counts: Dict[str, int] = field(default_factory=Counter)
-    old_quantities: List[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
-    new_quantities: List[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    counts: dict[str, int] = field(default_factory=Counter)
+    old_quantities: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    new_quantities: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
     old_takeoff_count: int = 0
     new_takeoff_count: int = 0
-    old_labels: List[Set[str]] = field(default_factory=lambda: [set(), set(), set()])
-    new_labels: List[Set[str]] = field(default_factory=lambda: [set(), set(), set()])
-    affected_pages: Set[str] = field(default_factory=set)
+    old_labels: list[set[str]] = field(default_factory=lambda: [set(), set(), set()])
+    new_labels: list[set[str]] = field(default_factory=lambda: [set(), set(), set()])
+    affected_pages: set[str] = field(default_factory=set)
 
     def add(self, record: _ComparisonRecord) -> None:
         self.counts[record.classification] += 1
@@ -80,8 +80,8 @@ class _GroupAccumulator:
     @staticmethod
     def _add_snapshot(
         snapshot: _ConditionSnapshot,
-        quantities: List[float],
-        labels: List[Set[str]],
+        quantities: list[float],
+        labels: list[set[str]],
     ) -> None:
         for index, quantity in enumerate(snapshot.quantities):
             quantities[index] += quantity
@@ -200,7 +200,7 @@ class BidComparisonService:
     @staticmethod
     def _bid_metadata_changes(
         old_bid: McpBidDto, new_bid: McpBidDto
-    ) -> List[McpBidMetadataChangeDto]:
+    ) -> list[McpBidMetadataChangeDto]:
         comparisons = (
             ("name", old_bid.name, new_bid.name),
             ("project_name", old_bid.project_name, new_bid.project_name),
@@ -220,8 +220,8 @@ class BidComparisonService:
     def _snapshots_by_ref_no(
         self,
         bid_data: BidLoadResult,
-        conditions_by_ref_no: Dict[int, Condition],
-    ) -> Dict[int, _ConditionSnapshot]:
+        conditions_by_ref_no: dict[int, Condition],
+    ) -> dict[int, _ConditionSnapshot]:
         takeoffs_by_condition = defaultdict(list)
         for takeoff in bid_data.bid_takeoffs:
             takeoffs_by_condition[takeoff.condition_uid].append(takeoff)
@@ -242,9 +242,9 @@ class BidComparisonService:
             for page_summary in summarize_takeoffs_by_page(
                 takeoffs, bid_data.pages, bid_data.bid_conditions
             ):
-                page_counts[
-                    page_summary.page_name or "Unknown page"
-                ] += page_summary.takeoff_count
+                page_counts[page_summary.page_name or "Unknown page"] += (
+                    page_summary.takeoff_count
+                )
             snapshots[ref_no] = _ConditionSnapshot(
                 condition_name=condition.name,
                 cdn_type_name=condition.cdn_type_name or "Unknown",
@@ -262,7 +262,7 @@ class BidComparisonService:
         return snapshots
 
     @staticmethod
-    def _stable_condition_metadata(condition: Condition) -> Tuple[object, ...]:
+    def _stable_condition_metadata(condition: Condition) -> tuple[object, ...]:
         return (
             condition.name,
             condition.condition_type,
@@ -305,9 +305,9 @@ class BidComparisonService:
 
     @staticmethod
     def _comparison_records(
-        old_snapshots: Dict[int, _ConditionSnapshot],
-        new_snapshots: Dict[int, _ConditionSnapshot],
-    ) -> List[_ComparisonRecord]:
+        old_snapshots: dict[int, _ConditionSnapshot],
+        new_snapshots: dict[int, _ConditionSnapshot],
+    ) -> list[_ComparisonRecord]:
         records = []
         for ref_no in sorted(set(old_snapshots) | set(new_snapshots)):
             old = old_snapshots.get(ref_no)
@@ -344,7 +344,9 @@ class BidComparisonService:
                     rel_tol=0.0,
                     abs_tol=_QUANTITY_COMPARISON_ABS_TOLERANCE,
                 )
-                for old_value, new_value in zip(old.quantities, new.quantities)
+                for old_value, new_value in zip(
+                    old.quantities, new.quantities, strict=False
+                )
             )
             takeoff_count_changed = old.takeoff_count != new.takeoff_count
             visible_count_changed = (
@@ -379,9 +381,9 @@ class BidComparisonService:
         return records
 
     def _aggregate_groups(
-        self, records: List[_ComparisonRecord], page_limit: int
-    ) -> Tuple[List[McpBidComparisonGroupDto], List[str]]:
-        values: Dict[str, _GroupAccumulator] = defaultdict(_GroupAccumulator)
+        self, records: list[_ComparisonRecord], page_limit: int
+    ) -> tuple[list[McpBidComparisonGroupDto], list[str]]:
+        values: dict[str, _GroupAccumulator] = defaultdict(_GroupAccumulator)
         for record in records:
             values[record.group_name].add(record)
         groups = []
@@ -428,15 +430,15 @@ class BidComparisonService:
         group_name: str,
         accumulator: _GroupAccumulator,
         index: int,
-        warnings: List[str],
+        warnings: list[str],
     ) -> McpBidComparisonQuantityDto:
         target_labels = accumulator.new_labels[index]
         old_labels = accumulator.old_labels[index]
         labels = target_labels | old_labels
         selected_label = (
-            sorted(target_labels)[0]
+            min(target_labels)
             if target_labels
-            else (sorted(old_labels)[0] if old_labels else "")
+            else (min(old_labels) if old_labels else "")
         )
         if len(labels) > 1:
             warnings.append(
@@ -479,7 +481,7 @@ class BidComparisonService:
         bid_label: str,
         bid_data: BidLoadResult,
         condition_name_limit: int,
-    ) -> Tuple[Dict[int, Condition], List[McpDuplicateRefNoDto]]:
+    ) -> tuple[dict[int, Condition], list[McpDuplicateRefNoDto]]:
         by_ref_no = defaultdict(list)
         for condition in bid_data.bid_conditions.values():
             by_ref_no[condition.ref_no].append(condition)
@@ -504,11 +506,12 @@ class BidComparisonService:
             duplicates, key=lambda item: (item.bid, item.ref_no)
         )
 
-    def _bounded_warnings(self, warnings: List[str]) -> List[str]:
+    def _bounded_warnings(self, warnings: list[str]) -> list[str]:
         if len(warnings) <= self.MAX_WARNINGS:
             return warnings
-        return warnings[: self.MAX_WARNINGS - 1] + [
+        return [
+            *warnings[: self.MAX_WARNINGS - 1],
             BID_COMPARISON_SERVICE_MESSAGE_ADDITIONAL_WARNINGS_OMITTED.format(
                 count=len(warnings) - self.MAX_WARNINGS + 1
-            )
+            ),
         ]

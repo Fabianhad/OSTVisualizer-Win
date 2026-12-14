@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Optional, Tuple
+
 from ...utils.image_show_mode import SHOW_ORIGINAL, SHOW_OVERLAY
 
-PdfPageSize = Tuple[float, float, str]
+PdfPageSize = tuple[float, float, str]
 
 
 @dataclass
@@ -18,9 +19,9 @@ class CoverSheetPageRow:
     page_index: int
     multi_page_count: int
     revision: int = 0
-    pdf_page_sizes: Optional[Tuple[PdfPageSize, ...]] = None
-    metadata_signature: Optional[Tuple[int, int]] = None
-    pending_metadata_request: Optional[Tuple[int, Tuple[int, int]]] = None
+    pdf_page_sizes: tuple[PdfPageSize, ...] | None = None
+    metadata_signature: tuple[int, int] | None = None
+    pending_metadata_request: tuple[int, tuple[int, int]] | None = None
 
     def replace_image_path(self, path: str) -> None:
         if path == self.image_path:
@@ -44,8 +45,8 @@ class CoverSheetPageRow:
 
     def apply_pdf_metadata(
         self,
-        signature: Optional[Tuple[int, int]],
-        page_sizes: Tuple[PdfPageSize, ...],
+        signature: tuple[int, int] | None,
+        page_sizes: tuple[PdfPageSize, ...],
     ) -> None:
         self.pdf_page_sizes = page_sizes
         self.multi_page_count = len(page_sizes)

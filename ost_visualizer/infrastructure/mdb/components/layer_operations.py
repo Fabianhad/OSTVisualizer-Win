@@ -1,4 +1,7 @@
-from typing import List, Optional
+from ....shared.texts import (
+    LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_AFFECTED,
+    LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_COULD,
+)
 from ...database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
     require_existing_unique_bid_owned_uid_matches,
@@ -8,10 +11,6 @@ from ...database.bid_owned_identity import (
 from ..schema_contract import DEFAULT_LAYER_ROWS
 from .constants import LAYER_REFERENCE_TABLES
 from .identity_allocation import AccessIdentityAllocationMixin
-from ....shared.texts import (
-    LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_AFFECTED,
-    LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_COULD,
-)
 
 BUILT_IN_DEFAULT_LAYER_UIDS = range(1, len(DEFAULT_LAYER_ROWS) + 1)
 
@@ -68,7 +67,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
         layer_uid: str,
         show: bool,
         *,
-        bid_uid: Optional[str] = None,
+        bid_uid: str | None = None,
     ) -> bool:
         show_value = -1 if show else 0
         with self._connection(db_path) as conn:
@@ -108,7 +107,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
 
     def insert_layer(
         self, db_path: str, bid_uid: str, name: str, after_sequence: int
-    ) -> Optional[str]:
+    ) -> str | None:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             self._require_write_columns(schema, "BidLayers", ("UID", "BidUID", "Name"))
@@ -146,7 +145,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
 
     def insert_default_layer(
         self, db_path: str, name: str, after_sequence: int
-    ) -> Optional[str]:
+    ) -> str | None:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             self._require_write_columns(
@@ -292,7 +291,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
         db_path: str,
         bid_uid: str,
         show: bool,
-        layer_uids: Optional[List[str]] = None,
+        layer_uids: list[str] | None = None,
     ) -> bool:
         show_value = -1 if show else 0
         with self._connection(db_path) as conn:
@@ -429,8 +428,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             cursor = conn.cursor()
             require_single_bid_scope_for_uids(cursor, "BidLayers", (layer_uid,))
             cursor.execute(
-                "UPDATE [BidLayers] SET [Name] = ? "
-                f"WHERE {' AND '.join(where_parts)}",
+                f"UPDATE [BidLayers] SET [Name] = ? WHERE {' AND '.join(where_parts)}",
                 name,
                 int(layer_uid),
             )
@@ -470,7 +468,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
         layer_uid_a: str,
         layer_uid_b: str,
         *,
-        bid_uid: Optional[str] = None,
+        bid_uid: str | None = None,
     ) -> bool:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)

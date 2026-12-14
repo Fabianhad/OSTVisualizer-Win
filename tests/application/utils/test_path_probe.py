@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.application.utils import path_probe
 from ost_visualizer.application.utils.path_probe import (
     PathProbeResult,
@@ -70,18 +71,20 @@ class ProbePathStateTests(_ProbeStateFixture):
     def test_not_found_and_invalid_name_errors_stay_missing(self):
         with self.assertNoLogs(LOGGER, "WARNING"):
             for winerror in (2, 3, 21, 123, 1921):
-                with self.subTest(winerror=winerror):
-                    with self.stat_raising(windows_error(winerror)):
-                        self.assertIs(
-                            probe_path(SHARE_PDF).state, PathProbeState.MISSING
-                        )
+                with (
+                    self.subTest(winerror=winerror),
+                    self.stat_raising(windows_error(winerror)),
+                ):
+                    self.assertIs(probe_path(SHARE_PDF).state, PathProbeState.MISSING)
             for error in (
                 FileNotFoundError(2, "gone"),
                 NotADirectoryError(20, "not a folder"),
             ):
-                with self.subTest(error=type(error).__name__):
-                    with self.stat_raising(error):
-                        self.assertIs(probe_path("x.pdf").state, PathProbeState.MISSING)
+                with (
+                    self.subTest(error=type(error).__name__),
+                    self.stat_raising(error),
+                ):
+                    self.assertIs(probe_path("x.pdf").state, PathProbeState.MISSING)
 
     def test_network_and_permission_failures_are_inaccessible_with_a_reason(self):
         expected = {
@@ -132,9 +135,11 @@ class ProbePathStateTests(_ProbeStateFixture):
                 self.assertEqual(result.reason, reason)
 
     def test_unexpected_exceptions_never_escape(self):
-        with self.stat_raising(RuntimeError("driver bug")):
-            with self.assertLogs(LOGGER, "WARNING"):
-                result = probe_path(SHARE_PDF)
+        with (
+            self.stat_raising(RuntimeError("driver bug")),
+            self.assertLogs(LOGGER, "WARNING"),
+        ):
+            result = probe_path(SHARE_PDF)
         self.assertEqual(
             result,
             PathProbeResult(
@@ -142,9 +147,11 @@ class ProbePathStateTests(_ProbeStateFixture):
                 reason="Cannot access the file: RuntimeError",
             ),
         )
-        with self.stat_raising(KeyboardInterrupt()):
-            with self.assertRaises(KeyboardInterrupt):
-                probe_path(SHARE_PDF)
+        with (
+            self.stat_raising(KeyboardInterrupt()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            probe_path(SHARE_PDF)
 
     def test_reason_names_the_server_drive_or_a_generic_location(self):
         for path, location in (
@@ -191,17 +198,21 @@ class ProbePathStateTests(_ProbeStateFixture):
 
 class ProbePathLoggingTests(_ProbeStateFixture):
     def test_an_inaccessible_path_is_logged_once_until_it_recovers(self):
-        with self.stat_raising(windows_error(1326)):
-            with self.assertLogs(LOGGER, "WARNING") as logs:
-                for _attempt in range(3):
-                    probe_path(SHARE_PDF)
-                probe_path(SHARE_PDF.replace("S-100.pdf", "s-100.PDF"))
+        with (
+            self.stat_raising(windows_error(1326)),
+            self.assertLogs(LOGGER, "WARNING") as logs,
+        ):
+            for _attempt in range(3):
+                probe_path(SHARE_PDF)
+            probe_path(SHARE_PDF.replace("S-100.pdf", "s-100.PDF"))
         self.assertEqual(
             logs.output,
             [
-                f"WARNING:{LOGGER}:Cannot access {SHARE_PDF} (WinError 1326): Cannot "
-                "access the file: the network credentials for \\\\AC-SERVER were "
-                "rejected."
+                (
+                    f"WARNING:{LOGGER}:Cannot access {SHARE_PDF} (WinError 1326): Cannot "
+                    "access the file: the network credentials for \\\\AC-SERVER were "
+                    "rejected."
+                )
             ],
         )
         self.assertEqual(
@@ -209,42 +220,54 @@ class ProbePathLoggingTests(_ProbeStateFixture):
             "Cannot access the file: the network credentials for \\\\AC-SERVER were "
             "rejected.",
         )
-        with self.stat_raising(windows_error(53)):
-            with self.assertLogs(LOGGER, "WARNING") as changed:
-                probe_path(SHARE_PDF)
+        with (
+            self.stat_raising(windows_error(53)),
+            self.assertLogs(LOGGER, "WARNING") as changed,
+        ):
+            probe_path(SHARE_PDF)
         self.assertEqual(len(changed.records), 1)
-        with patch.object(
-            path_probe, "_stat_file", return_value=os.stat(__file__)
-        ), self.assertNoLogs(LOGGER, "WARNING"):
+        with (
+            patch.object(path_probe, "_stat_file", return_value=os.stat(__file__)),
+            self.assertNoLogs(LOGGER, "WARNING"),
+        ):
             self.assertIs(probe_path(SHARE_PDF).state, PathProbeState.EXISTS)
         self.assertEqual(known_inaccessible_reason(SHARE_PDF), "")
-        with self.stat_raising(windows_error(1326)):
-            with self.assertLogs(LOGGER, "WARNING") as again:
-                probe_path(SHARE_PDF)
+        with (
+            self.stat_raising(windows_error(1326)),
+            self.assertLogs(LOGGER, "WARNING") as again,
+        ):
+            probe_path(SHARE_PDF)
         self.assertEqual(len(again.records), 1)
         with self.stat_raising(windows_error(2)):
             self.assertIs(probe_path(SHARE_PDF).state, PathProbeState.MISSING)
         self.assertEqual(known_inaccessible_reason(SHARE_PDF), "")
 
     def test_non_windows_errors_are_logged_with_their_type(self):
-        with self.stat_raising(OSError(errno.EIO, "Input/output error")):
-            with self.assertLogs(LOGGER, "WARNING") as logs:
-                probe_path("x.pdf")
+        with (
+            self.stat_raising(OSError(errno.EIO, "Input/output error")),
+            self.assertLogs(LOGGER, "WARNING") as logs,
+        ):
+            probe_path("x.pdf")
         self.assertEqual(
             logs.output,
             [
-                f"WARNING:{LOGGER}:Cannot access x.pdf (OSError): Cannot access the "
-                "file: Input/output error"
+                (
+                    f"WARNING:{LOGGER}:Cannot access x.pdf (OSError): Cannot access the "
+                    "file: Input/output error"
+                )
             ],
         )
 
     def test_known_reasons_are_bounded_and_need_no_file_access(self):
-        with patch.object(path_probe, "_MAX_KNOWN_INACCESSIBLE_PATHS", 2):
-            with self.stat_raising(windows_error(1326)), self.assertLogs(LOGGER):
-                for name in ("a.pdf", "b.pdf", "c.pdf"):
-                    probe_path(name)
-                probe_path("b.pdf")
-                probe_path("d.pdf")
+        with (
+            patch.object(path_probe, "_MAX_KNOWN_INACCESSIBLE_PATHS", 2),
+            self.stat_raising(windows_error(1326)),
+            self.assertLogs(LOGGER),
+        ):
+            for name in ("a.pdf", "b.pdf", "c.pdf"):
+                probe_path(name)
+            probe_path("b.pdf")
+            probe_path("d.pdf")
         with patch.object(
             path_probe, "_stat_file", side_effect=AssertionError("no file access")
         ):

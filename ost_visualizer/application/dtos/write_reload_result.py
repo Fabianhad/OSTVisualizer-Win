@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 
 @dataclass
@@ -7,8 +6,8 @@ class WriteReloadResult:
     value: object = None
     write_success: bool = False
     reload_success: bool = False
-    failure_reason: Optional[str] = None
-    blocked_uids: List[str] = field(default_factory=list)
+    failure_reason: str | None = None
+    blocked_uids: list[str] = field(default_factory=list)
     user_message: str = field(default="", repr=False)
 
     @property

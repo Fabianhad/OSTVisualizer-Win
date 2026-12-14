@@ -1,5 +1,6 @@
 import unittest
 import uuid
+
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
     HardwareIdentitySource,
@@ -47,9 +48,11 @@ class HwidV1Tests(unittest.TestCase):
             (HWID_VERSION, HardwareIdentitySource.SMBIOS_SYSTEM_UUID, "not-a-uuid"),
             (HWID_VERSION, HardwareIdentitySource.SMBIOS_SYSTEM_UUID, None),
         ):
-            with self.subTest(identity_args=identity_args):
-                with self.assertRaises(ValueError):
-                    MachineIdentity(*identity_args)
+            with (
+                self.subTest(identity_args=identity_args),
+                self.assertRaises(ValueError),
+            ):
+                MachineIdentity(*identity_args)
 
 
 class MachineIdentityContractTests(unittest.TestCase):
@@ -147,11 +150,13 @@ class MachineIdentityContractTests(unittest.TestCase):
             "03000200-0400-0500-0006-000700080009",
             "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF",
         ):
-            with self.subTest(generic=generic):
-                with self.assertRaises(ValueError):
-                    MachineIdentity.create(
-                        HardwareIdentitySource.SMBIOS_SYSTEM_UUID, uuid.UUID(generic)
-                    )
+            with (
+                self.subTest(generic=generic),
+                self.assertRaises(ValueError),
+            ):
+                MachineIdentity.create(
+                    HardwareIdentitySource.SMBIOS_SYSTEM_UUID, uuid.UUID(generic)
+                )
         from ost_visualizer.domain.services.hardware_identity import (
             is_usable_identity_uuid,
         )

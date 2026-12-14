@@ -1,20 +1,21 @@
-from PySide6 import QtCore, QtGui, QtWidgets
+import os
+import unittest
+from types import SimpleNamespace
+
+from PySide6 import QtWidgets
+
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
+from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
 )
-from ost_visualizer.presentation.components.page_combo import PageComboBox
-from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
-from ost_visualizer.domain.entities.bid import Bid
-from types import SimpleNamespace
-import unittest
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtWidgets
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -74,7 +75,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
         selected = {"bid_ref": BidRef("db.mdb", "bid-1")}
         ui_state = SimpleNamespace(get_selected_bid_ref=lambda: selected["bid_ref"])
         project_data = SimpleNamespace(
-            get_bid_layer_snapshot=lambda: [],
+            get_bid_layer_snapshot=list,
             get_layer_uids_in_use=lambda: set(),
             set_bid_layer_visibility=lambda layers: visibility_calls.append(
                 list(layers)
@@ -339,7 +340,7 @@ class SidebarQuantityProjectionTests(unittest.TestCase):
 
         def compute_quantities(page_uids, only_condition_uids=None):
             quantity_calls.append((list(page_uids), set(only_condition_uids or [])))
-            return {uid: (3.0, 0.0, 0.0) for uid in only_condition_uids or []}
+            return dict.fromkeys(only_condition_uids or [], (3.0, 0.0, 0.0))
 
         project_data = SimpleNamespace(
             get_selected_page_uids=lambda: ["p1"],

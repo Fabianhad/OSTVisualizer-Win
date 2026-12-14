@@ -1,0 +1,151 @@
+required-version = "==0.17.3"
+target-version = "py311"
+line-length = 88
+src = [".", "ost_visualizer", "tests", "tools", "sql_server/python"]
+extend-exclude = [
+    "./build",
+    "dist_visualizer",
+    "dist_mcp",
+    "dist_takeoff_mcp",
+    "cpp_extensions/build",
+    "cpp_extensions/vendor",
+    "cpp_extensions/pdfium",
+    "cpp_extensions/qpdf*",
+    "venv",
+    ".venv",
+    "__pycache__",
+    ".claude",
+    "ostv_corpus",
+    "scratch",
+    "scratchpad",
+]
+
+[format]
+line-ending = "auto"
+
+[lint]
+# Families measured with --select ALL and left out:
+# PT (73417): the suite is unittest, not pytest.
+# ANN (57517) and D (34690): annotation and docstring requirements; the code is documented in AGENTS.md and kept comment-free.
+# SLF (34807): tests reach private members of the unit under test on purpose.
+# COM (29289): COM812 conflicts with the formatter.
+# FBT (8530): boolean parameters mirror Qt and Access APIs and their keyword call sites.
+# TID (6482): TID252 bans the package-relative imports the layered packages use.
+# ARG (2173, 2108 in tests): Qt virtual overrides, interface implementations and test doubles keep the full signature.
+# CPY (1570): no copyright header convention.
+# EM (1566): exception messages are text constants passed directly (see TRY003).
+# C90 (868): complexity limits, same reason as PLR0912.
+# N (686): Qt camelCase overrides and Access column names.
+# INP (685): ost_visualizer packages are namespace packages by design (check_architecture "Package layout").
+# PTH (447): os.path on string paths shared with Access, Qt and native APIs.
+# BLE (144): broad excepts at UI, thread and native boundaries that must not crash the app.
+# DTZ (63): naive local times are what Access stores and the user sees.
+# ICN, PYI, G, FLY, LOG, SLOT (47 together): not in the agreed family list; candidates for a later round.
+select = [
+    "A",
+    "B",
+    "C4",
+    "E",
+    "ERA",
+    "F",
+    "FURB",
+    "I",
+    "ISC",
+    "PERF",
+    "PGH",
+    "PIE",
+    "PL",
+    "RET",
+    "RSE",
+    "RUF",
+    "S",
+    "SIM",
+    "T20",
+    "TC",
+    "TRY",
+    "UP",
+    "W",
+]
+ignore = [
+    # E501 (3732): the formatter owns line length; what remains is long strings and URLs.
+    "E501",
+    # ISC001 (3): conflicts with the formatter, which joins implicit concatenations.
+    "ISC001",
+    # PLR0911/0912/0913/0915/0917 (1661): branch, argument and statement counts; meeting them is a redesign.
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "PLR0917",
+    # PLR2004 (912): tests compare literal expected values; format limits (65535, 0x7F) read best as literals.
+    "PLR2004",
+    # PLC0415 (1400): imports inside functions are deliberate (startup time, optional native modules, Qt ordering, per-test isolation).
+    "PLC0415",
+    # PLW0603 (10): module-level singletons by design (crash log stream, theme, ole32 handle, check caches).
+    "PLW0603",
+    # PLW0108 (377): lambda: obj.method() resolves the method at call time; passing the bound method would capture it at wiring time.
+    "PLW0108",
+    # TRY003 (1439): messages are constants from the texts modules (AGENTS.md); one exception class per message would add nothing.
+    "TRY003",
+    # TRY004 (27): switching ValueError to TypeError changes the exception callers and tests catch.
+    "TRY004",
+    # TRY300 (28): moving the return to else lets an exception raised by the return expression escape the handler.
+    "TRY300",
+    # TRY301 (59): raising inside try is how these handlers route validation failures to one cleanup path.
+    "TRY301",
+    # TRY400 (30): these errors are logged on purpose without a traceback (tools/log_text_baseline.json pins log texts).
+    "TRY400",
+    # TRY401 (27): removing the exception from logger.exception changes pinned log texts.
+    "TRY401",
+    # UP042 (28): StrEnum changes str() and format() of members from "Cls.MEMBER" to the value.
+    "UP042",
+    # RUF001 (85): user-facing texts use typographic characters (x, en dash, ellipsis) on purpose.
+    "RUF001",
+    # RUF046 (48): round() of a numpy scalar returns a numpy float, so int() is not redundant.
+    "RUF046",
+    # S101 (18): assert is the failure signal inside unittest doubles; two production asserts narrow types.
+    "S101",
+    # S102/S307 (3): tests compile and run instrumented source on purpose.
+    "S102",
+    "S307",
+    # S105/S106 (96): test fixture passwords and constant names such as TOKEN_CLOSED, not secrets.
+    "S105",
+    "S106",
+    # S108 (4): POSIX path literals in path-handling test data, no temp file is created.
+    "S108",
+    # S110/S112 (5): best-effort fallbacks inside the message box and Qt teardown that must not log or raise.
+    "S110",
+    "S112",
+    # S310 (4): urlopen on the fixed HTTPS license and update endpoints.
+    "S310",
+    # S311 (48): random for test data and sampling, not for security.
+    "S311",
+    # S314 (48): XML parsing of files the app or the test generated.
+    "S314",
+    # S603/S607 (62): subprocess with fixed argument lists for known executables, never shell=True.
+    "S603",
+    "S607",
+    # S608 (336): SQL text from schema identifiers in code; values are always bound parameters.
+    "S608",
+    # TC001/TC002/TC003 (266): typing.get_type_hints must resolve every annotation (test_interface_contracts compares hints); moving these imports under TYPE_CHECKING left 89 of 99 modules unresolvable.
+    "TC001",
+    "TC002",
+    "TC003",
+    # SIM112 (6): Windows variable names (ProgramData, SystemDrive) as Windows spells them; os.environ is case-insensitive there.
+    "SIM112",
+    # T201 (74): tools and the SQL admin CLI print their output by design.
+    "T201",
+]
+
+[lint.isort]
+known-first-party = ["ost_visualizer", "tests", "tools", "ostv_sql_admin"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+combine-as-imports = true
+order-by-type = true
+split-on-trailing-comma = true
+
+[lint.flake8-bugbear]
+extend-immutable-calls = [
+    "ost_visualizer.domain.entities.identity_refs.BidRef",
+    "ost_visualizer.domain.entities.ai_changeset.ProposedScale",
+]

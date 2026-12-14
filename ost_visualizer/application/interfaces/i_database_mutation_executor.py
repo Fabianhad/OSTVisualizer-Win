@@ -1,5 +1,8 @@
 from __future__ import annotations
-from typing import Callable, Protocol, Sequence, TypeVar
+
+from collections.abc import Callable, Sequence
+from typing import Protocol, TypeVar
+
 from ..dtos.collaboration_dtos import (
     ChangeOperation,
     DatabaseMutationRequest,
@@ -21,6 +24,8 @@ class IMutationRecorder(Protocol):
         changed_fields: tuple[str, ...] = (),
         payload: str = "",
     ) -> None: ...
+
+
 class IDatabaseMutationExecutor(Protocol):
     def verify_takeoff_reassignment(
         self,

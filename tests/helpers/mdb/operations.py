@@ -1,35 +1,8 @@
 import logging
-import sqlite3
-import subprocess
-import tempfile
-import threading
-import unittest
 from contextlib import contextmanager
-from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
-from unittest.mock import Mock, patch
+
 import pyodbc
-from ost_visualizer.application.dtos.create_condition_spec_dto import (
-    CreateConditionSpec,
-)
-from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-    InsertAnnotationSpec,
-)
-from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.application.dtos.update_condition_dto import UpdateConditionDto
-from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
-from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_LINEAR_LENGTH,
-    UOM_EACH,
-    UOM_LINEAR_FEET,
-    UOM_M,
-)
-from ost_visualizer.infrastructure import providers
-from ost_visualizer.infrastructure.database.bid_owned_identity import (
-    require_single_bid_scope_for_uids,
-)
-from ost_visualizer.infrastructure.mdb import database_creator
+
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )
@@ -45,9 +18,6 @@ from ost_visualizer.infrastructure.mdb.components.condition_folder_operations im
 from ost_visualizer.infrastructure.mdb.components.condition_operations import (
     ConditionOperationsMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    TAKEOFF_REFERENCE_TABLES,
-)
 from ost_visualizer.infrastructure.mdb.components.layer_operations import (
     LayerOperationsMixin,
 )
@@ -60,18 +30,10 @@ from ost_visualizer.infrastructure.mdb.components.project_operations import (
 from ost_visualizer.infrastructure.mdb.components.settings_operations import (
     SettingsOperationsMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.settings_reader import (
-    SettingsReaderMixin,
-)
 from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
     TakeoffOperationsMixin,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
-from ost_visualizer.infrastructure.services.license_validation_scheduler import (
-    LicenseValidationScheduler,
-)
 
 
 class _SqliteCursorWrapper:
@@ -138,7 +100,7 @@ class _SqliteRow:
     def __init__(self, columns, values):
         self._columns = list(columns)
         self._values = tuple(values)
-        self._by_name = dict(zip(self._columns, self._values))
+        self._by_name = dict(zip(self._columns, self._values, strict=False))
 
     def __getitem__(self, index):
         return self._values[index]

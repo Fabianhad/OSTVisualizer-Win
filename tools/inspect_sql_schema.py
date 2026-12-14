@@ -4,6 +4,7 @@ in the generated inventory, command-line arguments, or error text.
 """
 
 from __future__ import annotations
+
 import argparse
 import dataclasses
 import json
@@ -11,16 +12,15 @@ import os
 import sys
 from pathlib import Path
 
-REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
-if str(REPOSITORY_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPOSITORY_ROOT))
+if str(Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.infrastructure.sql.errors import SqlInfrastructureError
-from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
 
 

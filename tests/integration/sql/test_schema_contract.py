@@ -54,7 +54,7 @@ class SchemaContractDatabaseDescriptorTests(unittest.TestCase):
                     for line in create_statements[table.name].splitlines()[1:-1]
                 ]
                 self.assertEqual(len(lines), len(table.columns))
-                for column, line in zip(table.columns, lines):
+                for column, line in zip(table.columns, lines, strict=False):
                     sql_type = _expected_sql_type(column.access_type)
                     expected = f"[{column.name}] {sql_type}"
                     expected += " NOT NULL" if column.required else " NULL"

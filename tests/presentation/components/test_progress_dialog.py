@@ -1,19 +1,31 @@
 import os
 import threading
 import unittest
-from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
+import weakref
+from unittest.mock import patch
+
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete, isValid
+
+from ost_visualizer.presentation.components import (
+    progress_dialog as progress_dialog_module,
+)
+from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
+from ost_visualizer.presentation.config import RELAXED_MARGINS, RELAXED_SPACING
+from ost_visualizer.presentation.texts import (
+    PROGRESS_DIALOG_LABEL_DUPLICATING,
+    PROGRESS_DIALOG_LABEL_IMPORTING,
+    PROGRESS_DIALOG_LABEL_PROCESSING,
+    PROGRESS_DIALOG_TITLE_WORKING,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
 from ost_visualizer.presentation.components.progress_dialog import (
-    ProgressDialog,
     ProgressReporter,
 )
-from PySide6 import QtCore, QtWidgets
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
     _painted_x_bounds as _dialog_lifecycle_support__painted_x_bounds,
@@ -202,8 +214,8 @@ class DialogLifecycleTests(unittest.TestCase):
                 dialog._thread = None
                 dialog._result = None
                 dialog._error = None
-                dialog.accept = lambda: outcomes.append("accepted")
-                dialog.reject = lambda: outcomes.append("rejected")
+                dialog.accept = lambda *, outcomes=outcomes: outcomes.append("accepted")
+                dialog.reject = lambda *, outcomes=outcomes: outcomes.append("rejected")
                 ProgressDialog._on_finished(dialog, result, error)
                 self.assertEqual(outcomes, [expected])
                 self.assertEqual(dialog.result, result)
@@ -420,18 +432,7 @@ class DialogLifecycleTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Second-pass (W3-IMPORTDLG): ProgressDialog, its worker thread and busy bar.
 # ---------------------------------------------------------------------------
-import weakref
-from unittest.mock import patch
-from ost_visualizer.presentation.components import (
-    progress_dialog as progress_dialog_module,
-)
-from ost_visualizer.presentation.config import RELAXED_MARGINS, RELAXED_SPACING
-from ost_visualizer.presentation.texts import (
-    PROGRESS_DIALOG_LABEL_DUPLICATING,
-    PROGRESS_DIALOG_LABEL_IMPORTING,
-    PROGRESS_DIALOG_LABEL_PROCESSING,
-    PROGRESS_DIALOG_TITLE_WORKING,
-)
+
 
 _PROGRESS_LOGGER = "ost_visualizer.presentation.components.progress_dialog"
 
@@ -639,7 +640,7 @@ class ProgressDialogContractTests(unittest.TestCase):
             with self.subTest(thread=with_thread, reporter=with_reporter):
                 reporter = ProgressReporter() if with_reporter else None
                 dialog = self._dialog("a.ost", lambda: True, reporter=reporter)
-                patcher, created = self._doubles()
+                patcher, _created = self._doubles()
                 if with_thread:
                     with patcher:
                         dialog._start()
@@ -877,7 +878,7 @@ class WorkerThreadContractTests(unittest.TestCase):
             pass
 
         def fn():
-            raise Stop()
+            raise Stop
 
         thread = progress_dialog_module._WorkerThread(fn)
         reported = []
@@ -1087,7 +1088,6 @@ class ProgressDialogThreadingContractTests(unittest.TestCase):
 
 class ProgressFrameWordingTests(unittest.TestCase):
     def test_every_frame_shows_the_step_as_a_value_after_its_operation(self):
-        import re
         from ost_visualizer.presentation import texts
 
         frames = {

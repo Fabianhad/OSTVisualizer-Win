@@ -1,24 +1,29 @@
-from tests.helpers.sql.strict_sql_fakes import (
-    StrictLeaseProxy,
-    strict_cursor,
-    strict_manager,
-)
-import contextlib
+import json
 import os
+import re
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
+
 import pyodbc
+
+from ost_visualizer.application.interfaces.i_sql_database_creator import (
+    SqlDatabaseCreationResult,
+    SqlDatabaseRuntimeCredentials,
+)
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
+    SqlAuthenticationMode,
     SqlServerDatabaseLocation,
-    credential_target_for,
+    validate_sql_database_creation_name,
 )
 from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
-    SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
+    SQL_CLIENT_PROTECTED_OSTV_TABLES,
+)
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionManager,
+    SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.database_creator import (
     SqlDatabaseCreator,
@@ -29,83 +34,9 @@ from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorDetails,
     SqlInfrastructureError,
 )
-from ost_visualizer.infrastructure.sql.schema_inspector import (
-    SqlSchemaInspector,
-    SqlSchemaInventory,
-)
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_validator import (
     SqlSchemaValidationReport,
-    SqlSchemaValidator,
-)
-from tests.helpers.sql.cleanup_support import (
-    _CreationCursor as _cleanup_support__CreationCursor,
-    _CreationLease as _cleanup_support__CreationLease,
-    _CreationManager as _cleanup_support__CreationManager,
-    _empty_inventory as _cleanup_support__empty_inventory,
-)
-import json
-from contextlib import contextmanager
-from dataclasses import replace
-from unittest.mock import Mock, patch
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    SqlDatabaseCreationResult,
-    SqlDatabaseRuntimeCredentials,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
-)
-from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DIRECT_WRITE_TABLES,
-    SQL_CLIENT_PROTECTED_OSTV_TABLES,
-    require_sql_client_editability,
-)
-from ost_visualizer.infrastructure.sql.client_provisioning import (
-    SqlAuthenticatedClient,
-    authenticate_runtime_client,
-    provision_runtime_client,
-    verify_runtime_client,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionManager,
-    SqlConnectionRequest,
-)
-from ost_visualizer.infrastructure.sql.database_creator import SqlDatabaseCreator
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from tests.helpers.sql.creation_handoff_support import (
-    _CLIENT as _creation_handoff_support__CLIENT,
-    _CREATOR as _creation_handoff_support__CREATOR,
-    _Connections as _creation_handoff_support__Connections,
-    _GUID as _creation_handoff_support__GUID,
-    _Lease as _creation_handoff_support__Lease,
-    _RUNTIME as _creation_handoff_support__RUNTIME,
-    _snapshot as _creation_handoff_support__snapshot,
-)
-import re
-from tests.helpers.sql.creation_handoff_support import (
-    _CREATOR as _creation_handoff_support__CREATOR,
-    _Connections as _creation_handoff_support__Connections,
-    _Lease as _creation_handoff_support__Lease,
-    _RUNTIME as _creation_handoff_support__RUNTIME,
-    _error as _creation_handoff_support__error,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    validate_sql_database_creation_name,
-)
-from ost_visualizer.infrastructure.sql.errors import SqlInfrastructureError
-from tests.helpers.sql.creation_handoff_support import (
-    _CLIENT,
-    _CREATOR,
-    _GUID,
-    _RUNTIME,
-    _Connections,
-    _error,
-    _snapshot,
 )
 from ost_visualizer.shared.texts import (
     DATABASE_CREATOR_LABEL_AUTHENTICATING_APPLICATION_USER,
@@ -115,6 +46,34 @@ from ost_visualizer.shared.texts import (
     DATABASE_CREATOR_LABEL_PROVISIONING_APPLICATION_USER,
     DATABASE_CREATOR_LABEL_VERIFYING_RUNTIME_PERMISSIONS,
     DATABASE_CREATOR_MESSAGE_THE_NORMAL_USE_CONNECTION_COULD_NOT,
+)
+from tests.helpers.sql.cleanup_support import (
+    _CreationCursor as _cleanup_support__CreationCursor,
+    _CreationManager as _cleanup_support__CreationManager,
+    _empty_inventory as _cleanup_support__empty_inventory,
+)
+from tests.helpers.sql.creation_handoff_support import (
+    _CLIENT,
+    _CLIENT as _creation_handoff_support__CLIENT,
+    _CREATOR,
+    _CREATOR as _creation_handoff_support__CREATOR,
+    _GUID,
+    _GUID as _creation_handoff_support__GUID,
+    _RUNTIME,
+    _RUNTIME as _creation_handoff_support__RUNTIME,
+    _Connections,
+    _Connections as _creation_handoff_support__Connections,
+    _error,
+    _error as _creation_handoff_support__error,
+    _snapshot,
+    _snapshot as _creation_handoff_support__snapshot,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    Reply,
+    StrictSqlServer,
+    applock_rules,
+    sql_server_error,
+    strict_manager,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -175,8 +134,8 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
     def test_schema_validation_failure_rolls_back_before_commit(self):
         manager = _cleanup_support__CreationManager()
         creator = SqlDatabaseCreator(strict_manager(manager))
-        creator._inspector.inspect_connection = (
-            lambda _connection: _cleanup_support__empty_inventory()
+        creator._inspector.inspect_connection = lambda _connection: (
+            _cleanup_support__empty_inventory()
         )
         with self.assertRaisesRegex(
             SqlInfrastructureError, "initialization validation failed"
@@ -200,8 +159,8 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
     def test_failed_creator_does_not_disable_tracking_owned_by_another_creator(self):
         manager = _cleanup_support__CreationManager()
         creator = SqlDatabaseCreator(strict_manager(manager))
-        creator._inspector.inspect_connection = (
-            lambda _connection: _cleanup_support__empty_inventory()
+        creator._inspector.inspect_connection = lambda _connection: (
+            _cleanup_support__empty_inventory()
         )
         with self.assertRaisesRegex(SqlInfrastructureError, "validation failed"):
             creator.initialize_blank_database(
@@ -249,12 +208,12 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
             ),
             patch.object(creator, "_disable_database_change_tracking") as disable_ct,
             patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaisesRegex(RuntimeError, "initialization failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "initialization failed"):
-                creator.initialize_blank_database(
-                    location,
-                    application_version="test",
-                )
+            creator.initialize_blank_database(
+                location,
+                application_version="test",
+            )
         self.assertEqual(manager.lease.commits, 0)
         self.assertEqual(manager.lease.rollbacks, 1)
         disable_ct.assert_called_once_with(location, "")
@@ -279,12 +238,12 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
             ),
             patch.object(creator, "_disable_database_change_tracking") as disable_ct,
             patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaisesRegex(RuntimeError, "initialization failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "initialization failed"):
-                creator.initialize_blank_database(
-                    location,
-                    application_version="test",
-                )
+            creator.initialize_blank_database(
+                location,
+                application_version="test",
+            )
         self.assertEqual(manager.lease.rollbacks, 1)
         disable_ct.assert_not_called()
         disable_snapshot.assert_not_called()
@@ -308,9 +267,9 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
                 side_effect=cleanup_error,
             ),
             patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaises(SqlInfrastructureError) as raised,
         ):
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                creator.initialize_blank_database(location, application_version="test")
+            creator.initialize_blank_database(location, application_version="test")
         # The enabling failure is the primary error; snapshot cleanup still ran.
         self.assertIs(raised.exception, cleanup_error)
         disable_snapshot.assert_called_once_with(location, "")
@@ -340,12 +299,12 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
                 ),
             ),
             patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaises(RuntimeError) as raised,
         ):
-            with self.assertRaises(RuntimeError) as raised:
-                creator.initialize_blank_database(
-                    location,
-                    application_version="test",
-                )
+            creator.initialize_blank_database(
+                location,
+                application_version="test",
+            )
         self.assertIs(raised.exception, original)
         self.assertTrue(
             any(
@@ -404,11 +363,13 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
         location = SqlServerDatabaseLocation(
             server="localhost", database="OSTV_TEST_AUDIT"
         )
-        with patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot:
-            with self.assertRaisesRegex(
+        with (
+            patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaisesRegex(
                 SqlInfrastructureError, "snapshot isolation could not be enabled"
-            ) as raised:
-                creator._ensure_snapshot_isolation(location, "")
+            ) as raised,
+        ):
+            creator._ensure_snapshot_isolation(location, "")
         self.assertEqual(raised.exception.details.code, SqlErrorCode.SCHEMA_MISMATCH)
         self.assertEqual(
             sum(
@@ -439,9 +400,11 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
         location = SqlServerDatabaseLocation(
             server="localhost", database="OSTV_TEST_AUDIT"
         )
-        with patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot:
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                creator._ensure_snapshot_isolation(location, "")
+        with (
+            patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            creator._ensure_snapshot_isolation(location, "")
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         disable_snapshot.assert_called_once_with(location, "")
 
@@ -473,11 +436,13 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
                 "snapshot cleanup failed",
             )
         )
-        with patch.object(
-            creator, "_disable_snapshot_isolation", side_effect=cleanup_error
+        with (
+            patch.object(
+                creator, "_disable_snapshot_isolation", side_effect=cleanup_error
+            ),
+            self.assertRaises(SqlInfrastructureError) as raised,
         ):
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                creator._ensure_snapshot_isolation(location, "")
+            creator._ensure_snapshot_isolation(location, "")
         self.assertIn("could not be enabled", str(raised.exception))
         self.assertTrue(
             any(
@@ -555,8 +520,8 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
     def test_schema_creation_rolls_back_failed_canonical_validation(self):
         manager = _cleanup_support__CreationManager()
         creator = SqlDatabaseCreator(strict_manager(manager))
-        creator._inspector.inspect_connection = (
-            lambda _connection: _cleanup_support__empty_inventory()
+        creator._inspector.inspect_connection = lambda _connection: (
+            _cleanup_support__empty_inventory()
         )
         creator._validator.validate = lambda _inventory: SqlSchemaValidationReport(
             ("ostv.SchemaMigrations.Checksum",),
@@ -614,11 +579,11 @@ class DatabaseCreatorPreconditionTests(unittest.TestCase):
 
     def test_database_populated_after_preflight_is_rejected_inside_the_lock(self):
         creator, manager = self._creator(table_count=2)
-        with patch.object(creator, "_validate_blank_candidate"):
-            with self.assertRaisesRegex(SqlInfrastructureError, "not blank"):
-                creator.initialize_blank_database(
-                    self.LOCATION, application_version="test"
-                )
+        with (
+            patch.object(creator, "_validate_blank_candidate"),
+            self.assertRaisesRegex(SqlInfrastructureError, "not blank"),
+        ):
+            creator.initialize_blank_database(self.LOCATION, application_version="test")
         executed = manager.lease.cursor_value.executed
         self.assertTrue(any("sp_getapplock" in sql for sql in executed))
         self.assertFalse(any(sql.startswith("CREATE") for sql in executed))
@@ -632,12 +597,11 @@ class DatabaseCreatorPreconditionTests(unittest.TestCase):
 
         creator = SqlDatabaseCreator(_NeverConnects())
         for name in ("", "master", "x" * 76):
-            with self.subTest(name=name):
-                with self.assertRaises(ValueError):
-                    creator.initialize_blank_database(
-                        SqlServerDatabaseLocation(server="localhost", database=name),
-                        application_version="test",
-                    )
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                creator.initialize_blank_database(
+                    SqlServerDatabaseLocation(server="localhost", database=name),
+                    application_version="test",
+                )
 
     def test_change_tracking_is_enabled_with_canonical_retention_when_absent(self):
         creator, manager = self._creator(tracking_row=None)
@@ -694,9 +658,11 @@ class DatabaseCreatorPreconditionTests(unittest.TestCase):
         manager = _cleanup_support__CreationManager()
         manager.lease.cursor_value = _NoRowCursor()
         creator = SqlDatabaseCreator(strict_manager(manager))
-        with patch.object(creator, "_disable_snapshot_isolation") as disable:
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                creator._ensure_snapshot_isolation(self.LOCATION, "")
+        with (
+            patch.object(creator, "_disable_snapshot_isolation") as disable,
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            creator._ensure_snapshot_isolation(self.LOCATION, "")
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         # Nothing was enabled by this call, so nothing is rolled back.
         disable.assert_not_called()
@@ -954,7 +920,7 @@ class DatabaseCreatorCreationPermissionAndNameTests(unittest.TestCase):
             connections = _creation_handoff_support__Connections([])
             lease = connections.leases[0]
 
-            def permission_row():
+            def permission_row(*, grant=grant, lease=lease):
                 sql = lease.statements[-1][0]
                 condition = re.search(
                     r"CASE WHEN (.*) THEN 1 ELSE 0 END, SUSER_SID\(\)", sql
@@ -1016,7 +982,7 @@ class DatabaseCreatorCreationServerBoundaryTests(unittest.TestCase):
                 elif boundary == "create":
                     execute = connections.leases[2].execute
 
-                    def fail_create(statement, *parameters):
+                    def fail_create(statement, *parameters, execute=execute):
                         execute(statement, *parameters)
                         if statement.startswith("CREATE DATABASE "):
                             raise _error()
@@ -1200,15 +1166,6 @@ class DatabaseCreatorCreationServerBoundaryTests(unittest.TestCase):
                 validate_sql_database_creation_name(name)
 
 
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    Reply,
-    StrictSqlServer,
-    StrictSqlViolation,
-    applock_rules,
-    sql_server_error,
-)
-
-
 class _StrictCreationServer(StrictSqlServer):
     """Strict model of the server statements database creation issues.
     Database options start disabled and flip when the ALTER DATABASE statement
@@ -1350,13 +1307,13 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
                     tracking=(7, "DAYS", 1) if preexisting else None,
                 )
                 creator = self._creator(server, valid=False)
-                with server.patched():
-                    with self.assertRaisesRegex(
-                        SqlInfrastructureError, "validation failed"
-                    ):
-                        creator.initialize_blank_database(
-                            self.LOCATION, application_version="1.0"
-                        )
+                with (
+                    server.patched(),
+                    self.assertRaisesRegex(SqlInfrastructureError, "validation failed"),
+                ):
+                    creator.initialize_blank_database(
+                        self.LOCATION, application_version="1.0"
+                    )
                 schema = next(
                     c
                     for c in server.connections
@@ -1375,11 +1332,11 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
         server = _StrictCreationServer()
         server.fail("rollback", sql_server_error("08S01", "Communication link failure"))
         creator = self._creator(server, valid=False)
-        with server.patched():
-            with self.assertRaisesRegex(SqlInfrastructureError, "validation failed"):
-                creator.initialize_blank_database(
-                    self.LOCATION, application_version="1.0"
-                )
+        with (
+            server.patched(),
+            self.assertRaisesRegex(SqlInfrastructureError, "validation failed"),
+        ):
+            creator.initialize_blank_database(self.LOCATION, application_version="1.0")
         server.assert_everything_closed()
 
     def test_statement_error_inside_schema_transaction_is_classified_and_cleaned_up(
@@ -1394,11 +1351,11 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
 
         server.rules.insert(0, (lambda sql: sql.startswith("CREATE TABLE [dbo]"), fail))
         creator = self._creator(server)
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                creator.initialize_blank_database(
-                    self.LOCATION, application_version="1.0"
-                )
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            creator.initialize_blank_database(self.LOCATION, application_version="1.0")
         self.assertEqual(raised.exception.details.code, SqlErrorCode.PERMISSION_DENIED)
         self.assertEqual((server.snapshot_isolation, server.change_tracking), (0, None))
         server.assert_everything_closed()
@@ -1417,11 +1374,11 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
             0, (lambda sql: "SELECT COUNT(*) FROM sys.tables" in sql, count)
         )
         creator = self._creator(server)
-        with server.patched():
-            with self.assertRaisesRegex(SqlInfrastructureError, "not blank"):
-                creator.initialize_blank_database(
-                    self.LOCATION, application_version="1.0"
-                )
+        with (
+            server.patched(),
+            self.assertRaisesRegex(SqlInfrastructureError, "not blank"),
+        ):
+            creator.initialize_blank_database(self.LOCATION, application_version="1.0")
         self.assertFalse(
             any(
                 s.startswith("CREATE TABLE")
@@ -1456,11 +1413,13 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
     def test_existing_database_name_is_refused_without_issuing_create(self):
         server = _StrictCreationServer(database_exists=1)
         creator = self._creator(server)
-        with server.patched():
-            with self.assertRaisesRegex(SqlInfrastructureError, "already exists"):
-                creator.create_database(
-                    self.LOCATION, "Existing", application_version="1.0"
-                )
+        with (
+            server.patched(),
+            self.assertRaisesRegex(SqlInfrastructureError, "already exists"),
+        ):
+            creator.create_database(
+                self.LOCATION, "Existing", application_version="1.0"
+            )
         self.assertFalse(any("CREATE DATABASE" in s for s in server.statements()))
         server.assert_everything_closed()
 
@@ -1470,13 +1429,13 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
         server = _StrictCreationServer()
         manager = server.manager()
         request = SqlConnectionRequest(self.LOCATION)
-        with server.patched():
-            with manager.connection(request, autocommit=False) as lease:
-                with lease.cursor() as cursor:
-                    with self.assertRaises(pyodbc.Error) as caught:
-                        cursor.execute(
-                            "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON"
-                        )
+        with (
+            server.patched(),
+            manager.connection(request, autocommit=False) as lease,
+            lease.cursor() as cursor,
+            self.assertRaises(pyodbc.Error) as caught,
+        ):
+            cursor.execute("ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON")
         self.assertIn(
             "(226)", caught.exception.args[1] if caught.exception.args else ""
         )
@@ -1702,9 +1661,11 @@ class DatabaseCreatorSweepSurvivorTests(unittest.TestCase):
             0, (lambda sql: "SELECT [snapshot_isolation_state]" in sql, state)
         )
         creator = self._creator(server)
-        with server.patched():
-            with self.assertRaisesRegex(SqlInfrastructureError, "could not be enabled"):
-                creator._ensure_snapshot_isolation(self.LOCATION, "")
+        with (
+            server.patched(),
+            self.assertRaisesRegex(SqlInfrastructureError, "could not be enabled"),
+        ):
+            creator._ensure_snapshot_isolation(self.LOCATION, "")
         self.assertEqual(server.snapshot_isolation, 0)
 
     def test_initialization_connection_modes_and_actor_attribution(self):

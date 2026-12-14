@@ -1,8 +1,9 @@
 import math
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_CALLOUT,
     ANNOTATION_TYPE_DIMENSION,
@@ -11,9 +12,11 @@ from ...domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
 )
-from ...domain.entities.area import BidArea
-from ...domain.entities.area import is_unassigned_area_uid as _is_unassigned_area_uid
-from ...domain.entities.area import normalize_area_uid as _normalize_area_uid
+from ...domain.entities.area import (
+    BidArea,
+    is_unassigned_area_uid as _is_unassigned_area_uid,
+    normalize_area_uid as _normalize_area_uid,
+)
 from ...domain.entities.condition import Condition
 from ...domain.entities.file_extensions import is_pdf_suffix
 from ...domain.entities.file_results import BidLoadResult, FileLoadResult
@@ -32,6 +35,14 @@ from ...domain.services.condition_quantity_service import compute_page_quantitie
 from ...domain.services.takeoff_domain_service import is_takeoff_visible
 from ...domain.services.takeoff_summary_service import summarize_takeoffs_by_page
 from ...domain.services.uom_service import get_uom_label
+from ...shared.texts import (
+    MCP_READ_SERVICE_MESSAGE_NO_PAGES_ARE_SELECTED_FOR_THE,
+    MCP_READ_SERVICE_MESSAGE_NO_TAKEOFFS_ARE_SELECTED_IN_THE,
+    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_PAGE_IDS_WERE,
+    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_TAKEOFF_IDS_WERE,
+    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_PAGE,
+    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_TAKEOFF,
+)
 from ..dtos.condition_summary_dtos import (
     SUMMARY_GROUP_AREA,
     SUMMARY_GROUP_PAGE,
@@ -113,14 +124,6 @@ from ..dtos.pdf_metadata_dtos import PdfPageInfoDto, PdfTextRunDto, PdfVectorSeg
 from ..interfaces.i_pdf_metadata_provider import IPdfMetadataProvider
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
 from .bid_comparison_service import BidComparisonResult, BidComparisonService
-from ...shared.texts import (
-    MCP_READ_SERVICE_MESSAGE_NO_PAGES_ARE_SELECTED_FOR_THE,
-    MCP_READ_SERVICE_MESSAGE_NO_TAKEOFFS_ARE_SELECTED_IN_THE,
-    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_PAGE_IDS_WERE,
-    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_TAKEOFF_IDS_WERE,
-    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_PAGE,
-    MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_TAKEOFF,
-)
 
 
 class McpReadError(ValueError):
@@ -143,7 +146,7 @@ def _summary_status_for_meta(meta: McpResultMetaDto) -> str:
 
 
 class McpLimitedList(list):
-    def __init__(self, items: List, meta: McpResultMetaDto):
+    def __init__(self, items: list, meta: McpResultMetaDto):
         super().__init__(items)
         self.meta = meta
         self.status = _summary_status_for_meta(meta)
@@ -163,18 +166,18 @@ class McpReadService:
         self,
         project_repository: IProjectRepository,
         databases: Iterable[McpDatabaseRef],
-        pdf_metadata_provider: Optional[IPdfMetadataProvider] = None,
-        summary_service: Optional[ConditionSummaryService] = None,
+        pdf_metadata_provider: IPdfMetadataProvider | None = None,
+        summary_service: ConditionSummaryService | None = None,
     ):
         self._repository = project_repository
         self._pdf_metadata_provider = pdf_metadata_provider
         self._summary_service = summary_service or ConditionSummaryService()
         self._bid_comparison_service = BidComparisonService()
-        self._databases: Dict[str, McpDatabaseRef] = {
+        self._databases: dict[str, McpDatabaseRef] = {
             db.database_id: db for db in databases
         }
 
-    def list_databases(self, limit: int = 500) -> List[McpDatabaseDto]:
+    def list_databases(self, limit: int = 500) -> list[McpDatabaseDto]:
         databases = [
             McpDatabaseDto(
                 database_id=db.database_id,
@@ -226,7 +229,7 @@ class McpReadService:
             orphan_bids=orphan_bids[: max(0, len(limited) - project_count)],
         )
 
-    def list_projects(self, database_id: str, limit: int = 500) -> List[McpProjectDto]:
+    def list_projects(self, database_id: str, limit: int = 500) -> list[McpProjectDto]:
         entry = self._get_file_entry(database_id)
         projects = [
             self._project_dto(uid, project)
@@ -237,11 +240,11 @@ class McpReadService:
     def list_bids(
         self,
         database_id: str,
-        project_uid: Optional[str] = None,
+        project_uid: str | None = None,
         limit: int = 500,
-    ) -> List[McpBidDto]:
+    ) -> list[McpBidDto]:
         entry = self._get_file_entry(database_id)
-        bids: List[McpBidDto] = []
+        bids: list[McpBidDto] = []
         if project_uid:
             project = entry.bid_projects.get(project_uid)
             if project is None:
@@ -289,12 +292,12 @@ class McpReadService:
 
     def list_pages(
         self, database_id: str, bid_uid: str, limit: int = 500
-    ) -> List[McpPageDto]:
+    ) -> list[McpPageDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         pages = [self._page_dto(page) for page in self._ordered_pages(bid_data)]
         return self._limited_list(pages, limit)
 
-    def get_current_page(self, database_id: str, bid_uid: str) -> Optional[McpPageDto]:
+    def get_current_page(self, database_id: str, bid_uid: str) -> McpPageDto | None:
         bid_data = self._load_bid(database_id, bid_uid)
         page_uid = bid_data.selected_page_uid
         if page_uid and page_uid in bid_data.pages:
@@ -308,7 +311,7 @@ class McpReadService:
         bid_uid: str,
         query: str,
         limit: int = 50,
-    ) -> List[McpPageDto]:
+    ) -> list[McpPageDto]:
         query_text = str(query or "").strip().lower()
         if not query_text:
             return self._limited_list([], limit, default=50)
@@ -458,7 +461,7 @@ class McpReadService:
             default=self.MARKUP_DEFAULT_LIMIT,
             max_limit=self.MARKUP_MAX_LIMIT,
         )
-        counts_by_type: Dict[str, int] = defaultdict(int)
+        counts_by_type: dict[str, int] = defaultdict(int)
         for annotation in markups:
             counts_by_type[annotation.annotation_type] += 1
         return McpPageMarkupsSummaryDto(
@@ -591,7 +594,7 @@ class McpReadService:
 
     def list_conditions(
         self, database_id: str, bid_uid: str, limit: int = 500
-    ) -> List[McpConditionDto]:
+    ) -> list[McpConditionDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         conditions = [
             self._condition_dto(condition)
@@ -601,7 +604,7 @@ class McpReadService:
 
     def list_areas(
         self, database_id: str, bid_uid: str, limit: int = 500
-    ) -> List[McpAreaDto]:
+    ) -> list[McpAreaDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         counts, visible_counts, page_uids = self._area_usage_maps(bid_data)
         children = self._area_child_uid_map(bid_data)
@@ -631,7 +634,7 @@ class McpReadService:
                 visible_takeoff_count=visible_counts.get("0", 0),
                 page_count=len(page_uids.get("0", set())),
             )
-            child_dtos: List[McpAreaDto] = []
+            child_dtos: list[McpAreaDto] = []
         else:
             area = bid_data.bid_areas.get(normalized_uid)
             if area is None:
@@ -661,7 +664,7 @@ class McpReadService:
 
     def resolve_area_name(
         self, database_id: str, bid_uid: str, area_uid: str
-    ) -> Optional[str]:
+    ) -> str | None:
         if self._is_unassigned_area_uid(area_uid):
             return None
         bid_data = self._load_bid(database_id, bid_uid)
@@ -673,7 +676,7 @@ class McpReadService:
         bid_uid: str,
         query: str,
         limit: int = 50,
-    ) -> List[McpConditionDto]:
+    ) -> list[McpConditionDto]:
         query_text = str(query or "").strip().lower()
         if not query_text:
             return []
@@ -735,12 +738,12 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         visible_only: bool = False,
         include_geometry: bool = False,
         limit: int = 500,
-    ) -> List[McpTakeoffDto]:
+    ) -> list[McpTakeoffDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         takeoffs = self._filter_takeoffs(
             bid_data,
@@ -762,7 +765,7 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        selected_takeoff_uids: List[str],
+        selected_takeoff_uids: list[str],
         limit: int = 500,
     ) -> McpSelectedTakeoffsSummaryDto:
         wanted = self._unique_uids(selected_takeoff_uids)
@@ -822,9 +825,9 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        selected_page_uids: List[str],
+        selected_page_uids: list[str],
         active_view: str = "",
-        active_page_uid: Optional[str] = None,
+        active_page_uid: str | None = None,
         limit: int = 500,
     ) -> McpSelectedPagesSummaryDto:
         wanted = self._unique_uids(selected_page_uids)
@@ -882,10 +885,10 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         limit: int = 500,
-    ) -> List[McpQuantityDto]:
+    ) -> list[McpQuantityDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         takeoffs = self._filter_takeoffs(
             bid_data,
@@ -903,7 +906,7 @@ class McpReadService:
 
     def get_page_quantity_summary(
         self, database_id: str, bid_uid: str, page_uid: str
-    ) -> List[McpQuantityDto]:
+    ) -> list[McpQuantityDto]:
         return self.summarize_quantities(database_id, bid_uid, page_uid=page_uid)
 
     def get_bid_quantity_summary(
@@ -961,7 +964,7 @@ class McpReadService:
         )
         total_count = self._summary_node_count(root)
         remaining = clean_limit
-        nodes: List[McpSummaryNodeDto] = []
+        nodes: list[McpSummaryNodeDto] = []
         for child in root.children:
             if remaining <= 0:
                 break
@@ -1071,7 +1074,7 @@ class McpReadService:
         limit: int = 100,
     ) -> McpDuplicateConditionSummaryDto:
         bid_data = self._load_bid(database_id, bid_uid)
-        by_name: Dict[str, List[Condition]] = defaultdict(list)
+        by_name: dict[str, list[Condition]] = defaultdict(list)
         for condition in self._ordered_conditions(bid_data):
             name = " ".join(condition.name.lower().split())
             if name:
@@ -1176,11 +1179,11 @@ class McpReadService:
         database_id: str,
         bid_uid: str,
         limit: int = 500,
-    ) -> List[McpLayerDto]:
+    ) -> list[McpLayerDto]:
         bid_data = self._load_bid(database_id, bid_uid)
-        condition_counts: Dict[str, int] = defaultdict(int)
-        takeoff_counts: Dict[str, int] = defaultdict(int)
-        annotation_counts: Dict[str, int] = defaultdict(int)
+        condition_counts: dict[str, int] = defaultdict(int)
+        takeoff_counts: dict[str, int] = defaultdict(int)
+        annotation_counts: dict[str, int] = defaultdict(int)
         for condition in bid_data.bid_conditions.values():
             if condition.layer_uid:
                 condition_counts[condition.layer_uid] += 1
@@ -1214,9 +1217,9 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
+        page_uid: str | None = None,
         limit: int = 250,
-    ) -> List[McpNamedViewDto]:
+    ) -> list[McpNamedViewDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         self._validate_optional_page_uid(bid_data, page_uid)
         views = []
@@ -1231,9 +1234,9 @@ class McpReadService:
         self,
         database_id: str,
         bid_uid: str,
-        page_uid: Optional[str] = None,
+        page_uid: str | None = None,
         limit: int = 250,
-    ) -> List[McpHotlinkDto]:
+    ) -> list[McpHotlinkDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         self._validate_optional_page_uid(bid_data, page_uid)
         named_views = {view.uid: view for view in self._named_views(bid_data)}
@@ -1273,10 +1276,10 @@ class McpReadService:
         database_id: str,
         bid_uid: str,
         query: str,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         limit: int = 50,
-    ) -> List[McpTakeoffDto]:
+    ) -> list[McpTakeoffDto]:
         query_text = str(query or "").strip().lower()
         if not query_text:
             return []
@@ -1313,7 +1316,7 @@ class McpReadService:
         database_id: str,
         bid_uid: str,
         limit: int = 500,
-    ) -> List[McpPageDto]:
+    ) -> list[McpPageDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         return self._limited_list(self._pages_without_takeoffs(bid_data), limit)
 
@@ -1322,11 +1325,11 @@ class McpReadService:
         database_id: str,
         bid_uid: str,
         limit: int = 500,
-    ) -> List[McpConditionDto]:
+    ) -> list[McpConditionDto]:
         bid_data = self._load_bid(database_id, bid_uid)
         return self._limited_list(self._conditions_without_takeoffs(bid_data), limit)
 
-    def _pages_without_takeoffs(self, bid_data: BidLoadResult) -> List[McpPageDto]:
+    def _pages_without_takeoffs(self, bid_data: BidLoadResult) -> list[McpPageDto]:
         pages_with_takeoffs = {t.page_uid for t in bid_data.bid_takeoffs}
         return [
             self._page_dto(page)
@@ -1337,7 +1340,7 @@ class McpReadService:
     def _conditions_without_takeoffs(
         self,
         bid_data: BidLoadResult,
-    ) -> List[McpConditionDto]:
+    ) -> list[McpConditionDto]:
         used_condition_uids = {t.condition_uid for t in bid_data.bid_takeoffs}
         return [
             self._condition_dto(condition)
@@ -1355,9 +1358,9 @@ class McpReadService:
         self,
         node: ConditionSummaryNode,
         remaining: int,
-        folder_path: List[str],
-        groups: Dict[str, str],
-    ) -> Tuple[Optional[McpSummaryNodeDto], int]:
+        folder_path: list[str],
+        groups: dict[str, str],
+    ) -> tuple[McpSummaryNodeDto | None, int]:
         if remaining <= 0:
             return None, 0
         node_folder_path = list(folder_path)
@@ -1452,7 +1455,7 @@ class McpReadService:
         entry: HierarchyFileEntry,
         database_id: str,
         bid_uid: str,
-    ) -> Tuple[McpBidDto, BidLoadResult]:
+    ) -> tuple[McpBidDto, BidLoadResult]:
         bid, project_uid, project_name = self._find_bid(entry, bid_uid)
         bid_data = self._load_bid(database_id, bid_uid)
         dto = self._bid_dto(bid, project_uid, project_name)
@@ -1470,7 +1473,7 @@ class McpReadService:
     @staticmethod
     def _find_file_entry(
         hierarchy: HierarchyData, file_path: str
-    ) -> Optional[HierarchyFileEntry]:
+    ) -> HierarchyFileEntry | None:
         target = McpReadService._normalize_path(file_path)
         for entry in hierarchy.loaded_files:
             if McpReadService._normalize_path(str(entry.file_path)) == target:
@@ -1493,8 +1496,8 @@ class McpReadService:
     def _bid_dto(
         self,
         bid: HierarchyBidInfo,
-        project_uid: Optional[str],
-        project_name: Optional[str],
+        project_uid: str | None,
+        project_name: str | None,
     ) -> McpBidDto:
         return McpBidDto(
             uid=bid.uid,
@@ -1512,7 +1515,7 @@ class McpReadService:
     @staticmethod
     def _find_bid(
         entry: HierarchyFileEntry, bid_uid: str
-    ) -> Tuple[HierarchyBidInfo, Optional[str], Optional[str]]:
+    ) -> tuple[HierarchyBidInfo, str | None, str | None]:
         for project_uid, project in entry.bid_projects.items():
             for bid in project.bids:
                 if bid.uid == bid_uid:
@@ -1522,7 +1525,7 @@ class McpReadService:
                 return bid, None, None
         raise McpReadError(f"Unknown bid_uid: {bid_uid}")
 
-    def _ordered_pages(self, bid_data: BidLoadResult) -> List[Page]:
+    def _ordered_pages(self, bid_data: BidLoadResult) -> list[Page]:
         if not bid_data.pages:
             return []
         return sorted(
@@ -1530,7 +1533,7 @@ class McpReadService:
             key=lambda page: (page.page_index, page.name.lower(), page.uid),
         )
 
-    def _ordered_conditions(self, bid_data: BidLoadResult) -> List[Condition]:
+    def _ordered_conditions(self, bid_data: BidLoadResult) -> list[Condition]:
         return sorted(
             bid_data.bid_conditions.values(),
             key=lambda condition: (
@@ -1540,7 +1543,7 @@ class McpReadService:
             ),
         )
 
-    def _ordered_areas(self, bid_data: BidLoadResult) -> List[BidArea]:
+    def _ordered_areas(self, bid_data: BidLoadResult) -> list[BidArea]:
         return sorted(
             bid_data.bid_areas.values(),
             key=lambda area: (
@@ -1613,7 +1616,7 @@ class McpReadService:
         )
 
     @staticmethod
-    def _overlay_transform_summary(page: Page) -> Optional[McpPdfOverlayTransformDto]:
+    def _overlay_transform_summary(page: Page) -> McpPdfOverlayTransformDto | None:
         if not page.overlay_image_path:
             return None
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect
@@ -1634,7 +1637,7 @@ class McpReadService:
         )
 
     @staticmethod
-    def _image_show_flags(mode: int) -> Tuple[bool, bool]:
+    def _image_show_flags(mode: int) -> tuple[bool, bool]:
         show_original = mode in (0, 2)
         show_overlay = mode in (1, 2)
         return show_original, show_overlay
@@ -1663,7 +1666,7 @@ class McpReadService:
         dto.snap_line_count = len(vector_segments)
         dto.snap_point_count = self._pdf_snap_point_count(vector_segments)
 
-    def _resolve_pdf_source(self, page: Page, source: str) -> Tuple[str, str, str, int]:
+    def _resolve_pdf_source(self, page: Page, source: str) -> tuple[str, str, str, int]:
         clean_source = str(source or MCP_PDF_SOURCE_AUTO).strip().lower()
         if clean_source not in MCP_PDF_SOURCES:
             raise McpReadError(f"Unknown PDF source: {source}")
@@ -1690,7 +1693,7 @@ class McpReadService:
     @staticmethod
     def _pdf_source_tuple(
         source: str, file_path: str, page_index: int
-    ) -> Tuple[str, str, str, int]:
+    ) -> tuple[str, str, str, int]:
         if not file_path:
             return (source, "", MCP_STATUS_NOT_CONFIGURED, int(page_index or 0))
         if not is_pdf_suffix(file_path):
@@ -1704,14 +1707,14 @@ class McpReadService:
 
     def _read_pdf_text_runs(
         self, file_path: str, page_index: int
-    ) -> List[PdfTextRunDto]:
+    ) -> list[PdfTextRunDto]:
         if self._pdf_metadata_provider is None:
             return []
         return self._pdf_metadata_provider.get_text_runs(file_path, page_index)
 
     def _read_pdf_vector_segments(
         self, file_path: str, page_index: int
-    ) -> List[PdfVectorSegmentDto]:
+    ) -> list[PdfVectorSegmentDto]:
         if self._pdf_metadata_provider is None:
             return []
         return self._pdf_metadata_provider.get_vector_segments(file_path, page_index)
@@ -1810,7 +1813,7 @@ class McpReadService:
         return "other"
 
     @staticmethod
-    def _pdf_snap_point_count(segments: List[PdfVectorSegmentDto]) -> int:
+    def _pdf_snap_point_count(segments: list[PdfVectorSegmentDto]) -> int:
         points = set()
         for segment in segments:
             points.add((round(segment.x1, 3), round(segment.y1, 3)))
@@ -1929,10 +1932,10 @@ class McpReadService:
     def _area_dto(
         self,
         area: BidArea,
-        counts: Dict[str, int],
-        visible_counts: Dict[str, int],
-        page_uids: Dict[str, Set[str]],
-        child_uids: Dict[str, List[str]],
+        counts: dict[str, int],
+        visible_counts: dict[str, int],
+        page_uids: dict[str, set[str]],
+        child_uids: dict[str, list[str]],
     ) -> McpAreaDto:
         return McpAreaDto(
             uid=area.uid,
@@ -1951,7 +1954,7 @@ class McpReadService:
         self,
         area_uid: str,
         bid_data: BidLoadResult,
-    ) -> Optional[str]:
+    ) -> str | None:
         normalized_uid = self._normalize_area_uid(area_uid)
         if self._is_unassigned_area_uid(normalized_uid):
             return None
@@ -1968,10 +1971,10 @@ class McpReadService:
 
     def _area_usage_maps(
         self, bid_data: BidLoadResult
-    ) -> Tuple[Dict[str, int], Dict[str, int], Dict[str, Set[str]]]:
-        counts: Dict[str, int] = defaultdict(int)
-        visible_counts: Dict[str, int] = defaultdict(int)
-        page_uids: Dict[str, Set[str]] = defaultdict(set)
+    ) -> tuple[dict[str, int], dict[str, int], dict[str, set[str]]]:
+        counts: dict[str, int] = defaultdict(int)
+        visible_counts: dict[str, int] = defaultdict(int)
+        page_uids: dict[str, set[str]] = defaultdict(set)
         for takeoff in bid_data.bid_takeoffs:
             area_uid = self._normalize_area_uid(takeoff.area_uid)
             counts[area_uid] += 1
@@ -1981,8 +1984,8 @@ class McpReadService:
                 visible_counts[area_uid] += 1
         return counts, visible_counts, page_uids
 
-    def _area_child_uid_map(self, bid_data: BidLoadResult) -> Dict[str, List[str]]:
-        children: Dict[str, List[str]] = {}
+    def _area_child_uid_map(self, bid_data: BidLoadResult) -> dict[str, list[str]]:
+        children: dict[str, list[str]] = {}
         for area in self._ordered_areas(bid_data):
             if area.parent_uid and area.parent_uid != "0":
                 children.setdefault(area.parent_uid, []).append(area.uid)
@@ -1994,12 +1997,12 @@ class McpReadService:
 
     @staticmethod
     def _validate_optional_page_uid(
-        bid_data: BidLoadResult, page_uid: Optional[str]
+        bid_data: BidLoadResult, page_uid: str | None
     ) -> None:
         if page_uid and page_uid not in bid_data.pages:
             raise McpReadError(f"Unknown page_uid: {page_uid}")
 
-    def _named_views(self, bid_data: BidLoadResult) -> List[NamedView]:
+    def _named_views(self, bid_data: BidLoadResult) -> list[NamedView]:
         views = []
         for annotation in bid_data.bid_annotations:
             view = build_named_view_from_annotation(annotation)
@@ -2019,7 +2022,7 @@ class McpReadService:
         )
 
     @staticmethod
-    def _named_view_dto(named_view: NamedView, page: Optional[Page]) -> McpNamedViewDto:
+    def _named_view_dto(named_view: NamedView, page: Page | None) -> McpNamedViewDto:
         return McpNamedViewDto(
             uid=named_view.uid,
             page_uid=named_view.bid_page_uid,
@@ -2083,10 +2086,10 @@ class McpReadService:
     def _filter_takeoffs(
         self,
         bid_data: BidLoadResult,
-        page_uid: Optional[str] = None,
-        condition_uid: Optional[str] = None,
+        page_uid: str | None = None,
+        condition_uid: str | None = None,
         visible_only: bool = True,
-    ) -> List[Takeoff]:
+    ) -> list[Takeoff]:
         takeoffs = list(bid_data.bid_takeoffs)
         if page_uid:
             if page_uid not in bid_data.pages:
@@ -2104,12 +2107,12 @@ class McpReadService:
 
     def _quantity_dtos(
         self,
-        quantities: Dict[str, Tuple[float, float, float]],
-        conditions: Dict[str, Condition],
-        takeoffs: List[Takeoff],
-    ) -> List[McpQuantityDto]:
-        counts: Dict[str, int] = {}
-        hole_counts: Dict[str, int] = {}
+        quantities: dict[str, tuple[float, float, float]],
+        conditions: dict[str, Condition],
+        takeoffs: list[Takeoff],
+    ) -> list[McpQuantityDto]:
+        counts: dict[str, int] = {}
+        hole_counts: dict[str, int] = {}
         for takeoff in takeoffs:
             condition = conditions.get(takeoff.condition_uid)
             if takeoff.is_hole and condition is not None and condition.is_area:
@@ -2152,8 +2155,8 @@ class McpReadService:
 
     @staticmethod
     def _count_takeoffs(
-        takeoffs: Iterable[Takeoff], conditions: Dict[str, Condition]
-    ) -> Tuple[int, int]:
+        takeoffs: Iterable[Takeoff], conditions: dict[str, Condition]
+    ) -> tuple[int, int]:
         primary = 0
         holes = 0
         for takeoff in takeoffs:
@@ -2166,9 +2169,9 @@ class McpReadService:
 
     def _page_takeoff_summaries(
         self,
-        takeoffs: List[Takeoff],
+        takeoffs: list[Takeoff],
         bid_data: BidLoadResult,
-    ) -> List[McpPageTakeoffSummaryDto]:
+    ) -> list[McpPageTakeoffSummaryDto]:
         return [
             McpPageTakeoffSummaryDto(
                 page_uid=summary.page_uid,
@@ -2182,7 +2185,7 @@ class McpReadService:
         ]
 
     @staticmethod
-    def _unique_uids(uids: Iterable[str]) -> List[str]:
+    def _unique_uids(uids: Iterable[str]) -> list[str]:
         return list(dict.fromkeys(str(uid) for uid in uids if uid))
 
     @staticmethod
@@ -2203,11 +2206,11 @@ class McpReadService:
 
     def _limited(
         self,
-        items: List,
+        items: list,
         limit: int,
         default: int = 500,
         max_limit: int = 5000,
-    ) -> Tuple[List, McpResultMetaDto]:
+    ) -> tuple[list, McpResultMetaDto]:
         clean_limit = self._clean_limit_with_max(
             limit, default=default, max_limit=max_limit
         )
@@ -2223,7 +2226,7 @@ class McpReadService:
 
     def _limited_list(
         self,
-        items: List,
+        items: list,
         limit: int,
         default: int = 500,
         max_limit: int = 5000,

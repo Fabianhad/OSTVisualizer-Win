@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.layer import Layer
 from ost_visualizer.infrastructure.mdb.mappers.annotation_mapper import (
     MdbAnnotationLayerMapper,

@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.presentation.components.plan_view.components import ost_geom_utils
 from ost_visualizer.presentation.visualization.core.geometry import (
     ost_earcut,
@@ -99,10 +100,9 @@ class NativeGeometryBoundaryTests(unittest.TestCase):
         triangles = ost_earcut.earcut(square, [], 2)
         self.assertEqual(len(triangles), 6)
         self.assertAlmostEqual(self._triangulated_area(square, triangles), 1.0)
-        with_hole = [
-            0.0, 0.0, 4.0, 0.0, 4.0, 4.0, 0.0, 4.0,
-            1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0,
-        ]  # fmt: skip
+        outer = [0.0, 0.0, 4.0, 0.0, 4.0, 4.0, 0.0, 4.0]
+        hole = [1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0]
+        with_hole = outer + hole
         triangles = ost_earcut.earcut(with_hole, [4], 2)
         self.assertEqual(len(triangles), 24)
         # 4 x 4 outer square minus the 1 x 1 hole.
@@ -111,7 +111,9 @@ class NativeGeometryBoundaryTests(unittest.TestCase):
         self.assertEqual(len(points), 3)
         # C -> end is horizontal here, so the three points lie on a circle and the end points
         # are reproduced to rounding (cos/sin of the arc angles), not bit-exactly.
-        for actual, expected in zip((points[0], points[-1]), ((0.0, 0.0), (1.0, 1.0))):
+        for actual, expected in zip(
+            (points[0], points[-1]), ((0.0, 0.0), (1.0, 1.0)), strict=False
+        ):
             self.assertAlmostEqual(actual[0], expected[0], places=12)
             self.assertAlmostEqual(actual[1], expected[1], places=12)
         # Two cross-section points make an 8-vertex box: 6 faces, 2 triangles each.
@@ -133,9 +135,20 @@ class NativeLinearAxisAlignedArcTests(unittest.TestCase):
     # Integer points of the radius-100 circle around the origin (exact coordinates, so the
     # axis-aligned pieces are exactly horizontal or vertical in floating point).
     CIRCLE_POINTS = (
-        (100, 0), (80, 60), (60, 80), (0, 100), (-60, 80), (-80, 60),
-        (-100, 0), (-80, -60), (-60, -80), (0, -100), (60, -80), (80, -60),
-    )  # fmt: skip
+        (100, 0),
+        (80, 60),
+        (60, 80),
+        (0, 100),
+        (-60, 80),
+        (-80, 60),
+        (-100, 0),
+        (-80, -60),
+        (-60, -80),
+        (0, -100),
+        (60, -80),
+        (80, -60),
+    )
+
     @staticmethod
     def _polyline_length(points):
         return sum(
@@ -209,9 +222,13 @@ class NativeLinearAxisAlignedArcTests(unittest.TestCase):
         for shift_x, shift_y in ((0, 0), (1000, -250)):
             for p1, c, p2, signed_sweep in self._axis_aligned_cases():
                 x1, y1, x2, y2, cx, cy = (
-                    p1[0] + shift_x, p1[1] + shift_y, p2[0] + shift_x,
-                    p2[1] + shift_y, c[0] + shift_x, c[1] + shift_y,
-                )  # fmt: skip
+                    p1[0] + shift_x,
+                    p1[1] + shift_y,
+                    p2[0] + shift_x,
+                    p2[1] + shift_y,
+                    c[0] + shift_x,
+                    c[1] + shift_y,
+                )
                 for name, generator in (
                     ("gen_curve_pts", ost_linear_geom.gen_curve_pts),
                     ("gen_adv_curve_pts", ost_linear_geom.gen_adv_curve_pts),

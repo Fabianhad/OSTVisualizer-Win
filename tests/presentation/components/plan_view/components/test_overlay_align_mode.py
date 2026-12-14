@@ -1,4 +1,3 @@
-import math
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +10,6 @@ from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.overlay_alignment import (
     initial_page_overlay_placement,
     overlay_is_at_initial_placement,
-    OverlayPlacement,
     overlay_storage_for,
     page_overlay_placement,
     solve_overlay_alignment,
@@ -46,16 +44,16 @@ _PAGE_BOUNDS = (0.0, 0.0, 612.0, 792.0)
 
 
 def _page(**changes):
-    values = dict(
-        uid="p1",
-        name="P1",
-        width_pts=612.0,
-        height_pts=792.0,
-        scale_factor1=0.125,
-        scale_factor2=12.0,
-        overlay_image_path="overlay.pdf",
-        overlay_rect=_RECT,
-    )
+    values = {
+        "uid": "p1",
+        "name": "P1",
+        "width_pts": 612.0,
+        "height_pts": 792.0,
+        "scale_factor1": 0.125,
+        "scale_factor2": 12.0,
+        "overlay_image_path": "overlay.pdf",
+        "overlay_rect": _RECT,
+    }
     values.update(changes)
     return Page(**values)
 
@@ -108,10 +106,9 @@ class _AlignFixture(unittest.TestCase):
         view._scene_scale = 2.0
         self.saved = []
         view.set_overlay_placement_save_handler(
-            lambda rect, rotation, resized: self.saved.append(
-                (rect, rotation, resized)
+            lambda rect, rotation, resized: (
+                self.saved.append((rect, rotation, resized)) or True
             )
-            or True
         )
         return view, page
 
@@ -140,14 +137,14 @@ class _AlignFixture(unittest.TestCase):
     def _assert_preview(self, view, page, placement):
         storage = overlay_storage_for(page, placement)
         rect, rotation = self._preview(view)
-        for actual, expected in zip(rect, storage.rect):
+        for actual, expected in zip(rect, storage.rect, strict=False):
             self.assertAlmostEqual(actual, expected, places=6)
         self.assertAlmostEqual(rotation, storage.rotation, places=9)
 
 
 class StartTests(_AlignFixture):
     def test_start_needs_editing_rights(self):
-        view, page = self._view(editing=False)
+        view, _ = self._view(editing=False)
         self.assertFalse(view.start_overlay_alignment())
         self.assertNotEqual(view._cursor_mode, CURSOR_MODE_ALIGN_OVERLAY)
 
@@ -158,13 +155,13 @@ class StartTests(_AlignFixture):
             _page(overlay_rect=(0.0, 0.0, 0.0, 960.0)),
         ):
             with self.subTest(page=page):
-                view, _page_ = self._view(page)
+                view, _ = self._view(page)
                 self.assertFalse(view.can_align_overlay_image())
                 self.assertFalse(view.start_overlay_alignment())
                 self.assertNotEqual(view._cursor_mode, CURSOR_MODE_ALIGN_OVERLAY)
 
     def test_start_enters_align_mode_and_asks_for_the_first_overlay_point(self):
-        view, page = self._start()
+        view, _ = self._start()
         modes = []
         view.cursor_mode_change_requested.connect(modes.append)
         self.assertEqual(view._cursor_mode, CURSOR_MODE_ALIGN_OVERLAY)
@@ -181,7 +178,7 @@ class StartTests(_AlignFixture):
         )
 
     def test_the_status_banner_follows_the_tooltip_palette(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         banner = view._overlay_align_banner
         self.assertTrue(banner.isVisible() or not view.isVisible())
         self.assertEqual(banner.backgroundRole(), QPalette.ColorRole.ToolTipBase)
@@ -212,7 +209,9 @@ class PointOrderTests(_AlignFixture):
             view.overlay_alignment_status_text(),
         )
         rect, rotation = self._preview(view)
-        for actual, expected in zip(rect, (40.0, -40.0 / 3.0, 768.0, 960.0)):
+        for actual, expected in zip(
+            rect, (40.0, -40.0 / 3.0, 768.0, 960.0), strict=False
+        ):
             self.assertAlmostEqual(actual, expected, places=9)
         self.assertAlmostEqual(rotation, 0.0, places=12)
         self.assertEqual(page.overlay_rect, _RECT)
@@ -248,7 +247,7 @@ class PointOrderTests(_AlignFixture):
         self.assertEqual(len(view._overlay_align_marker_items), 6)
 
     def test_an_exact_fit_reports_less_than_a_sixteenth(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.add_overlay_alignment_point((130.0, 90.0))
         self.assertIn(
@@ -271,7 +270,7 @@ class PointOrderTests(_AlignFixture):
         self.assertAlmostEqual(expected.placement.rotation, 0.0, places=12)
 
     def test_markers_on_the_overlay_follow_the_preview(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         marker = view._overlay_align_marker_items[0]
         self.assertAlmostEqual(marker.pos().x(), 200.0)
@@ -287,7 +286,7 @@ class PointOrderTests(_AlignFixture):
 
 class RejectionTests(_AlignFixture):
     def test_an_overlay_point_outside_the_overlay_is_not_added(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         self.assertFalse(view.add_overlay_alignment_point((600.0, 760.0)))
         self.assertEqual(view._overlay_align_marker_items, [])
         self.assertIn(
@@ -296,7 +295,7 @@ class RejectionTests(_AlignFixture):
         )
 
     def test_a_drawing_point_outside_the_page_is_not_added(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         self.assertFalse(view.add_overlay_alignment_point((700.0, 100.0)))
         self.assertEqual(len(view._overlay_align_marker_items), 1)
@@ -306,7 +305,7 @@ class RejectionTests(_AlignFixture):
         )
 
     def test_a_rejected_pair_is_dropped_and_the_last_good_preview_stays(self):
-        view, page = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.add_overlay_alignment_point((130.0, 90.0))
         good = self._preview(view)
@@ -324,16 +323,22 @@ class RejectionTests(_AlignFixture):
         )
 
     def test_each_rejection_has_a_plain_message(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         cases = [
             (
-                [((100.0, 100.0), (100.0, 100.0)), ((500.0, 100.0), (500.0, 100.0)),
-                 ((300.0, 101.0), (300.0, 101.0))],
+                [
+                    ((100.0, 100.0), (100.0, 100.0)),
+                    ((500.0, 100.0), (500.0, 100.0)),
+                    ((300.0, 101.0), (300.0, 101.0)),
+                ],
                 texts.PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_LINE,
             ),
             (
-                [((100.0, 100.0), (100.0, 100.0)), ((500.0, 100.0), (500.0, 100.0)),
-                 ((300.0, 600.0), (300.0, 50.0))],
+                [
+                    ((100.0, 100.0), (100.0, 100.0)),
+                    ((500.0, 100.0), (500.0, 100.0)),
+                    ((300.0, 600.0), (300.0, 50.0)),
+                ],
                 texts.PLAN_VIEW_ALIGN_MESSAGE_POINTS_IN_A_DIFFERENT_ORDER,
             ),
             (
@@ -358,7 +363,7 @@ class RejectionTests(_AlignFixture):
 
 class RemoveAndCancelTests(_AlignFixture):
     def test_backspace_removes_the_last_point_and_restores_the_preview(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.add_overlay_alignment_point((130.0, 90.0))
         view.keyPressEvent(_key_event(KEY_REMOVE_ALIGNMENT_POINT))
@@ -418,7 +423,7 @@ class RemoveAndCancelTests(_AlignFixture):
             lambda view: view.prepare_for_authoritative_refresh(),
         ):
             with self.subTest(leave=leave):
-                view, page = self._start()
+                view, _ = self._start()
                 view.add_overlay_alignment_point((100.0, 100.0))
                 leave(view)
                 self.assertNotEqual(view._cursor_mode, CURSOR_MODE_ALIGN_OVERLAY)
@@ -426,7 +431,7 @@ class RemoveAndCancelTests(_AlignFixture):
                 self.assertFalse(view.overlay_alignment_active())
 
     def test_restarting_starts_from_an_empty_point_list(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         self.assertTrue(view.start_overlay_alignment())
         self.assertEqual(view._overlay_align_marker_items, [])
@@ -434,7 +439,7 @@ class RemoveAndCancelTests(_AlignFixture):
 
 class ApplyTests(_AlignFixture):
     def test_enter_without_a_pair_shows_a_validation_warning(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         with patch(_WARNING) as warning:
             view.keyPressEvent(_key_event(KEY_APPLY_OVERLAY_ALIGNMENT))
@@ -463,7 +468,7 @@ class ApplyTests(_AlignFixture):
                 view.keyPressEvent(_key_event(key))
                 self.assertEqual(len(self.saved), 1)
                 rect, rotation, resized = self.saved[0]
-                for actual, expected in zip(rect, storage.rect):
+                for actual, expected in zip(rect, storage.rect, strict=False):
                     self.assertAlmostEqual(actual, expected, places=6)
                 self.assertAlmostEqual(rotation, storage.rotation, places=9)
                 self.assertTrue(resized)
@@ -474,7 +479,7 @@ class ApplyTests(_AlignFixture):
                 self.assertFalse(view.overlay_alignment_active())
 
     def test_a_translation_only_alignment_keeps_the_size_flag(self):
-        view, page = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.add_overlay_alignment_point((130.0, 90.0))
         view._force_reload_current_page_visuals = lambda: True
@@ -498,7 +503,7 @@ class ApplyTests(_AlignFixture):
         self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
 
     def test_a_refresh_failure_after_saving_warns_that_it_was_queued(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.add_overlay_alignment_point((130.0, 90.0))
         view._force_reload_current_page_visuals = lambda: False
@@ -580,7 +585,7 @@ class MouseTests(_AlignFixture):
         self._assert_preview(view, page, expected.placement)
 
     def test_hover_shows_the_magnifier_near_the_cursor(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.show()
         QApplication.processEvents()
         move = _mouse_event(
@@ -599,7 +604,7 @@ class MouseTests(_AlignFixture):
         self.assertFalse(magnifier.isVisible())
 
     def test_drawing_points_snap_to_takeoff_snap_hits(self):
-        view, page = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         scene = QtCore.QPointF(261.0, 181.0)
         snapped_scene = QtCore.QPointF(260.0, 180.0)
@@ -617,7 +622,7 @@ class MouseTests(_AlignFixture):
         self.assertAlmostEqual(point[1], 90.0, places=6)
 
     def test_overlay_points_never_snap_to_takeoffs(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view._query_takeoff_snap = lambda *_args: self.fail("takeoff snap used")
         point = view._overlay_align_page_point(QtCore.QPointF(201.0, 201.0))
         self.assertAlmostEqual(point[0], 100.5)
@@ -626,7 +631,7 @@ class MouseTests(_AlignFixture):
 
 class EdgeCaseTests(_AlignFixture):
     def test_clicks_in_a_zoomed_view_pick_the_same_page_points(self):
-        view, page = self._start()
+        view, _ = self._start()
         view._snap_to_takeoffs_enabled = False
         view._snap_to_pdf_lines_enabled = False
         view.scale(3.0, 3.0)
@@ -656,7 +661,7 @@ class EdgeCaseTests(_AlignFixture):
         self.assertEqual(page.overlay_rect, _RECT)
 
     def test_closing_the_bid_mid_flow_cancels_it(self):
-        view, page = self._start()
+        view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
         view.clear()
         self.assertFalse(view.overlay_alignment_active())
@@ -681,7 +686,7 @@ class EdgeCaseTests(_AlignFixture):
         self.assertAlmostEqual(second.y, -5.0)
 
     def test_a_theme_switch_mid_flow_keeps_the_banner_readable(self):
-        view, _page_ = self._start()
+        view, _ = self._start()
         view.show()
         QApplication.processEvents()
         original = QApplication.palette()

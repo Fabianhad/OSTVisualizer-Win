@@ -1,98 +1,51 @@
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
 import asyncio
-import unittest
+import logging
+import os
 import sqlite3
 import tempfile
 import threading
-import logging
-import contextlib
-import json
-import os
-from unittest.mock import patch
-import pyodbc
-from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-    InsertAnnotationSpec,
-)
-from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
-    SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from tests.helpers.sql.cleanup_support import (
-    _CreationCursor as _cleanup_support__CreationCursor,
-    _WriterCursor as _cleanup_support__WriterCursor,
-    _WriterLease as _cleanup_support__WriterLease,
-    _WriterManager as _cleanup_support__WriterManager,
-    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
-)
-from types import SimpleNamespace
+import unittest
 from contextlib import contextmanager
-from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
-    ConditionTakeoffReassignment,
-)
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    UnsupportedMdbSchemaError,
-)
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pyodbc
+
+import tests.application.services.test_project_write_service as parity
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseMutationResult,
     ExpectedResourceVersion,
     MutationOutcomeStatus,
-    ResourceRef,
+)
+from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
+    ConditionTakeoffReassignment,
+)
+from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
+    InsertAnnotationSpec,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     MissingBidOwnedUidError,
 )
-import tests.application.services.test_project_write_service as parity
-from tests.helpers.mdb.operations import (
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    UnsupportedMdbSchemaError,
 )
 from ost_visualizer.shared.texts import (
     MDB_WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
     MDB_WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     MDB_WRITER_MESSAGE_THIS_OST_DATABASE_CANNOT_SAVE,
+)
+from tests.helpers.mdb.operations import (
+    _SqliteCursorWrapper,
+    _SqliteDuplicateOps,
+    _SqliteSchema,
+)
+from tests.helpers.sql.cleanup_support import (
+    _WriterManager as _cleanup_support__WriterManager,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -104,8 +57,7 @@ class MdbWriterPersistenceTests(unittest.TestCase):
         conn.execute("CREATE TABLE Bids (UID INTEGER)")
         conn.executemany("INSERT INTO Bids VALUES (?)", ((1,), (2,)))
         conn.execute(
-            "CREATE TABLE BidTakeoffs ("
-            "UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
         )
         conn.executemany(
             "INSERT INTO BidTakeoffs VALUES (?, ?, ?)",
@@ -296,7 +248,7 @@ class MdbWriterTransactionTests(unittest.TestCase):
         self,
     ):
         writer, events = self.writer()
-        with writer._connection("a.mdb") as connection:
+        with writer._connection("a.mdb"):
             self.assertEqual(writer._access_transaction_depth.get(), 1)
             events.append("work")
         self.assertEqual(
@@ -324,13 +276,15 @@ class MdbWriterTransactionTests(unittest.TestCase):
         self,
     ):
         writer, events = self.writer()
-        with self.assertRaisesRegex(ValueError, "inner failed"):
-            with writer._connection("a.mdb"):
-                try:
-                    with writer._connection("a.mdb"):
-                        raise ValueError("inner failed")
-                except ValueError:
-                    events.append("swallowed")
+        with (
+            self.assertRaisesRegex(ValueError, "inner failed"),
+            writer._connection("a.mdb"),
+        ):
+            try:
+                with writer._connection("a.mdb"):
+                    raise ValueError("inner failed")
+            except ValueError:
+                events.append("swallowed")
         self.assertIn("swallowed", events)
         self.assertEqual(events.count("rollback"), 1)
         self.assertNotIn("commit", events)
@@ -341,36 +295,39 @@ class MdbWriterTransactionTests(unittest.TestCase):
     def test_the_first_swallowed_failure_is_the_one_reported(self):
         writer, events = self.writer()
         failures = {message: ValueError(message) for message in ("first", "second")}
-        with self.assertRaises(ValueError) as raised:
-            with writer._connection("a.mdb"):
-                for failure in failures.values():
-                    try:
-                        with writer._connection("a.mdb"):
-                            raise failure
-                    except ValueError:
-                        pass
+        with (
+            self.assertRaises(ValueError) as raised,
+            writer._connection("a.mdb"),
+        ):
+            for failure in failures.values():
+                try:
+                    with writer._connection("a.mdb"):
+                        raise failure
+                except ValueError:
+                    pass
         self.assertIs(raised.exception, failures["first"])
         self.assertEqual(events.count("rollback"), 1)
         self.assertNotIn("commit", events)
 
     def test_a_failure_in_the_outermost_block_rolls_back_and_is_not_masked(self):
         writer, events = self.writer()
-        with self.assertRaisesRegex(KeyError, "boom"):
-            with writer._connection("a.mdb"):
-                raise KeyError("boom")
+        with (
+            self.assertRaisesRegex(KeyError, "boom"),
+            writer._connection("a.mdb"),
+        ):
+            raise KeyError("boom")
         self.assertEqual(events.count("rollback"), 1)
         self.assertNotIn("commit", events)
         self.assertNotIn(("reads", "a.mdb"), events)
 
     def test_a_transaction_after_a_failed_one_starts_clean_and_commits(self):
         writer, events = self.writer()
-        with self.assertRaises(ValueError):
-            with writer._connection("a.mdb"):
-                try:
-                    with writer._connection("a.mdb"):
-                        raise ValueError("first transaction")
-                except ValueError:
-                    pass
+        with self.assertRaises(ValueError), writer._connection("a.mdb"):
+            try:
+                with writer._connection("a.mdb"):
+                    raise ValueError("first transaction")
+            except ValueError:
+                pass
         events.clear()
         with writer._connection("a.mdb"):
             events.append("second transaction")
@@ -392,9 +349,11 @@ class MdbWriterTransactionTests(unittest.TestCase):
     ):
         rollback_error = pyodbc.Error("rollback refused")
         writer, events = self.writer(rollback_error)
-        with self.assertRaises(pyodbc.Error) as raised:
-            with writer._connection("a.mdb"):
-                raise ValueError("original")
+        with (
+            self.assertRaises(pyodbc.Error) as raised,
+            writer._connection("a.mdb"),
+        ):
+            raise ValueError("original")
         self.assertIs(raised.exception, rollback_error)
         self.assertIsInstance(raised.exception.__cause__, ValueError)
         self.assertEqual(
@@ -503,6 +462,7 @@ class MdbWriterPlanPreflightTests(unittest.TestCase):
 class PageScaleTransactionTests(unittest.TestCase):
     def _rescale(self, legend_value):
         from contextlib import contextmanager
+
         from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 
         class Schema:
@@ -629,8 +589,8 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
             get_all_takeoffs=self.takeoffs,
         )
         self.service._mutation_executor = SimpleNamespace(
-            verify_plan_items_exist=lambda *args, **kwargs: MdbWriter.verify_plan_items_exist(
-                self.ops, *args, **kwargs
+            verify_plan_items_exist=lambda *args, **kwargs: (
+                MdbWriter.verify_plan_items_exist(self.ops, *args, **kwargs)
             )
         )
         self.service._save_takeoffs_area = SimpleNamespace(
@@ -814,7 +774,7 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = os.path.join(folder.name, "tx.sqlite")
-        writer, database, manager, _schema = self.writer_for(self.DDL, path=path)
+        writer, _database, manager, _schema = self.writer_for(self.DDL, path=path)
         with writer._connection("x.mdb") as connection:
             self.insert(connection, 1, "one")
             self.insert(connection, 2, "two")
@@ -827,11 +787,13 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         writer, database, manager, _schema = self.writer_for(self.DDL)
         database.execute("INSERT INTO Items VALUES (1, 'kept')")
         database.commit()
-        with self.assertRaisesRegex(ValueError, "mid-batch"):
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 2, "lost")
-                self.insert(connection, 3, "lost too")
-                raise ValueError("mid-batch")
+        with (
+            self.assertRaisesRegex(ValueError, "mid-batch"),
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 2, "lost")
+            self.insert(connection, 3, "lost too")
+            raise ValueError("mid-batch")
         self.assertEqual(self.rows(database), [(1, "kept")])
         self.assertNotIn(("reads", "x.mdb"), manager.events)
         self.assertNotIn("commit", manager.events)
@@ -839,16 +801,18 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
     def test_a_swallowed_database_error_in_a_nested_block_discards_every_write(self):
         writer, database, manager, _schema = self.writer_for(self.DDL)
         failure = pyodbc.Error("23000", "duplicate key")
-        with self.assertRaises(pyodbc.Error) as raised:
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 1, "outer write")
-                try:
-                    with writer._connection("x.mdb"):
-                        self.insert(connection, 2, "inner write")
-                        raise failure
-                except pyodbc.Error:
-                    pass
-                self.insert(connection, 3, "after the swallowed error")
+        with (
+            self.assertRaises(pyodbc.Error) as raised,
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 1, "outer write")
+            try:
+                with writer._connection("x.mdb"):
+                    self.insert(connection, 2, "inner write")
+                    raise failure
+            except pyodbc.Error:
+                pass
+            self.insert(connection, 3, "after the swallowed error")
         self.assertIs(raised.exception, failure)
         self.assertEqual(self.rows(database), [])
         self.assertEqual(manager.events.count("rollback"), 1)
@@ -859,9 +823,11 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         writer, database, manager, _schema = self.writer_for(
             self.DDL, commit_error=commit_error
         )
-        with self.assertRaises(pyodbc.Error) as raised:
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 1, "never committed")
+        with (
+            self.assertRaises(pyodbc.Error) as raised,
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 1, "never committed")
         self.assertIs(raised.exception, commit_error)
         self.assertEqual(self.rows(database), [])
         self.assertEqual(manager.events.count("commit"), 1)
@@ -873,10 +839,12 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         self,
     ):
         writer, database, manager, _schema = self.writer_for(self.DDL)
-        with self.assertRaises(KeyboardInterrupt):
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 1, "interrupted")
-                raise KeyboardInterrupt()
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 1, "interrupted")
+            raise KeyboardInterrupt
         self.assertNotIn("commit", manager.events)
         self.assertNotIn(("reads", "x.mdb"), manager.events)
         self.assertEqual(manager.events[-1], "close")
@@ -894,10 +862,12 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             with self.subTest(interrupt=interrupt_type.__name__):
                 writer, database, manager, _schema = self.writer_for(self.DDL)
                 interrupt = interrupt_type()
-                with self.assertRaises(interrupt_type) as raised:
-                    with writer._connection("x.mdb") as connection:
-                        self.insert(connection, 1, "interrupted")
-                        raise interrupt
+                with (
+                    self.assertRaises(interrupt_type) as raised,
+                    writer._connection("x.mdb") as connection,
+                ):
+                    self.insert(connection, 1, "interrupted")
+                    raise interrupt
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(manager.events.count("rollback"), 1)
                 self.assertEqual(manager.events.count("commit"), 0)
@@ -914,12 +884,14 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
     ):
         writer, database, manager, _schema = self.writer_for(self.DDL)
         interrupt = KeyboardInterrupt()
-        with self.assertRaises(KeyboardInterrupt) as raised:
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 1, "outer write")
-                with writer._connection("x.mdb"):
-                    self.insert(connection, 2, "inner write")
-                    raise interrupt
+        with (
+            self.assertRaises(KeyboardInterrupt) as raised,
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 1, "outer write")
+            with writer._connection("x.mdb"):
+                self.insert(connection, 2, "inner write")
+                raise interrupt
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(manager.events.count("rollback"), 1)
         self.assertEqual(manager.events.count("commit"), 0)
@@ -930,16 +902,18 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
     def test_a_swallowed_nested_interrupt_still_discards_every_write(self):
         writer, database, manager, _schema = self.writer_for(self.DDL)
         interrupt = KeyboardInterrupt()
-        with self.assertRaises(KeyboardInterrupt) as raised:
-            with writer._connection("x.mdb") as connection:
-                self.insert(connection, 1, "outer write")
-                try:
-                    with writer._connection("x.mdb"):
-                        self.insert(connection, 2, "inner write")
-                        raise interrupt
-                except KeyboardInterrupt:
-                    pass
-                self.insert(connection, 3, "after the swallowed interrupt")
+        with (
+            self.assertRaises(KeyboardInterrupt) as raised,
+            writer._connection("x.mdb") as connection,
+        ):
+            self.insert(connection, 1, "outer write")
+            try:
+                with writer._connection("x.mdb"):
+                    self.insert(connection, 2, "inner write")
+                    raise interrupt
+            except KeyboardInterrupt:
+                pass
+            self.insert(connection, 3, "after the swallowed interrupt")
         self.assertIs(raised.exception, interrupt)
         self.assertEqual(self.rows(database), [])
         self.assertEqual(manager.events.count("rollback"), 1)
@@ -954,15 +928,17 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             RuntimeError("rollback bug"),
         ):
             with self.subTest(failure=type(failure).__name__):
-                writer, database, manager, _schema = self.writer_for(
+                writer, _database, manager, _schema = self.writer_for(
                     self.DDL, rollback_error=failure
                 )
                 interrupt = KeyboardInterrupt()
-                with self.assertLogs(writer.logger, level="ERROR") as logged:
-                    with self.assertRaises(KeyboardInterrupt) as raised:
-                        with writer._connection("x.mdb") as connection:
-                            self.insert(connection, 1, "interrupted")
-                            raise interrupt
+                with (
+                    self.assertLogs(writer.logger, level="ERROR") as logged,
+                    self.assertRaises(KeyboardInterrupt) as raised,
+                    writer._connection("x.mdb") as connection,
+                ):
+                    self.insert(connection, 1, "interrupted")
+                    raise interrupt
                 self.assertIs(raised.exception, interrupt)
                 self.assertEqual(manager.events.count("rollback"), 1)
                 self.assertEqual(manager.events.count("commit"), 0)
@@ -984,10 +960,12 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             with self.subTest(exception=exception_type.__name__, depth="outermost"):
                 writer, database, manager, _schema = self.writer_for(self.DDL)
                 abort = exception_type()
-                with self.assertRaises(exception_type) as raised:
-                    with writer._connection("x.mdb") as connection:
-                        self.insert(connection, 1, "aborted")
-                        raise abort
+                with (
+                    self.assertRaises(exception_type) as raised,
+                    writer._connection("x.mdb") as connection,
+                ):
+                    self.insert(connection, 1, "aborted")
+                    raise abort
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(manager.events.count("rollback"), 1)
                 self.assertEqual(manager.events.count("commit"), 0)
@@ -998,15 +976,17 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             with self.subTest(exception=exception_type.__name__, depth="nested"):
                 writer, database, manager, _schema = self.writer_for(self.DDL)
                 abort = exception_type()
-                with self.assertRaises(exception_type) as raised:
-                    with writer._connection("x.mdb") as connection:
-                        self.insert(connection, 1, "outer write")
-                        try:
-                            with writer._connection("x.mdb"):
-                                self.insert(connection, 2, "inner write")
-                                raise abort
-                        except BaseException:
-                            pass
+                with (
+                    self.assertRaises(exception_type) as raised,
+                    writer._connection("x.mdb") as connection,
+                ):
+                    self.insert(connection, 1, "outer write")
+                    try:
+                        with writer._connection("x.mdb"):
+                            self.insert(connection, 2, "inner write")
+                            raise abort
+                    except BaseException:
+                        pass
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(self.rows(database), [])
                 self.assertEqual(manager.events.count("rollback"), 1)
@@ -1019,10 +999,12 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
                     self.DDL, rollback_error=pyodbc.Error("HY000", "refused")
                 )
                 abort = exception_type()
-                with self.assertLogs(writer.logger, level="ERROR") as logged:
-                    with self.assertRaises(exception_type) as raised:
-                        with writer._connection("x.mdb"):
-                            raise abort
+                with (
+                    self.assertLogs(writer.logger, level="ERROR") as logged,
+                    self.assertRaises(exception_type) as raised,
+                    writer._connection("x.mdb"),
+                ):
+                    raise abort
                 self.assertIs(raised.exception, abort)
                 self.assertEqual(
                     logged.records[0].getMessage(),
@@ -1038,9 +1020,11 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             self.DDL, rollback_error=second
         )
         first = KeyboardInterrupt()
-        with self.assertRaises(SystemExit) as raised:
-            with writer._connection("x.mdb"):
-                raise first
+        with (
+            self.assertRaises(SystemExit) as raised,
+            writer._connection("x.mdb"),
+        ):
+            raise first
         self.assertIs(raised.exception, second)
         self.assertIs(raised.exception.__context__, first)
         self.assertEqual(writer._access_transaction_depth.get(), 0)
@@ -1053,15 +1037,17 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         ):
             with self.subTest(first=type(first).__name__):
                 writer, database, manager, _schema = self.writer_for(self.DDL)
-                with self.assertRaises(type(first)) as raised:
-                    with writer._connection("x.mdb") as connection:
-                        self.insert(connection, 1, "outer write")
-                        for failure in (first, second):
-                            try:
-                                with writer._connection("x.mdb"):
-                                    raise failure
-                            except (Exception, KeyboardInterrupt):
-                                pass
+                with (
+                    self.assertRaises(type(first)) as raised,
+                    writer._connection("x.mdb") as connection,
+                ):
+                    self.insert(connection, 1, "outer write")
+                    for failure in (first, second):
+                        try:
+                            with writer._connection("x.mdb"):
+                                raise failure
+                        except (Exception, KeyboardInterrupt):
+                            pass
                 self.assertIs(raised.exception, first)
                 self.assertEqual(self.rows(database), [])
                 self.assertEqual(manager.events.count("rollback"), 1)
@@ -1076,33 +1062,34 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         writer, _database, _manager, _schema = self.writer_for(
             self.DDL, rollback_error=failure
         )
-        with self.assertRaises(pyodbc.Error) as raised:
-            with writer._connection("x.mdb"):
-                raise ValueError("original")
+        with (
+            self.assertRaises(pyodbc.Error) as raised,
+            writer._connection("x.mdb"),
+        ):
+            raise ValueError("original")
         self.assertIs(raised.exception, failure)
         self.assertIsInstance(raised.exception.__cause__, ValueError)
         self.assertEqual(
             raised.exception.__notes__,
-            [
-                "The MDB transaction could not be rolled back after "
-                "ValueError: original"
-            ],
+            ["The MDB transaction could not be rolled back after ValueError: original"],
         )
 
     def test_a_non_database_rollback_error_replaces_the_failure_but_resets_state(self):
-        writer, database, manager, _schema = self.writer_for(
+        writer, _database, manager, _schema = self.writer_for(
             self.DDL, rollback_error=RuntimeError("rollback broke")
         )
-        with self.assertRaisesRegex(RuntimeError, "rollback broke") as raised:
-            with writer._connection("x.mdb"):
-                raise ValueError("original")
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback broke") as raised,
+            writer._connection("x.mdb"),
+        ):
+            raise ValueError("original")
         self.assertIsInstance(raised.exception.__context__, ValueError)
         self.assertEqual(writer._access_transaction_depth.get(), 0)
         self.assertIsNone(writer._access_transaction_error.get())
         self.assertNotIn(("reads", "x.mdb"), manager.events)
 
     def test_each_thread_has_its_own_transaction_state(self):
-        writer, database, manager, _schema = self.writer_for(self.DDL)
+        writer, _database, _manager, _schema = self.writer_for(self.DDL)
         seen = []
 
         def other_thread():
@@ -1120,12 +1107,13 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
     def test_a_nested_database_error_is_recorded_for_the_outer_commit_decision(self):
         writer, _database, _manager, _schema = self.writer_for(self.DDL)
         failure = pyodbc.Error("HY000", "nested")
-        with self.assertRaises(pyodbc.Error):
-            with writer._connection("x.mdb"):
-                with self.assertRaises(pyodbc.Error):
-                    with writer._connection("x.mdb"):
-                        raise failure
-                self.assertIs(writer._access_transaction_error.get(), failure)
+        with self.assertRaises(pyodbc.Error), writer._connection("x.mdb"):
+            with (
+                self.assertRaises(pyodbc.Error),
+                writer._connection("x.mdb"),
+            ):
+                raise failure
+            self.assertIs(writer._access_transaction_error.get(), failure)
 
 
 class MdbWriterReassignmentPreflightTests(_SqliteWriterCase):
@@ -1141,8 +1129,10 @@ class MdbWriterReassignmentPreflightTests(_SqliteWriterCase):
         "INSERT INTO BidConditions VALUES (7, 1)",
         "INSERT INTO BidConditions VALUES (8, 1)",
         "INSERT INTO BidConditions VALUES (70, 2)",
-        "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, "
-        "BidPageUID INTEGER, BidConditionUID INTEGER)",
+        (
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, "
+            "BidPageUID INTEGER, BidConditionUID INTEGER)"
+        ),
         "INSERT INTO BidTakeoffs VALUES (10, 1, 5, 7)",
         "INSERT INTO BidTakeoffs VALUES (11, 1, 5, 7)",
         "INSERT INTO BidTakeoffs VALUES (12, 1, 6, 7)",
@@ -1276,7 +1266,7 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
     DDL = "CREATE TABLE Items (UID INTEGER, BidUID INTEGER, Name TEXT, Extra TEXT)"
 
     def test_inserts_keep_only_existing_columns_and_report_each_skipped_one(self):
-        writer, database, manager, schema = self.writer_for(self.DDL)
+        writer, database, _manager, schema = self.writer_for(self.DDL)
         statements = []
         cursor = _TxCursor(database, statements)
         result = writer._execute_insert_values(
@@ -1336,8 +1326,10 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
         self.assertEqual(
             missing.exception.__notes__,
             [
-                "This OST database is missing required writable columns "
-                "Items.BidUID, Extra for add item."
+                (
+                    "This OST database is missing required writable columns "
+                    "Items.BidUID, Extra for add item."
+                )
             ],
         )
         with self.assertRaises(UnsupportedMdbSchemaError) as empty:
@@ -1356,7 +1348,7 @@ class MdbWriterWriteContractTests(_SqliteWriterCase):
         )
 
     def test_an_optional_value_for_a_missing_column_is_skipped_not_fatal(self):
-        writer, database, _manager, schema = self.writer_for(self.DDL)
+        writer, _database, _manager, schema = self.writer_for(self.DDL)
         filtered = writer._filter_existing_write_values(
             schema, "Items", {"UID": 1, "Ghost": 2, "Name": "n"}, ("UID",), "op"
         )
@@ -1508,9 +1500,11 @@ class MdbWriterConstructionTests(unittest.TestCase):
         writer = MdbWriter(
             conn_manager=MdbWriterTransactionTests.Manager(events, rollback_error)
         )
-        with self.assertRaises(RuntimeError) as raised:
-            with writer._connection("a.mdb"):
-                raise ValueError("original")
+        with (
+            self.assertRaises(RuntimeError) as raised,
+            writer._connection("a.mdb"),
+        ):
+            raise ValueError("original")
         self.assertIs(raised.exception, rollback_error)
         self.assertIsNone(raised.exception.__cause__)
         self.assertFalse(hasattr(raised.exception, "__notes__"))

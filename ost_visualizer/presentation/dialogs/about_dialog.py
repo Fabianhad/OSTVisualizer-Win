@@ -1,6 +1,9 @@
+import contextlib
 from datetime import datetime
 from html import escape
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...application.services.update_check_service import UpdateCheckService
 from ..config import (
@@ -10,9 +13,6 @@ from ..config import (
     RELAXED_MARGINS,
     RELAXED_SPACING,
 )
-from ..utils.theme import get_dialog_header_font
-from ..utils.windows import remove_minimize_maximize
-from ..visualization.assets.tower_crane_models import tower_crane_kits
 from ..texts import (
     ABOUT_DIALOG_BUTTON_CLOSE,
     ABOUT_DIALOG_HEADER_AUTHOR_NOTICE,
@@ -35,6 +35,9 @@ from ..texts import (
     ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES,
     MAIN_WINDOW_TITLE,
 )
+from ..utils.theme import get_dialog_header_font
+from ..utils.windows import remove_minimize_maximize
+from ..visualization.assets.tower_crane_models import tower_crane_kits
 
 _ELASTIC_LICENSE_URL = "https://www.elastic.co/licensing/elastic-license"
 _ABOUT_HTML_TEMPLATE = """<!DOCTYPE html>
@@ -232,10 +235,8 @@ class AboutDialog(QtWidgets.QDialog):
 
     def cleanup(self) -> None:
         if self.close_button:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self.close_button.clicked.disconnect()
-            except (TypeError, RuntimeError):
-                pass
             self.close_button = None
         if self.content_view:
             self.content_view.clear()

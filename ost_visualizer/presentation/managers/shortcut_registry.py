@@ -1,7 +1,10 @@
 from __future__ import annotations
+
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping, Optional
+
 from PySide6 import QtCore, QtGui
+
 from ..actions.action_ids import (
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
@@ -80,8 +83,8 @@ from ..texts import (
     SHORTCUTS_LABEL_CONTEXT_MAIN_WINDOW,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ACTIVE_TOOL,
-    SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ALIGNING_OVERLAY,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ADVANCED_MOUSE,
+    SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ALIGNING_OVERLAY,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_DRAGGING,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_PLACING,
     SHORTCUTS_LABEL_CONTEXT_PLAN_VIEW_ROTATING,
@@ -158,10 +161,10 @@ class ShortcutEntry:
     category: str
     action: str
     context: str
-    action_key: Optional[str] = None
-    key: Optional[QtCore.Qt.Key] = None
+    action_key: str | None = None
+    key: QtCore.Qt.Key | None = None
     modifiers: QtCore.Qt.KeyboardModifier = _Mod.NoModifier
-    keys_label: Optional[str] = None
+    keys_label: str | None = None
     handler_keys: tuple[str, ...] = ()
 
     @property
@@ -601,7 +604,7 @@ def entry(entry_id: str) -> ShortcutEntry:
 
 
 def display_keys(
-    shortcut: ShortcutEntry, actions: Optional[Mapping[str, QtGui.QAction]] = None
+    shortcut: ShortcutEntry, actions: Mapping[str, QtGui.QAction] | None = None
 ) -> str:
     if shortcut.action_key is not None:
         action = (actions or {}).get(shortcut.action_key)

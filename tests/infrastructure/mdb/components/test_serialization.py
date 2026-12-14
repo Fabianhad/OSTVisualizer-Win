@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.infrastructure.database.annotation_storage import (
     ANNOTATION_TABLE_BY_TYPE,
 )
@@ -91,9 +92,11 @@ class TextAnnotationStorageTests(unittest.TestCase):
         self,
     ):
         for text in ("中文", "\U0001f600"):
-            with self.subTest(text=text):
-                with self.assertRaises(UnicodeEncodeError):
-                    encode_annotation_text(text)
+            with (
+                self.subTest(text=text),
+                self.assertRaises(UnicodeEncodeError),
+            ):
+                encode_annotation_text(text)
 
     def test_text_geometry_roundtrip_preserves_fractional_dimensions_and_rotation(self):
         position = [1 / 64, -1 / 25.4, 80.123456, 24.654321, math.pi / 7]

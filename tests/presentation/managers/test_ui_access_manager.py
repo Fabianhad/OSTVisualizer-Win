@@ -1,27 +1,19 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    ChangeOperation,
-    DatabaseMutationResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
     ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
 )
 from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.domain.entities.hierarchy_data import (
-    HierarchyBidInfo,
-    HierarchyData,
-    HierarchyFileEntry,
-    HierarchyProjectInfo,
-)
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.managers.ui_access_manager import (
     _DATABASE_EDIT_FEATURES,
     _LOCK_BLOCKED,
     MAIN_PLAN_SURFACE_ID,
     Feature,
+    PlanSurfaceAccessContext,
+    PlanSurfaceAccessState,
     UIAccessManager,
 )
 from tests.application.services.write_permission_support import (
@@ -29,19 +21,10 @@ from tests.application.services.write_permission_support import (
     _EventBus as _permissions__EventBus,
     _ProjectData as _permissions__ProjectData,
     _TransactionMonitor as _permissions__TransactionMonitor,
-    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
 )
 from tests.presentation.managers.permission_support import (
     _License as _permissions__License,
     _UiState as _permissions__UiState,
-)
-from dataclasses import replace
-from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    MAIN_PLAN_SURFACE_ID,
-    PlanSurfaceAccessContext,
-    PlanSurfaceAccessState,
-    UIAccessManager,
 )
 from tests.presentation.managers.surface_access_support import (
     _Capabilities as _surface_access_support__Capabilities,
@@ -431,7 +414,7 @@ class BidLockPermissionTests(unittest.TestCase):
                     ),
                     "can_maintain_database": manager.can_maintain_database(database_id),
                 }
-                self.assertEqual(decisions, {name: editable for name in decisions})
+                self.assertEqual(decisions, dict.fromkeys(decisions, editable))
                 active_bid_rows = {
                     "can_edit_bid_structure": manager.can_edit_bid_structure(
                         [project_data.bid_ref]
@@ -443,7 +426,7 @@ class BidLockPermissionTests(unittest.TestCase):
                 }
                 self.assertEqual(
                     active_bid_rows,
-                    {name: editable and not locked for name in active_bid_rows},
+                    dict.fromkeys(active_bid_rows, editable and not locked),
                 )
                 # Contrast: a Bid-contents feature is blocked by the lock alone.
                 self.assertEqual(
@@ -1214,7 +1197,7 @@ class PlanSurfaceContextPathIdentityTests(unittest.TestCase):
 
     def test_a_context_for_another_database_still_fails_closed(self):
         bid_ref = BidRef(self.DISPLAYED, "7")
-        for label, other in self.OTHERS + (("empty path", ""),):
+        for label, other in (*self.OTHERS, ("empty path", "")):
             with self.subTest(label):
                 manager = self._manager(bid_ref)
                 self.assertEqual(

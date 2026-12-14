@@ -1,69 +1,37 @@
-import json
 import queue
 import threading
 import time
-import unittest
 import uuid
-from contextlib import contextmanager
-from types import SimpleNamespace
-from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
     COLLABORATION_STALE_SECONDS,
     AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
-    CollaborationPollingPolicy,
-    CollaborationShutdownState,
-    CollaborationStatus,
     ConcurrencyToken,
     DatabaseChange,
     DatabaseChangeBatch,
     DatabaseChangePollResult,
-    DatabaseMutationRequest,
     DatabaseMutationResult,
     DatabaseSession,
     DurableOperationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
     HydratedDatabaseChangeBatch,
     MutationExecutionResult,
     MutationOutcomeStatus,
-    PendingMutationState,
-    PendingSqlOperationRecord,
-    PresenceMode,
     QueuedMutationRequest,
-    QueuedMutationResult,
-    ReconciliationFailureKind,
     ReconciliationResult,
     ResourceLock,
     ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
-    SynchronizationState,
-    queued_takeoff_preview_uid,
     session_identities_equal,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-    COLLABORATION_RESOURCE_CATALOG,
-    COLLABORATION_RESOURCE_CATALOG_CHECKSUM,
-    SUPPORTED_REMOTE_RESOURCE_TYPES,
     CollaborationResourceFamily,
-    coalesced_resource_type,
-)
-from ost_visualizer.application.dtos.conflict_resolution_dtos import (
-    ConflictResolutionAction,
-)
-from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.application.dtos.local_draft_dtos import (
-    LocalDraftConflict,
-    LocalDraftState,
-)
-from ost_visualizer.application.dtos.remote_projection_dtos import (
-    RemoteProjectionBarrier,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
+)
 from ost_visualizer.application.services.conflict_resolution_service import (
     ConflictResolutionService,
 )
@@ -80,25 +48,27 @@ from ost_visualizer.application.services.local_draft_registry import LocalDraftR
 from ost_visualizer.application.services.pending_mutation_registry import (
     PendingMutationRegistry,
 )
-from ost_visualizer.application.services.project_write_service import (
-    ProjectWriteService,
-)
 from ost_visualizer.application.services.remote_change_reconciliation_service import (
     RemoteChangeReconciliationService,
 )
 from ost_visualizer.application.services.sql_collaboration_coordinator import (
     SqlCollaborationCoordinator,
-    _DatabaseRuntime,
-    _QueuedMutation,
 )
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
 )
-from ost_visualizer.domain.entities.cover_sheet import JobStatus
-from ost_visualizer.domain.entities.employee import Employee, PayClass
-from ost_visualizer.domain.entities.layer import BidLayer
-from ost_visualizer.domain.entities.page_info import BidPageInfo
+from ost_visualizer.domain.entities.file_results import BidLoadResult
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlErrorCode,
+    SqlErrorDetails,
+    SqlInfrastructureError,
+)
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 _COORDINATOR_TYPE = SqlCollaborationCoordinator
 
@@ -134,50 +104,6 @@ def _coordinator(*args, **kwargs):
     kwargs.setdefault("pending_mutations", PendingMutationRegistry())
     kwargs.setdefault("operation_journal", _PendingOperationJournal())
     return _COORDINATOR_TYPE(*args, **kwargs)
-
-
-from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
-)
-from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
-from ost_visualizer.domain.entities.area import BidArea
-from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.domain.entities.file_results import BidLoadResult
-from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.database.entity_version_reader import (
-    DatabaseEntityVersionReader,
-)
-from ost_visualizer.infrastructure.sql.collaboration_store import (
-    SqlCollaborationStore,
-    _change_from_row,
-)
-from ost_visualizer.infrastructure.sql.errors import (
-    SqlErrorCode,
-    SqlErrorDetails,
-    SqlInfrastructureError,
-)
-from ost_visualizer.infrastructure.sql.remote_change_reader import (
-    _MAX_HYDRATION_BATCH_PARAMETERS,
-    _MAX_HYDRATION_BATCH_QUERIES,
-    SqlRemoteChangeReader,
-    _execute_recorded_queries,
-    _recorded_query_batches,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from ost_visualizer.infrastructure.sql.schema_validator import SqlSchemaValidator
-from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _RecordedMutation
 
 
 class _EventBus:
@@ -614,8 +540,7 @@ class _TransientRecoveryStore(_CollaborationStore):
         self.failed_once = False
 
     def start_session(self, *args, **kwargs):
-        session = super().start_session(*args, **kwargs)
-        return session
+        return super().start_session(*args, **kwargs)
 
     def heartbeat(self, *args):
         if not self.failed_once:
@@ -1161,7 +1086,7 @@ class _UiThreadDispatcher:
                     if time.monotonic() > deadline:
                         raise AssertionError(
                             f"The UI dispatcher was still busy after {timeout} s"
-                        )
+                        ) from None
                     continue
                 try:
                     callback, payload = self._queue.get_nowait()
@@ -1183,3 +1108,16 @@ class _ThreadRecordingEventBus(_EventBus):
     def publish(self, event, **payload):
         self.publish_threads.append((event, threading.get_ident()))
         super().publish(event, **payload)
+
+
+__all__ = [
+    "SQL_SCHEMA_V1",
+    "BidLoadResult",
+    "ConflictResolutionService",
+    "DatabaseCapabilityService",
+    "DatabaseDescriptor",
+    "DatabaseDescriptorRegistry",
+    "DatabaseSessionRegistry",
+    "RemoteChangeReconciliationService",
+    "SqlServerDatabaseLocation",
+]

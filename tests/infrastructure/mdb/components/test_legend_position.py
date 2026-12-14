@@ -1,5 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
+
 from ost_visualizer.infrastructure.mdb.components.legend_position import (
     rescale_legend_position,
 )
@@ -36,17 +37,21 @@ class RescaleLegendPositionInputTests(unittest.TestCase):
             b'<legends dX="1"/>',
             b'<Position dX="1"><Legends dX="1"/></Position>',
         ):
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(source=source),
+                self.assertRaisesRegex(
                     ValueError, r"^Legend Position requires a Legends XML root$"
-                ):
-                    rescale_legend_position(source, 2.0)
+                ),
+            ):
+                rescale_legend_position(source, 2.0)
 
     def test_malformed_xml_raises_parse_error(self):
         for source in (b"", b"not xml", b'<Legends dX="1">'):
-            with self.subTest(source=source):
-                with self.assertRaises(ET.ParseError):
-                    rescale_legend_position(source, 2.0)
+            with (
+                self.subTest(source=source),
+                self.assertRaises(ET.ParseError),
+            ):
+                rescale_legend_position(source, 2.0)
 
 
 class RescaleLegendPositionScalingTests(unittest.TestCase):
@@ -154,17 +159,21 @@ class RescaleLegendPositionFailureTests(unittest.TestCase):
             (b'<Legends dX="inf"/>', 0.0),
         )
         for source, factor in cases:
-            with self.subTest(source=source, factor=factor):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(source=source, factor=factor),
+                self.assertRaisesRegex(
                     ValueError, r"^Legend Position coordinates must be finite$"
-                ):
-                    rescale_legend_position(source, factor)
+                ),
+            ):
+                rescale_legend_position(source, factor)
 
     def test_non_numeric_coordinates_raise_value_error(self):
         for source in (b'<Legends dX="abc"/>', b'<Legends><Legend dY=""/></Legends>'):
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(ValueError, "could not convert"):
-                    rescale_legend_position(source, 2.0)
+            with (
+                self.subTest(source=source),
+                self.assertRaisesRegex(ValueError, "could not convert"),
+            ):
+                rescale_legend_position(source, 2.0)
 
     def test_zero_factor_collapses_coordinates_to_zero(self):
         result = rescale_legend_position(b'<Legends dX="5" dY="6"/>', 0.0)

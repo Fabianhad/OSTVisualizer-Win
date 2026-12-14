@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, Union
+
 from PySide6 import QtGui, QtWidgets
+
 from ..actions.action_ids import (
     ACTION_ADD,
     ACTION_ALIGN_OVERLAY_IMAGE,
@@ -19,11 +20,11 @@ from ..actions.action_ids import (
     ACTION_MESH_WINDOW,
     ACTION_MOVE_OVERLAY_IMAGE,
     ACTION_NEW_DATABASE,
-    ACTION_PAN_SIDEBAR,
     ACTION_NEW_FOLDER,
     ACTION_NEW_PROJECT,
     ACTION_NEXT_PAGE,
     ACTION_OPEN_FILES,
+    ACTION_PAN_SIDEBAR,
     ACTION_PASTE,
     ACTION_PREVIOUS_PAGE,
     ACTION_REDO,
@@ -113,7 +114,7 @@ class IconSpec:
     svg_name: str
 
 
-ICON_SPECS: Dict[IconId, IconSpec] = {
+ICON_SPECS: dict[IconId, IconSpec] = {
     IconId.OPEN_FILES: IconSpec(
         "folder_open_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
     ),
@@ -250,7 +251,7 @@ ICON_SPECS: Dict[IconId, IconSpec] = {
         "draft_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
     ),
 }
-ACTION_ICONS: Dict[str, IconId] = {
+ACTION_ICONS: dict[str, IconId] = {
     ACTION_OPEN_FILES: IconId.OPEN_FILES,
     ACTION_ADD: IconId.ADD,
     ACTION_EDIT: IconId.EDIT,
@@ -299,7 +300,7 @@ ACTION_ICONS: Dict[str, IconId] = {
     ACTION_ALIGN_OVERLAY_IMAGE: IconId.ALIGN_OVERLAY_IMAGE,
     ACTION_RESET_OVERLAY_IMAGE: IconId.RESET_OVERLAY_IMAGE,
 }
-IconTarget = Union[QtGui.QAction, QtWidgets.QAbstractButton]
+IconTarget = QtGui.QAction | QtWidgets.QAbstractButton
 
 
 class IconManager:

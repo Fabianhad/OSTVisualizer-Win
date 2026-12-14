@@ -1,4 +1,5 @@
 from typing import Protocol
+
 from ..entities.file_state import FileState
 
 

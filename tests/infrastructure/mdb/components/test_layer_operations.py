@@ -1,62 +1,35 @@
+import sqlite3
+import unittest
+from collections import namedtuple
+from contextlib import contextmanager
+from typing import ClassVar
+
+from ost_visualizer.domain.entities.layer import (
+    BUILT_IN_DEFAULT_LAYER_UIDS as DOMAIN_BUILT_IN_DEFAULT_LAYER_UIDS,
+)
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
     IncoherentBidOwnedScopeError,
 )
-from tests.helpers.mdb.operations import (
-    _ParameterLimitedSqliteConnectionWrapper,
-    _ParameterLimitedSqliteCursorWrapper,
-    _ParameterLimitedSqliteOps,
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
 from ost_visualizer.infrastructure.mdb.components.constants import (
     LAYER_REFERENCE_TABLES,
-)
-from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
-from ost_visualizer.domain.entities.layer import (
-    BUILT_IN_DEFAULT_LAYER_UIDS as DOMAIN_BUILT_IN_DEFAULT_LAYER_UIDS,
 )
 from ost_visualizer.infrastructure.mdb.components.layer_operations import (
     BUILT_IN_DEFAULT_LAYER_UIDS,
     LayerOperationsMixin,
     _default_layer_update_matched,
 )
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-import unittest
-import sqlite3
-from tests.helpers.mdb.real_write_contract import RealContractOps
-import logging
-from collections import namedtuple
-from contextlib import contextmanager
+from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
 from tests.helpers import skips
+from tests.helpers.mdb.operations import (
+    _ParameterLimitedSqliteOps,
+    _SqliteConnectionWrapper,
+    _SqliteCursorWrapper,
+    _SqliteDuplicateOps,
+    _SqliteMdbOps,
+    _SqliteSchema,
+)
+from tests.helpers.mdb.real_write_contract import RealContractOps
 
 
 class _StrictTestCase(unittest.TestCase):
@@ -548,8 +521,10 @@ class LayerOperationsTests(_StrictTestCase):
             updates,
             [
                 (
-                    "UPDATE [BidLayers] SET [Show] = ? "
-                    "WHERE [UID] IN (?, ?) AND [BidUID] = ?",
+                    (
+                        "UPDATE [BidLayers] SET [Show] = ? "
+                        "WHERE [UID] IN (?, ?) AND [BidUID] = ?"
+                    ),
                     (0, 10, 11, 7),
                 )
             ],
@@ -821,8 +796,10 @@ class DefaultLayerUpdateMatchTests(_StrictTestCase):
             cursor.executions,
             [
                 (
-                    "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
-                    "[IsTemplate] <> 0 AND [Name] = ?",
+                    (
+                        "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
+                        "[IsTemplate] <> 0 AND [Name] = ?"
+                    ),
                     (30, "N"),
                 )
             ],
@@ -962,7 +939,7 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
     # DEFAULT_LAYER_ROWS) are the built-in layers; they are created locked.
     # insert_default_layer also writes IsLocked = -1, so a locked template layer
     # outside that range is a custom default layer and stays deletable.
-    _BUILT_IN_AND_CUSTOM_DEFAULT_LAYERS = [
+    _BUILT_IN_AND_CUSTOM_DEFAULT_LAYERS: ClassVar[list] = [
         (1, None, "Default", -1, 2, -1, -1),
         (2, None, "Annotation", -1, 1, -1, -1),
         (3, None, "Image", -1, 0, -1, -1),
@@ -1393,8 +1370,10 @@ class BulkLayerVisibilitySemanticsTests(_StrictTestCase):
             verification,
             [
                 (
-                    "SELECT [UID] FROM [BidLayers] WHERE [UID] IN (?, ?) AND "
-                    "[Show] = ? AND [BidUID] = ?",
+                    (
+                        "SELECT [UID] FROM [BidLayers] WHERE [UID] IN (?, ?) AND "
+                        "[Show] = ? AND [BidUID] = ?"
+                    ),
                     (10, 11, -1, 7),
                 )
             ],
@@ -1649,7 +1628,7 @@ class LayerWriteColumnContractTests(_StrictTestCase):
                     for row in _FULL_LAYER_FIXTURE:
                         values = [
                             v
-                            for c, v in zip(_ALL_LAYER_COLUMN_NAMES, row)
+                            for c, v in zip(_ALL_LAYER_COLUMN_NAMES, row, strict=False)
                             if c != dropped
                         ]
                         conn.execute(f"INSERT INTO BidLayers VALUES ({marks})", values)
@@ -1712,8 +1691,10 @@ class LayerSqlContractTests(_StrictTestCase):
             ops.statements("SELECT [UID], [Sequence]"),
             [
                 (
-                    "SELECT [UID], [Sequence], [BidUID] FROM [BidLayers] WHERE "
-                    "[UID] = ? AND [IsTemplate] = 0 AND [IsLocked] = 0",
+                    (
+                        "SELECT [UID], [Sequence], [BidUID] FROM [BidLayers] WHERE "
+                        "[UID] = ? AND [IsTemplate] = 0 AND [IsLocked] = 0"
+                    ),
                     (1,),
                 )
             ],
@@ -1722,8 +1703,10 @@ class LayerSqlContractTests(_StrictTestCase):
             ops.statements("UPDATE [BidLayers] SET [Sequence]"),
             [
                 (
-                    "UPDATE [BidLayers] SET [Sequence] = [Sequence] - 1 WHERE "
-                    "[BidUID] = ? AND [Sequence] > ?",
+                    (
+                        "UPDATE [BidLayers] SET [Sequence] = [Sequence] - 1 WHERE "
+                        "[BidUID] = ? AND [Sequence] > ?"
+                    ),
                     (7, 1),
                 )
             ],
@@ -1739,8 +1722,10 @@ class LayerSqlContractTests(_StrictTestCase):
             ops.statements("SELECT [UID], [Sequence]"),
             [
                 (
-                    "SELECT [UID], [Sequence] FROM [BidLayers] WHERE [UID] = ? AND "
-                    "[IsTemplate] <> 0",
+                    (
+                        "SELECT [UID], [Sequence] FROM [BidLayers] WHERE [UID] = ? AND "
+                        "[IsTemplate] <> 0"
+                    ),
                     (30,),
                 )
             ],
@@ -1749,8 +1734,10 @@ class LayerSqlContractTests(_StrictTestCase):
             ops.statements("UPDATE [BidLayers] SET [Sequence]"),
             [
                 (
-                    "UPDATE [BidLayers] SET [Sequence] = [Sequence] - 1 WHERE "
-                    "[Sequence] > ? AND [IsTemplate] <> 0",
+                    (
+                        "UPDATE [BidLayers] SET [Sequence] = [Sequence] - 1 WHERE "
+                        "[Sequence] > ? AND [IsTemplate] <> 0"
+                    ),
                     (1,),
                 )
             ],
@@ -1802,8 +1789,10 @@ class LayerSqlContractTests(_StrictTestCase):
         self.assertEqual(
             ops.statements("SELECT [UID], NULL")[-1],
             (
-                "SELECT [UID], NULL AS [Sequence] FROM [BidLayers] WHERE "
-                "[UID] = ? AND [IsTemplate] <> 0",
+                (
+                    "SELECT [UID], NULL AS [Sequence] FROM [BidLayers] WHERE "
+                    "[UID] = ? AND [IsTemplate] <> 0"
+                ),
                 (30,),
             ),
         )
@@ -1816,8 +1805,10 @@ class DefaultLayerNoCountFallbackTests(_StrictTestCase):
         self.assertEqual(
             ops.cursor.executions[-1],
             (
-                "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
-                "[IsTemplate] <> 0 AND [Show] = ?",
+                (
+                    "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
+                    "[IsTemplate] <> 0 AND [Show] = ?"
+                ),
                 (30, -1),
             ),
         )
@@ -1828,8 +1819,10 @@ class DefaultLayerNoCountFallbackTests(_StrictTestCase):
         self.assertEqual(
             ops.cursor.executions[-1],
             (
-                "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
-                "[IsTemplate] <> 0 AND [Name] = ?",
+                (
+                    "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
+                    "[IsTemplate] <> 0 AND [Name] = ?"
+                ),
                 (30, "Name"),
             ),
         )
@@ -2057,8 +2050,10 @@ class LayerRenameOutcomeTests(_StrictTestCase):
                 self.assertEqual(
                     operations.cursor.executions[-1],
                     (
-                        "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
-                        "[IsTemplate] = 0 AND [IsLocked] = 0 AND [Name] = ?",
+                        (
+                            "SELECT [UID] FROM [BidLayers] WHERE [UID] = ? AND "
+                            "[IsTemplate] = 0 AND [IsLocked] = 0 AND [Name] = ?"
+                        ),
                         (10, "Renamed"),
                     ),
                 )
@@ -2074,8 +2069,10 @@ class LayerRenameOutcomeTests(_StrictTestCase):
                 self.assertEqual(
                     operations.cursor.executions[-1],
                     (
-                        "UPDATE [BidLayers] SET [Name] = ? WHERE [UID] = ? AND "
-                        "[IsTemplate] = 0 AND [IsLocked] = 0",
+                        (
+                            "UPDATE [BidLayers] SET [Name] = ? WHERE [UID] = ? AND "
+                            "[IsTemplate] = 0 AND [IsLocked] = 0"
+                        ),
                         ("Renamed", 10),
                     ),
                 )
@@ -2094,6 +2091,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     @staticmethod
     def _create_database(folder, seed, references=True):
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
 
         db_path = Path(folder) / "layers.mdb"
@@ -2230,6 +2228,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     @classmethod
     def _bid_layer_lifecycle_through_real_access(cls):
         import tempfile
+
         from ost_visualizer.infrastructure.database.bid_owned_identity import (
             IncoherentBidOwnedScopeError,
         )
@@ -2541,6 +2540,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     @classmethod
     def _default_layer_lifecycle_through_real_access(cls):
         import tempfile
+
         import tests.helpers.mdb.schema_support as access
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -2691,7 +2691,9 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     @classmethod
     def _default_layer_delete_guard_through_real_access(cls):
         import tempfile
+
         import pyodbc
+
         import tests.helpers.mdb.schema_support as access
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -2789,7 +2791,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
     def _run_in_child(self, scenario):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -2802,6 +2804,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=180,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

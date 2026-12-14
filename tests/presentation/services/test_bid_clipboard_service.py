@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.services.bid_clipboard_service import (
     BidClipboardService,

@@ -1,6 +1,5 @@
 import re
 from math import isfinite
-from typing import Optional
 
 IMPERIAL_FEET_INCHES = re.compile(
     r"^-?\s*\d+\s*[\'′]\s*(?:-?\s*)?\s*\d+(?:\s+\d+/\d+)?\s*\"", re.IGNORECASE
@@ -135,7 +134,7 @@ def _parse_metric_elevation(elevation_text: str) -> float:
     return 0.0
 
 
-def elevation_text_inches(text: str) -> Optional[float]:
+def elevation_text_inches(text: str) -> float | None:
     elevation_text = normalize_inch_marks(text).strip()
     if not is_elevation_text(elevation_text):
         return None

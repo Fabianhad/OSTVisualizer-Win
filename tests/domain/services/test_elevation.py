@@ -1,6 +1,7 @@
 import unittest
-from ost_visualizer.domain.entities.condition import Condition
+
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.services.elevation import (
     elevation_name_collisions,
     format_structural_elevation,
@@ -325,7 +326,9 @@ class StripRawConditionElevationsTests(unittest.TestCase):
             stripped.bid_tables["BidConditions"], source.bid_tables["BidConditions"]
         )
         for new_row, old_row in zip(
-            stripped.bid_tables["BidConditions"], source.bid_tables["BidConditions"]
+            stripped.bid_tables["BidConditions"],
+            source.bid_tables["BidConditions"],
+            strict=False,
         ):
             self.assertIsNot(new_row, old_row)
 
@@ -462,15 +465,15 @@ class FormatStructuralElevationTableTests(unittest.TestCase):
 
 class ResolveBoundsDetailTests(unittest.TestCase):
     def condition(self, **changes):
-        base = dict(
-            uid="c",
-            name="Wall @T 10'",
-            condition_type=Condition.TYPE_LINEAR,
-            z_value=100.0,
-            height=20.0,
-            thickness=5.0,
-            is_top=True,
-        )
+        base = {
+            "uid": "c",
+            "name": "Wall @T 10'",
+            "condition_type": Condition.TYPE_LINEAR,
+            "z_value": 100.0,
+            "height": 20.0,
+            "thickness": 5.0,
+            "is_top": True,
+        }
         base.update(changes)
         return Condition(**base)
 
@@ -564,6 +567,7 @@ class StripElevationEscapeDepthTests(unittest.TestCase):
 class ElevationBoundsValueTests(unittest.TestCase):
     def test_bounds_are_immutable_values(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.domain.services.elevation import ConditionElevationBounds
 
         bounds = ConditionElevationBounds("Wall", 10.0, 2.0)
@@ -574,15 +578,15 @@ class ElevationBoundsValueTests(unittest.TestCase):
 
 class ElevationBoundsNumericTypeTests(unittest.TestCase):
     def condition(self, **changes):
-        base = dict(
-            uid="c",
-            name="Wall @T 10'",
-            condition_type=Condition.TYPE_LINEAR,
-            z_value=100,
-            height=20,
-            thickness=5,
-            is_top=True,
-        )
+        base = {
+            "uid": "c",
+            "name": "Wall @T 10'",
+            "condition_type": Condition.TYPE_LINEAR,
+            "z_value": 100,
+            "height": 20,
+            "thickness": 5,
+            "is_top": True,
+        }
         base.update(changes)
         return Condition(**base)
 
@@ -629,15 +633,15 @@ class StripFeetOnlySuffixTests(unittest.TestCase):
 
 class ElevationMissingNameAndFlagTests(unittest.TestCase):
     def condition(self, **changes):
-        base = dict(
-            uid="c",
-            name="Wall @T 10'",
-            condition_type=Condition.TYPE_LINEAR,
-            z_value=100.0,
-            height=20.0,
-            thickness=5.0,
-            is_top=True,
-        )
+        base = {
+            "uid": "c",
+            "name": "Wall @T 10'",
+            "condition_type": Condition.TYPE_LINEAR,
+            "z_value": 100.0,
+            "height": 20.0,
+            "thickness": 5.0,
+            "is_top": True,
+        }
         base.update(changes)
         return Condition(**base)
 

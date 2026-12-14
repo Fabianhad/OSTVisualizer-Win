@@ -2,20 +2,29 @@ import unittest
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
+from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
-from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
 from ost_visualizer.presentation.handlers import import_handler as import_handler_module
 from ost_visualizer.presentation.handlers.import_handler import ImportHandler
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
+from ost_visualizer.presentation.texts import (
+    IMPORT_HANDLER_TITLE_IMPORT_CANCELLED,
+    IMPORT_HANDLER_TITLE_IMPORT_COMPLETE,
+    IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+    IMPORT_HANDLER_TITLE_NO_DATABASE,
+    IMPORT_HANDLER_TITLE_REFRESH_ERROR,
+)
 from tests.helpers.import_workflow import (
     FakeAccess as _import_workflow_FakeAccess,
     FakeDeferredPersistence as _import_workflow_FakeDeferredPersistence,
@@ -23,13 +32,6 @@ from tests.helpers.import_workflow import (
     FakeProgressDialog as _import_workflow_FakeProgressDialog,
     FakeProjectData as _import_workflow_FakeProjectData,
     FakeUiState as _import_workflow_FakeUiState,
-)
-from ost_visualizer.presentation.texts import (
-    IMPORT_HANDLER_TITLE_IMPORT_CANCELLED,
-    IMPORT_HANDLER_TITLE_IMPORT_COMPLETE,
-    IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-    IMPORT_HANDLER_TITLE_NO_DATABASE,
-    IMPORT_HANDLER_TITLE_REFRESH_ERROR,
 )
 
 
@@ -72,8 +74,8 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             import_handler_module.QtWidgets.QFileDialog.getOpenFileName = (
                 select_source_file
             )
-            import_handler_module.show_info = (
-                lambda parent, title, message: messages.append((parent, title, message))
+            import_handler_module.show_info = lambda parent, title, message: (
+                messages.append((parent, title, message))
             )
             handler.import_ost()
         finally:
@@ -228,8 +230,8 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             patch.object(
                 import_handler_module,
                 "show_warning",
-                side_effect=lambda _parent, title, message, *_details, **_options: warnings.append(
-                    (title, message)
+                side_effect=lambda _parent, title, message, *_details, **_options: (
+                    warnings.append((title, message))
                 ),
             ),
             patch.object(
@@ -248,8 +250,10 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             [
                 (
                     IMPORT_HANDLER_TITLE_IMPORT_CANCELLED,
-                    "The selected database or project changed while the file dialog "
-                    "was open. Select the destination again before importing.",
+                    (
+                        "The selected database or project changed while the file dialog "
+                        "was open. Select the destination again before importing."
+                    ),
                 )
             ],
         )
@@ -396,8 +400,8 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             import_handler_module.QtWidgets.QFileDialog.getOpenFileName = (
                 select_source_file
             )
-            import_handler_module.show_info = (
-                lambda parent, title, message: messages.append((parent, title, message))
+            import_handler_module.show_info = lambda parent, title, message: (
+                messages.append((parent, title, message))
             )
             handler.import_ost()
             self.assertEqual(service.reloads, [])
@@ -607,24 +611,26 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             [
                 (
                     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
-                    'Successfully imported "source.ost", but the database view '
-                    "could not be refreshed. Reopen the database to see the "
-                    "imported project.",
+                    (
+                        'Successfully imported "source.ost", but the database view '
+                        "could not be refreshed. Reopen the database to see the "
+                        "imported project."
+                    ),
                 )
             ],
         )
 
     def _make_handler(self, service=None, deferred=None, ui_state=None, **overrides):
-        options = dict(
-            window=None,
-            project_data_service=_import_workflow_FakeProjectData(),
-            import_service=service or _import_workflow_FakeImportService(),
-            ui_state_manager=ui_state or _import_workflow_FakeUiState(),
-            deferred_persistence_manager=(
+        options = {
+            "window": None,
+            "project_data_service": _import_workflow_FakeProjectData(),
+            "import_service": service or _import_workflow_FakeImportService(),
+            "ui_state_manager": ui_state or _import_workflow_FakeUiState(),
+            "deferred_persistence_manager": (
                 deferred or _import_workflow_FakeDeferredPersistence()
             ),
-            ui_access_manager=_import_workflow_FakeAccess(),
-        )
+            "ui_access_manager": _import_workflow_FakeAccess(),
+        }
         options.update(overrides)
         return ImportHandler(**options)
 
@@ -715,13 +721,17 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             [
                 (
                     IMPORT_HANDLER_TITLE_NO_DATABASE,
-                    "No database is loaded. Please open a database file before "
-                    "importing.",
+                    (
+                        "No database is loaded. Please open a database file before "
+                        "importing."
+                    ),
                 ),
                 (
                     IMPORT_HANDLER_TITLE_IMPORT_CANCELLED,
-                    "The selected import destination is no longer available. "
-                    "Select the database or project again.",
+                    (
+                        "The selected import destination is no longer available. "
+                        "Select the database or project again."
+                    ),
                 ),
             ],
         )
@@ -764,41 +774,41 @@ class ImportHandlerRefreshTests(unittest.TestCase):
         cases = (
             (
                 "selected bid database wins and the selected project wins over it",
-                dict(
-                    bid_ref=bid_ref,
-                    file="selected.mdb",
-                    project="other-bid-project",
-                ),
+                {
+                    "bid_ref": bid_ref,
+                    "file": "selected.mdb",
+                    "project": "other-bid-project",
+                },
                 "current.mdb",
                 ("bid.mdb", "other-bid-project"),
             ),
             (
                 "bid project when no project is selected",
-                dict(bid_ref=bid_ref, file=None, project=None),
+                {"bid_ref": bid_ref, "file": None, "project": None},
                 "current.mdb",
                 ("bid.mdb", "bid-project"),
             ),
             (
                 "selected file",
-                dict(bid_ref=None, file="selected.mdb", project=None),
+                {"bid_ref": None, "file": "selected.mdb", "project": None},
                 "current.mdb",
                 ("selected.mdb", None),
             ),
             (
                 "file that owns the selected project",
-                dict(bid_ref=None, file=None, project="project-uid"),
+                {"bid_ref": None, "file": None, "project": "project-uid"},
                 "current.mdb",
                 ("project.mdb", "project-uid"),
             ),
             (
                 "current file",
-                dict(bid_ref=None, file=None, project=None),
+                {"bid_ref": None, "file": None, "project": None},
                 "current.mdb",
                 ("current.mdb", None),
             ),
             (
                 "first loaded file",
-                dict(bid_ref=None, file=None, project=None),
+                {"bid_ref": None, "file": None, "project": None},
                 None,
                 ("first.mdb", None),
             ),
@@ -896,8 +906,10 @@ class ImportHandlerRefreshTests(unittest.TestCase):
                 MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
                 "",
                 ("warning", "Import Status Unknown"),
-                'The commit status for "source.ost" is being recovered. Do not '
-                "import the file again until recovery completes.",
+                (
+                    'The commit status for "source.ost" is being recovered. Do not '
+                    "import the file again until recovery completes."
+                ),
             ),
             (
                 MutationOutcomeStatus.REJECTED,
@@ -1023,8 +1035,7 @@ class ImportHandlerRefreshTests(unittest.TestCase):
 
 _DAMAGED_OST = ImportResult(
     ImportStatus.DAMAGED,
-    "The OST file is damaged or uses an unsupported format, so it cannot be "
-    "imported.",
+    "The OST file is damaged or uses an unsupported format, so it cannot be imported.",
 )
 _UNEXPECTED_OST_TEXT = (
     "An unexpected error stopped the import of the OST file. Please check that the "

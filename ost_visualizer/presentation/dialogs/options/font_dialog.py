@@ -1,15 +1,9 @@
 from __future__ import annotations
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ....domain.entities.font_definition import FontDefinition
 from ...config import COMPACT_SPACING, DIALOG_BUTTON_WIDTH, FONT_DIALOG_WIDTH
-from ...utils.annotation_style_controls import TEXT_FONT_SIZES
-from ...utils.font_catalog import (
-    installed_font_families,
-    lossless_font_styles,
-    qfont_from_resolved_definition,
-    resolve_font_definition,
-)
-from ...utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ...texts import (
     FONT_DIALOG_BUTTON_CANCEL,
     FONT_DIALOG_BUTTON_OK,
@@ -20,6 +14,14 @@ from ...texts import (
     FONT_DIALOG_LABEL_SIZE,
     FONT_DIALOG_TITLE_FONT,
 )
+from ...utils.annotation_style_controls import TEXT_FONT_SIZES
+from ...utils.font_catalog import (
+    installed_font_families,
+    lossless_font_styles,
+    qfont_from_resolved_definition,
+    resolve_font_definition,
+)
+from ...utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 
 class FontDialog(QtWidgets.QDialog):

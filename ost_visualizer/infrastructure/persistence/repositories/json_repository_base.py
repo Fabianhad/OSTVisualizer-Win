@@ -1,9 +1,9 @@
+import contextlib
 import json
 import logging
 import os
 import uuid
 from pathlib import Path
-from typing import Optional
 
 
 class JsonRepositoryBase:
@@ -11,7 +11,7 @@ class JsonRepositoryBase:
         self,
         file_path: Path,
         entity_name: str,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self._file_path = file_path
@@ -45,10 +45,8 @@ class JsonRepositoryBase:
             )
             raise
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     def _save_json_if_absent(self, data: dict) -> bool:
         temp_path = self._new_temp_path()
@@ -72,10 +70,8 @@ class JsonRepositoryBase:
             )
             raise
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     def _new_temp_path(self) -> Path:
         return self._file_path.with_name(

@@ -70,8 +70,10 @@ def glb_triangles(data: bytes, node_name: str):
             fmt = _FORMATS[indices["componentType"]]
             offset = index_view.get("byteOffset", 0) + indices.get("byteOffset", 0)
             values = struct.unpack_from(f"<{indices['count']}{fmt}", binary, offset)
-            for i in range(0, len(values), 3):
-                triangles.append(tuple(points[v] for v in values[i : i + 3]))
+            triangles.extend(
+                tuple(points[v] for v in values[i : i + 3])
+                for i in range(0, len(values), 3)
+            )
     return triangles
 
 
@@ -132,7 +134,7 @@ def pieces(triangles):
         parent[find(keys[1])] = find(keys[2])
         first.append(keys[0])
     groups = {}
-    for triangle, key in zip(triangles, first):
+    for triangle, key in zip(triangles, first, strict=False):
         groups.setdefault(find(key), []).append(triangle)
     return list(groups.values())
 

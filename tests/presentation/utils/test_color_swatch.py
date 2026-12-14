@@ -3,8 +3,9 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui
+
 from ost_visualizer.presentation.utils.color_swatch import rounded_color_swatch
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )

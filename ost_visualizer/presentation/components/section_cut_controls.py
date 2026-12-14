@@ -1,5 +1,6 @@
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ..config import COMPACT_SPACING
 from ..texts import (
     SECTION_CUT_EAST_WEST_LABEL,

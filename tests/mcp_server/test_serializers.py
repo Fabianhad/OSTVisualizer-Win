@@ -3,6 +3,7 @@ import unittest
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_NODE_CONDITION,
 )
@@ -631,7 +632,7 @@ class McpUntrustedTextTests(unittest.TestCase):
     def test_text_bearing_fields_are_wrapped_cleaned_and_capped(self):
         data = ok(
             {
-                "name": "Slab‮ 8in[31m",
+                "name": "Slab\u202e 8in\x1b[31m",
                 "page_name": "A101",
                 "sheet_no": "",
                 "snippet": "x" * 600,

@@ -1,143 +1,59 @@
+import math
+import os
+import unittest
+from types import SimpleNamespace
+
+from PySide6 import QtCore
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QPainterPath,
+    QTransform,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsPathItem,
+    QGraphicsPolygonItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
 )
-from PySide6.QtCore import QPointF, QRectF, Qt
-from ost_visualizer.presentation.scene.plan_view_z_order import (
-    FOREGROUND_OVERLAY_Z,
-    PAGE_IMAGE_Z,
-    PAGE_VISIBLE_FRAME_Z,
-    PAPER_HIGHLIGHT_Z,
-    TAKEOFF_BODY_Z,
-)
-from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-    SelectionManagerMixin,
-)
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.annotation import BidAnnotation
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
-from types import SimpleNamespace
-import unittest
-import os
-import math
-from PySide6.QtWidgets import QApplication, QGraphicsPathItem
-from tests.presentation.visualization.exporters.oval_support import (
-    _rotated_oval_position as _oval_support__rotated_oval_position,
-)
 from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_NAMED_VIEW,
     ANNOTATION_TYPE_POLYGON,
     BidAnnotation,
 )
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
-    DragHandlerMixin,
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
+    ClippedTextGraphicsItem,
 )
 from ost_visualizer.presentation.components.plan_view.components.input_handler import (
     InputHandlerMixin,
 )
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-    PolygonControlPointTarget,
     SelectionManagerMixin,
 )
-from PySide6 import QtCore
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.scene.plan_view_z_order import (
+    PAPER_HIGHLIGHT_Z,
+    TAKEOFF_BODY_Z,
 )
 from tests.presentation.components.plan_view.components.interaction_support import (
     AREA_CP_HOLE_ORIGINAL_POSITION as _interaction_support_AREA_CP_HOLE_ORIGINAL_POSITION,
     AREA_CP_ORIGINAL_POSITION as _interaction_support_AREA_CP_ORIGINAL_POSITION,
-    BaseKeyHandler as _interaction_support_BaseKeyHandler,
-    FakeCoordinateSystem as _interaction_support_FakeCoordinateSystem,
     FakeCursorViewport as _interaction_support_FakeCursorViewport,
     FakeItem as _interaction_support_FakeItem,
     FakeMouseEvent as _interaction_support_FakeMouseEvent,
     FakeSceneBuilder as _interaction_support_FakeSceneBuilder,
     FakeSignal as _interaction_support_FakeSignal,
     InputHandlerHarness as _interaction_support_InputHandlerHarness,
-    _FakeSignal as _interaction_support__FakeSignal,
     _app as _interaction_support__app,
+    _FakeSignal as _interaction_support__FakeSignal,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
-from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeCoordinateSystem,
-    FakeDebouncer,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakePageItem,
-    FakePageSizeProvider,
-    FakeRenderingService,
-    FakeScene,
-    FakeScrollBar,
-    FakeSignal,
-    FakeSizedViewport,
-    FakeTakeoffRenderer,
-    FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
-)
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -146,23 +62,11 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeRenderingService,
     FakeTakeoffRenderer,
 )
-from PySide6.QtWidgets import QApplication
+from tests.presentation.visualization.exporters.oval_support import (
+    _rotated_oval_position as _oval_support__rotated_oval_position,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
-    ANNOTATION_TYPE_TEXT,
-    BidAnnotation,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -372,7 +276,7 @@ class OvalSelectionHandleTests(unittest.TestCase):
                 ]
             )
         self.assertEqual(len(actual), len(expected))
-        for actual_value, expected_value in zip(actual, expected):
+        for actual_value, expected_value in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_value, expected_value)
 
 

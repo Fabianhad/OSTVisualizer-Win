@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.infrastructure.mdb.components.page_operations import (
     PageOperationsMixin,
 )

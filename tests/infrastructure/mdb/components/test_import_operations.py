@@ -1,44 +1,32 @@
-import logging
+import datetime
 import sqlite3
 import unittest
-from collections import namedtuple
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
-import datetime
+
 import pyodbc
+
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.infrastructure.database.settings_cardinality import (
-    BidNumberAllocationUnavailableError,
-    GlobalSettingsCardinalityError,
+from ost_visualizer.domain.services import (
+    ost_text_values as ost_text_values_module,
 )
 from ost_visualizer.infrastructure.database.master_data_identity import (
     AmbiguousMasterDataIdentityError,
 )
+from ost_visualizer.infrastructure.database.settings_cardinality import (
+    BidNumberAllocationUnavailableError,
+    GlobalSettingsCardinalityError,
+)
 from ost_visualizer.infrastructure.mdb.components import (
     import_operations as import_operations_module,
 )
-from ost_visualizer.domain.services import (
-    ost_text_values as ost_text_values_module,
-)
-from ost_visualizer.infrastructure.mdb.components.import_operations import (
-    ImportOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import RawBidRelationship
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    UnsupportedMdbSchemaError,
-)
 from tests.helpers.mdb.import_export_support import (
-    _Rows as _import_export_support__Rows,
+    _create_import_schema as _import_export_support__create_import_schema,
     _SqliteConnection as _import_export_support__SqliteConnection,
     _SqliteCursor as _import_export_support__SqliteCursor,
     _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
     _SqliteSchema as _import_export_support__SqliteSchema,
-    _create_import_schema as _import_export_support__create_import_schema,
-    _named_row as _import_export_support__named_row,
 )
 
 
@@ -406,8 +394,10 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
             (
                 "Employees",
                 (
-                    "CREATE TABLE Employees ("
-                    "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)",
+                    (
+                        "CREATE TABLE Employees ("
+                        "UID INTEGER, EmployeeNo TEXT, FirstName TEXT, LastName TEXT)"
+                    ),
                     "CREATE TABLE Bids (UID INTEGER, EstimatorUID INTEGER)",
                 ),
                 (
@@ -458,8 +448,7 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
         connection = sqlite3.connect(":memory:")
         _import_export_support__create_import_schema(connection)
         connection.execute(
-            "INSERT INTO CdnTypes (UID, Name, ExpandState) "
-            "VALUES (40, ' Concrete ', 0)"
+            "INSERT INTO CdnTypes (UID, Name, ExpandState) VALUES (40, ' Concrete ', 0)"
         )
         writer = _import_export_support__SqliteMdbWriter(connection)
         raw_data = RawBidData(
@@ -874,9 +863,11 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed inserting into [BidAreas], row_uid=30, "
-                "columns=['BidUID', 'Name', 'UID'], "
-                "error=UNIQUE constraint failed: BidAreas.UID",
+                (
+                    "Failed inserting into [BidAreas], row_uid=30, "
+                    "columns=['BidUID', 'Name', 'UID'], "
+                    "error=UNIQUE constraint failed: BidAreas.UID"
+                ),
                 "Failed to write imported OST data to target.mdb",
             ],
         )
@@ -1003,8 +994,7 @@ class _ColumnsConnection:
 
 def _ambiguity(label, uids):
     return (
-        f"Imported master-data identity is ambiguous for {label}: "
-        f"matching UIDs {uids}."
+        f"Imported master-data identity is ambiguous for {label}: matching UIDs {uids}."
     )
 
 
@@ -1070,9 +1060,11 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed inserting into [BidTakeoffs], row_uid=40, "
-                "columns=['BidPageUID', 'UID'], "
-                "error=UNIQUE constraint failed: BidTakeoffs.UID",
+                (
+                    "Failed inserting into [BidTakeoffs], row_uid=40, "
+                    "columns=['BidPageUID', 'UID'], "
+                    "error=UNIQUE constraint failed: BidTakeoffs.UID"
+                ),
                 "Failed to write imported OST data to target.mdb",
             ],
         )
@@ -1216,7 +1208,7 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
         )
 
     def test_a_successful_import_returns_true_exactly_and_logs_nothing(self):
-        connection, writer = self._writer(next_bid_numbers=(7,))
+        _connection, writer = self._writer(next_bid_numbers=(7,))
         remapped = RawBidData(bid_row={"UID": "5", "JobName": "Imported"})
         with self.assertNoLogs("test", level="WARNING"):
             outcome = writer.import_ost_data(
@@ -1237,17 +1229,21 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 ]
             },
         )
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(pyodbc.Error):
-                writer._write_to_db(
-                    _import_export_support__SqliteConnection(connection), remapped
-                )
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(pyodbc.Error),
+        ):
+            writer._write_to_db(
+                _import_export_support__SqliteConnection(connection), remapped
+            )
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed inserting into [BidAreas], row_uid=30, "
-                "columns=['Name', 'Sequence', 'UID'], "
-                "error=UNIQUE constraint failed: BidAreas.UID"
+                (
+                    "Failed inserting into [BidAreas], row_uid=30, "
+                    "columns=['Name', 'Sequence', 'UID'], "
+                    "error=UNIQUE constraint failed: BidAreas.UID"
+                )
             ],
         )
 
@@ -1257,16 +1253,20 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
         remapped = RawBidData(
             bid_row={"UID": "5"}, page_tables={"BidTakeoffs": [{"Name": None}]}
         )
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(pyodbc.Error):
-                writer._write_to_db(
-                    _import_export_support__SqliteConnection(connection), remapped
-                )
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(pyodbc.Error),
+        ):
+            writer._write_to_db(
+                _import_export_support__SqliteConnection(connection), remapped
+            )
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed inserting into [BidTakeoffs], row_uid=, columns=['Name'], "
-                "error=NOT NULL constraint failed: BidTakeoffs.Name"
+                (
+                    "Failed inserting into [BidTakeoffs], row_uid=, columns=['Name'], "
+                    "error=NOT NULL constraint failed: BidTakeoffs.Name"
+                )
             ],
         )
 
@@ -1631,8 +1631,10 @@ class ImportOperationsMasterDataContractTests(unittest.TestCase):
             (
                 "JobStatuses",
                 (
-                    "INSERT INTO JobStatuses (UID, Name, Locked, Sequence) "
-                    "VALUES (50, 'XX', 0, 1)",
+                    (
+                        "INSERT INTO JobStatuses (UID, Name, Locked, Sequence) "
+                        "VALUES (50, 'XX', 0, 1)"
+                    ),
                 ),
                 [
                     {"Locked": "0", "Sequence": "1"},
@@ -1689,9 +1691,11 @@ class ImportOperationsMasterDataContractTests(unittest.TestCase):
         connection, writer = self._writer(
             (
                 "DROP TABLE Employees",
-                "CREATE TABLE Employees (UID INTEGER, EmployeeNo TEXT, "
-                "PayClassUID TEXT DEFAULT 'default-pay', "
-                "AccessLevelUID TEXT DEFAULT 'default-level')",
+                (
+                    "CREATE TABLE Employees (UID INTEGER, EmployeeNo TEXT, "
+                    "PayClassUID TEXT DEFAULT 'default-pay', "
+                    "AccessLevelUID TEXT DEFAULT 'default-level')"
+                ),
             )
         )
         raw_data = RawBidData(
@@ -1772,8 +1776,10 @@ class ImportOperationsMasterDataContractTests(unittest.TestCase):
         connection, writer = self._writer(
             (
                 "DROP TABLE Employees",
-                "CREATE TABLE Employees (UID INTEGER, EmployeeNo TEXT, FirstName TEXT, "
-                "LastName TEXT, EMail TEXT)",
+                (
+                    "CREATE TABLE Employees (UID INTEGER, EmployeeNo TEXT, FirstName TEXT, "
+                    "LastName TEXT, EMail TEXT)"
+                ),
                 "INSERT INTO Employees VALUES (3, NULL, 'Ann', 'Lee', 'ann@x.test')",
                 "INSERT INTO Employees VALUES (4, NULL, 'Ann', 'Lee', 'other@x.test')",
             )
@@ -2198,8 +2204,10 @@ class ImportOperationsWrittenRowTests(unittest.TestCase):
         )
         for sql, expected in (
             (
-                "SELECT UID, BidProjectUID, EstimatorUID, JobStatusUID, JobName, "
-                "BidNo FROM Bids",
+                (
+                    "SELECT UID, BidProjectUID, EstimatorUID, JobStatusUID, JobName, "
+                    "BidNo FROM Bids"
+                ),
                 [(5, None, None, None, "Imported", None)],
             ),
             (
@@ -2215,8 +2223,10 @@ class ImportOperationsWrittenRowTests(unittest.TestCase):
                 [(40, 20, 2.5)],
             ),
             (
-                "SELECT UID, BidPageUID, BidAreaUID, BidTypAreaUID, BidAreaSelected "
-                "FROM BidPageSettings",
+                (
+                    "SELECT UID, BidPageUID, BidAreaUID, BidTypAreaUID, BidAreaSelected "
+                    "FROM BidPageSettings"
+                ),
                 [(50, 20, 30, None, -1)],
             ),
         ):
@@ -2257,11 +2267,13 @@ class ImportOperationsWrittenRowTests(unittest.TestCase):
         )
 
         def interrupted(*_arguments):
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
 
-        with self.assertNoLogs("test", level="ERROR"):
-            with self.assertRaises(KeyboardInterrupt):
-                writer.import_ost_data("target.mdb", raw_data, interrupted)
+        with (
+            self.assertNoLogs("test", level="ERROR"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            writer.import_ost_data("target.mdb", raw_data, interrupted)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM CdnTypes").fetchone()[0], 0
         )
@@ -2415,8 +2427,10 @@ class ImportOperationsLoaderErrorTests(unittest.TestCase):
         self.assertEqual(
             wrapped.statements,
             [
-                "SELECT [UID], [EmployeeNo], [FirstName], [LastName], [EMail] "
-                "FROM [Employees]"
+                (
+                    "SELECT [UID], [EmployeeNo], [FirstName], [LastName], [EMail] "
+                    "FROM [Employees]"
+                )
             ],
         )
 
@@ -2491,11 +2505,11 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
             )
         self.assertEqual(
             connection.execute("SELECT Name, Other FROM BidTexts").fetchall(),
-            [("café".encode("latin-1"), "café".encode("utf-8"))],
+            [("café".encode("latin-1"), "café".encode())],
         )
         self.assertEqual(
             connection.execute("SELECT Name FROM BidNotes").fetchall(),
-            [("café".encode("utf-8"),)],
+            [("café".encode(),)],
         )
 
     def test_a_bid_table_row_without_a_uid_is_logged_with_an_empty_uid(self):
@@ -2503,19 +2517,23 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
         connection.execute("CREATE TABLE Bids (UID INTEGER)")
         connection.execute("CREATE TABLE BidAreas (UID INTEGER, Name TEXT NOT NULL)")
         writer = _import_export_support__SqliteMdbWriter(connection)
-        with self.assertLogs("test", level="ERROR") as logs:
-            with self.assertRaises(pyodbc.Error):
-                writer._write_to_db(
-                    _import_export_support__SqliteConnection(connection),
-                    RawBidData(
-                        bid_row={"UID": "5"}, bid_tables={"BidAreas": [{"Name": None}]}
-                    ),
-                )
+        with (
+            self.assertLogs("test", level="ERROR") as logs,
+            self.assertRaises(pyodbc.Error),
+        ):
+            writer._write_to_db(
+                _import_export_support__SqliteConnection(connection),
+                RawBidData(
+                    bid_row={"UID": "5"}, bid_tables={"BidAreas": [{"Name": None}]}
+                ),
+            )
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Failed inserting into [BidAreas], row_uid=, columns=['Name'], "
-                "error=NOT NULL constraint failed: BidAreas.Name"
+                (
+                    "Failed inserting into [BidAreas], row_uid=, columns=['Name'], "
+                    "error=NOT NULL constraint failed: BidAreas.Name"
+                )
             ],
         )
 
@@ -2573,7 +2591,7 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
         )
 
     def test_an_imported_condition_type_alone_raises_the_floor_for_the_transform(self):
-        connection, writer = self._writer(
+        _connection, writer = self._writer(
             "INSERT INTO Bids (UID, JobName) VALUES (100, 'Existing')"
         )
         raw_data = RawBidData(
@@ -2603,8 +2621,10 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
             (
                 "JobStatuses",
                 (),
-                "INSERT INTO JobStatuses (UID, Name, Locked, Sequence) "
-                "VALUES (40, 'x', 0, 1)",
+                (
+                    "INSERT INTO JobStatuses (UID, Name, Locked, Sequence) "
+                    "VALUES (40, 'x', 0, 1)"
+                ),
                 [{"UID": "1"}, {"UID": "2", "Name": "x"}],
                 lambda w, c, raw: w._resolve_job_statuses(c, raw, 100)[0],
             ),
@@ -2612,8 +2632,10 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
                 "AccessLevels",
                 (
                     "DROP TABLE AccessLevels",
-                    "CREATE TABLE AccessLevels (UID INTEGER PRIMARY KEY, "
-                    "Description TEXT)",
+                    (
+                        "CREATE TABLE AccessLevels (UID INTEGER PRIMARY KEY, "
+                        "Description TEXT)"
+                    ),
                 ),
                 "INSERT INTO AccessLevels (UID, Description) VALUES (40, 'x')",
                 [{"UID": "1"}, {"UID": "2", "Description": "x"}],
@@ -2709,7 +2731,7 @@ class _InterruptingInsertCursor(_RecordingCursor):
         if query.startswith("INSERT"):
             self._owner.inserts += 1
             if self._owner.inserts > 1:
-                raise KeyboardInterrupt()
+                raise KeyboardInterrupt
         return super().execute(query, *params)
 
 
@@ -2764,9 +2786,11 @@ class ImportOperationsInterruptAndNoteTests(unittest.TestCase):
                 )
                 writer = _import_export_support__SqliteMdbWriter(connection)
                 wrapped = _InterruptingInsertConnection(connection)
-                with self.assertNoLogs("test", level="ERROR"):
-                    with self.assertRaises(KeyboardInterrupt):
-                        writer._write_to_db(wrapped, remapped)
+                with (
+                    self.assertNoLogs("test", level="ERROR"),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    writer._write_to_db(wrapped, remapped)
                 self.assertEqual(wrapped.inserts, 2)
 
     def test_a_missing_master_table_is_noted_by_the_loaders(self):
@@ -2800,7 +2824,7 @@ class ImportOperationsInterruptAndNoteTests(unittest.TestCase):
                     writer.import_ost_data(
                         "target.mdb",
                         RawBidData(bid_row={"UID": "1"}),
-                        lambda *_arguments: remapped,
+                        lambda *_arguments, remapped=remapped: remapped,
                         target,
                     ),
                     True,
@@ -3083,21 +3107,25 @@ class ImportOperationsConversionInterruptTests(unittest.TestCase):
         for interrupt in (KeyboardInterrupt(), SystemExit(3)):
             with self.subTest(interrupt=type(interrupt).__name__):
                 fake_module = SimpleNamespace(datetime=self._raiser(interrupt))
-                with patch.object(ost_text_values_module, "datetime", fake_module):
-                    with self.assertRaises(type(interrupt)):
-                        self.convert("2024 3 9 14 5 7", "datetime")
+                with (
+                    patch.object(ost_text_values_module, "datetime", fake_module),
+                    self.assertRaises(type(interrupt)),
+                ):
+                    self.convert("2024 3 9 14 5 7", "datetime")
 
     def test_an_interrupt_while_converting_a_number_propagates(self):
         for value, replaced in (("12", "int"), ("1.5", "float")):
-            with self.subTest(value=value):
-                with patch.object(
+            with (
+                self.subTest(value=value),
+                patch.object(
                     import_operations_module,
                     replaced,
                     self._raiser(KeyboardInterrupt()),
                     create=True,
-                ):
-                    with self.assertRaises(KeyboardInterrupt):
-                        self.convert(value, "integer")
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.convert(value, "integer")
 
     def test_a_datetime_text_beyond_the_c_int_range_reads_as_null(self):
         for value in (
@@ -3220,10 +3248,14 @@ class ImportOperationsRowOrderTests(unittest.TestCase):
         self.assertEqual(
             self._inserts(connection, remapped, "BidAreas"),
             [
-                "INSERT INTO [BidAreas] ([UID], [BidUID], [ParentUID]) "
-                "VALUES (30, 5, NULL)",
-                "INSERT INTO [BidAreas] ([UID], [BidUID], [ParentUID]) "
-                "VALUES (31, 5, 30)",
+                (
+                    "INSERT INTO [BidAreas] ([UID], [BidUID], [ParentUID]) "
+                    "VALUES (30, 5, NULL)"
+                ),
+                (
+                    "INSERT INTO [BidAreas] ([UID], [BidUID], [ParentUID]) "
+                    "VALUES (31, 5, 30)"
+                ),
             ],
         )
         self.assertEqual(

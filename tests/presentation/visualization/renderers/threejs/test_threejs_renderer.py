@@ -1,31 +1,30 @@
+import copy
 import json
 import re
 import shutil
 import subprocess
-import unittest
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
-    _generate_html,
-)
-import copy
 import tempfile
+import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
+from unittest.mock import patch
+
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
     ThreejsMeshAdapter,
 )
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
-    _build_multi_page_data,
+    _generate_html,
     visualize_with_threejs,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
+from tests.helpers import skips
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     POSITIVE_SPAN,
     SAME_TYPE_CUT_SPAN,
@@ -38,10 +37,9 @@ from tests.presentation.visualization.exporters.boolean_rule_support import (
     same_type_negative_takeoffs,
 )
 from tests.presentation.visualization.renderers.threejs.export_support import (
-    _TakeoffService as _export_support__TakeoffService,
     _takeoff_2d_entry as _export_support__takeoff_2d_entry,
+    _TakeoffService as _export_support__TakeoffService,
 )
-from tests.helpers import skips
 
 
 def _embedded_scene(rendered_html):
@@ -899,66 +897,63 @@ class ThreejsExportLayerTests(unittest.TestCase):
             "ost_visualizer.presentation.visualization.renderers.threejs."
             "threejs_renderer"
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with ExitStack() as stack:
-                stack.enter_context(
-                    patch(
-                        f"{renderer_module}.process_meshes_for_threejs",
-                        return_value=(
-                            [
-                                (
-                                    MeshData(
-                                        vertices=[(0.0, 0.0, 0.0)],
-                                        faces=[(0, 0, 0)],
-                                    ),
-                                    {"page_uid": "page-1"},
-                                )
-                            ],
-                            (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
-                        ),
-                    )
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    f"{renderer_module}.process_meshes_for_threejs",
+                    return_value=(
+                        [
+                            (
+                                MeshData(
+                                    vertices=[(0.0, 0.0, 0.0)],
+                                    faces=[(0, 0, 0)],
+                                ),
+                                {"page_uid": "page-1"},
+                            )
+                        ],
+                        (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+                    ),
                 )
-                stack.enter_context(
-                    patch.object(
-                        ThreejsMeshAdapter,
-                        "build_scene_data",
-                        return_value={
-                            "title": "Elevation Scene",
-                            "geometries": [],
-                            "camera": {
-                                "position": [0.0, 0.0, 1.0],
-                                "target": [0.0, 0.0, 0.0],
-                            },
-                            "bounds": {
-                                "min": [0.0, 0.0, 0.0],
-                                "max": [1.0, 1.0, 1.0],
-                            },
+            )
+            stack.enter_context(
+                patch.object(
+                    ThreejsMeshAdapter,
+                    "build_scene_data",
+                    return_value={
+                        "title": "Elevation Scene",
+                        "geometries": [],
+                        "camera": {
+                            "position": [0.0, 0.0, 1.0],
+                            "target": [0.0, 0.0, 0.0],
                         },
-                    )
+                        "bounds": {
+                            "min": [0.0, 0.0, 0.0],
+                            "max": [1.0, 1.0, 1.0],
+                        },
+                    },
                 )
-                build_multi_page_data = stack.enter_context(
-                    patch(
-                        f"{renderer_module}._build_multi_page_data",
-                        return_value=([{"uid": "page-1"}], [], [takeoff_entry], []),
-                    )
+            )
+            build_multi_page_data = stack.enter_context(
+                patch(
+                    f"{renderer_module}._build_multi_page_data",
+                    return_value=([{"uid": "page-1"}], [], [takeoff_entry], []),
                 )
-                stack.enter_context(
-                    patch(
-                        f"{renderer_module}._generate_html", side_effect=capture_scene
-                    )
-                )
-                visualize_with_threejs(
-                    {"condition-1": condition},
-                    [takeoff],
-                    object(),
-                    ColorService(),
-                    _export_support__TakeoffService(),
-                    output_path=str(Path(tmpdir) / "scene.html"),
-                    auto_open=False,
-                    pages=[],
-                    inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
-                    include_elevation_callouts=False,
-                )
+            )
+            stack.enter_context(
+                patch(f"{renderer_module}._generate_html", side_effect=capture_scene)
+            )
+            visualize_with_threejs(
+                {"condition-1": condition},
+                [takeoff],
+                object(),
+                ColorService(),
+                _export_support__TakeoffService(),
+                output_path=str(Path(tmpdir) / "scene.html"),
+                auto_open=False,
+                pages=[],
+                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                include_elevation_callouts=False,
+            )
         self.assertFalse(
             build_multi_page_data.call_args.kwargs["include_elevation_callouts"]
         )
@@ -1214,6 +1209,7 @@ def _run_node(script):
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     if completed.returncode != 0:
         raise AssertionError(completed.stderr)
@@ -1235,7 +1231,7 @@ class ThreejsViewerScriptTests(unittest.TestCase):
     def test_every_inline_script_parses(self):
         viewer_html = _generate_html(_MINIMAL_SCENE, "Viewer")
         scripts = re.findall(
-            r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", viewer_html, re.S
+            r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", viewer_html, re.DOTALL
         )
         parsed = []
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1253,6 +1249,7 @@ class ThreejsViewerScriptTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     timeout=60,
+                    check=False,
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 parsed.append((suffix, None))

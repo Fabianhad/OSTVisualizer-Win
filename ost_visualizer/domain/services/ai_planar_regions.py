@@ -1,9 +1,10 @@
 import math
 import time
 from collections import defaultdict, deque
-from itertools import islice
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from itertools import islice, pairwise
+
 from .ai_linework import SegmentGrid, is_symbol_box
 
 MAX_REGION_SEGMENTS = 20000
@@ -13,9 +14,9 @@ PAIR_ANGLE_BUCKET_DEG = 1.0
 PAIR_CELL_MIN_PADDINGS = 8.0
 PAIR_MAX_CELLS_PER_SEGMENT = 4096
 DEADLINE_CHECK_EVERY = 256
-Point = Tuple[float, float]
-Ring = Tuple[Point, ...]
-Box = Tuple[float, float, float, float]
+Point = tuple[float, float]
+Ring = tuple[Point, ...]
+Box = tuple[float, float, float, float]
 
 
 class RegionTooComplex(Exception):
@@ -34,7 +35,7 @@ class PairingWork:
     longest_walk: int = 0
 
 
-def check_deadline(deadline: Optional[float]) -> None:
+def check_deadline(deadline: float | None) -> None:
     if deadline is not None and time.monotonic() >= deadline:
         raise RegionSearchTimeout("The region search ran out of time")
 
@@ -49,15 +50,15 @@ class RegionGap:
 @dataclass(frozen=True)
 class PlanarRegion:
     outer: Ring
-    holes: Tuple[Ring, ...]
+    holes: tuple[Ring, ...]
     area: float
-    gaps: Tuple[RegionGap, ...]
+    gaps: tuple[RegionGap, ...]
 
 
 @dataclass(frozen=True)
 class PlanarRegionReport:
-    regions: Tuple[PlanarRegion, ...]
-    suppressed: Tuple[Box, ...]
+    regions: tuple[PlanarRegion, ...]
+    suppressed: tuple[Box, ...]
 
 
 def ring_area(ring: Sequence[Point]) -> float:
@@ -88,10 +89,10 @@ class _VertexIndex:
     def __init__(self, tolerance: float):
         self._tolerance = tolerance
         self.tolerance = tolerance
-        self._cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-        self.points: List[Point] = []
+        self._cells: dict[tuple[int, int], list[int]] = defaultdict(list)
+        self.points: list[Point] = []
 
-    def _cell(self, point: Point) -> Tuple[int, int]:
+    def _cell(self, point: Point) -> tuple[int, int]:
         return (
             int(math.floor(point[0] / self._tolerance)),
             int(math.floor(point[1] / self._tolerance)),
@@ -115,7 +116,7 @@ class _VertexIndex:
         self._cells[(cx, cy)].append(vertex)
         return vertex
 
-    def find(self, point: Point) -> Optional[int]:
+    def find(self, point: Point) -> int | None:
         cx, cy = self._cell(point)
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
@@ -125,7 +126,7 @@ class _VertexIndex:
         return None
 
 
-def _segment_point_parameter(a: Point, b: Point, p: Point) -> Tuple[float, float]:
+def _segment_point_parameter(a: Point, b: Point, p: Point) -> tuple[float, float]:
     dx = b[0] - a[0]
     dy = b[1] - a[1]
     length_sq = dx * dx + dy * dy
@@ -137,9 +138,7 @@ def _segment_point_parameter(a: Point, b: Point, p: Point) -> Tuple[float, float
     return t, math.dist(foot, p)
 
 
-def _intersection(
-    a: Point, b: Point, c: Point, d: Point
-) -> Optional[Tuple[float, Point]]:
+def _intersection(a: Point, b: Point, c: Point, d: Point) -> tuple[float, Point] | None:
     rx, ry = b[0] - a[0], b[1] - a[1]
     sx, sy = d[0] - c[0], d[1] - c[1]
     denominator = rx * sy - ry * sx
@@ -153,7 +152,7 @@ def _intersection(
     return None
 
 
-def _pair_cell_size(segments: List[Tuple[Point, Point]], padding: float) -> float:
+def _pair_cell_size(segments: list[tuple[Point, Point]], padding: float) -> float:
     xs = [value for a, b in segments for value in (a[0], b[0])]
     ys = [value for a, b in segments for value in (a[1], b[1])]
     extent = max(max(xs) - min(xs), max(ys) - min(ys))
@@ -204,7 +203,7 @@ def _walk_estimate(a: Point, b: Point, reach: float, cell: float) -> int:
     return rows + 3 * columns
 
 
-def _direction_bucket(a: Point, b: Point, buckets: int) -> Optional[int]:
+def _direction_bucket(a: Point, b: Point, buckets: int) -> int | None:
     dx = b[0] - a[0]
     dy = b[1] - a[1]
     if dx * dx + dy * dy == 0.0:
@@ -222,7 +221,7 @@ def _line_offset(a: Point, b: Point, normal: Point, center: Point) -> float:
 
 
 def _add_pair(
-    first: int, second: int, boxes: List[Box], found: Set[Tuple[int, int]]
+    first: int, second: int, boxes: list[Box], found: set[tuple[int, int]]
 ) -> None:
     a = boxes[first]
     b = boxes[second]
@@ -231,16 +230,16 @@ def _add_pair(
 
 
 def _cell_pairs(
-    members: List[int],
-    segments: List[Tuple[Point, Point]],
-    buckets: List[Optional[int]],
-    boxes: List[Box],
+    members: list[int],
+    segments: list[tuple[Point, Point]],
+    buckets: list[int | None],
+    boxes: list[Box],
     center: Point,
     window: float,
-    found: Set[Tuple[int, int]],
+    found: set[tuple[int, int]],
 ) -> int:
     examined = 0
-    groups: Dict[Optional[int], List[int]] = defaultdict(list)
+    groups: dict[int | None, list[int]] = defaultdict(list)
     for member in members:
         groups[buckets[member]].append(member)
     keys = sorted(groups, key=lambda key: -1 if key is None else key)
@@ -273,18 +272,18 @@ def _cell_pairs(
 
 
 def _candidate_pairs(
-    segments: List[Tuple[Point, Point]],
+    segments: list[tuple[Point, Point]],
     padding: float,
-    deadline: Optional[float] = None,
-) -> List[Tuple[int, int]]:
+    deadline: float | None = None,
+) -> list[tuple[int, int]]:
     return _candidate_pairs_with_work(segments, padding, deadline)[0]
 
 
 def _candidate_pairs_with_work(
-    segments: List[Tuple[Point, Point]],
+    segments: list[tuple[Point, Point]],
     padding: float,
-    deadline: Optional[float] = None,
-) -> Tuple[List[Tuple[int, int]], PairingWork]:
+    deadline: float | None = None,
+) -> tuple[list[tuple[int, int]], PairingWork]:
     work = PairingWork()
     if not segments:
         return [], work
@@ -301,8 +300,8 @@ def _candidate_pairs_with_work(
         )
         for a, b in segments
     ]
-    cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-    oversized: List[int] = []
+    cells: dict[tuple[int, int], list[int]] = defaultdict(list)
+    oversized: list[int] = []
     for position, (a, b) in enumerate(segments):
         check_deadline(deadline)
         if _walk_estimate(a, b, reach, cell) > PAIR_MAX_CELLS_PER_SEGMENT:
@@ -323,7 +322,7 @@ def _candidate_pairs_with_work(
     window = (
         reach + (2.0 * math.sqrt(2.0) * cell + 2.0 * reach) * math.sin(half_angle)
     ) * (1.0 + 1e-9) + 1e-9
-    found: Set[Tuple[int, int]] = set()
+    found: set[tuple[int, int]] = set()
     for visited, ((column, row), members) in enumerate(cells.items()):
         if visited % DEADLINE_CHECK_EVERY == 0:
             check_deadline(deadline)
@@ -344,15 +343,15 @@ def _candidate_pairs_with_work(
 
 
 def _split_at_near_split_points(
-    segments: List[Tuple[Point, Point]],
-    pairs: List[Tuple[int, int]],
-    splits: Dict[int, List[Tuple[float, Point]]],
+    segments: list[tuple[Point, Point]],
+    pairs: list[tuple[int, int]],
+    splits: dict[int, list[tuple[float, Point]]],
     tolerance: float,
-    deadline: Optional[float] = None,
+    deadline: float | None = None,
 ) -> None:
     found = {owner: {point for _t, point in near} for owner, near in splits.items()}
     exact = tolerance * 1e-6
-    extra: List[Tuple[int, float, Point]] = []
+    extra: list[tuple[int, float, Point]] = []
     for visited, (first, second) in enumerate(pairs):
         if visited % DEADLINE_CHECK_EVERY == 0:
             check_deadline(deadline)
@@ -368,13 +367,13 @@ def _split_at_near_split_points(
 
 
 def _split_segments(
-    segments: List[Tuple[Point, Point]],
+    segments: list[tuple[Point, Point]],
     index: _VertexIndex,
     tolerance: float,
-    marked_from: Optional[int] = None,
-    deadline: Optional[float] = None,
-) -> Tuple[Set[Tuple[int, int]], Set[Tuple[int, int]]]:
-    splits: Dict[int, List[Tuple[float, Point]]] = defaultdict(list)
+    marked_from: int | None = None,
+    deadline: float | None = None,
+) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+    splits: dict[int, list[tuple[float, Point]]] = defaultdict(list)
     pairs = _candidate_pairs(segments, tolerance, deadline)
     for checked, (first, second) in enumerate(pairs):
         if checked % DEADLINE_CHECK_EVERY == 0:
@@ -396,25 +395,25 @@ def _split_segments(
                     foot = (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]))
                     splits[owner].append((t, foot))
     _split_at_near_split_points(segments, pairs, splits, tolerance, deadline)
-    added: Set[Point] = set()
+    added: set[Point] = set()
     for owner_splits in splits.values():
         for _t, point in owner_splits:
             if point not in added:
                 added.add(point)
                 index.add(point)
-    edges: Set[Tuple[int, int]] = set()
-    drawn: Set[Tuple[int, int]] = set()
+    edges: set[tuple[int, int]] = set()
+    drawn: set[tuple[int, int]] = set()
     for position, (a, b) in enumerate(segments):
         if position % DEADLINE_CHECK_EVERY == 0:
             check_deadline(deadline)
-        points = [(0.0, a), (1.0, b)] + splits.get(position, [])
+        points = [(0.0, a), (1.0, b), *splits.get(position, [])]
         points.sort(key=lambda item: item[0])
         vertices = []
         for _t, point in points:
             vertex = index.add(point)
             if not vertices or vertices[-1] != vertex:
                 vertices.append(vertex)
-        for u, v in zip(vertices, vertices[1:]):
+        for u, v in pairwise(vertices):
             if u != v:
                 edge = (min(u, v), max(u, v))
                 edges.add(edge)
@@ -423,8 +422,8 @@ def _split_segments(
     return edges, edges - drawn
 
 
-def _adjacency(edges: Iterable[Tuple[int, int]]) -> Dict[int, Set[int]]:
-    neighbours: Dict[int, Set[int]] = defaultdict(set)
+def _adjacency(edges: Iterable[tuple[int, int]]) -> dict[int, set[int]]:
+    neighbours: dict[int, set[int]] = defaultdict(set)
     for u, v in edges:
         neighbours[u].add(v)
         neighbours[v].add(u)
@@ -432,19 +431,19 @@ def _adjacency(edges: Iterable[Tuple[int, int]]) -> Dict[int, Set[int]]:
 
 
 class _NearVertices:
-    def __init__(self, points: List[Point], vertices: Iterable[int], reach: float):
+    def __init__(self, points: list[Point], vertices: Iterable[int], reach: float):
         self._cell = reach * (1.0 + 1e-9) + 1e-12
-        self._cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+        self._cells: dict[tuple[int, int], list[int]] = defaultdict(list)
         for vertex in vertices:
             self._cells[self._key(points[vertex])].append(vertex)
 
-    def _key(self, point: Point) -> Tuple[int, int]:
+    def _key(self, point: Point) -> tuple[int, int]:
         return (
             int(math.floor(point[0] / self._cell)),
             int(math.floor(point[1] / self._cell)),
         )
 
-    def near(self, point: Point) -> List[int]:
+    def near(self, point: Point) -> list[int]:
         cx, cy = self._key(point)
         found = []
         for dx in (-1, 0, 1):
@@ -454,11 +453,11 @@ class _NearVertices:
 
 
 def _close_gaps(
-    edges: Set[Tuple[int, int]],
+    edges: set[tuple[int, int]],
     index: _VertexIndex,
     gap_close: float,
-    deadline: Optional[float] = None,
-) -> List[Tuple[int, int]]:
+    deadline: float | None = None,
+) -> list[tuple[int, int]]:
     if gap_close <= 0.0:
         return []
     closures = []
@@ -467,7 +466,7 @@ def _close_gaps(
     order = {vertex: position for position, vertex in enumerate(sorted(neighbours))}
     near_dangling = _NearVertices(index.points, dangling, gap_close)
     near_any = _NearVertices(index.points, list(neighbours), gap_close)
-    used: Set[int] = set()
+    used: set[int] = set()
     for checked, vertex in enumerate(dangling):
         if checked % DEADLINE_CHECK_EVERY == 0:
             check_deadline(deadline)
@@ -522,7 +521,7 @@ def _close_gaps(
 
 
 def _runs_along_an_edge(
-    points: List[Point], neighbours: Dict[int, Set[int]], first: int, second: int
+    points: list[Point], neighbours: dict[int, set[int]], first: int, second: int
 ) -> bool:
     for start, end in ((first, second), (second, first)):
         sx, sy = points[start]
@@ -536,8 +535,8 @@ def _runs_along_an_edge(
 
 
 def _passes_a_neighbour(
-    points: List[Point],
-    neighbours: Dict[int, Set[int]],
+    points: list[Point],
+    neighbours: dict[int, set[int]],
     first: int,
     second: int,
     tolerance: float,
@@ -554,7 +553,7 @@ def _passes_a_neighbour(
     return False
 
 
-def _prune_dangling(edges: Set[Tuple[int, int]]) -> None:
+def _prune_dangling(edges: set[tuple[int, int]]) -> None:
     neighbours = _adjacency(edges)
     queue = deque(vertex for vertex, near in neighbours.items() if len(near) == 1)
     while queue:
@@ -571,10 +570,10 @@ def _prune_dangling(edges: Set[Tuple[int, int]]) -> None:
 
 
 def _trace_cycles(
-    edges: Set[Tuple[int, int]],
-    points: List[Point],
-    deadline: Optional[float] = None,
-) -> List[List[int]]:
+    edges: set[tuple[int, int]],
+    points: list[Point],
+    deadline: float | None = None,
+) -> list[list[int]]:
     neighbours = _adjacency(edges)
     ordered = {
         vertex: sorted(
@@ -586,7 +585,7 @@ def _trace_cycles(
         )
         for vertex, near in neighbours.items()
     }
-    visited: Set[Tuple[int, int]] = set()
+    visited: set[tuple[int, int]] = set()
     cycles = []
     for checked, (u, v) in enumerate(sorted(edges)):
         if checked % DEADLINE_CHECK_EVERY == 0:
@@ -607,8 +606,8 @@ def _trace_cycles(
     return cycles
 
 
-def _components(edges: Set[Tuple[int, int]]) -> Dict[int, int]:
-    parent: Dict[int, int] = {}
+def _components(edges: set[tuple[int, int]]) -> dict[int, int]:
+    parent: dict[int, int] = {}
 
     def find(vertex: int) -> int:
         parent.setdefault(vertex, vertex)
@@ -623,7 +622,7 @@ def _components(edges: Set[Tuple[int, int]]) -> Dict[int, int]:
     return {vertex: find(vertex) for vertex in list(parent)}
 
 
-def _finite_pairs(segments) -> List[Tuple[Point, Point]]:
+def _finite_pairs(segments) -> list[tuple[Point, Point]]:
     return [
         ((float(x1), float(y1)), (float(x2), float(y2)))
         for x1, y1, x2, y2 in segments
@@ -632,8 +631,8 @@ def _finite_pairs(segments) -> List[Tuple[Point, Point]]:
 
 
 def _canonical_segments(
-    segments: List[Tuple[Point, Point]],
-) -> List[Tuple[Point, Point]]:
+    segments: list[tuple[Point, Point]],
+) -> list[tuple[Point, Point]]:
     oriented = [(a, b) if a <= b else (b, a) for a, b in segments]
     return sorted(oriented, key=lambda line: (-math.dist(*line), line))
 
@@ -646,24 +645,24 @@ def check_segment_count(count: int) -> None:
 
 
 def find_planar_regions(
-    segments: Sequence[Tuple[float, float, float, float]],
+    segments: Sequence[tuple[float, float, float, float]],
     snap_tol: float,
     gap_close: float,
     min_area: float = 1e-6,
-) -> List[PlanarRegion]:
+) -> list[PlanarRegion]:
     return list(
         find_planar_regions_report(segments, snap_tol, gap_close, min_area).regions
     )
 
 
 def find_planar_regions_report(
-    segments: Sequence[Tuple[float, float, float, float]],
+    segments: Sequence[tuple[float, float, float, float]],
     snap_tol: float,
     gap_close: float,
     min_area: float = 1e-6,
     symbol_max: float = 0.0,
-    closures: Sequence[Tuple[float, float, float, float]] = (),
-    deadline: Optional[float] = None,
+    closures: Sequence[tuple[float, float, float, float]] = (),
+    deadline: float | None = None,
 ) -> PlanarRegionReport:
     clean = _canonical_segments(_finite_pairs(segments))
     given = _canonical_segments(_finite_pairs(closures))
@@ -677,8 +676,8 @@ def find_planar_regions_report(
     _prune_dangling(edges)
     points = index.points
     component_of = _components(edges)
-    faces: Dict[int, List[List[int]]] = defaultdict(list)
-    outers: Dict[int, List[int]] = {}
+    faces: dict[int, list[list[int]]] = defaultdict(list)
+    outers: dict[int, list[int]] = {}
     for cycle in _trace_cycles(edges, points, deadline):
         ring = [points[vertex] for vertex in cycle]
         area = ring_area(ring)
@@ -692,8 +691,7 @@ def find_planar_regions_report(
     closure_set = set(closures_found) | given_edges
     candidates = []
     for component, component_faces in faces.items():
-        for cycle in component_faces:
-            candidates.append((component, cycle))
+        candidates.extend((component, cycle) for cycle in component_faces)
         if len(component_faces) > 1 and component in outers:
             candidates.append((component, list(reversed(outers[component]))))
     outer_rings = {
@@ -703,7 +701,7 @@ def find_planar_regions_report(
     ring_keys = list(outer_rings)
     ring_boxes = [_ring_box(outer_rings[key]) for key in ring_keys]
     box_grid = SegmentGrid(ring_boxes)
-    suppressed: Dict[int, Box] = {}
+    suppressed: dict[int, Box] = {}
     regions = []
     for component, cycle in candidates:
         check_deadline(deadline)
@@ -737,7 +735,8 @@ def find_planar_regions_report(
         if area <= min_area:
             continue
         ring_edges = {
-            (min(u, v), max(u, v)) for u, v in zip(cycle, cycle[1:] + cycle[:1])
+            (min(u, v), max(u, v))
+            for u, v in zip(cycle, cycle[1:] + cycle[:1], strict=False)
         }
         gaps = tuple(
             sorted(
@@ -758,13 +757,13 @@ def find_planar_regions_report(
 
 
 def opening_candidates(
-    segments: Sequence[Tuple[float, float, float, float]],
+    segments: Sequence[tuple[float, float, float, float]],
     snap_tol: float,
     min_length: float,
     max_length: float,
     ring: Sequence[Point] = (),
-    deadline: Optional[float] = None,
-) -> List[Tuple[float, float, float, float]]:
+    deadline: float | None = None,
+) -> list[tuple[float, float, float, float]]:
     clean = _canonical_segments(_finite_pairs(segments))
     tolerance = max(float(snap_tol), 1e-6)
     index = _VertexIndex(tolerance)
@@ -774,7 +773,7 @@ def opening_candidates(
     edge_list = sorted(edges)
     grid = SegmentGrid([points[u] + points[v] for u, v in edge_list])
     cosine = math.cos(math.radians(OPENING_ANGLE_DEG))
-    found: Dict[Tuple[int, int], Tuple[Point, Point]] = {}
+    found: dict[tuple[int, int], tuple[Point, Point]] = {}
     unbounded = (-math.inf, -math.inf, math.inf, math.inf)
     left, top, right, bottom = _ring_box(ring) if ring else unbounded
     chain_ends = {
@@ -890,18 +889,19 @@ def _dot(first: Point, second: Point) -> float:
     return first[0] * second[0] + first[1] * second[1]
 
 
-def _chain_end(neighbours: Dict[int, Set[int]], vertex: int) -> Optional[int]:
+def _chain_end(neighbours: dict[int, set[int]], vertex: int) -> int | None:
     previous, current = vertex, next(iter(neighbours[vertex]))
     while len(neighbours[current]) == 2:
-        previous, current = current, next(
-            other for other in neighbours[current] if other != previous
+        previous, current = (
+            current,
+            next(other for other in neighbours[current] if other != previous),
         )
     return current if len(neighbours[current]) == 1 else None
 
 
 def _continues(
-    points: List[Point],
-    neighbours: Dict[int, Set[int]],
+    points: list[Point],
+    neighbours: dict[int, set[int]],
     vertex: int,
     chord: Point,
     cosine: float,
@@ -919,7 +919,7 @@ def _facing_foot(
     min_length: float,
     max_length: float,
     cosine: float,
-) -> Optional[Tuple[float, Point]]:
+) -> tuple[float, Point] | None:
     x, y = point
     feet = []
     for position in grid.query(
@@ -937,7 +937,7 @@ def _facing_foot(
 
 
 def _keep_opening(
-    found: Dict[Tuple[int, int], Tuple[Point, Point]],
+    found: dict[tuple[int, int], tuple[Point, Point]],
     first: Point,
     second: Point,
     grid: SegmentGrid,
@@ -959,7 +959,7 @@ def _keep_opening(
     found.setdefault(key, (first, second))
 
 
-def _grid_key(point: Point, tolerance: float) -> Tuple[int, int]:
+def _grid_key(point: Point, tolerance: float) -> tuple[int, int]:
     return (int(round(point[0] / tolerance)), int(round(point[1] / tolerance)))
 
 

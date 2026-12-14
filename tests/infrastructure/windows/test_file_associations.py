@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import unittest
 from pathlib import Path
+
 from ost_visualizer.infrastructure.windows.file_associations import (
     ASSOCIATIONS,
     FileAssociationRegistrar,

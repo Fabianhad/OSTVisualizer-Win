@@ -1,6 +1,6 @@
 import errno
 import sys
-from typing import Optional
+
 from ...shared.texts import (
     FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
     FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND,
@@ -17,7 +17,7 @@ _DISK_FULL_WINERRORS = frozenset({39, 112})
 _NETWORK_WINERRORS = frozenset({53, 64, 67})
 
 
-def file_error_reason(error: BaseException) -> Optional[str]:
+def file_error_reason(error: BaseException) -> str | None:
     if not isinstance(error, OSError):
         return None
     winerror = error.winerror if sys.platform == "win32" else None
@@ -44,7 +44,7 @@ def file_error_reason(error: BaseException) -> Optional[str]:
     return None
 
 
-def file_write_error_reason(error: BaseException) -> Optional[str]:
+def file_write_error_reason(error: BaseException) -> str | None:
     reason = file_error_reason(error)
     if reason == FILE_ERROR_REASONS_MESSAGE_THE_FILE_WAS_NOT_FOUND:
         return FILE_ERROR_REASONS_MESSAGE_THE_DESTINATION_FOLDER_WAS_NOT_FOUND

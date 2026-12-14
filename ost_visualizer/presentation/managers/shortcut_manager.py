@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ..actions.action_ids import (
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
@@ -70,7 +72,7 @@ _TEXT_EDITING_WIDGETS = (
 
 class ShortcutManager:
     @staticmethod
-    def spec(shortcut_id_or_action_key) -> Optional[ShortcutSpec]:
+    def spec(shortcut_id_or_action_key) -> ShortcutSpec | None:
         shortcut_id = ShortcutManager._resolve_id(shortcut_id_or_action_key)
         return _SHORTCUTS.get(shortcut_id) if shortcut_id else None
 
@@ -115,13 +117,13 @@ class ShortcutManager:
 
     @staticmethod
     def should_ignore_for_text_input(
-        widget: Optional[QtWidgets.QWidget] = None,
+        widget: QtWidgets.QWidget | None = None,
     ) -> bool:
         focus_widget = widget or QtWidgets.QApplication.focusWidget()
         return ShortcutManager.is_text_editing_widget(focus_widget)
 
     @staticmethod
-    def is_text_editing_widget(widget: Optional[QtWidgets.QWidget]) -> bool:
+    def is_text_editing_widget(widget: QtWidgets.QWidget | None) -> bool:
         if widget is None:
             return False
         if isinstance(widget, _TEXT_EDITING_WIDGETS):
@@ -131,7 +133,7 @@ class ShortcutManager:
         return False
 
     @staticmethod
-    def _resolve_id(shortcut_id_or_action_key) -> Optional[ShortcutId]:
+    def _resolve_id(shortcut_id_or_action_key) -> ShortcutId | None:
         if isinstance(shortcut_id_or_action_key, ShortcutId):
             return shortcut_id_or_action_key
         return _SHORTCUTS_BY_ACTION_KEY.get(str(shortcut_id_or_action_key))

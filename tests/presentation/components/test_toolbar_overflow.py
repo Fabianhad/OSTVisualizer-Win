@@ -1,23 +1,23 @@
+import os
 import unittest
+
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
 from ost_visualizer.presentation.components.toolbar_overflow import (
     PageSettingsOverflowWidget,
     SyncedComboOverflowWidget,
     add_overflow_widget,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from tests.helpers.workspace_state import with_workspace_state
 from tests.presentation.builders.component_widget_support import (
     PageSettingsBar as _component_widget_support_PageSettingsBar,
     _AllowPageSettingsAccess as _component_widget_support__AllowPageSettingsAccess,
 )
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.components.toolbar_overflow import add_overflow_widget
 from shiboken6 import delete, isValid
+
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )

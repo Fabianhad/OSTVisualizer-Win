@@ -2,10 +2,11 @@ import os
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore
+
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
 )
-from PySide6 import QtCore
 from tests.helpers.workspace_state import InMemoryWorkspaceStateRepository
 
 

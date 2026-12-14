@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyFolderInfo,

@@ -1,12 +1,13 @@
 from __future__ import annotations
+
 import ctypes
 import json
 import secrets
 import subprocess
 import unittest
-from pathlib import Path
-from tests.paths import REPO_ROOT
+
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 def _same_secret(actual: str, expected: str) -> bool:
@@ -29,9 +30,7 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
         )
 
         if not bool(ctypes.windll.shell32.IsUserAnAdmin()):
-            raise RuntimeError(
-                "Whole-instance SQL lifecycle tests require elevation."
-            )
+            raise RuntimeError("Whole-instance SQL lifecycle tests require elevation.")
         cls.repo_root = REPO_ROOT
         cls.setup_script = cls.repo_root / "scripts" / "setup-sql-development.ps1"
         cls.credential_store = WindowsCredentialStore()
@@ -93,6 +92,7 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=7_200,
+            check=False,
         )
         self.assertEqual(
             completed.returncode,

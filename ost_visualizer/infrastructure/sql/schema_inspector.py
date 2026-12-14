@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Optional
+
 from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
 from .connection_manager import SqlConnectionManager, SqlConnectionRequest
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
@@ -86,7 +87,7 @@ class SqlSchemaInventory:
 
 
 class SqlSchemaInspector:
-    def __init__(self, connection_manager: Optional[SqlConnectionManager] = None):
+    def __init__(self, connection_manager: SqlConnectionManager | None = None):
         self._connections = connection_manager or SqlConnectionManager()
 
     def inspect(
@@ -94,7 +95,7 @@ class SqlSchemaInspector:
         location: SqlServerDatabaseLocation,
         password: str = "",
         *,
-        database_override: Optional[str] = None,
+        database_override: str | None = None,
     ) -> SqlSchemaInventory:
         request = SqlConnectionRequest(
             location=location,

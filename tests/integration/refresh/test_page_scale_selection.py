@@ -1,8 +1,11 @@
 import os
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
@@ -11,7 +14,6 @@ from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-from PySide6 import QtWidgets
 from tests.integration.refresh.scale_selection_support import (
     _RefreshSidebar as _scale_selection_support__RefreshSidebar,
 )
@@ -43,10 +45,10 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
         projected: list[tuple[str | None, Page | None]] = []
 
         class UiState:
-            highlighted_condition_uids = set()
+            highlighted_condition_uids: ClassVar[set] = set()
             selected_area_uid = ""
             place_condition_uid = None
-            place_condition_uids = []
+            place_condition_uids: ClassVar[list] = []
 
             def __init__(self) -> None:
                 self.selected_page_uids = list(selected_page_uids)
@@ -66,7 +68,7 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
             get_current_file_path=lambda: bid_ref.file_path,
             get_bid=lambda ref: refreshed_bid if ref == bid_ref else None,
             get_current_bid_ref=lambda: bid_ref,
-            get_bid_conditions=lambda: {},
+            get_bid_conditions=dict,
             get_area_uids_with_takeoff=lambda: set(),
             get_page=lambda uid: pages_by_uid.get(uid),
             get_all_pages=lambda: list(refreshed_pages),
@@ -261,7 +263,9 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
 
                     @staticmethod
                     def reconcile_authoritative_conditions(
-                        *, accept_reconstructed_conditions=False
+                        *,
+                        accept_reconstructed_conditions=False,
+                        reconcile_calls=reconcile_calls,
                     ):
                         reconcile_calls.append(accept_reconstructed_conditions)
                         return True

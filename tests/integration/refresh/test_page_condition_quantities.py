@@ -3,13 +3,14 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
-from PySide6 import QtWidgets
 
 
 class _SidebarProjection:
@@ -81,7 +82,7 @@ class PageNavigationQuantityProjectionTests(unittest.TestCase):
                 (page for page in pages if page.uid == uid), None
             ),
             get_last_selected_page_uid=lambda: "page-1",
-            get_bid_conditions=lambda: {},
+            get_bid_conditions=dict,
         )
         coordinator.takeoff_sidebar = page_combo
         coordinator._sidebar = projection
@@ -160,7 +161,7 @@ class PageNavigationQuantityProjectionTests(unittest.TestCase):
                 (page for page in remaining_pages if page.uid == uid), None
             ),
             get_last_selected_page_uid=lambda: "page-2",
-            get_bid_conditions=lambda: {},
+            get_bid_conditions=dict,
         )
         coordinator.takeoff_sidebar = page_combo
         coordinator._sidebar = projection
@@ -185,8 +186,8 @@ class PageNavigationQuantityProjectionTests(unittest.TestCase):
         )
         coordinator._sync_embedded_renderer_exposure = lambda: None
         coordinator._sync_page_info_status = lambda: None
-        coordinator.handle_active_page_changed = (
-            lambda _page_uid: projection.update_conditions_quantities()
+        coordinator.handle_active_page_changed = lambda _page_uid: (
+            projection.update_conditions_quantities()
         )
         try:
             coordinator._activate_takeoff_workspace()

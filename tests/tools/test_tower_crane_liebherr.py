@@ -3,11 +3,15 @@
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
-from tools import prepare_tower_crane_asset as prepare
-from tools import tower_crane_kit as kit
-from tools import tower_crane_liebherr as liebherr
+
 from tests.helpers import skips
+from tools import (
+    prepare_tower_crane_asset as prepare,
+    tower_crane_kit as kit,
+    tower_crane_liebherr as liebherr,
+)
 
 UP = (0.0, 1.0, 0.0)
 NEEDS_SOURCE = skips.unless(
@@ -25,7 +29,7 @@ def _bar(start, end, side):
             x = x0 + (x1 - x0) * t
             y = y0 + (y1 - y0) * t
             points.append(((x, y + 0.02 * w, side + 0.02 * w), UP))
-        triangles.append(tuple(points) + (0,))
+        triangles.append((*tuple(points), 0))
     return triangles
 
 
@@ -38,7 +42,7 @@ class FrameTests(unittest.TestCase):
         box = kit.box_triangles((-0.5, 2.0, 0.3), (0.7, 4.0, 1.5), 0)
         base = kit.box_triangles((-2.0, 0.25, -2.0), (2.0, 1.0, 2.0), 0)
         origin = liebherr.kit_origin({"Object001": box, "Box020": base})
-        for got, want in zip(origin, (0.1, 0.25, 0.9)):
+        for got, want in zip(origin, (0.1, 0.25, 0.9), strict=False):
             self.assertAlmostEqual(got, want)
         with self.assertRaisesRegex(ValueError, "mast node 'Object001'"):
             liebherr.kit_origin({"Box020": base})
@@ -92,17 +96,15 @@ class RegularDiagonalsTests(unittest.TestCase):
 
 
 class PaintTests(unittest.TestCase):
-    NAMES = (
-        ["Material_23"]
-        + list(liebherr.YELLOW_SOURCE_MATERIALS)
-        + [
-            "ROPE",
-            "YELLOW",
-            "CAB",
-            "GLASS",
-            "CONCRETE",
-        ]
-    )
+    NAMES: ClassVar[list] = [
+        "Material_23",
+        *list(liebherr.YELLOW_SOURCE_MATERIALS),
+        "ROPE",
+        "YELLOW",
+        "CAB",
+        "GLASS",
+        "CONCRETE",
+    ]
 
     def setUp(self):
         self.painted = {
@@ -186,7 +188,7 @@ class PaintTests(unittest.TestCase):
         names = [n for n in self.NAMES if n != "Material_45"]
         with self.assertRaisesRegex(ValueError, "no material 'Material_45'"):
             liebherr.paint(self._nodes(), names, self._texels(), self.painted)
-        untextured = self._texels()[:-1] + [None]
+        untextured = [*self._texels()[:-1], None]
         with self.assertRaisesRegex(ValueError, "no texture to find its windows"):
             liebherr.paint(self._nodes(), self.NAMES, untextured, self.painted)
         nodes = self._nodes()
@@ -298,7 +300,7 @@ class LiebherrProfileTests(unittest.TestCase):
         anchors = build.kit["anchors"]
         self.assertEqual(anchors["head_jib"], anchors["head_counterjib"])
         pin = anchors["head_jib"]
-        for got, want in zip(pin, (0.1295 * s, 42.5605 * s - y_top, 0.0)):
+        for got, want in zip(pin, (0.1295 * s, 42.5605 * s - y_top, 0.0), strict=False):
             self.assertAlmostEqual(got, want, delta=0.01 * s)
         self.assertLess(build.parts["cjib_root"].bounds()[1][1], pin[1] - 3.0 * s)
         head = build.parts["head"].triangles
@@ -326,20 +328,24 @@ class LiebherrProfileTests(unittest.TestCase):
             return nodes
 
         with tempfile.TemporaryDirectory() as folder:
-            with mock.patch.object(liebherr, "collect_nodes", with_stranger):
-                with self.assertRaisesRegex(ValueError, r"unassigned \['Mystery'\]"):
-                    prepare.build_kit("liebherr", target=Path(folder) / "kit.glb")
+            with (
+                mock.patch.object(liebherr, "collect_nodes", with_stranger),
+                self.assertRaisesRegex(ValueError, r"unassigned \['Mystery'\]"),
+            ):
+                prepare.build_kit("liebherr", target=Path(folder) / "kit.glb")
             self.assertEqual(list(Path(folder).iterdir()), [])
 
     @NEEDS_SOURCE
     def test_the_build_refuses_a_model_that_disagrees_with_the_profile(self):
         expected = dict(liebherr.EXPECTED, jib_pitch=1.3)
         with tempfile.TemporaryDirectory() as folder:
-            with mock.patch.object(liebherr, "EXPECTED", expected):
-                with self.assertRaisesRegex(
+            with (
+                mock.patch.object(liebherr, "EXPECTED", expected),
+                self.assertRaisesRegex(
                     ValueError, "model jib_pitch is 2.0567 but the liebherr profile"
-                ):
-                    prepare.build_kit("liebherr", target=Path(folder) / "kit.glb")
+                ),
+            ):
+                prepare.build_kit("liebherr", target=Path(folder) / "kit.glb")
             self.assertEqual(list(Path(folder).iterdir()), [])
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import Dict, List, Mapping, Optional, Tuple, Union
+
+from collections.abc import Mapping
+
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
@@ -13,7 +15,7 @@ from ..core.mesh_generator import MeshData
 from .mesh_factory import MeshFactory
 from .tower_crane import tower_crane_placement
 
-Bounds = Tuple[float, float, float, float, float, float]
+Bounds = tuple[float, float, float, float, float, float]
 
 
 def calculate_mesh_bounds(meshes) -> Bounds:
@@ -31,14 +33,14 @@ def calculate_mesh_bounds(meshes) -> Bounds:
 
 
 def _filter_valid_takeoffs(
-    takeoffs: List[Takeoff], bid_conditions: Dict[str, Condition]
-) -> List[Takeoff]:
+    takeoffs: list[Takeoff], bid_conditions: dict[str, Condition]
+) -> list[Takeoff]:
     return [takeoff for takeoff in takeoffs if takeoff.condition_uid in bid_conditions]
 
 
 def get_holes_for_takeoff(
-    takeoff_uid: str, area_holes_map: Dict[str, List[Takeoff]]
-) -> Optional[List[List[tuple]]]:
+    takeoff_uid: str, area_holes_map: dict[str, list[Takeoff]]
+) -> list[list[tuple]] | None:
     child_takeoffs = area_holes_map.get(takeoff_uid, [])
     if not child_takeoffs:
         return None
@@ -54,15 +56,15 @@ def get_holes_for_takeoff(
         ]
         if len(hole_vertices) >= 3:
             holes.append(hole_vertices)
-    return holes if holes else None
+    return holes or None
 
 
 def _create_mesh(
     takeoff: Takeoff,
     condition: Condition,
-    area_holes_map: Dict[str, List[Takeoff]],
+    area_holes_map: dict[str, list[Takeoff]],
     mesh_factory: MeshFactory,
-) -> Optional[MeshData]:
+) -> MeshData | None:
     takeoff_uid = takeoff.uid
     holes = get_holes_for_takeoff(takeoff_uid, area_holes_map)
     return mesh_factory.create_mesh_for_takeoff(takeoff, condition, holes)
@@ -89,22 +91,22 @@ def _apply_page_transform(
 
 
 def process_takeoffs_to_meshes(
-    bid_conditions: Dict[str, Condition],
-    bid_takeoffs: List[Takeoff],
+    bid_conditions: dict[str, Condition],
+    bid_takeoffs: list[Takeoff],
     coord_system: ICoordinateTransformer,
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
-    page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+    page_area_selections: dict[str, str | None] | None = None,
     *,
     inactive_object_color: str,
     display_mode: str = Config.DISPLAY_MODE_SOLID,
     grayscale_enabled: bool = True,
-    coordinate_systems_by_page: Optional[Mapping[str, ICoordinateTransformer]] = None,
-) -> Tuple[List[MeshData], Dict[str, Union[Dict[str, object], str]], Bounds]:
+    coordinate_systems_by_page: Mapping[str, ICoordinateTransformer] | None = None,
+) -> tuple[list[MeshData], dict[str, dict[str, object] | str], Bounds]:
     if not bid_takeoffs:
         return [], {}, calculate_mesh_bounds([])
     mesh_factory = MeshFactory(coord_system)
-    hierarchy_map, color_map = color_service.get_color_mapping(
+    _hierarchy_map, color_map = color_service.get_color_mapping(
         bid_conditions, bid_takeoffs, display_mode, grayscale_enabled
     )
     exportable_takeoffs, area_holes_map = (
@@ -114,9 +116,9 @@ def process_takeoffs_to_meshes(
         bid_conditions, exportable_takeoffs
     )
     filtered_area_takeoffs = takeoffs_by_type.get(1, [])
-    meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]] = []
-    mesh_colors_temp: Dict[int, Tuple[str, float]] = {}
-    crane_by_takeoff: Dict[str, TowerCranePlacement] = {}
+    meshes_with_metadata: list[tuple[MeshData, MeshMetadata]] = []
+    mesh_colors_temp: dict[int, tuple[str, float]] = {}
+    crane_by_takeoff: dict[str, TowerCranePlacement] = {}
     temp_idx = 0
     processing_order = [
         (1, filtered_area_takeoffs),
@@ -172,11 +174,11 @@ def process_takeoffs_to_meshes(
                     if crane is not None:
                         crane_by_takeoff[str(takeoff.uid)] = crane
     meshes_with_metadata = apply_boolean_operations(meshes_with_metadata)
-    meshes: List[MeshData] = []
-    mesh_colors: Dict[str, Union[Dict[str, object], str]] = {}
+    meshes: list[MeshData] = []
+    mesh_colors: dict[str, dict[str, object] | str] = {}
     for mesh_idx, (mesh, metadata) in enumerate(meshes_with_metadata):
         meshes.append(mesh)
-        entry: Dict[str, object] = {
+        entry: dict[str, object] = {
             "color": metadata["color"],
             "opacity": metadata["opacity"],
             "condition_uid": metadata.get("condition_uid", ""),

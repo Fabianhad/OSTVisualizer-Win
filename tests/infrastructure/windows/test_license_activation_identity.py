@@ -1,9 +1,11 @@
 import os
 import unittest
 from unittest.mock import patch
+
 import pywintypes
 import win32con
 import win32netcon
+
 from ost_visualizer.application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,

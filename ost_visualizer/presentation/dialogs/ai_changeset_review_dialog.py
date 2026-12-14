@@ -1,6 +1,7 @@
 import math
-from typing import List, Optional
+
 from PySide6 import QtCore, QtWidgets
+
 from ...application.dtos.ai_takeoff_dtos import UntrustedText
 from ...domain.entities.ai_changeset import (
     ASSUMPTION_OVERRIDDEN,
@@ -112,14 +113,14 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
         self,
         changeset: AiChangeset,
         is_sql: bool,
-        parent: Optional[QtWidgets.QWidget] = None,
+        parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle(REVIEW_DIALOG_TITLE)
         self.setModal(False)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._changeset = changeset
-        self._row_widgets: List[tuple] = []
+        self._row_widgets: list[tuple] = []
         layout = QtWidgets.QVBoxLayout(self)
         intro = _plain_label(
             AI_CHANGESET_REVIEW_DIALOG_LABEL_AN_AI_CLIENT_ASKED_TO_APPLY,
@@ -265,8 +266,8 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
                 lambda _checked=False, uid=uid: self.assumption_accepted.emit(uid)
             )
             override_button.clicked.connect(
-                lambda _checked=False, uid=uid, subject=subject, edit=override_edit: self._override(
-                    uid, subject, edit
+                lambda _checked=False, uid=uid, subject=subject, edit=override_edit: (
+                    self._override(uid, subject, edit)
                 )
             )
             override_edit.returnPressed.connect(

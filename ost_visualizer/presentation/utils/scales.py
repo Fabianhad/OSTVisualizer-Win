@@ -1,7 +1,6 @@
 import math
-from typing import Dict, List, Tuple
 
-ARCH_SCALES: List[Tuple[float, float, str]] = [
+ARCH_SCALES: list[tuple[float, float, str]] = [
     (0.03125, 12.0, '1/32" = 1\' 0"'),
     (0.0625, 12.0, '1/16" = 1\' 0"'),
     (0.09375, 12.0, '3/32" = 1\' 0"'),
@@ -15,7 +14,7 @@ ARCH_SCALES: List[Tuple[float, float, str]] = [
     (1.5, 12.0, '1-1/2" = 1\' 0"'),
     (3.0, 12.0, '3" = 1\' 0"'),
 ]
-CIVIL_SCALES: List[Tuple[float, float, str]] = [
+CIVIL_SCALES: list[tuple[float, float, str]] = [
     (1.0, 1.0, '1" = 1"'),
     (1.0, 120.0, '1" = 10\' 0"'),
     (1.0, 240.0, '1" = 20\' 0"'),
@@ -28,7 +27,7 @@ CIVIL_SCALES: List[Tuple[float, float, str]] = [
     (1.0, 1080.0, '1" = 90\' 0"'),
     (1.0, 1200.0, '1" = 100\' 0"'),
 ]
-METRIC_SCALES: List[Tuple[float, float, str]] = [
+METRIC_SCALES: list[tuple[float, float, str]] = [
     (1.0, 1000.0, "1 : 1000"),
     (1.0, 500.0, "1 : 500"),
     (1.0, 300.0, "1 : 300"),
@@ -47,12 +46,12 @@ METRIC_SCALES: List[Tuple[float, float, str]] = [
     (20.0, 1.0, "20 : 1"),
     (50.0, 1.0, "50 : 1"),
 ]
-SCALES_BY_STYLE: Dict[int, List[Tuple[float, float, str]]] = {
+SCALES_BY_STYLE: dict[int, list[tuple[float, float, str]]] = {
     1: ARCH_SCALES,
     2: CIVIL_SCALES,
     3: METRIC_SCALES,
 }
-ALL_SCALES: List[Tuple[float, float, str]] = ARCH_SCALES + CIVIL_SCALES + METRIC_SCALES
+ALL_SCALES: list[tuple[float, float, str]] = ARCH_SCALES + CIVIL_SCALES + METRIC_SCALES
 
 
 def format_custom_scale(sf1: float, sf2: float) -> str:

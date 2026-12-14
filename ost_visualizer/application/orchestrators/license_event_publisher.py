@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+
 from ...domain.entities.license import LicenseStatus
 from ..events.app_events import AppEvents
 from ..interfaces.i_event_bus import IEventBus
@@ -21,7 +21,7 @@ class LicenseEventPublisher:
     def publish_invalidated(
         self,
         message: str,
-        status: Optional[LicenseStatus] = None,
+        status: LicenseStatus | None = None,
     ) -> bool:
         if self._failure_notified:
             return False

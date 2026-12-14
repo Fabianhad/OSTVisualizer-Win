@@ -105,7 +105,9 @@ class ExactSolutionTests(unittest.TestCase):
     def test_three_pairs_on_a_rotated_overlay(self):
         current = OverlayPlacement(900.0, 40.0, 1200.0, 800.0, math.radians(90.0))
         truth = OverlayPlacement(905.0, 32.0, 1230.0, 790.0, math.radians(91.0))
-        points = [current.to_page(u, v) for u, v in ((0.1, 0.1), (0.9, 0.2), (0.2, 0.9))]
+        points = [
+            current.to_page(u, v) for u, v in ((0.1, 0.1), (0.9, 0.2), (0.2, 0.9))
+        ]
         result = solve_overlay_alignment(current, _pairs(truth, points, current), PAGE)
         self.assert_placement(result.placement, truth)
 
@@ -115,7 +117,7 @@ class ExactSolutionTests(unittest.TestCase):
         result = solve_overlay_alignment(CURRENT, sheared, PAGE)
         self.assertGreater(result.mean_error, 1.0)
         fitted = [result.placement.to_page(*CURRENT.to_overlay(*o)) for o, _ in sheared]
-        errors = [math.dist(f, t) for f, (_, t) in zip(fitted, sheared)]
+        errors = [math.dist(f, t) for f, (_, t) in zip(fitted, sheared, strict=False)]
         self.assertAlmostEqual(result.mean_error, sum(errors) / 3.0, places=9)
         self.assertAlmostEqual(result.max_error, max(errors), places=9)
         self.assertEqual(len(result.errors), 3)
@@ -139,12 +141,20 @@ class ExactSolutionTests(unittest.TestCase):
         sheared = [(o, (t[0] + 0.03 * t[1], t[1] - 0.01 * t[0])) for o, t in pairs]
         result = solve_overlay_alignment(CURRENT, sheared, PAGE)
         best = _sum_squares(result.placement, sheared)
-        for name, step in (("x", 0.05), ("y", 0.05), ("width", 0.05), ("height", 0.05), ("rotation", 1e-5)):
+        for name, step in (
+            ("x", 0.05),
+            ("y", 0.05),
+            ("width", 0.05),
+            ("height", 0.05),
+            ("rotation", 1e-5),
+        ):
             for sign in (-1.0, 1.0):
                 nudged = result.placement._replace(
                     **{name: getattr(result.placement, name) + sign * step}
                 )
-                self.assertGreaterEqual(_sum_squares(nudged, sheared), best - 1e-9, name)
+                self.assertGreaterEqual(
+                    _sum_squares(nudged, sheared), best - 1e-9, name
+                )
 
     def test_a_strong_skew_still_finds_the_best_rotation_of_all(self):
         pairs = [
@@ -164,7 +174,9 @@ class ExactSolutionTests(unittest.TestCase):
         truth = current._replace(rotation=3.5)
         points = [current.to_page(u, v) for u, v in ((0.8, 0.1), (0.2, 0.9))]
         bounds = (-3000.0, -2000.0, 2592.0, 1728.0)
-        result = solve_overlay_alignment(current, _pairs(truth, points, current), bounds)
+        result = solve_overlay_alignment(
+            current, _pairs(truth, points, current), bounds
+        )
         self.assertAlmostEqual(result.placement.rotation, 3.5 - 2.0 * math.pi, places=9)
 
 
@@ -178,7 +190,7 @@ class RejectedInputTests(unittest.TestCase):
         self.assert_rejected([], AlignmentRejection.NO_POINTS)
 
     def test_more_than_three_pairs(self):
-        four = THREE + ((1000.0, 1000.0),)
+        four = (*THREE, (1000.0, 1000.0))
         self.assert_rejected(_pairs(CURRENT, four), AlignmentRejection.TOO_MANY_POINTS)
 
     def test_non_finite_points(self):
@@ -211,7 +223,9 @@ class RejectedInputTests(unittest.TestCase):
 
     def test_collinear_overlay_points(self):
         points = ((300.0, 300.0), (900.0, 300.0), (1500.0, 302.0))
-        self.assert_rejected(_pairs(CURRENT, points), AlignmentRejection.POINTS_IN_A_LINE)
+        self.assert_rejected(
+            _pairs(CURRENT, points), AlignmentRejection.POINTS_IN_A_LINE
+        )
 
     def test_collinear_page_points(self):
         pairs = _pairs(CURRENT, THREE)
@@ -240,7 +254,9 @@ class RejectedInputTests(unittest.TestCase):
 
     def test_an_absurd_aspect_change(self):
         truth = _truth(sx=1.0, sy=0.2)
-        self.assert_rejected(_pairs(truth, THREE), AlignmentRejection.SCALE_OUT_OF_RANGE)
+        self.assert_rejected(
+            _pairs(truth, THREE), AlignmentRejection.SCALE_OUT_OF_RANGE
+        )
 
     def test_a_page_point_outside_the_page(self):
         pairs = [((300.0, 200.0), (-40.0, 200.0))]
@@ -287,16 +303,16 @@ class LargeCoordinateTests(unittest.TestCase):
 
 
 def _overlay_page(**values):
-    base = dict(
-        uid="p1",
-        name="A1",
-        width_pts=2592.0,
-        height_pts=1728.0,
-        scale_factor1=0.125,
-        scale_factor2=12.0,
-        overlay_image_path="C:/plans/overlay.pdf",
-        overlay_rect=(96.0 * 10.0, 96.0 * 5.0, 96.0 * 30.0, 96.0 * 20.0),
-    )
+    base = {
+        "uid": "p1",
+        "name": "A1",
+        "width_pts": 2592.0,
+        "height_pts": 1728.0,
+        "scale_factor1": 0.125,
+        "scale_factor2": 12.0,
+        "overlay_image_path": "C:/plans/overlay.pdf",
+        "overlay_rect": (96.0 * 10.0, 96.0 * 5.0, 96.0 * 30.0, 96.0 * 20.0),
+    }
     base.update(values)
     return Page(**base)
 
@@ -312,12 +328,16 @@ class PageConversionTests(unittest.TestCase):
         self.assertAlmostEqual(placement.rotation, 0.30, places=12)
 
     def test_a_rotated_page_uses_its_displayed_size(self):
-        page = _overlay_page(rotation=90, overlay_rect=(0.0, 0.0, 96.0 * 24.0, 96.0 * 36.0))
+        page = _overlay_page(
+            rotation=90, overlay_rect=(0.0, 0.0, 96.0 * 24.0, 96.0 * 36.0)
+        )
         placement = page_overlay_placement(page)
         self.assertEqual((placement.width, placement.height), (1728.0, 2592.0))
 
     def test_no_placement_without_an_overlay_or_calibration(self):
-        self.assertIsNone(page_overlay_placement(_overlay_page(overlay_image_path=None)))
+        self.assertIsNone(
+            page_overlay_placement(_overlay_page(overlay_image_path=None))
+        )
         self.assertIsNone(page_overlay_placement(_overlay_page(scale_factor1=0.0)))
         self.assertIsNone(
             page_overlay_placement(_overlay_page(overlay_rect=(0.0, 0.0, 0.0, 10.0)))
@@ -327,7 +347,9 @@ class PageConversionTests(unittest.TestCase):
         page = _overlay_page(deskew_rotation_overlay=0.05)
         placement = OverlayPlacement(700.0, 300.0, 2200.0, 1400.0, 0.12)
         storage = overlay_storage_for(page, placement)
-        for actual, points in zip(storage.rect, (700.0, 300.0, 2200.0, 1400.0)):
+        for actual, points in zip(
+            storage.rect, (700.0, 300.0, 2200.0, 1400.0), strict=False
+        ):
             self.assertAlmostEqual(actual, points / 72.0 * 96.0, places=9)
         self.assertAlmostEqual(storage.rotation, 0.07, places=12)
         self.assertTrue(storage.resized)
@@ -338,17 +360,23 @@ class PageConversionTests(unittest.TestCase):
         )
         back = page_overlay_placement(stored)
         for name in ("x", "y", "width", "height", "rotation"):
-            self.assertAlmostEqual(getattr(back, name), getattr(placement, name), places=9)
+            self.assertAlmostEqual(
+                getattr(back, name), getattr(placement, name), places=9
+            )
 
     def test_a_move_only_placement_keeps_the_resized_flag(self):
         page = _overlay_page()
         moved = page_overlay_placement(page)._replace(x=800.0)
         self.assertFalse(overlay_storage_for(page, moved).resized)
-        self.assertTrue(overlay_storage_for(_overlay_page(overlay_resized=True), moved).resized)
+        self.assertTrue(
+            overlay_storage_for(_overlay_page(overlay_resized=True), moved).resized
+        )
 
     def test_storage_needs_calibration(self):
         page = _overlay_page(scale_factor2=float("nan"))
-        self.assertIsNone(overlay_storage_for(page, OverlayPlacement(0.0, 0.0, 10.0, 10.0, 0.0)))
+        self.assertIsNone(
+            overlay_storage_for(page, OverlayPlacement(0.0, 0.0, 10.0, 10.0, 0.0))
+        )
 
     def test_the_error_is_measured_in_real_inches_on_the_page_scale(self):
         page = _overlay_page()
@@ -359,16 +387,16 @@ class PageConversionTests(unittest.TestCase):
 
 class PageInitialOverlayPlacementTests(unittest.TestCase):
     def page(self, **values):
-        fields = dict(
-            uid="p1",
-            name="A1",
-            image_path="a.pdf",
-            overlay_image_path="b.pdf",
-            width_pts=36.0 * 72.0,
-            height_pts=24.0 * 72.0,
-            scale_factor1=0.125,
-            scale_factor2=12.0,
-        )
+        fields = {
+            "uid": "p1",
+            "name": "A1",
+            "image_path": "a.pdf",
+            "overlay_image_path": "b.pdf",
+            "width_pts": 36.0 * 72.0,
+            "height_pts": 24.0 * 72.0,
+            "scale_factor1": 0.125,
+            "scale_factor2": 12.0,
+        }
         fields.update(values)
         return Page(**fields)
 
@@ -385,7 +413,9 @@ class PageInitialOverlayPlacementTests(unittest.TestCase):
         )
 
     def test_no_placement_without_an_overlay_or_a_calibration(self):
-        self.assertIsNone(initial_page_overlay_placement(self.page(overlay_image_path=None)))
+        self.assertIsNone(
+            initial_page_overlay_placement(self.page(overlay_image_path=None))
+        )
         self.assertIsNone(initial_page_overlay_placement(self.page(scale_factor1=0.0)))
         self.assertIsNone(initial_page_overlay_placement(self.page(width_pts=0.0)))
 
@@ -401,7 +431,6 @@ class PageInitialOverlayPlacementTests(unittest.TestCase):
             moved = self.page(**{"overlay_rect": (0.0, 0.0, 3456.0, 2304.0), **changes})
             with self.subTest(changes=changes):
                 self.assertFalse(overlay_is_at_initial_placement(moved))
-
 
 
 def _round(point):
@@ -420,10 +449,14 @@ def _best_cost_at_rotation(angle, pairs):
         ]
         mean_in = sum(inputs) / len(inputs)
         mean_out = sum(outputs) / len(outputs)
-        slope = sum((a - mean_in) * (b - mean_out) for a, b in zip(inputs, outputs)) / sum(
-            (a - mean_in) ** 2 for a in inputs
+        slope = sum(
+            (a - mean_in) * (b - mean_out)
+            for a, b in zip(inputs, outputs, strict=False)
+        ) / sum((a - mean_in) ** 2 for a in inputs)
+        cost += sum(
+            (b - mean_out - slope * (a - mean_in)) ** 2
+            for a, b in zip(inputs, outputs, strict=False)
         )
-        cost += sum((b - mean_out - slope * (a - mean_in)) ** 2 for a, b in zip(inputs, outputs))
     return cost
 
 

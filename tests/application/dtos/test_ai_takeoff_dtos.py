@@ -3,6 +3,7 @@ import dataclasses
 import sys
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.dtos import ai_takeoff_dtos as dtos
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     M1A_COMMANDS,
@@ -141,9 +142,8 @@ class CursorAndLimitTests(unittest.TestCase):
 
     def test_invalid_cursors_are_rejected(self):
         for cursor in ("125", "c:-1", "c:abc", "x:3", 7):
-            with self.subTest(cursor=cursor):
-                with self.assertRaises(ValueError):
-                    decode_cursor(cursor)
+            with self.subTest(cursor=cursor), self.assertRaises(ValueError):
+                decode_cursor(cursor)
 
     def test_limits_are_clamped(self):
         self.assertEqual(clamp_limit(None), dtos.DEFAULT_LIMIT)

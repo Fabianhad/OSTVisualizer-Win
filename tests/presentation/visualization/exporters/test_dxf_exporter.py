@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
@@ -148,6 +149,7 @@ class DXFExporterReadOnlyTargetTests(unittest.TestCase):
     def test_a_read_only_target_names_the_denied_access(self):
         import os
         import stat
+
         from ost_visualizer.application.services.export_service import (
             export_write_failure_message,
         )

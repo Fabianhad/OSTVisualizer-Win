@@ -3,17 +3,16 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtGui
+
 from ost_visualizer.application.services.page_visualization_metadata_service import (
     PageVisualizationMetadataService,
 )
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.native_page_plane import (
-    NATIVE_PLAN_TEXTURE_MAX_DIMENSION,
     NativePageImagePlaneProvider,
-    native_plan_texture_render_scale,
-    qimage_to_rgba_bytes,
 )
-from PySide6 import QtGui
 from tests.presentation.visualization.native_plane_support import (
     FakeProjectData as _native_plane_support_FakeProjectData,
 )

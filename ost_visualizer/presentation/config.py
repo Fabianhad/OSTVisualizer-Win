@@ -1,8 +1,6 @@
-from typing import Tuple
-
-Margins = Tuple[int, int, int, int]
+Margins = tuple[int, int, int, int]
 Spacing = int
-IconSize = Tuple[int, int]
+IconSize = tuple[int, int]
 NO_MARGINS: Margins = (0, 0, 0, 0)
 COMPACT_MARGINS: Margins = (5, 5, 5, 5)
 RELAXED_MARGINS: Margins = (15, 15, 15, 15)

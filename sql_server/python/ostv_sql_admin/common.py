@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import argparse
 import hmac
 import ipaddress
@@ -7,10 +8,12 @@ import os
 import re
 import stat
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Literal
+
 import pyodbc
 
 # Administration commands are short-lived. Disabling pooling guarantees that a
@@ -391,7 +394,9 @@ def load_environment() -> dict[str, str]:
         ipaddress.ip_address(values["OSTV_PUBLIC_ENDPOINT"])
     except ValueError:
         if not SAFE_DNS_NAME.fullmatch(values["OSTV_PUBLIC_ENDPOINT"]):
-            raise RuntimeError("The configured public WireGuard endpoint is invalid.")
+            raise RuntimeError(
+                "The configured public WireGuard endpoint is invalid."
+            ) from None
     for key in (
         "OSTV_SQL_HOST_PORT",
         "OSTV_SQL_VPN_PORT",
@@ -402,7 +407,7 @@ def load_environment() -> dict[str, str]:
     try:
         uuid.UUID(values["OSTV_DEPLOYMENT_ID"])
         wireguard = ipaddress.ip_interface(
-            f'{values["OSTV_WG_SERVER_ADDRESS"]}/{values["OSTV_WG_PREFIX_LENGTH"]}'
+            f"{values['OSTV_WG_SERVER_ADDRESS']}/{values['OSTV_WG_PREFIX_LENGTH']}"
         )
         docker_network = ipaddress.ip_network(values["OSTV_DOCKER_SUBNET"], strict=True)
         container_address = ipaddress.ip_address(values["OSTV_SQL_CONTAINER_ADDRESS"])

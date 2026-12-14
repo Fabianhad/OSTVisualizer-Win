@@ -3,8 +3,9 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.components.status_panel import StatusPanel
 from PySide6 import QtWidgets
+
+from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,

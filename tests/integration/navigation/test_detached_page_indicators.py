@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
@@ -18,11 +20,9 @@ from ost_visualizer.presentation.managers.detached_page_view_manager import (
     DetachedPageViewManager,
 )
 from ost_visualizer.presentation.windows.annotation_view_window import (
-    _ANNOTATION_WINDOW_CONFIG,
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.view_window import ViewWindow
-from PySide6 import QtCore, QtWidgets
 
 
 class DetachedPageViewManagerLifecycleTests(unittest.TestCase):

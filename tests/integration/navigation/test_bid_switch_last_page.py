@@ -6,11 +6,12 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pyodbc
+from PySide6 import QtWidgets
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.mdb.components import bid_data_reader
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
-from PySide6 import QtWidgets
-import tests.helpers.mdb.schema_support as access
 from tests.integration.ai_takeoff import test_m1b_golden_end_to_end as m1b
 from tests.integration.ai_takeoff.access_app_support import (
     run_in_access_child,
@@ -35,15 +36,15 @@ def seed_two_bids(path, image_path):
                 {
                     "job_name": name,
                     "pages": [
-                        dict(
-                            name=f"{name[-1]}-{number}",
-                            width=8.5,
-                            height=11.0,
-                            scale_factor1=0.125,
-                            scale_factor2=12.0,
-                            image_path=image_path,
-                            index=1,
-                        )
+                        {
+                            "name": f"{name[-1]}-{number}",
+                            "width": 8.5,
+                            "height": 11.0,
+                            "scale_factor1": 0.125,
+                            "scale_factor2": 12.0,
+                            "image_path": image_path,
+                            "index": 1,
+                        }
                         for number in (1, 2, 3)
                     ],
                 },

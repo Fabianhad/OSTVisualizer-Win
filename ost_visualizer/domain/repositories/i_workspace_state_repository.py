@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Protocol
+
 from ..entities.workspace_state import WorkspaceState
 
 

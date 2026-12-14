@@ -1,6 +1,7 @@
 import os
 import re
 import unittest
+
 from tests.paths import REPO_ROOT
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

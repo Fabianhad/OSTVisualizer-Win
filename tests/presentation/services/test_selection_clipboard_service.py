@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.services.selection_clipboard_service import (
     SelectionClipboardService,

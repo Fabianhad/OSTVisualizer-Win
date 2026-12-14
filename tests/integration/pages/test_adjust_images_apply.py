@@ -7,18 +7,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock, create_autospec, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    EditLeaseHandle,
+    EditLeaseResult,
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+)
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     IMutationRecorder,
 )
 from ost_visualizer.application.interfaces.i_mdb_writer import IMdbWriter
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    EditLeaseHandle,
-    EditLeaseResult,
-    MutationOutcomeStatus,
-    QueuedMutationResult,
 )
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
@@ -40,7 +42,6 @@ from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
-from PySide6 import QtWidgets
 from ost_visualizer.presentation.texts import (
     ADJUST_IMAGES_DIALOG_MESSAGE_FAILED_TO_SAVE_IMAGE_ADJUSTMENTS,
     ADJUST_IMAGES_DIALOG_TITLE_SAVE_FAILED,
@@ -143,11 +144,14 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
 
         # A failed save that is not expected by the test must not block the
         # run on a real modal warning; tests expecting one patch it themselves.
-        with patch(
-            "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
-        ) as unexpected_warning, patch(
-            "ost_visualizer.presentation.coordinators.ui_event_coordinator.exec_with_ost_blocking",
-            side_effect=run,
+        with (
+            patch(
+                "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+            ) as unexpected_warning,
+            patch(
+                "ost_visualizer.presentation.coordinators.ui_event_coordinator.exec_with_ost_blocking",
+                side_effect=run,
+            ),
         ):
             self.coordinator.open_adjust_images_dialog()
         # A permission/selection early return would skip `interact` and make
@@ -221,12 +225,15 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
             self.writer.save_page_image_adjustments.side_effect = None
             self.writer.save_page_image_adjustments.return_value = False
             dialog._flip_x_check.setChecked(True)
-            with self.assertLogs(
-                "ost_visualizer.presentation.coordinators.ui_event_coordinator",
-                level="WARNING",
-            ) as logs, patch(
-                "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
-            ) as warning:
+            with (
+                self.assertLogs(
+                    "ost_visualizer.presentation.coordinators.ui_event_coordinator",
+                    level="WARNING",
+                ) as logs,
+                patch(
+                    "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+                ) as warning,
+            ):
                 dialog._on_apply()
             self.assertIn("database=test.mdb, bid=7, page=42", logs.output[0])
             self.assertIn("context_current=True", logs.output[0])
@@ -254,12 +261,15 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
                 "write failed"
             )
             dialog._invert_check.setChecked(True)
-            with self.assertLogs(
-                "ost_visualizer.presentation.coordinators.ui_event_coordinator",
-                level="ERROR",
-            ) as logs, patch(
-                "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
-            ) as warning:
+            with (
+                self.assertLogs(
+                    "ost_visualizer.presentation.coordinators.ui_event_coordinator",
+                    level="ERROR",
+                ) as logs,
+                patch(
+                    "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+                ) as warning,
+            ):
                 dialog._on_apply()
             self.assertIsNotNone(logs.records[0].exc_info)
             self.assertIn("database=test.mdb, bid=7, page=42", logs.output[0])
@@ -279,7 +289,7 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.setUp()
 
-                def interact(dialog):
+                def interact(dialog, *, change=change):
                     dialog._flip_x_check.setChecked(True)
                     dialog._on_apply()
                     saved = self.model.get_page("42")
@@ -296,11 +306,14 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
                             False
                         )
                     dialog._invert_check.setChecked(True)
-                    with self.assertLogs(
-                        "ost_visualizer.presentation.coordinators.ui_event_coordinator",
-                        level="WARNING",
-                    ) as logs, patch(
-                        "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+                    with (
+                        self.assertLogs(
+                            "ost_visualizer.presentation.coordinators.ui_event_coordinator",
+                            level="WARNING",
+                        ) as logs,
+                        patch(
+                            "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+                        ),
                     ):
                         dialog._on_apply()
                     self.assertIn("context_current=False", logs.output[0])

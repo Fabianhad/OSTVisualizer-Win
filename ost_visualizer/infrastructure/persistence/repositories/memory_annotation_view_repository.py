@@ -1,5 +1,5 @@
 import uuid
-from typing import Optional
+
 from ....domain.entities.annotation_view import AnnotationView
 from ....domain.entities.identity_refs import BidRef
 from ....domain.repositories.i_annotation_view_repository import (
@@ -9,16 +9,16 @@ from ....domain.repositories.i_annotation_view_repository import (
 
 class MemoryAnnotationViewRepository(IAnnotationViewRepository):
     def __init__(self):
-        self._active_view: Optional[AnnotationView] = None
+        self._active_view: AnnotationView | None = None
 
-    def get_active_view(self) -> Optional[AnnotationView]:
+    def get_active_view(self) -> AnnotationView | None:
         return self._active_view
 
     def create_view(
         self,
         bid_ref: BidRef,
         target_page_uid: str,
-        target_named_view_uid: Optional[str] = None,
+        target_named_view_uid: str | None = None,
     ) -> AnnotationView:
         view = AnnotationView(
             uid=f"annotation_view_{uuid.uuid4().hex[:8]}",

@@ -1,40 +1,46 @@
 import logging
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional, Protocol
+from typing import Protocol
+
 from ...domain.services.hardware_identity import (
     HardwareIdentityError,
     HardwareIdentitySource,
     MachineIdentity,
     build_hwid,
 )
-from ..app_paths import get_machine_app_data_dir
-from ..persistence.repositories.json_machine_identity_repository import (
-    JsonMachineIdentityRepository,
-)
-from .smbios_system_uuid import SmbiosSystemUuidReader
 from ...shared.texts import (
     HWID_GENERATOR_MESSAGE_THE_PINNED_MACHINE_IDENTITY_IS_UNAVAILABLE,
     HWID_GENERATOR_MESSAGE_THE_PINNED_SMBIOS_SYSTEM_UUID_IS,
     HWID_GENERATOR_MESSAGE_THE_SMBIOS_SYSTEM_UUID_DOES_NOT,
 )
+from ..app_paths import get_machine_app_data_dir
+from ..persistence.repositories.json_machine_identity_repository import (
+    JsonMachineIdentityRepository,
+)
+from .smbios_system_uuid import SmbiosSystemUuidReader
 
 _MACHINE_IDENTITY_FILENAME = "hardware_identity_v1.json"
 
 
 class ISystemUuidReader(Protocol):
-    def read_system_uuid(self) -> Optional[uuid.UUID]: ...
+    def read_system_uuid(self) -> uuid.UUID | None: ...
+
+
 class IMachineIdentityRepository(Protocol):
-    def load(self) -> Optional[MachineIdentity]: ...
+    def load(self) -> MachineIdentity | None: ...
     def create_if_absent(self, identity: MachineIdentity) -> MachineIdentity: ...
+
+
 class HWIDGenerator:
     def __init__(
         self,
-        identity_path: Optional[Path] = None,
-        system_uuid_reader: Optional[ISystemUuidReader] = None,
+        identity_path: Path | None = None,
+        system_uuid_reader: ISystemUuidReader | None = None,
         identity_factory: Callable[[], uuid.UUID] = uuid.uuid4,
-        identity_repository: Optional[IMachineIdentityRepository] = None,
-        logger: Optional[logging.Logger] = None,
+        identity_repository: IMachineIdentityRepository | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         if identity_path is not None and identity_repository is not None:
             raise ValueError(
@@ -44,7 +50,7 @@ class HWIDGenerator:
         self._system_uuid_reader = system_uuid_reader
         self._identity_factory = identity_factory
         self._identity_repository = identity_repository
-        self._cached_hwid: Optional[str] = None
+        self._cached_hwid: str | None = None
         self._logger = logger or logging.getLogger(__name__)
 
     def get_hwid(self) -> str:

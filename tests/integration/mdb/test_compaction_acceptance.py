@@ -11,6 +11,7 @@ import win32api
 import win32com.client
 import win32con
 import win32security
+
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_maintenance import (
     MdbDatabaseMaintenance,
@@ -24,7 +25,7 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
         try:
             try:
                 engine = win32com.client.Dispatch("DAO.DBEngine.120")
-            except pythoncom.com_error as exc:
+            except pythoncom.com_error:
                 skips.skip_now(skips.ACCESS_DAO)
             with tempfile.TemporaryDirectory() as folder:
                 source = Path(folder) / "fixture.mdb"
@@ -95,18 +96,20 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 try:
                     for mode in (True, False):
-                        with manager.connection(
-                            str(source), autocommit=mode
-                        ) as connection:
-                            with connection.cursor() as cursor:
-                                cursor.execute("SELECT COUNT(*) FROM SurvivingData")
-                                self.assertEqual(cursor.fetchone()[0], 3)
-                                if not mode:
-                                    cursor.execute(
-                                        "UPDATE SurvivingData SET Payload = ? WHERE UID = 0",
-                                        (payload,),
-                                    )
-                                    connection.commit()
+                        with (
+                            manager.connection(
+                                str(source), autocommit=mode
+                            ) as connection,
+                            connection.cursor() as cursor,
+                        ):
+                            cursor.execute("SELECT COUNT(*) FROM SurvivingData")
+                            self.assertEqual(cursor.fetchone()[0], 3)
+                            if not mode:
+                                cursor.execute(
+                                    "UPDATE SurvivingData SET Payload = ? WHERE UID = 0",
+                                    (payload,),
+                                )
+                                connection.commit()
                     before = source.stat().st_size
                     self.assertTrue(
                         MdbDatabaseMaintenance(manager).compact(str(source)).success
@@ -120,19 +123,21 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
                     )
                     after = source.stat().st_size
                     self.assertLess(after, before)
-                    with manager.connection(str(source)) as connection:
-                        with connection.cursor() as cursor:
-                            cursor.execute(
-                                "SELECT UID, Payload FROM SurvivingData ORDER BY UID"
-                            )
-                            rows = cursor.fetchall()
-                            cursor.execute(
-                                "SELECT UID, ParentUID, Identifier, Position FROM Payloads"
-                            )
-                            restored = cursor.fetchone()
-                            self.assertEqual((restored[0], restored[1]), (10, 1))
-                            self.assertEqual(str(restored[2]).strip("{}").upper(), guid)
-                            self.assertEqual(bytes(restored[3]), blob)
+                    with (
+                        manager.connection(str(source)) as connection,
+                        connection.cursor() as cursor,
+                    ):
+                        cursor.execute(
+                            "SELECT UID, Payload FROM SurvivingData ORDER BY UID"
+                        )
+                        rows = cursor.fetchall()
+                        cursor.execute(
+                            "SELECT UID, ParentUID, Identifier, Position FROM Payloads"
+                        )
+                        restored = cursor.fetchone()
+                        self.assertEqual((restored[0], restored[1]), (10, 1))
+                        self.assertEqual(str(restored[2]).strip("{}").upper(), guid)
+                        self.assertEqual(bytes(restored[3]), blob)
                     manager.close()
                     metadata = engine.OpenDatabase(str(source), True, True)
                     try:

@@ -1,6 +1,8 @@
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
     PageScaleRangeError,
@@ -9,7 +11,6 @@ from ost_visualizer.domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ost_visualizer.shared.texts import (
     PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE,
 )
-import tests.helpers.mdb.schema_support as access
 from tests.integration.ai_takeoff.access_app_support import (
     configured_app,
     run_in_access_child,
@@ -155,7 +156,7 @@ class PageScaleRangeAccessTests(_PageAccessCase):
                 service.save_page_scales(
                     str(self.db_path), list(self.page_uids), 1.0, 1e308
                 )
-        self.assertEqual(self.scales(), {uid: (1.0, 1.0) for uid in self.page_uids})
+        self.assertEqual(self.scales(), dict.fromkeys(self.page_uids, (1.0, 1.0)))
 
 
 class CoverSheetScaleRangeAccessTests(_PageAccessCase):
@@ -232,13 +233,16 @@ class CommittedPageWriteAccessTests(_PageAccessCase):
             service = container.get("project_write_service")
             data = container.get("project_data_service")
             real_get = data.get_page
-            with patch.object(
-                data,
-                "get_page",
-                side_effect=lambda uid: (
-                    None if uid == self.page_uids[0] else real_get(uid)
+            with (
+                patch.object(
+                    data,
+                    "get_page",
+                    side_effect=lambda uid: (
+                        None if uid == self.page_uids[0] else real_get(uid)
+                    ),
                 ),
-            ), patch.object(service, "_reload_database", return_value=False):
+                patch.object(service, "_reload_database", return_value=False),
+            ):
                 result = service.save_page_name(
                     str(self.db_path), self.page_uids[0], "Committed"
                 )

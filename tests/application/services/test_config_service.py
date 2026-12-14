@@ -2,6 +2,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 from types import MappingProxyType
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
@@ -254,8 +255,9 @@ class ConfigServicePreferenceTests(unittest.TestCase):
         service = ConfigService(aggregate, events)
         initial = service.get_config_snapshot()
         for invalid in (None, [], "grayscale_enabled", 1):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(
-                TypeError, "Config or mapping"
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(TypeError, "Config or mapping"),
             ):
                 service.update_app_options(invalid)
         self.assertEqual(service.get_config_snapshot(), initial)
@@ -269,9 +271,12 @@ class ConfigServicePreferenceTests(unittest.TestCase):
         service = ConfigService(aggregate, events)
         initial = service.get_config_snapshot()
         repo.fail = True
-        with self.assertLogs(
-            "ost_visualizer.domain.aggregates.config_aggregate", level="ERROR"
-        ), self.assertRaisesRegex(OSError, "storage unavailable"):
+        with (
+            self.assertLogs(
+                "ost_visualizer.domain.aggregates.config_aggregate", level="ERROR"
+            ),
+            self.assertRaisesRegex(OSError, "storage unavailable"),
+        ):
             service.update_app_options({"grayscale_enabled": True})
         self.assertEqual(service.get_config_snapshot(), initial)
         self.assertEqual(repo.load(), initial)

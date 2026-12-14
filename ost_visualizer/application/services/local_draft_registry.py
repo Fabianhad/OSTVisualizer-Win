@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import threading
 import uuid
 from dataclasses import replace
-from typing import Optional
+
+from ...shared.texts import LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
 from ..dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseChange,
@@ -14,7 +16,6 @@ from ..dtos.collaboration_resource_catalog import (
     resource_definition,
 )
 from ..dtos.local_draft_dtos import LocalDraft, LocalDraftConflict, LocalDraftState
-from ...shared.texts import LOCAL_DRAFT_REGISTRY_MESSAGE_A_LOCAL_EDIT_ALREADY_OWNS_ONE
 
 
 class LocalDraftRegistry:
@@ -27,8 +28,8 @@ class LocalDraftRegistry:
         *,
         draft_type: str,
         database_id: str,
-        bid_uid: Optional[int],
-        page_uid: Optional[int],
+        bid_uid: int | None,
+        page_uid: int | None,
         owning_surface: str,
         affected_resources: tuple[ResourceRef, ...],
         dependency_resources: tuple[ResourceRef, ...] = (),
@@ -82,13 +83,13 @@ class LocalDraftRegistry:
         with self._lock:
             self._drafts.pop(draft_id, None)
 
-    def get(self, draft_id: str) -> Optional[LocalDraft]:
+    def get(self, draft_id: str) -> LocalDraft | None:
         with self._lock:
             return self._drafts.get(draft_id)
 
     def base_token(
         self, database_id: str, resource: ResourceRef
-    ) -> Optional[ConcurrencyToken]:
+    ) -> ConcurrencyToken | None:
         with self._lock:
             draft = self._overlapping_draft_locked(database_id, (resource,))
             if draft is None:
@@ -171,17 +172,19 @@ class LocalDraftRegistry:
                     if (
                         not (
                             change.resource.lease_identity in resource_identities
-                            or bid_collection
-                            and any(
-                                coalesced_resource_type(resource.resource_type)
-                                == change.resource.resource_type
-                                and (
-                                    change.resource.bid_uid is None
-                                    or resource.bid_uid == change.resource.bid_uid
-                                )
-                                for resource in (
-                                    draft.affected_resources
-                                    + draft.dependency_resources
+                            or (
+                                bid_collection
+                                and any(
+                                    coalesced_resource_type(resource.resource_type)
+                                    == change.resource.resource_type
+                                    and (
+                                        change.resource.bid_uid is None
+                                        or resource.bid_uid == change.resource.bid_uid
+                                    )
+                                    for resource in (
+                                        draft.affected_resources
+                                        + draft.dependency_resources
+                                    )
                                 )
                             )
                             or any(
@@ -240,7 +243,7 @@ class LocalDraftRegistry:
 
     def _overlapping_draft_locked(
         self, database_id: str, resources: tuple[ResourceRef, ...]
-    ) -> Optional[LocalDraft]:
+    ) -> LocalDraft | None:
         requested = frozenset(resource.lease_identity for resource in resources)
         return next(
             (

@@ -1,12 +1,12 @@
-from tests.helpers.sql.strict_sql_fakes import (
-    StrictLeaseProxy,
-    strict_cursor,
-    strict_manager,
-)
 import contextlib
 import os
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
+
+from tests.helpers.sql.strict_sql_fakes import (
+    StrictLeaseProxy,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
@@ -16,16 +16,12 @@ from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
-    credential_target_for,
 )
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
 )
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
@@ -38,6 +34,8 @@ from tests.helpers.sql.cleanup_support import (
     _CredentialStore as _cleanup_support__CredentialStore,
 )
 
+_DIRECT_WRITE_TABLE_COUNT = len(SQL_CLIENT_DIRECT_WRITE_TABLES)
+
 
 class PermissionsSqlCleanupTests(unittest.TestCase):
     def test_sql_edit_probe_requires_built_in_roles_and_collaboration_permissions(
@@ -48,11 +46,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
                 self,
                 role_result,
                 metadata_result,
-                collaboration_result=(
-                    len(SQL_CLIENT_DIRECT_WRITE_TABLES),
-                    0,
-                    0,
-                ),
+                collaboration_result=(_DIRECT_WRITE_TABLE_COUNT, 0, 0),
                 marker_result=(1, 1, 0, 0, 1),
             ):
                 self._role_result = role_result
@@ -92,11 +86,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
                 self,
                 role_result,
                 metadata_result,
-                collaboration_result=(
-                    len(SQL_CLIENT_DIRECT_WRITE_TABLES),
-                    0,
-                    0,
-                ),
+                collaboration_result=(_DIRECT_WRITE_TABLE_COUNT, 0, 0),
                 marker_result=(1, 1, 0, 0, 1),
             ):
                 self._cursor = _PermissionCursor(
@@ -190,7 +180,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
             _cleanup_support__CredentialStore(),
             connection_manager=_PermissionManager(
                 (1, 1, 1, 1, 1),
-                current[:6] + (0, 0, 1, 1),
+                (*current[:6], 0, 0, 1, 1),
             ),
         )
         self.assertFalse(disabled_change_tracking.can_edit(descriptor.database_id))
@@ -199,7 +189,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
             _cleanup_support__CredentialStore(),
             connection_manager=_PermissionManager(
                 (1, 1, 1, 1, 1),
-                current[:2] + ("READ_ONLY",) + current[3:],
+                (*current[:2], "READ_ONLY", *current[3:]),
             ),
         )
         self.assertFalse(read_only_database.can_edit(descriptor.database_id))
@@ -208,7 +198,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
             _cleanup_support__CredentialStore(),
             connection_manager=_PermissionManager(
                 (1, 1, 1, 1, 1),
-                (current[0], "0" * 64) + current[2:],
+                (current[0], "0" * 64, *current[2:]),
             ),
         )
         self.assertFalse(stale_checksum.can_edit(descriptor.database_id))
@@ -217,7 +207,7 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
             _cleanup_support__CredentialStore(),
             connection_manager=_PermissionManager(
                 (1, 1, 1, 1, 1),
-                current[:3] + ("mixed_application", "disabled") + current[5:],
+                (*current[:3], "mixed_application", "disabled", *current[5:]),
             ),
         )
         self.assertFalse(unvalidated_mixed_writer.can_edit(descriptor.database_id))
@@ -226,13 +216,13 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
             _cleanup_support__CredentialStore(),
             connection_manager=_PermissionManager(
                 (1, 1, 1, 1, 1),
-                current[:3]
-                + (
+                (
+                    *current[:3],
                     "mixed_application",
                     "validated",
                     COLLABORATION_RESOURCE_CATALOG_CHECKSUM,
-                )
-                + current[6:],
+                    *current[6:],
+                ),
             ),
         )
         self.assertTrue(validated_mixed_writer.can_edit(descriptor.database_id))
@@ -258,17 +248,30 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
 
             def fetchone(self):
                 return (
-                    1, 1, 1, 1, 1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
                     SQL_SCHEMA_V1.version,
                     SQL_SCHEMA_V1.checksum,
                     "READ_WRITE",
                     "ost_visualizer_only",
                     "disabled",
                     None,
-                    1, 1, 1, 1,
-                    len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0,
-                    1, 1, 0, 0, 1,
-                )  # fmt: skip
+                    1,
+                    1,
+                    1,
+                    1,
+                    len(SQL_CLIENT_DIRECT_WRITE_TABLES),
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    0,
+                    1,
+                )
 
             def __enter__(self):
                 return self
@@ -277,8 +280,8 @@ class PermissionsSqlCleanupTests(unittest.TestCase):
                 return None
 
         class _Manager:
-            requests = []
-            autocommit_values = []
+            requests: ClassVar[list] = []
+            autocommit_values: ClassVar[list] = []
 
             @contextlib.contextmanager
             def connection(self, request, *, autocommit=False):
@@ -444,17 +447,30 @@ class _CanonicalCursor:
     @staticmethod
     def fetchone():
         return (
-            1, 1, 1, 1, 1,
+            1,
+            1,
+            1,
+            1,
+            1,
             SQL_SCHEMA_V1.version,
             SQL_SCHEMA_V1.checksum,
             "READ_WRITE",
             "ost_visualizer_only",
             "disabled",
             None,
-            1, 1, 1, 1,
-            len(SQL_CLIENT_DIRECT_WRITE_TABLES), 0, 0,
-            1, 1, 0, 0, 1,
-        )  # fmt: skip
+            1,
+            1,
+            1,
+            1,
+            len(SQL_CLIENT_DIRECT_WRITE_TABLES),
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+        )
 
     def __enter__(self):
         return self

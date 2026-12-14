@@ -1,16 +1,16 @@
 import logging
 from dataclasses import replace
-from typing import Optional
-from ..entities.annotation_caption import SUPPORTED_ANNOTATION_CAPTION_IDS
-from ..entities.config import Config
-from ..entities.font_definition import FontDefinition
-from ..repositories.i_config_repository import IConfigRepository
+
 from ...shared.texts import (
     CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_CANONICAL_DEFAULT,
     CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT,
     CONFIG_AGGREGATE_LOG_INVALID_MOUSE_SNAP_ANGLE_IN_CONFIG,
     CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION,
 )
+from ..entities.annotation_caption import SUPPORTED_ANNOTATION_CAPTION_IDS
+from ..entities.config import Config
+from ..entities.font_definition import FontDefinition
+from ..repositories.i_config_repository import IConfigRepository
 
 
 class ConfigAggregate:
@@ -48,7 +48,7 @@ class ConfigAggregate:
     def __init__(
         self,
         repository: IConfigRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.repository = repository

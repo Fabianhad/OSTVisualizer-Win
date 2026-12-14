@@ -1,13 +1,14 @@
 from __future__ import annotations
+
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 
 @dataclass(frozen=True)
 class RemoteProjectionToken:
     surface_id: str
-    _barrier: "RemoteProjectionBarrier"
+    _barrier: RemoteProjectionBarrier
 
     def complete(self, success: bool) -> None:
         self._barrier.complete(self, success)
@@ -21,7 +22,7 @@ class RemoteProjectionBarrier:
         runtime_generation: int,
         is_runtime_current: Callable[[str, int], bool],
         on_complete: Callable[[bool], None],
-        resource_uid_aliases_by_family: Optional[dict[str, tuple[str, ...]]] = None,
+        resource_uid_aliases_by_family: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.database_id = database_id
         self.runtime_generation = runtime_generation
@@ -55,7 +56,7 @@ class RemoteProjectionBarrier:
         return token
 
     def seal(self) -> None:
-        callback: Optional[Callable[[bool], None]] = None
+        callback: Callable[[bool], None] | None = None
         success = False
         with self._lock:
             if self._sealed:
@@ -73,7 +74,7 @@ class RemoteProjectionBarrier:
     def complete(self, token: RemoteProjectionToken, success: bool) -> None:
         if token._barrier is not self:
             raise ValueError("The projection token belongs to another barrier")
-        callback: Optional[Callable[[bool], None]] = None
+        callback: Callable[[bool], None] | None = None
         completed_successfully = False
         with self._lock:
             if self._completed or self._pending.get(token.surface_id) is not token:
@@ -84,7 +85,7 @@ class RemoteProjectionBarrier:
         if callback is not None:
             callback(completed_successfully and self.is_current())
 
-    def _completion_locked(self) -> tuple[Optional[Callable[[bool], None]], bool]:
+    def _completion_locked(self) -> tuple[Callable[[bool], None] | None, bool]:
         if self._completed or not self._sealed or self._pending:
             return None, False
         self._completed = True

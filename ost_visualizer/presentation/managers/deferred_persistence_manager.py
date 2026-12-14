@@ -1,13 +1,15 @@
 import logging
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Callable, Dict, Hashable, Optional, Tuple
+
 from PySide6 import QtCore
+
 from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
 
-DeferredPersistenceKey = Tuple[Hashable, ...]
+DeferredPersistenceKey = tuple[Hashable, ...]
 BID_SELECTED_PAGE_KIND = "bid_selected_page"
 PAGE_VIEW_STATE_KIND = "page_view_state"
 LAYER_SHOW_KIND = "layer_show"
@@ -41,13 +43,13 @@ class DeferredPersistenceItem:
 class _DeferredVisualRevision:
     project_value: Callable[[], None]
     resource_uids: frozenset[str] = frozenset()
-    terminal_success: Optional[bool] = None
+    terminal_success: bool | None = None
 
 
 @dataclass
 class _DeferredVisualState:
     restore_authoritative: Callable[[], None]
-    revisions: Dict[int, _DeferredVisualRevision]
+    revisions: dict[int, _DeferredVisualRevision]
     resource_uids: frozenset[str]
     origin_revision: int
 
@@ -59,19 +61,19 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         project_write_service,
         sql_workspace_state_service,
-        parent: Optional[QtCore.QObject] = None,
-        logger_: Optional[logging.Logger] = None,
+        parent: QtCore.QObject | None = None,
+        logger_: logging.Logger | None = None,
     ) -> None:
         super().__init__(parent)
         self._write_service = project_write_service
         self._sql_workspace = sql_workspace_state_service
         self._logger = logger_ or logging.getLogger(__name__)
-        self._pending: Dict[DeferredPersistenceKey, DeferredPersistenceItem] = {}
+        self._pending: dict[DeferredPersistenceKey, DeferredPersistenceItem] = {}
         self._flushing = False
         self._cleaned_up = False
         self._shutdown_started = False
         self._next_visual_revision = 0
-        self._visual_states: Dict[DeferredPersistenceKey, _DeferredVisualState] = {}
+        self._visual_states: dict[DeferredPersistenceKey, _DeferredVisualState] = {}
         self._timer = QtCore.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(self.DEBOUNCE_MS)
@@ -85,7 +87,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         bid_uid: str,
-        layer_uids: Optional[list[str]] = None,
+        layer_uids: list[str] | None = None,
     ) -> bool:
         key = (ALL_LAYERS_SHOW_KIND, db_path, str(bid_uid))
         state = self._visual_states.get(key)
@@ -257,7 +259,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         bid_uid: str,
-        page_uids: Optional[list[str]] = None,
+        page_uids: list[str] | None = None,
     ) -> None:
         if not db_path or not bid_uid:
             return
@@ -324,8 +326,8 @@ class DeferredPersistenceManager(QtCore.QObject):
         layer_uid: str,
         show: bool,
         *,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         return self._schedule_visual_setting(
             LAYER_SHOW_KIND,
@@ -353,8 +355,8 @@ class DeferredPersistenceManager(QtCore.QObject):
         show: bool,
         layer_uids: list[str],
         *,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         captured_layer_uids = tuple(
             dict.fromkeys(str(uid) for uid in layer_uids if str(uid))
@@ -386,7 +388,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         kind: str,
         db_path: str,
         page_uid: str,
-        bid_uid: Optional[str],
+        bid_uid: str | None,
     ) -> DeferredPersistenceKey:
         if bid_uid is None:
             return (kind, db_path, page_uid)
@@ -404,9 +406,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         page_uid: str,
         show_mode: int,
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         return self._schedule_visual_setting(
             "page_show_mode",
@@ -432,9 +434,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         page_uid: str,
         area_uid: str,
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         return self._schedule_visual_setting(
             "page_area_selection",
@@ -460,9 +462,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         page_uid: str,
         invert: bool,
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         return self._schedule_visual_setting(
             "page_invert",
@@ -483,9 +485,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         page_uid: str,
         bitonal: bool,
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         return self._schedule_visual_setting(
             "page_bitonal",
@@ -504,11 +506,11 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         page_uid: str,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         rect = tuple(float(value) for value in overlay_rect)
         return self._schedule_visual_setting(
@@ -535,14 +537,14 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         page_uid: str,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         overlay_rotation: float,
         overlay_resized: bool,
         deskew_rotation: float,
         *,
-        bid_uid: Optional[str] = None,
-        restore_authoritative: Optional[Callable[[], None]] = None,
-        project_value: Optional[Callable[[], None]] = None,
+        bid_uid: str | None = None,
+        restore_authoritative: Callable[[], None] | None = None,
+        project_value: Callable[[], None] | None = None,
     ) -> bool:
         rect = tuple(float(value) for value in overlay_rect)
         rotation = float(overlay_rotation)
@@ -582,8 +584,8 @@ class DeferredPersistenceManager(QtCore.QObject):
         values: list,
         fallback: Callable[[], bool],
         *,
-        restore_authoritative: Optional[Callable[[], None]],
-        project_value: Optional[Callable[[], None]],
+        restore_authoritative: Callable[[], None] | None,
+        project_value: Callable[[], None] | None,
         visual_resource_uids: tuple[str, ...] = (),
     ) -> bool:
         if self._cleaned_up or self._shutdown_started:
@@ -752,7 +754,7 @@ class DeferredPersistenceManager(QtCore.QObject):
     def invalidate_layer_visual_revisions(
         self,
         db_path: str,
-        layer_uids: Optional[list[str]] = None,
+        layer_uids: list[str] | None = None,
     ) -> None:
         self._invalidate_visual_revisions(
             db_path,
@@ -763,8 +765,8 @@ class DeferredPersistenceManager(QtCore.QObject):
     def invalidate_page_visual_revisions(
         self,
         db_path: str,
-        page_uids: Optional[list[str]] = None,
-        bid_uid: Optional[str] = None,
+        page_uids: list[str] | None = None,
+        bid_uid: str | None = None,
     ) -> None:
         self._invalidate_visual_revisions(
             db_path,
@@ -776,16 +778,16 @@ class DeferredPersistenceManager(QtCore.QObject):
     def reproject_newer_layer_visual_revisions(
         self,
         db_path: str,
-        layer_uids: Optional[list[str]] = None,
+        layer_uids: list[str] | None = None,
     ) -> None:
         target_uids = (
             {str(layer_uid) for layer_uid in layer_uids if layer_uid}
             if layer_uids
             else None
         )
-        bulk_revisions: Dict[str, list[tuple[int, _DeferredVisualRevision]]] = {}
-        bulk_revision_scopes: Dict[int, frozenset[str]] = {}
-        individual_revisions: Dict[str, list[tuple[int, _DeferredVisualRevision]]] = {}
+        bulk_revisions: dict[str, list[tuple[int, _DeferredVisualRevision]]] = {}
+        bulk_revision_scopes: dict[int, frozenset[str]] = {}
+        individual_revisions: dict[str, list[tuple[int, _DeferredVisualRevision]]] = {}
         for key, state in list(self._visual_states.items()):
             if len(key) < 3 or str(key[1]) != str(db_path):
                 continue
@@ -808,7 +810,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             *individual_revisions,
             *bulk_revisions,
         }
-        selected: Dict[int, _DeferredVisualRevision] = {}
+        selected: dict[int, _DeferredVisualRevision] = {}
         for layer_uid in affected_uids:
             candidates = bulk_revisions.get(layer_uid, []) + individual_revisions.get(
                 layer_uid, []
@@ -835,8 +837,8 @@ class DeferredPersistenceManager(QtCore.QObject):
     def reproject_newer_page_visual_revisions(
         self,
         db_path: str,
-        page_uids: Optional[list[str]] = None,
-        bid_uid: Optional[str] = None,
+        page_uids: list[str] | None = None,
+        bid_uid: str | None = None,
     ) -> None:
         self._reproject_newer_visual_revisions(
             db_path,
@@ -849,9 +851,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         setting_kinds: set[str] | frozenset[str],
-        resource_uids: Optional[list[str]],
+        resource_uids: list[str] | None,
         *,
-        bid_uid: Optional[str] = None,
+        bid_uid: str | None = None,
     ) -> None:
         target_uids = (
             {str(resource_uid) for resource_uid in resource_uids if resource_uid}
@@ -894,9 +896,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         db_path: str,
         setting_kinds: set[str] | frozenset[str],
-        resource_uids: Optional[list[str]],
+        resource_uids: list[str] | None,
         *,
-        bid_uid: Optional[str] = None,
+        bid_uid: str | None = None,
     ) -> None:
         target_uids = (
             {str(resource_uid) for resource_uid in resource_uids if resource_uid}
@@ -1076,8 +1078,8 @@ class DeferredPersistenceManager(QtCore.QObject):
                 reverse=True,
             ):
                 current_state.restore_authoritative()
-        latest_success_by_resource: Dict[str, tuple[int, _DeferredVisualRevision]] = {}
-        unscoped_successes: Dict[int, _DeferredVisualRevision] = {}
+        latest_success_by_resource: dict[str, tuple[int, _DeferredVisualRevision]] = {}
+        unscoped_successes: dict[int, _DeferredVisualRevision] = {}
         for current_revision, item in revisions:
             if not item.terminal_success:
                 continue
@@ -1092,8 +1094,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                         item,
                     )
         selected_successes = dict(unscoped_successes)
-        for current_revision, item in latest_success_by_resource.values():
-            selected_successes[current_revision] = item
+        selected_successes.update(latest_success_by_resource.values())
         for current_revision in sorted(selected_successes):
             selected_successes[current_revision].project_value()
         for current_key, current_state in states:
@@ -1214,9 +1215,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             failed = self._flush_keys(list(self._pending))
         finally:
             self._flushing = False
-        if failed:
-            return False
-        return True
+        return not failed
 
     def flush_for_file(self, db_path: str) -> bool:
         if not db_path:
@@ -1247,8 +1246,8 @@ class DeferredPersistenceManager(QtCore.QObject):
         keys: list[DeferredPersistenceKey],
         *,
         warn_noncritical_failures: bool = True,
-    ) -> Dict[DeferredPersistenceKey, DeferredPersistenceItem]:
-        failed: Dict[DeferredPersistenceKey, DeferredPersistenceItem] = {}
+    ) -> dict[DeferredPersistenceKey, DeferredPersistenceItem]:
+        failed: dict[DeferredPersistenceKey, DeferredPersistenceItem] = {}
         layer_keys = iter(
             sorted(
                 (

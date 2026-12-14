@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import fields
+
 from ost_visualizer.domain.entities.elevation_callout import (
     ElevationCallout,
     ElevationCalloutSettings,
@@ -34,7 +35,7 @@ class ElevationCalloutSettingsTests(unittest.TestCase):
     def test_has_content_is_true_for_each_single_flag_and_false_only_when_all_are_off(
         self,
     ):
-        none = {name: False for name in self.FLAGS}
+        none = dict.fromkeys(self.FLAGS, False)
         self.assertIs(ElevationCalloutSettings(**none).has_content, False)
         for name in self.FLAGS:
             with self.subTest(only=name):

@@ -1,12 +1,8 @@
 import logging
-from typing import List
-from ...domain.services.file_error_reasons import describe_write_failure
+
 from ...domain.entities.config import Config
+from ...domain.services.file_error_reasons import describe_write_failure
 from ...domain.services.project_data_service import ProjectDataService
-from ..dtos.export_dialog_dto import ExportDialogDto
-from ..dtos.export_dto import ExportErrorCode, ExportRequestDto, ExportResultDto
-from ..interfaces.i_visualization_provider import IVisualizationProvider
-from .page_visualization_metadata_service import PageVisualizationMetadataService
 from ...shared.texts import (
     EXPORT_SERVICE_LABEL_BID,
     EXPORT_SERVICE_LABEL_UNKNOWN_FORMAT,
@@ -18,6 +14,10 @@ from ...shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_SELECTED_EXPORT_FORMAT_IS_NOT_AVAILABLE,
     EXPORT_SERVICE_TITLE_3D_VIEW,
 )
+from ..dtos.export_dialog_dto import ExportDialogDto
+from ..dtos.export_dto import ExportErrorCode, ExportRequestDto, ExportResultDto
+from ..interfaces.i_visualization_provider import IVisualizationProvider
+from .page_visualization_metadata_service import PageVisualizationMetadataService
 
 logger = logging.getLogger(__name__)
 HTML_EXTENSION = "html"
@@ -49,7 +49,7 @@ class ExportService:
         return self._provider.get_export_strategy(format_key)
 
     def get_export_dialog_info(
-        self, page_uids: List[str], format_key: str
+        self, page_uids: list[str], format_key: str
     ) -> ExportDialogDto:
         format_name = ""
         try:
@@ -188,7 +188,7 @@ class ExportService:
                 error_code=ExportErrorCode.UNEXPECTED,
             )
 
-    def _collect_takeoffs_for_strategy(self, page_uids: List[str], strategy):
+    def _collect_takeoffs_for_strategy(self, page_uids: list[str], strategy):
         return self.project_data.collect_takeoffs_for_pages(
             page_uids, visible_only=strategy.extension != HTML_EXTENSION
         )

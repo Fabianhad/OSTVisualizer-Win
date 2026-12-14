@@ -1,14 +1,15 @@
 import ntpath
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import Callable, Iterable, Optional, Sequence
+
 from ...domain.entities.ai_takeoff import (
     FINGERPRINT_OK,
+    SIDECAR_BID_CHANGED,
     SIDECAR_LOAD_CORRUPT,
     SIDECAR_LOAD_MISSING,
     AiTakeoffSidecar,
     Assumption,
     SidecarFingerprint,
-    SIDECAR_BID_CHANGED,
     SidecarWriteRefused,
     ai_takeoff_bid_key,
     compare_fingerprints,
@@ -27,15 +28,15 @@ from ..dtos.ai_takeoff_dtos import (
 )
 from ..interfaces.i_ai_takeoff_sidecar_repository import IAiTakeoffSidecarRepository
 
-DescriptorResolver = Callable[[str], Optional[DatabaseDescriptor]]
+DescriptorResolver = Callable[[str], DatabaseDescriptor | None]
 
 
 @dataclass(frozen=True)
 class SidecarContext:
     status: str
-    bid_key: Optional[str] = None
-    fingerprint: Optional[SidecarFingerprint] = None
-    sidecar: Optional[AiTakeoffSidecar] = None
+    bid_key: str | None = None
+    fingerprint: SidecarFingerprint | None = None
+    sidecar: AiTakeoffSidecar | None = None
 
 
 def first_pdf_source(pages: Iterable) -> str:
@@ -47,7 +48,7 @@ def first_pdf_source(pages: Iterable) -> str:
 
 def resolve_bid_key(
     bid_ref, bid, descriptor_resolver: DescriptorResolver
-) -> Optional[str]:
+) -> str | None:
     descriptor = descriptor_resolver(bid_ref.file_path)
     if descriptor is None:
         descriptor = DatabaseDescriptor.for_access(bid_ref.file_path)
@@ -114,7 +115,7 @@ class AiTakeoffSidecarService:
             self._repository,
         )
 
-    def bid_key(self) -> Optional[str]:
+    def bid_key(self) -> str | None:
         bid_ref = self._project_data.get_current_bid_ref()
         bid = self._project_data.get_current_bid()
         if bid_ref is None or bid is None:
@@ -136,7 +137,7 @@ class AiTakeoffSidecarService:
         )
         return SIDECAR_OK
 
-    def rebind(self, expected_bid_key: Optional[str] = None) -> str:
+    def rebind(self, expected_bid_key: str | None = None) -> str:
         context = self.context()
         if expected_bid_key is not None and context.bid_key != expected_bid_key:
             raise SidecarWriteRefused(SIDECAR_BID_CHANGED)

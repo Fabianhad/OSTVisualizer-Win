@@ -1,6 +1,7 @@
 import gc
 import unittest
 import weakref
+
 from ost_visualizer.application.service_container import ServiceContainer
 
 
@@ -113,7 +114,6 @@ class RegisterSingletonTests(unittest.TestCase):
 
         def returns_none():
             calls.append(1)
-            return None
 
         container.register_singleton("service", returns_none)
         self.assertIsNone(container.get("service"))
@@ -174,9 +174,8 @@ class GetTests(unittest.TestCase):
         container = ServiceContainer()
         container.register_instance("Service", Unrelated())
         for name in ("service", "Service ", ""):
-            with self.subTest(name=name):
-                with self.assertRaises(KeyError):
-                    container.get(name)
+            with self.subTest(name=name), self.assertRaises(KeyError):
+                container.get(name)
 
     def test_a_registered_instance_wins_over_a_singleton_of_the_same_name(self):
         container = ServiceContainer()
@@ -262,9 +261,8 @@ class ClearTests(unittest.TestCase):
         container.get("created")
         container.clear()
         for name in ("instance", "created", "uncreated"):
-            with self.subTest(name=name):
-                with self.assertRaises(KeyError):
-                    container.get(name)
+            with self.subTest(name=name), self.assertRaises(KeyError):
+                container.get(name)
         self.assertEqual(container.get_by_interface(object), [])
 
     def test_clear_releases_the_factories(self):

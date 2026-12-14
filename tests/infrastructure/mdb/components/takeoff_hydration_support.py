@@ -1,20 +1,3 @@
-import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
-import pyodbc
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import (
-    Takeoff,
-    find_takeoff_parent_cycle_uids,
-)
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
-from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-    BidDataReaderMixin,
-)
-from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
-
-
 class _Cursor:
     def __init__(self, columns, rows):
         self.description = [(column,) for column in columns]

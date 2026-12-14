@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
 from ost_visualizer.presentation.visualization.pdf.pdf_visible_origin import (
     read_visible_box_origin,
 )

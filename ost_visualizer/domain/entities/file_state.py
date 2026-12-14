@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List
+
 from .database_descriptor import DatabaseBackend, DatabaseDescriptor
 
 
@@ -9,9 +10,9 @@ def normalize_path(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def deduplicate_entries(entries: List[FileEntry]) -> List[FileEntry]:
-    seen: Dict[str, int] = {}
-    result: List[FileEntry] = []
+def deduplicate_entries(entries: list[FileEntry]) -> list[FileEntry]:
+    seen: dict[str, int] = {}
+    result: list[FileEntry] = []
     for entry in entries:
         norm = entry.identity_key
         if norm in seen:
@@ -109,7 +110,7 @@ class FileEntry:
 
 @dataclass
 class FileState:
-    file_entries: List[FileEntry] = field(default_factory=list)
+    file_entries: list[FileEntry] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {

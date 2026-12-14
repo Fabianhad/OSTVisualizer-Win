@@ -6,6 +6,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 from shiboken6 import delete
+
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
@@ -67,7 +68,9 @@ class AboutDialogTextTests(unittest.TestCase):
         text = " ".join(dialog.content_view.toPlainText().split())
         shown = [
             MAIN_WINDOW_TITLE,
-            ABOUT_DIALOG_LABEL_VERSION.format(version=UpdateCheckService.CURRENT_VERSION),
+            ABOUT_DIALOG_LABEL_VERSION.format(
+                version=UpdateCheckService.CURRENT_VERSION
+            ),
             ABOUT_DIALOG_LABEL_DESCRIPTION,
             ABOUT_DIALOG_TITLE_HIGHLIGHTS,
             *ABOUT_DIALOG_ITEMS_HIGHLIGHTS,

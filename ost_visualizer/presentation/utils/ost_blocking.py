@@ -1,5 +1,6 @@
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.events.app_events import AppEvents
 from .qt_callback_bridge import OstSignaler
 

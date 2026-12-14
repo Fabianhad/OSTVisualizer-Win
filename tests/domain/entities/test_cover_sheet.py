@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.cover_sheet import (
     JobStatus,
     resolve_bid_status_lock,

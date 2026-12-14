@@ -1,6 +1,7 @@
 import threading
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     PendingMutationState,

@@ -1,12 +1,14 @@
-from shiboken6 import delete
-from PySide6 import QtGui, QtWidgets
-from ost_visualizer.presentation.components.color_button import ColorButton
-from unittest.mock import patch
-import unittest
 import os
+import unittest
+from unittest.mock import patch
+
+from PySide6 import QtGui, QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.presentation.components.color_button import ColorButton
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore
 
 
 def _app():
@@ -52,7 +54,9 @@ class ColorButtonTests(unittest.TestCase):
                 self.addCleanup(delete, button)
                 changes = []
                 button.colorChanged.connect(
-                    lambda: changes.append(button.color().name())
+                    lambda *, button=button, changes=changes: changes.append(
+                        button.color().name()
+                    )
                 )
                 with (
                     patch.object(
@@ -104,7 +108,9 @@ class ColorButtonTests(unittest.TestCase):
                 )
                 self.addCleanup(delete, button)
                 changes = []
-                button.colorChanged.connect(lambda: changes.append(1))
+                button.colorChanged.connect(
+                    lambda *, changes=changes: changes.append(1)
+                )
                 with (
                     patch.object(QtWidgets.QColorDialog, "exec", return_value=result),
                     patch.object(
@@ -157,14 +163,17 @@ class ColorButtonConditionBehaviorTests(unittest.TestCase):
         button = ColorButton(QtGui.QColor(0, 0, 0), notify_on_unchanged=True)
         real_color_dialog = QtWidgets.QColorDialog
         try:
-            with patch(
-                "ost_visualizer.presentation.components.color_button.QtWidgets.QColorDialog",
-                side_effect=lambda color, parent: real_color_dialog(color, parent),
-            ), patch.object(
-                real_color_dialog,
-                "exec",
-                return_value=QtWidgets.QDialog.DialogCode.Rejected,
-            ) as exec_mock:
+            with (
+                patch(
+                    "ost_visualizer.presentation.components.color_button.QtWidgets.QColorDialog",
+                    side_effect=lambda color, parent: real_color_dialog(color, parent),
+                ),
+                patch.object(
+                    real_color_dialog,
+                    "exec",
+                    return_value=QtWidgets.QDialog.DialogCode.Rejected,
+                ) as exec_mock,
+            ):
                 for _ in range(100):
                     button._choose_color()
             self.assertEqual(exec_mock.call_count, 100)

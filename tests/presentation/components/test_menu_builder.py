@@ -1,15 +1,10 @@
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-)
+import os
 import re
-from tests.paths import REPO_ROOT
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.presentation.managers.icon_manager import (
-    ICON_SPECS,
-    IconId,
-    IconManager,
-)
-from ost_visualizer.presentation.components.menu_builder import MenuBuilder
+import unittest
+from pathlib import Path
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -36,12 +31,18 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
-from pathlib import Path
-import unittest
-import os
+from ost_visualizer.presentation.components.menu_builder import MenuBuilder
+from ost_visualizer.presentation.managers.icon_manager import (
+    ICON_SPECS,
+    IconId,
+    IconManager,
+)
+from tests.paths import REPO_ROOT
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

@@ -1,5 +1,10 @@
 import unittest
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import delete, isValid
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
@@ -10,9 +15,6 @@ from ost_visualizer.presentation.modes.cursor import (
 from ost_visualizer.presentation.utils.annotation_defaults import (
     PLACEABLE_ANNOTATION_TYPES,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -128,8 +130,8 @@ class AnnotationPlacementKeyboardTests(unittest.TestCase):
                 view = self.make_view(detached=detached)
                 created = []
                 view.annotation_created.connect(
-                    lambda kind, position, page: created.append(
-                        self.project_annotation(view, kind, position)
+                    lambda kind, position, page, *, created=created, view=view: (
+                        created.append(self.project_annotation(view, kind, position))
                     )
                 )
                 self.assertTrue(view.activate_annotation_placement("dimension"))
@@ -188,7 +190,14 @@ class AnnotationPlacementKeyboardTests(unittest.TestCase):
                 view = self.make_view()
                 created = []
 
-                def complete(annotation_type, position, properties=None):
+                def complete(
+                    annotation_type,
+                    position,
+                    properties=None,
+                    *,
+                    created=created,
+                    view=view,
+                ):
                     created.append(
                         self.project_annotation(
                             view, annotation_type, position, properties

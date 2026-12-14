@@ -1,43 +1,56 @@
-import os
-import unittest
 import dataclasses
 import json
+import os
+import secrets
+import unittest
+from typing import ClassVar
+from unittest.mock import patch
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.application_info import APPLICATION_VERSION
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
+)
 from ost_visualizer.presentation import config
-from ost_visualizer.presentation.utils.dialog import delete_later_if_valid
+from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
 from tests.presentation.dialogs.sql_dialog_support import (
     NoModalWarnings,
     RecordingIconProvider,
     form_rows,
     margins,
 )
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-    credential_target_for,
-)
-from PySide6 import QtWidgets
-import secrets
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import threading
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
 )
 from ost_visualizer.application.interfaces.i_sql_database_creator import (
     SqlDatabaseCreationResult,
+    SqlDatabaseRuntimeCredentials,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
     SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    credential_target_for,
+)
+from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlErrorCode,
+    SqlErrorDetails,
+    SqlInfrastructureError,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import (
     SQL_SCHEMA_V1,
-    schema_record_is_canonical,
 )
 from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
     SqlConnectionDialog,
@@ -48,66 +61,6 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
     SqlDatabasePropertiesMode,
     SqlDatabasePropertiesResult,
 )
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtTest import QTest
-from shiboken6 import delete, isValid
-from tests.helpers.sql.database_foundation_support import (
-    _Catalog as _database_foundation_support__Catalog,
-    _IconProvider as _database_foundation_support__IconProvider,
-    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
-    _app as _database_foundation_support__app,
-)
-import threading
-from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    SqlDatabaseCreationResult,
-    SqlDatabaseRuntimeCredentials,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
-)
-from ost_visualizer.infrastructure.sql.errors import (
-    SqlErrorCode,
-    SqlErrorDetails,
-    SqlInfrastructureError,
-)
-from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
-)
-from tests.helpers.sql.creation_handoff_support import (
-    _CREATOR as _creation_handoff_support__CREATOR,
-    _GUID as _creation_handoff_support__GUID,
-    _RUNTIME as _creation_handoff_support__RUNTIME,
-    _error as _creation_handoff_support__error,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    validate_sql_database_creation_name,
-)
-from ost_visualizer.domain.entities.file_state import FileEntry, FileState
-from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialogResult,
-)
-from tests.helpers.sql.creation_handoff_support import (
-    _CLIENT,
-    _CREATOR,
-    _GUID,
-    _RUNTIME,
-    _Connections,
-    _error,
-    _snapshot,
-)
-from tests.helpers.sql.creation_release_readiness_support import (
-    _ImmediateProgress as _creation_release_readiness_support__ImmediateProgress,
-)
 from ost_visualizer.presentation.texts import (
     SQL_CONNECTION_DIALOG_MESSAGE_ENTER_A_SQL_SERVER_NAME,
     SQL_DATABASE_DIALOG_LABEL_DATABASE,
@@ -115,6 +68,24 @@ from ost_visualizer.presentation.texts import (
     SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER,
 )
 from tests.helpers.raised import Raised
+from tests.helpers.sql.creation_handoff_support import (
+    _CREATOR,
+    _CREATOR as _creation_handoff_support__CREATOR,
+    _GUID,
+    _GUID as _creation_handoff_support__GUID,
+    _RUNTIME,
+    _RUNTIME as _creation_handoff_support__RUNTIME,
+    _error as _creation_handoff_support__error,
+)
+from tests.helpers.sql.creation_release_readiness_support import (
+    _ImmediateProgress as _creation_release_readiness_support__ImmediateProgress,
+)
+from tests.helpers.sql.database_foundation_support import (
+    _app as _database_foundation_support__app,
+    _Catalog as _database_foundation_support__Catalog,
+    _IconProvider as _database_foundation_support__IconProvider,
+    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -399,8 +370,7 @@ class SqlDatabaseDialogSqlDialogTests(NoModalWarnings, unittest.TestCase):
             failed.server_input.setText("localhost")
             failed.database_name_input.setText("OSTV_TEST_FAILED")
             with patch(
-                "ost_visualizer.presentation.dialogs.sql_database_dialog."
-                "show_warning"
+                "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
             ) as warning:
                 failed._accept_if_valid()
             warning.assert_called_once_with(
@@ -583,7 +553,7 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 )
                 prompts = []
 
-                def accept(dialog):
+                def accept(dialog, *, prompts=prompts):
                     prompts.append(dialog)
                     self.assertEqual(dialog.password_input.text(), "")
                     dialog.sql_auth_radio.setChecked(True)
@@ -640,14 +610,16 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 properties = self._dialog(
                     creator, prompt_creator=True, own_cleanup=False
                 )
-                from ost_visualizer.presentation.utils.dialog import (
+                from ost_visualizer.presentation.utils.qt_lifecycle import (
                     delete_later_if_valid,
                 )
 
                 self.addCleanup(delete_later_if_valid, properties)
                 self.addCleanup(properties.cleanup)
 
-                def accept_after_close(dialog):
+                def accept_after_close(
+                    dialog, *, destroy=destroy, properties=properties
+                ):
                     dialog.sql_auth_radio.setChecked(True)
                     dialog.username_input.setText(
                         _creation_handoff_support__CREATOR.username
@@ -917,9 +889,12 @@ class SqlDatabaseDialogCreationDialogIdentityTests(NoModalWarnings, unittest.Tes
                 dialog = self._dialog(creator, prompt_creator=True)
                 dialog._schema_change_allowed_fn = allowed
                 dialog.database_name_input.setText(name)
-                with patch.object(SqlConnectionDialog, "exec") as prompt, patch(
-                    "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
-                ) as warning:
+                with (
+                    patch.object(SqlConnectionDialog, "exec") as prompt,
+                    patch(
+                        "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+                    ) as warning,
+                ):
                     dialog._accept_if_valid()
                 prompt.assert_not_called()
                 creator.create_database_for_client.assert_not_called()
@@ -973,13 +948,16 @@ class SqlDatabaseDialogCreationReleaseBoundaryTests(NoModalWarnings, unittest.Te
                 super().exec()
                 properties.cleanup()
 
-        with patch.object(
-            properties,
-            "_request_creator_connection",
-            return_value=SqlConnectionDialogResult(_CREATOR, "creator-test-secret"),
-        ), patch(
-            "ost_visualizer.presentation.dialogs.sql_database_dialog.ProgressDialog",
-            _CleanedOwner,
+        with (
+            patch.object(
+                properties,
+                "_request_creator_connection",
+                return_value=SqlConnectionDialogResult(_CREATOR, "creator-test-secret"),
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.sql_database_dialog.ProgressDialog",
+                _CleanedOwner,
+            ),
         ):
             properties._accept_if_valid()
         creator.create_database_for_client.assert_called_once()
@@ -1042,13 +1020,16 @@ class SqlDatabaseDialogCreationReleaseBoundaryTests(NoModalWarnings, unittest.Te
             release.set()
 
         QtCore.QTimer.singleShot(0, cleanup_from_gui)
-        with patch.object(
-            properties,
-            "_request_creator_connection",
-            return_value=SqlConnectionDialogResult(_CREATOR, "creator-test-secret"),
-        ), patch(
-            "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
-        ) as warning:
+        with (
+            patch.object(
+                properties,
+                "_request_creator_connection",
+                return_value=SqlConnectionDialogResult(_CREATOR, "creator-test-secret"),
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+            ) as warning,
+        ):
             properties._accept_if_valid()
         self.assertEqual(cleaned_from, [threading.get_ident()])
         creator.create_database_for_client.assert_called_once()
@@ -1062,7 +1043,7 @@ class SqlDatabaseDialogCreationReleaseBoundaryTests(NoModalWarnings, unittest.Te
 class _RecordingProgressDialog:
     """ProgressDialog stand-in: runs the task synchronously and records its lifecycle."""
 
-    instances = []
+    instances: ClassVar[list] = []
     on_exec = None
 
     def __init__(self, name, task, **kwargs):
@@ -1108,15 +1089,15 @@ class _SpyCreator:
         progress=None,
     ):
         self.calls.append(
-            dict(
-                location=location,
-                database_name=database_name,
-                password=password,
-                runtime_credentials=runtime_credentials,
-                application_version=application_version,
-                actor=actor,
-                progress=progress,
-            )
+            {
+                "location": location,
+                "database_name": database_name,
+                "password": password,
+                "runtime_credentials": runtime_credentials,
+                "application_version": application_version,
+                "actor": actor,
+                "progress": progress,
+            }
         )
         if self.error is not None:
             raise self.error
@@ -1744,8 +1725,10 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
                 (
                     dialog,
                     "SQL Server",
-                    "Database setup did not complete. Inspect the server before "
-                    "retrying creation.",
+                    (
+                        "Database setup did not complete. Inspect the server before "
+                        "retrying creation."
+                    ),
                 )
             ],
         )
@@ -1866,7 +1849,7 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
         outer = self
 
         class _Prompt(QtWidgets.QDialog):
-            instances = []
+            instances: ClassVar[list] = []
 
             def __init__(inner, icon_provider, parent=None, *, creator_for=None):
                 # Deliberately not parented: destroying the owner must not also
@@ -1932,12 +1915,15 @@ class SqlDatabaseCreationFlowContractTests(NoModalWarnings, unittest.TestCase):
         dialog = self.dialog(prompt=False)
         prompt = self.prompt_dialog_class(lambda inner: None)
         deleted = []
-        with patch(
-            "ost_visualizer.presentation.dialogs.sql_database_dialog.SqlConnectionDialog",
-            prompt,
-        ), patch(
-            "ost_visualizer.presentation.dialogs.sql_database_dialog.delete_later_if_valid",
-            deleted.append,
+        with (
+            patch(
+                "ost_visualizer.presentation.dialogs.sql_database_dialog.SqlConnectionDialog",
+                prompt,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.sql_database_dialog.delete_later_if_valid",
+                deleted.append,
+            ),
         ):
             location = dialog._connection_details().location
             self.assertIs(
@@ -2208,14 +2194,13 @@ class SqlDatabasePropertiesDialogLayoutConstantsTests(
     def build(self, mode, **kwargs):
         module = "ost_visualizer.presentation.dialogs.sql_database_dialog"
         form_module = "ost_visualizer.presentation.dialogs.sql_connection_dialog"
-        with patch(f"{module}.COMPACT_SPACING", 23), patch(
-            f"{module}.RELAXED_SPACING", 29
-        ), patch(f"{module}.RELAXED_MARGINS", (7, 8, 9, 10)), patch(
-            f"{module}.SQL_DATABASE_PROPERTIES_DIALOG_WIDTH", 433
-        ), patch(
-            f"{form_module}.COMPACT_SPACING", 23
-        ), patch(
-            f"{form_module}.NO_MARGINS", (1, 2, 3, 4)
+        with (
+            patch(f"{module}.COMPACT_SPACING", 23),
+            patch(f"{module}.RELAXED_SPACING", 29),
+            patch(f"{module}.RELAXED_MARGINS", (7, 8, 9, 10)),
+            patch(f"{module}.SQL_DATABASE_PROPERTIES_DIALOG_WIDTH", 433),
+            patch(f"{form_module}.COMPACT_SPACING", 23),
+            patch(f"{form_module}.NO_MARGINS", (1, 2, 3, 4)),
         ):
             dialog = SqlDatabasePropertiesDialog(
                 RecordingIconProvider(), mode, None, _SpyCreator(), **kwargs

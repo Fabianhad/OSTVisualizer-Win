@@ -1,5 +1,6 @@
 import logging
 from math import isfinite
+
 from ..entities.condition import Condition
 from ..entities.elevation_callout import (
     DEFAULT_ELEVATION_CALLOUT_SETTINGS,

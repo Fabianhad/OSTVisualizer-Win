@@ -1,9 +1,11 @@
+import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+
 from PySide6 import QtGui, QtWidgets
+
 from ...domain.entities.config import Config
 from ..actions.action_ids import (
-    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -11,6 +13,7 @@ from ..actions.action_ids import (
     ACTION_DEFAULT_LAYERS,
     ACTION_FLIP_IMAGE_HORIZONTAL,
     ACTION_FLIP_IMAGE_VERTICAL,
+    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_LAYERS_SIDEBAR,
     ACTION_NEW_DATABASE,
     ACTION_NEW_FOLDER,
@@ -26,6 +29,7 @@ from ..actions.action_ids import (
     ACTION_SELECT_OVERLAY_IMAGE,
     ACTION_SET_TAKEOFF_DISPLAY_MODE_2D,
     ACTION_SET_TAKEOFF_DISPLAY_MODE_3D,
+    ACTION_SET_THEME,
     ACTION_SHOW_COVER_SHEET,
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
@@ -33,17 +37,20 @@ from ..actions.action_ids import (
     ACTION_TOGGLE_MAIN_TOOLBAR,
     ACTION_TOGGLE_PLAN_TOOLS_TOOLBAR,
     ACTION_TOGGLE_TAKEOFF_DISPLAY_MODES_SYNC,
-    ACTION_SET_THEME,
     ACTION_TOGGLE_VIEW_TOOLBAR,
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
+from ..managers.icon_manager import IconManager
+from ..managers.shortcut_manager import ShortcutManager
 from ..texts import (
+    ACTION_SELECT_OVERLAY_IMAGE_LABEL,
+    ACTION_SHOW_ORIGINAL_IMAGE_LABEL,
+    ACTION_SHOW_OVERLAY_IMAGE_LABEL,
     MAIN_TOOLBAR_LABEL,
     MENU_BUILDER_ACTION_2D,
     MENU_BUILDER_ACTION_3D,
     MENU_BUILDER_ACTION_ABOUT_OST_VISUALIZER,
-    MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
     MENU_BUILDER_ACTION_ADJUST_IMAGES,
     MENU_BUILDER_ACTION_BITONAL,
     MENU_BUILDER_ACTION_CHECK_AUTHORIZATION,
@@ -59,6 +66,7 @@ from ..texts import (
     MENU_BUILDER_ACTION_GRAYSCALE,
     MENU_BUILDER_ACTION_INVERT,
     MENU_BUILDER_ACTION_JOB_STATUSES,
+    MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
     MENU_BUILDER_ACTION_OPTIONS,
     MENU_BUILDER_ACTION_ORIGINAL,
     MENU_BUILDER_ACTION_OSP_FILE,
@@ -72,12 +80,9 @@ from ..texts import (
     MENU_BUILDER_ACTION_ROTATE_TAKEOFF_LEFT,
     MENU_BUILDER_ACTION_ROTATE_TAKEOFF_RIGHT,
     MENU_BUILDER_ACTION_SELECT_OBJECTS_IN_CURRENT_AREA,
-    ACTION_SELECT_OVERLAY_IMAGE_LABEL,
     MENU_BUILDER_ACTION_SET_SCALE,
     MENU_BUILDER_ACTION_SHOW_AREAS,
     MENU_BUILDER_ACTION_SHOW_COVER_SHEET,
-    ACTION_SHOW_ORIGINAL_IMAGE_LABEL,
-    ACTION_SHOW_OVERLAY_IMAGE_LABEL,
     MENU_BUILDER_ACTION_SOLID,
     MENU_BUILDER_ACTION_SYNC_2D_3D_DISPLAY_MODES,
     MENU_BUILDER_ACTION_THEME_DARK,
@@ -110,38 +115,36 @@ from ..texts import (
     PLAN_TOOLS_TOOLBAR_LABEL,
     VIEW_TOOLBAR_LABEL,
 )
-from ..managers.icon_manager import IconManager
-from ..managers.shortcut_manager import ShortcutManager
 from ..utils.plan_tool_registry import PLAN_TOOL_MENU_ITEMS
 
 
 @dataclass
 class MenuBuildResult:
     menu_bar: QtWidgets.QMenuBar
-    actions: Dict[str, QtGui.QAction]
-    menus: Dict[str, QtWidgets.QMenu]
-    variable_actions: Dict[str, List[QtGui.QAction]]
+    actions: dict[str, QtGui.QAction]
+    menus: dict[str, QtWidgets.QMenu]
+    variable_actions: dict[str, list[QtGui.QAction]]
 
 
 class MenuBuilder:
     def __init__(
         self,
         parent,
-        callbacks: Dict[str, Callable],
-        state_getters: Optional[Dict[str, Callable[[], object]]] = None,
-        export_formats: Optional[List[str]] = None,
-        shared_actions: Optional[Dict[str, QtGui.QAction]] = None,
+        callbacks: dict[str, Callable],
+        state_getters: dict[str, Callable[[], object]] | None = None,
+        export_formats: list[str] | None = None,
+        shared_actions: dict[str, QtGui.QAction] | None = None,
     ):
         self.parent = parent
         self.callbacks = callbacks
         self.state_getters = state_getters or {}
         self._export_formats = export_formats or []
         self._shared_actions = dict(shared_actions or {})
-        self.actions: Dict[str, QtGui.QAction] = {}
-        self.menus: Dict[str, QtWidgets.QMenu] = {}
-        self.variable_actions: Dict[str, List[QtGui.QAction]] = {}
-        self._action_groups: Dict[str, QtGui.QActionGroup] = {}
-        self._owned_actions: List[QtGui.QAction] = []
+        self.actions: dict[str, QtGui.QAction] = {}
+        self.menus: dict[str, QtWidgets.QMenu] = {}
+        self.variable_actions: dict[str, list[QtGui.QAction]] = {}
+        self._action_groups: dict[str, QtGui.QActionGroup] = {}
+        self._owned_actions: list[QtGui.QAction] = []
 
     def create_menu(self) -> MenuBuildResult:
         menu_bar = QtWidgets.QMenuBar(self.parent)
@@ -156,7 +159,7 @@ class MenuBuilder:
             variable_actions=self.variable_actions,
         )
 
-    def _get_menu_definition(self) -> Dict[str, list]:
+    def _get_menu_definition(self) -> dict[str, list]:
         export_items = [
             ("cmd", MENU_BUILDER_ACTION_TO_FILE.format(fmt=fmt), f"export_as_{fmt}")
             for fmt in self._export_formats
@@ -592,10 +595,8 @@ class MenuBuilder:
         if self._owned_actions is None:
             return
         for action in self._owned_actions:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 action.triggered.disconnect()
-            except (TypeError, RuntimeError):
-                pass
         if self._owned_actions:
             self._owned_actions.clear()
         self._owned_actions = None

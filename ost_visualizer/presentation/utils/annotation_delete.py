@@ -1,5 +1,6 @@
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Mapping
+
 from ...domain.entities.annotation import ANNOTATION_TYPE_NAMED_VIEW
 from ..texts import ANNOTATION_DELETE_MESSAGE_THIS_NAMED_VIEW_HAS_HOTLINKS_CONNECTED
 
@@ -8,7 +9,7 @@ NAMED_VIEW_HOTLINK_DELETE_MESSAGE = (
 )
 
 
-def order_annotations_for_delete(annotations: Iterable) -> List:
+def order_annotations_for_delete(annotations: Iterable) -> list:
     def rank(annotation) -> int:
         if annotation.is_hotlink:
             return 0
@@ -16,18 +17,18 @@ def order_annotations_for_delete(annotations: Iterable) -> List:
             return 2
         return 1
 
-    return sorted(list(annotations), key=rank)
+    return sorted(annotations, key=rank)
 
 
 @dataclass(frozen=True)
 class NamedViewDeletePlan:
-    annotations_to_delete: List
+    annotations_to_delete: list
     skipped_named_view_uids: set[str]
 
 
 def plan_named_view_hotlink_delete(
     annotations: Iterable,
-    linked_hotlink_resolver: Callable[[set[str]], List],
+    linked_hotlink_resolver: Callable[[set[str]], list],
     confirm_named_view_delete: Callable[[object], bool],
 ) -> NamedViewDeletePlan:
     annotations_to_delete = list(annotations)
@@ -41,7 +42,7 @@ def plan_named_view_hotlink_delete(
     linked_hotlinks = linked_hotlink_resolver(
         {str(annotation.uid) for annotation in named_views}
     )
-    hotlinks_by_named_view: dict[str, List] = {}
+    hotlinks_by_named_view: dict[str, list] = {}
     for hotlink in linked_hotlinks:
         target_uid = hotlink.hotlink_target_view_uid
         if target_uid:

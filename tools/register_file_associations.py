@@ -1,15 +1,17 @@
 from __future__ import annotations
+
 import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from ost_visualizer.infrastructure.windows.file_associations import (  # noqa: E402
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ost_visualizer.infrastructure.windows.file_associations import (
     FileAssociationRegistrar,
     FileAssociationRegistryError,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _default_executable() -> Path:

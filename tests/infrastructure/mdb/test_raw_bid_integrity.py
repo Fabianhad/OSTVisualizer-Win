@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import unittest
+
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.infrastructure.mdb import raw_bid_integrity
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
@@ -2110,7 +2111,7 @@ class PrepareExportTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             prepare_raw_bid_data_for_export(raw_data)
         message = str(caught.exception)
-        ids = sorted((str(n) for n in range(1, 12)))
+        ids = sorted(str(n) for n in range(1, 12))
         expected = "; ".join(
             f"BidTakeoffs.UID={uid} participates in a ParentUID cycle"
             for uid in ids[:10]

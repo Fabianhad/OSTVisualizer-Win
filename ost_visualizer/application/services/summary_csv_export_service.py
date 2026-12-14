@@ -1,17 +1,29 @@
 from __future__ import annotations
+
 import csv
 import io
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Callable, List, Sequence, Tuple
-from ...domain.services.file_error_reasons import describe_write_failure
+
 from ...domain.entities.file_extensions import CSV_EXTENSION
 from ...domain.services.elevation import (
     elevation_name_collisions,
     strip_elevation_suffix,
 )
+from ...domain.services.file_error_reasons import describe_write_failure
 from ...domain.services.project_data_service import ProjectDataService
 from ...domain.services.uom_service import get_uom_label
+from ...shared.texts import (
+    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
+    SUMMARY_CSV_EXPORT_SERVICE_LABEL_BID,
+    SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
+    SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_FILE,
+    SUMMARY_CSV_EXPORT_SERVICE_LABEL_TOTAL,
+    SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
+)
 from ..dtos.condition_summary_dtos import (
     SUMMARY_GROUP_AREA,
     SUMMARY_GROUP_PAGE,
@@ -29,16 +41,6 @@ from ..dtos.condition_summary_dtos import (
 from ..dtos.export_dto import ExportErrorCode, ExportResultDto
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
 from .project_read_service import ProjectReadService
-from ...shared.texts import (
-    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-    SUMMARY_CSV_EXPORT_SERVICE_LABEL_BID,
-    SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
-    SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_FILE,
-    SUMMARY_CSV_EXPORT_SERVICE_LABEL_TOTAL,
-    SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +48,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class _ExportRow:
     kind: str
-    folder_path: Tuple[str, ...]
+    folder_path: tuple[str, ...]
     page: str
     type_name: str
     area: str
@@ -171,8 +173,8 @@ class SummaryCsvExportService:
         root: ConditionSummaryNode,
         grouping: ConditionSummaryGrouping,
         strip_condition_elevations: bool = False,
-    ) -> List[List[str]]:
-        export_rows: List[_ExportRow] = []
+    ) -> list[list[str]]:
+        export_rows: list[_ExportRow] = []
         self._collect_rows(root, (), {}, export_rows)
         export_rows = self._sort_rows(export_rows, grouping)
         return [
@@ -181,7 +183,7 @@ class SummaryCsvExportService:
         ]
 
     @staticmethod
-    def _condition_names(root: ConditionSummaryNode) -> List[str]:
+    def _condition_names(root: ConditionSummaryNode) -> list[str]:
         names: dict[str, str] = {}
         pending = [root]
         while pending:
@@ -195,9 +197,9 @@ class SummaryCsvExportService:
     def _collect_rows(
         self,
         node: ConditionSummaryNode,
-        folder_path: Tuple[str, ...],
+        folder_path: tuple[str, ...],
         groups: dict[str, str],
-        rows: List[_ExportRow],
+        rows: list[_ExportRow],
         parent_values: ConditionSummaryValues | None = None,
     ) -> None:
         if node.kind == SUMMARY_NODE_FOLDER:
@@ -223,9 +225,9 @@ class SummaryCsvExportService:
         self,
         kind: str,
         values: ConditionSummaryValues,
-        folder_path: Tuple[str, ...],
+        folder_path: tuple[str, ...],
         groups: dict[str, str],
-        rows: List[_ExportRow],
+        rows: list[_ExportRow],
     ) -> None:
         type_name = groups.get(SUMMARY_GROUP_TYPE) or values.type_name
         area = groups.get(SUMMARY_GROUP_AREA) or values.area
@@ -276,25 +278,25 @@ class SummaryCsvExportService:
 
     def _sort_rows(
         self, rows: Sequence[_ExportRow], grouping: ConditionSummaryGrouping
-    ) -> List[_ExportRow]:
+    ) -> list[_ExportRow]:
         if not rows:
             return []
         page_order = self._encounter_order(rows, lambda row: row.page)
         area_order = self._encounter_order(rows, lambda row: row.area)
 
-        def natural(row: _ExportRow) -> Tuple:
+        def natural(row: _ExportRow) -> tuple:
             return (row.sequence,)
 
-        def type_key(row: _ExportRow) -> Tuple:
+        def type_key(row: _ExportRow) -> tuple:
             return (row.type_name.lower(), row.type_name)
 
-        def page_key(row: _ExportRow) -> Tuple:
+        def page_key(row: _ExportRow) -> tuple:
             return (page_order[row.page], row.page.lower(), row.page)
 
-        def area_key(row: _ExportRow) -> Tuple:
+        def area_key(row: _ExportRow) -> tuple:
             return (area_order[row.area], row.area.lower(), row.area)
 
-        def area_only_key(row: _ExportRow) -> Tuple:
+        def area_only_key(row: _ExportRow) -> tuple:
             return (
                 0 if self._is_unassigned_area(row.area) else 1,
                 area_order[row.area],
@@ -338,7 +340,7 @@ class SummaryCsvExportService:
         row: _ExportRow,
         grouping: ConditionSummaryGrouping,
         strip_condition_elevations: bool = False,
-    ) -> List[str]:
+    ) -> list[str]:
         values = row.values
         condition_name = (
             strip_elevation_suffix(values.name)

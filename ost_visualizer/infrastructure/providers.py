@@ -1,6 +1,7 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+
 from ..application.dtos.plan_view_renderers_dto import PlanViewRenderers
 from ..application.interfaces.i_annotation_caption_resolver import (
     IAnnotationCaptionResolver,
@@ -118,10 +119,9 @@ class RepositoryProvider(IRepositoryProvider):
     def __init__(
         self,
         logger: logging.Logger,
-        descriptor_registry: Optional[IDatabaseDescriptorRegistry] = None,
-        project_reader_factory: Optional[
-            Callable[[Optional[IMdbConnectionManager]], IMdbReader]
-        ] = None,
+        descriptor_registry: IDatabaseDescriptorRegistry | None = None,
+        project_reader_factory: Callable[[IMdbConnectionManager | None], IMdbReader]
+        | None = None,
     ):
         self.logger = logger
         self._hwid_generator = HWIDGenerator(
@@ -152,7 +152,7 @@ class RepositoryProvider(IRepositoryProvider):
         )
 
     def get_project_repository(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IProjectRepository:
         file_manager_logger = self.logger.getChild("FileManager")
         parser_logger = file_manager_logger.getChild("MdbFileParser")
@@ -177,10 +177,10 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
         logger: logging.Logger,
         callback_bridge_factory: Callable[[], IThreadCallbackBridge],
         database_session_registry: IDatabaseSessionRegistry,
-        icon_provider: Optional[IWindowIconProvider] = None,
-        message_notifier: Optional[IMessageNotifier] = None,
-        descriptor_registry: Optional[IDatabaseDescriptorRegistry] = None,
-        credential_store: Optional[ICredentialStore] = None,
+        icon_provider: IWindowIconProvider | None = None,
+        message_notifier: IMessageNotifier | None = None,
+        descriptor_registry: IDatabaseDescriptorRegistry | None = None,
+        credential_store: ICredentialStore | None = None,
     ):
         self.logger = logger
         self._callback_bridge_factory = callback_bridge_factory
@@ -210,7 +210,7 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
     def get_transaction_monitor(self) -> ITransactionMonitor:
         return TransactionMonitor(message_notifier=self._message_notifier)
 
-    def get_icon_provider(self) -> Optional[IWindowIconProvider]:
+    def get_icon_provider(self) -> IWindowIconProvider | None:
         return self._icon_provider
 
     def get_thread_callback_bridge(self) -> IThreadCallbackBridge:
@@ -253,13 +253,13 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
         return OstExporter(uom_service)
 
     def get_ost_importer(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IOstImporter:
         writer = self.get_mdb_writer(conn_manager=conn_manager)
         return OstImporter(writer)
 
     def get_osp_importer(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IOspImporter:
         return OspImporter(self.get_ost_importer(conn_manager=conn_manager))
 
@@ -317,7 +317,7 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
         )
 
     def get_mdb_reader(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IMdbReader:
         resolved_manager = (
             self._default_connection_manager if conn_manager is None else conn_manager
@@ -335,7 +335,7 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
         return reader
 
     def get_mdb_writer(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IMdbWriter:
         resolved_manager = (
             self._default_connection_manager if conn_manager is None else conn_manager

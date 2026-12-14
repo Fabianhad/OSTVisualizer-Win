@@ -71,7 +71,7 @@ def _corpus_report(root: Path) -> tuple[list[str], dict[str, str]]:
     )
     names = [_relative_corpus_name(path, root) for path in files]
     problems = {}
-    for name, path in zip(names, files):
+    for name, path in zip(names, files, strict=False):
         problem = _file_problem(path)
         if problem is not None:
             problems[name] = problem
@@ -99,7 +99,7 @@ class PresentationCorpusConventionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "nested").mkdir()
-            (root / "plan.ost").write_text("<XML_ROOT><Bid UID=\"1\" /></XML_ROOT>")
+            (root / "plan.ost").write_text('<XML_ROOT><Bid UID="1" /></XML_ROOT>')
             _write_osp(
                 root,
                 {"Project.ost": b"<XML_ROOT />", "BidTrans.xml": b"<x />"},

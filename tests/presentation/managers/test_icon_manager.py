@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui
+
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_PAN_SIDEBAR,
     ACTION_RESET_VIEW,
@@ -10,14 +12,13 @@ from ost_visualizer.presentation.actions.action_ids import (
 from ost_visualizer.presentation.configurators.window_configurator import (
     resource_path,
 )
-from ost_visualizer.presentation.utils import themed_icon
 from ost_visualizer.presentation.managers.icon_manager import (
     ACTION_ICONS,
     ICON_SPECS,
     IconId,
     IconManager,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
+from ost_visualizer.presentation.utils import themed_icon
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )

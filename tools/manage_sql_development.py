@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 import argparse
+import contextlib
 import json
 import os
 import secrets
@@ -8,21 +10,22 @@ import uuid
 import winreg
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+
 import pyodbc
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionManager,
-    SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_PROTECTED_OSTV_TABLES,
     SQL_CLIENT_SCHEMA_VISIBILITY,
     apply_sql_client_permissions,
+)
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionManager,
+    SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.credential_store import WindowsCredentialStore
 from ost_visualizer.infrastructure.sql.database_creator import SqlDatabaseCreator
@@ -173,7 +176,7 @@ def write_secrets_atomic(path: Path, value: SqlDevelopmentSecrets) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def read_secrets(path: Path) -> Optional[SqlDevelopmentSecrets]:
+def read_secrets(path: Path) -> SqlDevelopmentSecrets | None:
     if not path.exists():
         return None
     try:
@@ -369,7 +372,7 @@ def _complete_teardown(secrets_path: Path) -> dict[str, object]:
 
 
 def _resolve_ownership_marker(
-    connection, existing_secrets: Optional[SqlDevelopmentSecrets]
+    connection, existing_secrets: SqlDevelopmentSecrets | None
 ) -> str:
     sql_marker = _server_property(connection, ENVIRONMENT_MARKER_PROPERTY)
     registry_marker = _registry_value("OwnershipMarker")
@@ -402,7 +405,7 @@ def _ensure_database_container(connection, marker: str) -> bool:
     try:
         cursor.execute(f"CREATE DATABASE [{CLIENT_DATABASE}]")
         cursor.execute(
-            f"EXEC [{CLIENT_DATABASE}].sys.sp_addextendedproperty " "@name=?, @value=?",
+            f"EXEC [{CLIENT_DATABASE}].sys.sp_addextendedproperty @name=?, @value=?",
             DATABASE_MARKER_PROPERTY,
             marker,
         )
@@ -769,10 +772,8 @@ def _remove_user_environment() -> None:
         winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE
     ) as key:
         for name in names:
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 winreg.DeleteValue(key, name)
-            except FileNotFoundError:
-                pass
 
 
 def _validated_secrets_path(repo_root: Path) -> Path:
@@ -829,13 +830,15 @@ def _client_login_accepts(password: str) -> bool:
     )
     manager = SqlConnectionManager()
     try:
-        with manager.connection(
-            SqlConnectionRequest(location, password=password, read_only=True),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                return int(cursor.fetchone()[0]) == 1
+        with (
+            manager.connection(
+                SqlConnectionRequest(location, password=password, read_only=True),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute("SELECT 1")
+            return int(cursor.fetchone()[0]) == 1
     except (OSError, RuntimeError, SqlInfrastructureError, ValueError):
         return False
 

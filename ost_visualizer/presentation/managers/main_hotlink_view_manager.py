@@ -1,9 +1,8 @@
-from typing import Optional
-from ...application.interfaces.i_annotation_view_manager import IAnnotationViewManager
-from ...domain.entities.identity_refs import BidRef
 from ...application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
+from ...application.interfaces.i_annotation_view_manager import IAnnotationViewManager
+from ...domain.entities.identity_refs import BidRef
 
 
 class QtMainHotlinkViewManager(IAnnotationViewManager):
@@ -14,7 +13,7 @@ class QtMainHotlinkViewManager(IAnnotationViewManager):
         self,
         bid_ref: BidRef,
         target_page_uid: str,
-        target_named_view_uid: Optional[str] = None,
+        target_named_view_uid: str | None = None,
         *,
         navigation_source: DetachedViewNavigationSource,
     ) -> str:

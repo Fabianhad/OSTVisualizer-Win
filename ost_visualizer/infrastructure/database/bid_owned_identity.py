@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 from collections.abc import Iterable, Iterator, Sequence
+
 from ...application.dtos.collaboration_dtos import PlanTakeoffOwnership
-from .schema_inspector_contract import IDatabaseSchemaInspector
 from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
     BID_OWNED_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_BID_OWNED,
@@ -12,6 +13,7 @@ from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER,
     BID_OWNED_IDENTITY_MESSAGE_THE_TAKEOFF_OWNERSHIP_CHANGED_BEFORE_THE,
 )
+from .schema_inspector_contract import IDatabaseSchemaInspector
 
 BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE = 50
 
@@ -100,10 +102,10 @@ def require_plan_takeoff_ownership(
             BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER
         )
     columns = ["[UID]", "[BidPageUID]", "[BidConditionUID]"]
-    for column in ("BidAreaUID", "ParentUID"):
-        columns.append(
-            f"[{column}]" if schema.column_exists("BidTakeoffs", column) else "NULL"
-        )
+    columns.extend(
+        f"[{column}]" if schema.column_exists("BidTakeoffs", column) else "NULL"
+        for column in ("BidAreaUID", "ParentUID")
+    )
     rows = _fetch_uid_rows(cursor, "BidTakeoffs", ", ".join(columns), tuple(expected))
     actual = {int(row[0]): tuple(int(value or 0) for value in row[1:]) for row in rows}
     if actual != expected or len(rows) != len(expected):
@@ -120,7 +122,7 @@ def require_valid_unique_bid_owned_uids(
     for raw_uid in uid_values:
         uid = "" if raw_uid is None else str(raw_uid)
         if not uid.isascii() or not uid.isdecimal() or int(uid) <= 0:
-            rendered = uid if uid else "<missing>"
+            rendered = uid or "<missing>"
             raise MalformedBidOwnedUidError(
                 BID_OWNED_IDENTITY_MESSAGE_CONTAINS_MALFORMED_UID_AUTHORITATIVE_BID_OWNED.format(
                     table=table, rendered=rendered
@@ -211,7 +213,7 @@ def require_existing_bid_scoped_uid_matches(
     )
     if wrong_scope is not None:
         raise MissingBidOwnedUidError(
-            f"{table}.UID={wrong_scope} does not belong to " f"Bids.UID={int(bid_uid)}."
+            f"{table}.UID={wrong_scope} does not belong to Bids.UID={int(bid_uid)}."
         )
     require_existing_unique_bid_owned_uid_matches(cursor, "Bids", (bid_uid,))
 

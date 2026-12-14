@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Tuple
+
 from ....application.interfaces.i_color_service import IColorService
 from ....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from ....application.interfaces.i_takeoff_domain_service import ITakeoffDomainService
@@ -12,7 +12,7 @@ from ..core.mesh_generator import MeshData
 from ..meshing.mesh_builder import get_holes_for_takeoff
 from ..meshing.mesh_factory import MeshFactory
 
-_CONTROL_CHARACTERS = {code: "_" for code in (*range(0x20), 0x7F)}
+_CONTROL_CHARACTERS = dict.fromkeys((*range(0x20), 0x7F), "_")
 
 
 class BaseExporter(ABC):
@@ -40,12 +40,12 @@ class BaseExporter(ABC):
 
     def export(
         self,
-        bid_conditions: Dict[str, Condition],
-        bid_takeoffs: List[Takeoff],
+        bid_conditions: dict[str, Condition],
+        bid_takeoffs: list[Takeoff],
         output_path: str,
         display_mode: str = Config.DISPLAY_MODE_SOLID,
         grayscale_enabled: bool = True,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
     ) -> bool:
@@ -101,8 +101,8 @@ class BaseExporter(ABC):
             self.cleanup()
 
     def _filter_exportable_takeoffs(
-        self, bid_takeoffs: List[Takeoff], bid_conditions: Dict[str, Condition]
-    ) -> List[Takeoff]:
+        self, bid_takeoffs: list[Takeoff], bid_conditions: dict[str, Condition]
+    ) -> list[Takeoff]:
         return [
             t
             for t in bid_takeoffs
@@ -116,10 +116,10 @@ class BaseExporter(ABC):
         bid_conditions,
         condition_color_map,
         display_mode: str,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
-    ) -> Tuple[Dict, Dict]:
+    ) -> tuple[dict, dict]:
         takeoffs_by_condition = {}
         materials_info = {}
         for takeoff in exportable_takeoffs:
@@ -134,10 +134,8 @@ class BaseExporter(ABC):
                 inactive_object_color=inactive_object_color,
             )
             hex_color = color_entry.hex
-            condition_name = (
-                condition.name if condition.name else f"Condition_{condition_uid}"
-            )
-            cdn_type = condition.cdn_type_name if condition.cdn_type_name else "Unknown"
+            condition_name = condition.name or f"Condition_{condition_uid}"
+            cdn_type = condition.cdn_type_name or "Unknown"
             material_name = self._sanitize_material_name(
                 f"{cdn_type}_{condition_name}_{condition_uid[:8]}"
             )
@@ -152,9 +150,9 @@ class BaseExporter(ABC):
             )
         return takeoffs_by_condition, materials_info
 
-    def _apply_boolean_operations(self, takeoffs_by_group: Dict) -> None:
-        meshes_with_metadata: List[Tuple[MeshData, MeshMetadata]] = []
-        for _, pairs in takeoffs_by_group.items():
+    def _apply_boolean_operations(self, takeoffs_by_group: dict) -> None:
+        meshes_with_metadata: list[tuple[MeshData, MeshMetadata]] = []
+        for pairs in takeoffs_by_group.values():
             for takeoff, condition in pairs:
                 takeoff_uid = takeoff.uid
                 mesh = self._generate_mesh_for_takeoff(takeoff, condition)
@@ -201,28 +199,28 @@ class BaseExporter(ABC):
         )
         if sanitized and sanitized[0].isdigit():
             sanitized = "Mat_" + sanitized
-        return sanitized if sanitized else "Unknown"
+        return sanitized or "Unknown"
 
     def _generate_mesh_for_takeoff(
         self,
         takeoff: Takeoff,
         condition: Condition,
-    ) -> Optional[MeshData]:
+    ) -> MeshData | None:
         takeoff_uid = takeoff.uid
         if takeoff_uid in self.processed_mesh_cache:
             return self.processed_mesh_cache[takeoff_uid]
         holes = get_holes_for_takeoff(takeoff_uid, self.area_holes_map)
         return self.mesh_factory.create_mesh_for_takeoff(takeoff, condition, holes)
 
-    def _exported_mesh_for_takeoff(self, takeoff: Takeoff) -> Optional[MeshData]:
+    def _exported_mesh_for_takeoff(self, takeoff: Takeoff) -> MeshData | None:
         return self.processed_mesh_cache.get(takeoff.uid)
 
     @abstractmethod
     def _write_output(
         self,
         output_path: str,
-        takeoffs_by_group: Dict,
-        materials_info: Dict,
-        bid_conditions: Dict,
+        takeoffs_by_group: dict,
+        materials_info: dict,
+        bid_conditions: dict,
         display_mode: str,
     ): ...

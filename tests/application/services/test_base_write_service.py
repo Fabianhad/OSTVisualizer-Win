@@ -1,14 +1,7 @@
 import logging
-import re
 import unittest
 import uuid
-from ost_visualizer.application.services.base_write_service import (
-    BaseWriteService,
-    DatabaseMutationWriteService,
-)
-from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
-    DatabaseConnectionUnavailableError,
-)
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
@@ -20,6 +13,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     canonical_mutation_request_hash,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
+    DatabaseConnectionUnavailableError,
+)
+from ost_visualizer.application.services.base_write_service import (
+    BaseWriteService,
+    DatabaseMutationWriteService,
+)
 from tests.application.services.write_access_support import (
     OPERATION_ID,
     SESSION_ID,
@@ -363,7 +363,7 @@ class BaseWriteRefreshTests(unittest.TestCase):
                 events = _EventBus()
                 calls = []
 
-                def reload(path):
+                def reload(path, *, calls=calls, raises=raises):
                     calls.append(path)
                     if raises:
                         raise OSError("read failed")

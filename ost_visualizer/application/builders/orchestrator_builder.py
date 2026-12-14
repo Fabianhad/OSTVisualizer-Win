@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+
 from ...config.license_config import LICENSE_VALIDATION_INTERVAL_SECONDS
 from ..interfaces.i_event_bus import IEventBus
 from ..interfaces.i_infrastructure_service_provider import (

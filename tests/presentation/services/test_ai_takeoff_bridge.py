@@ -9,9 +9,14 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtNetwork import QLocalSocket
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     M1A_COMMAND_ARGUMENTS,
     M1A_COMMANDS,
@@ -26,9 +31,6 @@ from ost_visualizer.presentation.services.ai_takeoff_bridge import (
     ai_takeoff_session_token_path,
 )
 from ost_visualizer.presentation.services.ai_takeoff_write_commands import DeferredReply
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtNetwork import QLocalSocket
-from shiboken6 import delete, isValid
 from ost_visualizer.presentation.texts import (
     AI_TAKEOFF_BRIDGE_MESSAGE_AI_TAKEOFF_IS_NOT_ENABLED_OR,
     AI_TAKEOFF_BRIDGE_MESSAGE_MALFORMED_REQUEST,
@@ -53,9 +55,12 @@ class FakeReadService:
 
     def list_sheets(self, bid_uid=None, cursor=None, limit=None, text_hints=None):
         self._record("list_sheets", bid_uid=bid_uid, cursor=cursor, limit=limit)
-        self.received["list_sheets"] = dict(
-            bid_uid=bid_uid, cursor=cursor, limit=limit, text_hints=text_hints
-        )
+        self.received["list_sheets"] = {
+            "bid_uid": bid_uid,
+            "cursor": cursor,
+            "limit": limit,
+            "text_hints": text_hints,
+        }
         if text_hints:
             return ok_result({"sheets": [{"page_uid": "p1"}, {"page_uid": "raster"}]})
         return ok_result({"sheets": []})
@@ -74,7 +79,7 @@ class FakeReadService:
 
     def get_quantities(self, bid_uid=None, group_by="condition"):
         self._record("get_quantities", bid_uid=bid_uid, group_by=group_by)
-        self.received["get_quantities"] = dict(bid_uid=bid_uid, group_by=group_by)
+        self.received["get_quantities"] = {"bid_uid": bid_uid, "group_by": group_by}
         if group_by == "level":
             raise AiTakeoffRequestError(
                 "invalid_argument", "group_by must be condition or page"
@@ -83,12 +88,12 @@ class FakeReadService:
 
     def list_levels(self, bid_uid=None):
         self._record("list_levels", bid_uid=bid_uid)
-        self.received["list_levels"] = dict(bid_uid=bid_uid)
+        self.received["list_levels"] = {"bid_uid": bid_uid}
         return ok_result({"sidecar_status": "empty", "levels": []})
 
     def list_assumptions(self, bid_uid=None, status=None):
         self._record("list_assumptions", bid_uid=bid_uid, status=status)
-        self.received["list_assumptions"] = dict(bid_uid=bid_uid, status=status)
+        self.received["list_assumptions"] = {"bid_uid": bid_uid, "status": status}
         return ok_result({"sidecar_status": "empty", "assumptions": []})
 
     def page_snapshot(self, page_uid):
@@ -101,9 +106,11 @@ class FakeReadService:
 
     def plan_crop(self, snapshot, crop_pts=None, dpi=None):
         self._record("plan_crop", crop_pts=crop_pts, dpi=dpi)
-        self.received["plan_crop"] = dict(
-            page_uid=snapshot.uid, crop_pts=crop_pts, dpi=dpi
-        )
+        self.received["plan_crop"] = {
+            "page_uid": snapshot.uid,
+            "crop_pts": crop_pts,
+            "dpi": dpi,
+        }
         return CropPlan(
             snapshot.uid,
             "C:/p.pdf",
@@ -117,31 +124,31 @@ class FakeReadService:
         )
 
     def overlay_status(self, overlay_ids):
-        self.received["overlay_status"] = dict(overlay_ids=overlay_ids)
+        self.received["overlay_status"] = {"overlay_ids": overlay_ids}
         return None if overlay_ids is None else "not_supported_until_m1b"
 
     def list_text(self, snapshot, bbox_pts=None, query=None, cursor=None, limit=None):
         self._record("list_text", page_uid=snapshot.uid, query=query)
-        self.received["list_text"] = dict(
-            page_uid=snapshot.uid,
-            bbox_pts=bbox_pts,
-            query=query,
-            cursor=cursor,
-            limit=limit,
-        )
+        self.received["list_text"] = {
+            "page_uid": snapshot.uid,
+            "bbox_pts": bbox_pts,
+            "query": query,
+            "cursor": cursor,
+            "limit": limit,
+        }
         return ok_result({"runs": []})
 
     def list_segments(
         self, snapshot, bbox_pts=None, cursor=None, limit=None, kinds=None
     ):
         self._record("list_segments", page_uid=snapshot.uid, kinds=kinds)
-        self.received["list_segments"] = dict(
-            page_uid=snapshot.uid,
-            bbox_pts=bbox_pts,
-            cursor=cursor,
-            limit=limit,
-            kinds=kinds,
-        )
+        self.received["list_segments"] = {
+            "page_uid": snapshot.uid,
+            "bbox_pts": bbox_pts,
+            "cursor": cursor,
+            "limit": limit,
+            "kinds": kinds,
+        }
         return ok_result({"segments": []})
 
 
@@ -425,11 +432,16 @@ class BridgeProtocolTests(BridgeTestCase):
         )
         delete(bridge)
         failures = []
-        with patch.object(
-            threading, "excepthook", lambda args: failures.append(repr(args.exc_value))
-        ), self.assertLogs(
-            "ost_visualizer.presentation.services.ai_takeoff_bridge", logging.INFO
-        ) as captured:
+        with (
+            patch.object(
+                threading,
+                "excepthook",
+                lambda args: failures.append(repr(args.exc_value)),
+            ),
+            self.assertLogs(
+                "ost_visualizer.presentation.services.ai_takeoff_bridge", logging.INFO
+            ) as captured,
+        ):
             worker = threading.Thread(
                 target=lambda: bridge._run_worker_job(
                     None, ("list_sheets", {}), lambda: ok_result({})
@@ -441,8 +453,10 @@ class BridgeProtocolTests(BridgeTestCase):
         self.assertEqual(
             captured.output,
             [
-                "INFO:ost_visualizer.presentation.services.ai_takeoff_bridge:"
-                "AI takeoff bridge closed before a command finished"
+                (
+                    "INFO:ost_visualizer.presentation.services.ai_takeoff_bridge:"
+                    "AI takeoff bridge closed before a command finished"
+                )
             ],
         )
 
@@ -459,7 +473,7 @@ class BridgeProtocolTests(BridgeTestCase):
 class BridgeArgumentForwardingTests(BridgeTestCase):
     """Every declared argument reaches the read service under its own name."""
 
-    FULL_ARGUMENTS = {
+    FULL_ARGUMENTS: ClassVar[dict] = {
         "list_sheets": {
             "bid_uid": "bid-9",
             "cursor": "c:7",
@@ -983,8 +997,10 @@ class BridgeStartupTests(BridgeTestCase):
         self.assertEqual(
             captured.output,
             [
-                "WARNING:ost_visualizer.presentation.services.ai_takeoff_bridge:"
-                "Failed to start the AI takeoff bridge"
+                (
+                    "WARNING:ost_visualizer.presentation.services.ai_takeoff_bridge:"
+                    "Failed to start the AI takeoff bridge"
+                )
             ],
         )
         self.assertFalse(token_path.exists())
@@ -1164,10 +1180,8 @@ class BridgeRequestEdgeTests(BridgeTestCase):
         with self.slot_errors() as errors:
             self.write_raw(handle, b"x" * 65537)
             self.pump_until(lambda: not bridge._buffers)
-            try:
+            with contextlib.suppress(Exception):
                 self.write_raw(handle, b"y" * 1024 + b"\n")
-            except Exception:
-                pass
             response = self.read_raw_until_closed(handle)
         self.assertEqual(errors, [])
         self.assertEqual(response.count(b"\n"), 1)
@@ -1257,8 +1271,10 @@ class BridgeRequestEdgeTests(BridgeTestCase):
         self.assertEqual(
             captured.output,
             [
-                "WARNING:ost_visualizer.presentation.services.ai_takeoff_bridge:"
-                "AI takeoff audit failed: ValueError"
+                (
+                    "WARNING:ost_visualizer.presentation.services.ai_takeoff_bridge:"
+                    "AI takeoff audit failed: ValueError"
+                )
             ],
         )
 
@@ -1762,6 +1778,7 @@ class BridgeDirectHandlerTests(BridgeTestCase):
 
     def test_the_token_is_compared_in_constant_time_on_its_utf8_bytes(self):
         import hmac
+
         from ost_visualizer.presentation.services import ai_takeoff_bridge
 
         real = hmac.compare_digest
@@ -2200,8 +2217,10 @@ class BridgeStartAbortTests(BridgeTestCase):
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:"
-                "Failed to write the AI takeoff session token: PermissionError"
+                (
+                    f"WARNING:{self.LOGGER}:"
+                    "Failed to write the AI takeoff session token: PermissionError"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2244,16 +2263,20 @@ class BridgeStartAbortTests(BridgeTestCase):
         from ost_visualizer.presentation.services import ai_takeoff_bridge
 
         bridge = self.unstarted(lambda: "unpublished", "publish")
-        with patch.object(
-            ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+        with (
+            patch.object(
+                ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+            ),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
         ):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                self.assertIs(bridge.start(), False)
+            self.assertIs(bridge.start(), False)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:"
-                "Failed to write the AI takeoff session token: PermissionError"
+                (
+                    f"WARNING:{self.LOGGER}:"
+                    "Failed to write the AI takeoff session token: PermissionError"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2297,7 +2320,9 @@ class BridgeStartAbortTests(BridgeTestCase):
                         if where == "after publish":
                             real_publish = ai_takeoff_bridge._publish_token
 
-                            def publish_then_interrupt(path, raised=raised):
+                            def publish_then_interrupt(
+                                path, raised=raised, *, real_publish=real_publish
+                            ):
                                 real_publish(path)
                                 raise raised
 
@@ -2321,16 +2346,20 @@ class BridgeStartAbortTests(BridgeTestCase):
         bridge._server = FaultyServer(
             bridge._server, fail_after={"close": RuntimeError("secret detail")}
         )
-        with patch.object(ai_takeoff_bridge.os, "replace", side_effect=raised):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                with self.assertRaises(KeyboardInterrupt) as caught:
-                    bridge.start()
+        with (
+            patch.object(ai_takeoff_bridge.os, "replace", side_effect=raised),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.start()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: RuntimeError"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: RuntimeError"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2363,15 +2392,19 @@ class BridgeStartAbortTests(BridgeTestCase):
     ):
         bridge = self.unstarted(lambda: "mine", "listen-cleanup")
         bridge._server_name = ""
-        with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                self.assertIs(bridge.start(), False)
+        with (
+            patch.object(Path, "unlink", side_effect=PermissionError("denied")),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+        ):
+            self.assertIs(bridge.start(), False)
         self.assertEqual(
             captured.output,
             [
                 f"WARNING:{self.LOGGER}:Failed to start the AI takeoff bridge",
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after a failed listen: PermissionError",
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after a failed listen: PermissionError"
+                ),
             ],
         )
         self.assertIsNone(bridge._token)
@@ -2389,18 +2422,24 @@ class BridgeStartAbortTests(BridgeTestCase):
         bridge._server = FaultyServer(
             bridge._server, fail_after={"close": RuntimeError("secret detail")}
         )
-        with patch.object(
-            ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+        with (
+            patch.object(
+                ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+            ),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
         ):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                self.assertIs(bridge.start(), False)
+            self.assertIs(bridge.start(), False)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:"
-                "Failed to write the AI takeoff session token: PermissionError",
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after PermissionError: RuntimeError",
+                (
+                    f"WARNING:{self.LOGGER}:"
+                    "Failed to write the AI takeoff session token: PermissionError"
+                ),
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after PermissionError: RuntimeError"
+                ),
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2411,18 +2450,22 @@ class BridgeStartAbortTests(BridgeTestCase):
         raised = KeyboardInterrupt()
         bridge = self.unstarted(lambda: "named", "os-then-interrupt")
         bridge._server = FaultyServer(bridge._server, fail_after={"close": raised})
-        with patch.object(
-            ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+        with (
+            patch.object(
+                ai_takeoff_bridge.os, "replace", side_effect=PermissionError("denied")
+            ),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
         ):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                with self.assertRaises(KeyboardInterrupt) as caught:
-                    bridge.start()
+            bridge.start()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:"
-                "Failed to write the AI takeoff session token: PermissionError"
+                (
+                    f"WARNING:{self.LOGGER}:"
+                    "Failed to write the AI takeoff session token: PermissionError"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2433,10 +2476,12 @@ class BridgeStartAbortTests(BridgeTestCase):
         raised = SystemExit()
         bridge = self.unstarted(lambda: "mine", "listen-then-interrupt")
         bridge._server_name = ""
-        with patch.object(Path, "unlink", side_effect=raised):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                with self.assertRaises(SystemExit) as caught:
-                    bridge.start()
+        with (
+            patch.object(Path, "unlink", side_effect=raised),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(SystemExit) as caught,
+        ):
+            bridge.start()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
@@ -2449,16 +2494,20 @@ class BridgeStartAbortTests(BridgeTestCase):
 
         raised = KeyboardInterrupt()
         bridge = self.unstarted(factory, "ordinary-then-interrupt")
-        with patch.object(Path, "unlink", side_effect=raised):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                with self.assertRaises(KeyboardInterrupt) as caught:
-                    bridge.start()
+        with (
+            patch.object(Path, "unlink", side_effect=raised),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.start()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: ValueError"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: ValueError"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2471,16 +2520,20 @@ class BridgeStartAbortTests(BridgeTestCase):
         bridge._server = FaultyServer(
             bridge._server, fail_after={"close": SystemExit()}
         )
-        with patch.object(ai_takeoff_bridge.os, "replace", side_effect=first):
-            with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                with self.assertRaises(KeyboardInterrupt) as caught:
-                    bridge.start()
+        with (
+            patch.object(ai_takeoff_bridge.os, "replace", side_effect=first),
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.start()
         self.assertIs(caught.exception, first)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: SystemExit"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: SystemExit"
+                )
             ],
         )
         self.assert_nothing_listening(bridge)
@@ -2515,15 +2568,19 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
                         "removeServer": RuntimeError("secret detail"),
                     },
                 )
-                with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-                    with self.assertRaises(interrupt) as caught:
-                        bridge.cleanup()
+                with (
+                    self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+                    self.assertRaises(interrupt) as caught,
+                ):
+                    bridge.cleanup()
                 self.assertIs(caught.exception, raised)
                 self.assertEqual(
                     captured.output,
                     [
-                        f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step "
-                        f"failed after {interrupt.__name__}: RuntimeError"
+                        (
+                            f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step "
+                            f"failed after {interrupt.__name__}: RuntimeError"
+                        )
                     ],
                 )
                 self.assert_released(bridge)
@@ -2532,9 +2589,11 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
         bridge = self.bridge
         server = bridge._server
         raised = KeyboardInterrupt()
-        with patch.object(Path, "unlink", side_effect=raised):
-            with self.assertRaises(KeyboardInterrupt) as caught:
-                bridge.cleanup()
+        with (
+            patch.object(Path, "unlink", side_effect=raised),
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.cleanup()
         self.assertIs(caught.exception, raised)
         self.assertFalse(server.isListening())
         self.assertIsNone(bridge._server)
@@ -2613,15 +2672,19 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
             self.bridge,
             fail_after={"close": RuntimeError("secret detail"), "removeServer": raised},
         )
-        with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-            with self.assertRaises(KeyboardInterrupt) as caught:
-                bridge.cleanup()
+        with (
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.cleanup()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: RuntimeError"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: RuntimeError"
+                )
             ],
         )
         self.assert_released(bridge)
@@ -2631,15 +2694,19 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
         bridge = self.faulty_bridge(
             self.bridge, fail_after={"close": first, "removeServer": SystemExit()}
         )
-        with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-            with self.assertRaises(KeyboardInterrupt) as caught:
-                bridge.cleanup()
+        with (
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.cleanup()
         self.assertIs(caught.exception, first)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: SystemExit"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: SystemExit"
+                )
             ],
         )
         self.assert_released(bridge)
@@ -2657,17 +2724,23 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
             attributes={"newConnection": Failing()},
             fail_after={"close": raised, "removeServer": RuntimeError("third")},
         )
-        with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-            with self.assertRaises(KeyboardInterrupt) as caught:
-                bridge.cleanup()
+        with (
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            bridge.cleanup()
         self.assertIs(caught.exception, raised)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: ValueError",
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after KeyboardInterrupt: RuntimeError",
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: ValueError"
+                ),
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after KeyboardInterrupt: RuntimeError"
+                ),
             ],
         )
         self.assert_released(bridge)
@@ -2678,15 +2751,19 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
             self.bridge,
             fail_after={"close": first, "removeServer": ValueError("second")},
         )
-        with self.assertLogs(self.LOGGER, logging.WARNING) as captured:
-            with self.assertRaises(RuntimeError) as caught:
-                bridge.cleanup()
+        with (
+            self.assertLogs(self.LOGGER, logging.WARNING) as captured,
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            bridge.cleanup()
         self.assertIs(caught.exception, first)
         self.assertEqual(
             captured.output,
             [
-                f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
-                "after RuntimeError: ValueError"
+                (
+                    f"WARNING:{self.LOGGER}:An AI takeoff bridge cleanup step failed "
+                    "after RuntimeError: ValueError"
+                )
             ],
         )
         self.assert_released(bridge)
@@ -2758,24 +2835,30 @@ class BridgeRequestShapeTests(BridgeTestCase):
         for interrupt in (KeyboardInterrupt, SystemExit):
             with self.subTest(interrupt=interrupt.__name__, where="parsing"):
                 socket = RecordingSocket()
-                with patch.object(
-                    ai_takeoff_bridge.json, "loads", side_effect=interrupt()
+                with (
+                    patch.object(
+                        ai_takeoff_bridge.json, "loads", side_effect=interrupt()
+                    ),
+                    self.assertRaises(interrupt),
                 ):
-                    with self.assertRaises(interrupt):
-                        bridge._handle(socket, line)
+                    bridge._handle(socket, line)
                 self.assertEqual(socket.events, [])
             with self.subTest(interrupt=interrupt.__name__, where="command"):
                 socket = RecordingSocket()
-                with patch.object(self.service, "list_levels", raising(interrupt())):
-                    with self.assertRaises(interrupt):
-                        bridge._handle(socket, line)
+                with (
+                    patch.object(self.service, "list_levels", raising(interrupt())),
+                    self.assertRaises(interrupt),
+                ):
+                    bridge._handle(socket, line)
                 self.assertEqual(socket.events, [])
                 self.assertEqual(audited, [])
             with self.subTest(interrupt=interrupt.__name__, where="audit"):
                 socket = RecordingSocket()
-                with patch.object(bridge, "_audit", raising(interrupt())):
-                    with self.assertRaises(interrupt):
-                        bridge._handle(socket, line)
+                with (
+                    patch.object(bridge, "_audit", raising(interrupt())),
+                    self.assertRaises(interrupt),
+                ):
+                    bridge._handle(socket, line)
                 self.assertEqual(len(socket.replies()), 1)
                 self.assertEqual(socket.hung_up(), 1)
 

@@ -1,8 +1,8 @@
 import math
 import statistics
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
 
 KIND_WALL = "wall"
 KIND_DASHED = "dashed"
@@ -35,8 +35,8 @@ _COMPACT_RATIO = 0.25
 _TINY_FRACTION = 0.25
 _MAX_GRID_SIDE = 512
 _MAX_CELLS_PER_SEGMENT = 4096
-Point = Tuple[float, float]
-Box = Tuple[float, float, float, float]
+Point = tuple[float, float]
+Box = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
@@ -45,8 +45,8 @@ class LineSegment:
     y1: float
     x2: float
     y2: float
-    width: Optional[float] = None
-    dash: Tuple[float, ...] = ()
+    width: float | None = None
+    dash: tuple[float, ...] = ()
     color: str = ""
     stroked: bool = True
     filled: bool = False
@@ -55,7 +55,7 @@ class LineSegment:
     group: str = ""
 
     @property
-    def points(self) -> Tuple[float, float, float, float]:
+    def points(self) -> tuple[float, float, float, float]:
         return (float(self.x1), float(self.y1), float(self.x2), float(self.y2))
 
     @property
@@ -67,7 +67,7 @@ class LineSegment:
         return sum(self.dash) > 0.0
 
 
-def rgba_hex(rgba: Optional[int]) -> str:
+def rgba_hex(rgba: int | None) -> str:
     if rgba is None:
         return ""
     return f"#{(int(rgba) >> 8) & 0xFFFFFF:06x}"
@@ -88,8 +88,8 @@ def is_symbol_box(box: Box, symbol_max: float) -> bool:
 
 def symbol_groups(
     segments: Sequence[LineSegment], symbol_max: float = SYMBOL_MAX_PTS
-) -> Dict[str, Box]:
-    boxes: Dict[str, List[float]] = {}
+) -> dict[str, Box]:
+    boxes: dict[str, list[float]] = {}
     for segment in segments:
         if not segment.closed or not segment.group:
             continue
@@ -123,26 +123,26 @@ def heavy_width_threshold(segments: Sequence[LineSegment]) -> float:
 
 @dataclass(frozen=True)
 class WidthSuggestion:
-    width: Optional[float]
+    width: float | None
     reason: str
 
 
 @dataclass(frozen=True)
 class _PenClasses:
-    keys: Tuple[float, ...]
-    lengths: Dict[float, float]
-    counts: Dict[float, int]
-    lightest: Dict[float, float]
-    heaviest: Dict[float, float]
-    bulk: Optional[float]
-    heavy: Tuple[float, ...]
+    keys: tuple[float, ...]
+    lengths: dict[float, float]
+    counts: dict[float, int]
+    lightest: dict[float, float]
+    heaviest: dict[float, float]
+    bulk: float | None
+    heavy: tuple[float, ...]
 
 
 def _pen_classes(segments: Sequence[LineSegment]) -> _PenClasses:
-    lengths: Dict[float, float] = defaultdict(float)
-    lightest: Dict[float, float] = {}
-    heaviest: Dict[float, float] = {}
-    counts: Dict[float, int] = defaultdict(int)
+    lengths: dict[float, float] = defaultdict(float)
+    lightest: dict[float, float] = {}
+    heaviest: dict[float, float] = {}
+    counts: dict[float, int] = defaultdict(int)
     for segment in segments:
         if not segment.stroked or segment.width is None or segment.has_dash:
             continue
@@ -159,7 +159,7 @@ def _pen_classes(segments: Sequence[LineSegment]) -> _PenClasses:
         heaviest[key] = max(heaviest.get(key, width), width)
     keys = tuple(sorted(lengths))
     bulk = None
-    heavy: Tuple[float, ...] = ()
+    heavy: tuple[float, ...] = ()
     if len(keys) > 1:
         total = sum(lengths.values())
         covered = 0.0
@@ -210,13 +210,13 @@ def wall_width_threshold(segments: Sequence[LineSegment]) -> float:
     return heavy_width_threshold(segments)
 
 
-def suggested_min_width(segments: Sequence[LineSegment]) -> Optional[float]:
+def suggested_min_width(segments: Sequence[LineSegment]) -> float | None:
     return width_suggestion(segments).width
 
 
 def classify_linework(
     segments: Sequence[LineSegment], symbol_max: float = SYMBOL_MAX_PTS
-) -> List[str]:
+) -> list[str]:
     symbols = symbol_groups(segments, symbol_max)
     exploded = _exploded_dashes(segments)
     heavy = wall_width_threshold(segments)
@@ -228,21 +228,21 @@ def classify_linework(
             kinds.append(KIND_SYMBOL)
         elif segment.has_dash or index in exploded:
             kinds.append(KIND_DASHED)
-        elif not segment.stroked:
-            kinds.append(KIND_WALL)
-        elif segment.width is not None and segment.width >= threshold:
+        elif not segment.stroked or (
+            segment.width is not None and segment.width >= threshold
+        ):
             kinds.append(KIND_WALL)
         else:
             kinds.append(KIND_THIN)
     return kinds
 
 
-def _direction(segment: LineSegment) -> Tuple[float, float]:
+def _direction(segment: LineSegment) -> tuple[float, float]:
     length = segment.length
     return (segment.x2 - segment.x1) / length, (segment.y2 - segment.y1) / length
 
 
-def collinear_gap(first: LineSegment, second: LineSegment) -> Optional[float]:
+def collinear_gap(first: LineSegment, second: LineSegment) -> float | None:
     ux, uy = _direction(first)
     vx, vy = _direction(second)
     if abs(ux * vy - uy * vx) > math.sin(math.radians(DASH_ANGLE_TOLERANCE_DEG)):
@@ -257,7 +257,7 @@ def collinear_gap(first: LineSegment, second: LineSegment) -> Optional[float]:
 
 def _projection(
     segment: LineSegment, ox: float, oy: float, ux: float, uy: float
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     start = (segment.x1 - ox) * ux + (segment.y1 - oy) * uy
     end = (segment.x2 - ox) * ux + (segment.y2 - oy) * uy
     return min(start, end), max(start, end)
@@ -284,7 +284,7 @@ def _exploded_dashes(segments: Sequence[LineSegment]) -> set:
 
     reach = DASH_GAP_MAX_PTS + DASH_OFFSET_TOLERANCE_PTS
     cells = [_density_cell(segments[index], reach) for index in candidates]
-    counts: Dict[Tuple[int, int], int] = defaultdict(int)
+    counts: dict[tuple[int, int], int] = defaultdict(int)
     for cell in cells:
         counts[cell] += 1
     solid = set()
@@ -312,7 +312,7 @@ def _exploded_dashes(segments: Sequence[LineSegment]) -> set:
             if gap < DASH_GAP_MIN_PTS:
                 solid.update((position, other))
             parent[find(other)] = find(position)
-    sizes: Dict[int, int] = defaultdict(int)
+    sizes: dict[int, int] = defaultdict(int)
     for position in range(len(candidates)):
         sizes[find(position)] += 1
     touching = {find(position) for position in solid}
@@ -323,7 +323,7 @@ def _exploded_dashes(segments: Sequence[LineSegment]) -> set:
     }
 
 
-def _density_cell(segment: LineSegment, size: float) -> Tuple[int, int]:
+def _density_cell(segment: LineSegment, size: float) -> tuple[int, int]:
     return (
         int(math.floor((segment.x1 + segment.x2) / 2.0 / size)),
         int(math.floor((segment.y1 + segment.y2) / 2.0 / size)),
@@ -331,12 +331,12 @@ def _density_cell(segment: LineSegment, size: float) -> Tuple[int, int]:
 
 
 class SegmentGrid:
-    def __init__(self, segments: Sequence[Tuple[float, float, float, float]]):
+    def __init__(self, segments: Sequence[tuple[float, float, float, float]]):
         self._segments = [
             tuple(float(value) for value in segment) for segment in segments
         ]
-        self._cells: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-        self._wide: List[int] = []
+        self._cells: dict[tuple[int, int], list[int]] = defaultdict(list)
+        self._wide: list[int] = []
         self._cell = 1.0
         self._origin = (0.0, 0.0)
         if not self._segments:
@@ -357,13 +357,13 @@ class SegmentGrid:
                 for row in range(r0, r1 + 1):
                     self._cells[(column, row)].append(index)
 
-    def _cell_of(self, x: float, y: float) -> Tuple[int, int]:
+    def _cell_of(self, x: float, y: float) -> tuple[int, int]:
         return (
             int(math.floor((x - self._origin[0]) / self._cell)),
             int(math.floor((y - self._origin[1]) / self._cell)),
         )
 
-    def query(self, left: float, top: float, right: float, bottom: float) -> List[int]:
+    def query(self, left: float, top: float, right: float, bottom: float) -> list[int]:
         if not self._segments:
             return []
         c0, r0 = self._cell_of(left, top)
@@ -378,7 +378,7 @@ class SegmentGrid:
                     found.update(self._cells.get((column, row), ()))
         return sorted(found)
 
-    def segment(self, index: int) -> Tuple[float, float, float, float]:
+    def segment(self, index: int) -> tuple[float, float, float, float]:
         return self._segments[index]
 
     def distance(self, point: Point, max_distance: float) -> float:
@@ -404,7 +404,7 @@ def point_segment_distance(
     return math.hypot(x - x1 - t * dx, y - y1 - t * dy)
 
 
-def _ring_samples(ring: Sequence[Point], step: float) -> List[Point]:
+def _ring_samples(ring: Sequence[Point], step: float) -> list[Point]:
     samples = []
     count = len(ring)
     for index in range(count):
@@ -421,7 +421,7 @@ def _ring_samples(ring: Sequence[Point], step: float) -> List[Point]:
 
 def uncovered_runs(
     ring: Sequence[Point], grid: SegmentGrid, tolerance: float, max_chord: float
-) -> List[Tuple[Point, Point, float]]:
+) -> list[tuple[Point, Point, float]]:
     if len(ring) < 3 or tolerance <= 0.0:
         return []
     samples = _ring_samples(ring, tolerance / 2.0)

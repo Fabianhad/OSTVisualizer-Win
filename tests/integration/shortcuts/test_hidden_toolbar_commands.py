@@ -4,6 +4,10 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from shiboken6 import delete, isValid
+
+import tests.presentation.components.test_toolbar_overflow as component_tests
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.infrastructure.events.event_bus import EventBus
@@ -12,9 +16,6 @@ from ost_visualizer.infrastructure.persistence.repositories.json_config_reposito
 )
 from ost_visualizer.presentation.components.toolbar_overflow import add_overflow_widget
 from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManager
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete, isValid
-import tests.presentation.components.test_toolbar_overflow as component_tests
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )

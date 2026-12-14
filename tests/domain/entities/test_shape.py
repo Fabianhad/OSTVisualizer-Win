@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.domain.entities.shape import (
     CIRCLE,
     HEXAGON,
@@ -32,7 +33,7 @@ class ShapeSpecTests(unittest.TestCase):
 class ShapePointTests(unittest.TestCase):
     def assert_points(self, actual, expected):
         self.assertEqual(len(actual), len(expected))
-        for actual_point, expected_point in zip(actual, expected):
+        for actual_point, expected_point in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_point[0], expected_point[0])
             self.assertAlmostEqual(actual_point[1], expected_point[1])
 
@@ -138,7 +139,7 @@ class ShapeConstantTests(unittest.TestCase):
 class ShapeUnrotatedAndRotatedPointTests(unittest.TestCase):
     def assert_points(self, actual, expected):
         self.assertEqual(len(actual), len(expected))
-        for actual_point, expected_point in zip(actual, expected):
+        for actual_point, expected_point in zip(actual, expected, strict=False):
             self.assertAlmostEqual(actual_point[0], expected_point[0])
             self.assertAlmostEqual(actual_point[1], expected_point[1])
 

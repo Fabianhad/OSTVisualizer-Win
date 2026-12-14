@@ -2,9 +2,10 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional
+
 from ..application.services.mcp_read_service import McpDatabaseRef
 from ..domain.entities.database_descriptor import DatabaseBackend, DatabaseDescriptor
 from ..domain.entities.workspace_state import (
@@ -25,28 +26,28 @@ from .output_artifacts import MCP_OUTPUT_DIR_NAME
 
 @dataclass
 class McpWorkspaceSelection:
-    selected_node_kind: Optional[str] = None
-    file_path: Optional[str] = None
-    database_id: Optional[str] = None
-    project_uid: Optional[str] = None
-    bid_uid: Optional[str] = None
+    selected_node_kind: str | None = None
+    file_path: str | None = None
+    database_id: str | None = None
+    project_uid: str | None = None
+    bid_uid: str | None = None
     active_view: str = WORKSPACE_ACTIVE_VIEW_3D
 
 
 class DatabaseRegistry:
     def __init__(
         self,
-        app_data_dir: Optional[Path] = None,
-        logger: Optional[logging.Logger] = None,
+        app_data_dir: Path | None = None,
+        logger: logging.Logger | None = None,
     ):
         self._app_data_dir = Path(app_data_dir) if app_data_dir else get_app_data_dir()
         self._logger = logger or logging.getLogger(__name__)
-        self._databases: List[McpDatabaseRef] = []
+        self._databases: list[McpDatabaseRef] = []
         self._selection = McpWorkspaceSelection()
         self.reload()
 
     @property
-    def databases(self) -> List[McpDatabaseRef]:
+    def databases(self) -> list[McpDatabaseRef]:
         return list(self._databases)
 
     @property
@@ -69,14 +70,14 @@ class DatabaseRegistry:
         self._databases = self._build_database_refs(self._read_file_state_paths())
         self._selection = self._read_workspace_selection()
 
-    def get_database_id_for_path(self, file_path: str) -> Optional[str]:
+    def get_database_id_for_path(self, file_path: str) -> str | None:
         target = self._normalize(file_path)
         for db in self._databases:
             if self._normalize(db.file_path) == target:
                 return db.database_id
         return None
 
-    def _read_file_state_paths(self) -> List[str]:
+    def _read_file_state_paths(self) -> list[str]:
         payload = self._read_json(self._app_data_dir / "file_state.json")
         entries = payload.get("database_entries") if isinstance(payload, dict) else None
         if isinstance(entries, list):
@@ -96,7 +97,7 @@ class DatabaseRegistry:
         return paths
 
     @staticmethod
-    def _read_descriptor_paths(entries: list) -> List[str]:
+    def _read_descriptor_paths(entries: list) -> list[str]:
         paths = []
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("is_checked") is not True:
@@ -145,7 +146,7 @@ class DatabaseRegistry:
             active_view=active_view,
         )
 
-    def _build_database_refs(self, file_paths: Iterable[str]) -> List[McpDatabaseRef]:
+    def _build_database_refs(self, file_paths: Iterable[str]) -> list[McpDatabaseRef]:
         seen = set()
         refs = []
         for raw_path in file_paths:
@@ -165,7 +166,7 @@ class DatabaseRegistry:
             )
         return refs
 
-    def _validated_database_path(self, raw_path: str) -> Optional[Path]:
+    def _validated_database_path(self, raw_path: str) -> Path | None:
         try:
             path = Path(raw_path).expanduser().resolve()
         except (OSError, RuntimeError, ValueError):

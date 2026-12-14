@@ -1,6 +1,6 @@
 import ast
 import unittest
-from pathlib import Path
+
 from tests.paths import REPO_ROOT
 
 REPOSITORY_ROOT = REPO_ROOT
@@ -59,7 +59,8 @@ def _is_abstract_method(node):
 
 
 def _is_protocol_class(class_node):
-    for base in class_node.bases:
+    for class_base in class_node.bases:
+        base = class_base
         if isinstance(base, ast.Subscript):
             base = base.value
         if isinstance(base, ast.Attribute):

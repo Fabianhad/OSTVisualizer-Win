@@ -1,7 +1,9 @@
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional, Sequence, Union
+
 from PySide6 import QtGui, QtWidgets
+
 from ..actions.action_ids import (
     ACTION_COPY,
     ACTION_PASTE,
@@ -23,13 +25,13 @@ class ContextActionId(Enum):
 
 @dataclass(frozen=True)
 class ContextActionSpec:
-    action_id: Optional[ContextActionId]
+    action_id: ContextActionId | None
     text: str
-    callback: Optional[Callable] = None
+    callback: Callable | None = None
     enabled: bool = True
     checkable: bool = False
     checked: bool = False
-    action_key: Optional[str] = None
+    action_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,19 +39,19 @@ class ContextSeparatorSpec:
     """Marks a separator entry in a context-menu specification."""
 
 
-ContextMenuEntry = Union[ContextActionSpec, ContextSeparatorSpec]
+ContextMenuEntry = ContextActionSpec | ContextSeparatorSpec
 
 
 class ContextMenuManager:
     @staticmethod
     def action_spec(
-        action_id: Optional[ContextActionId],
+        action_id: ContextActionId | None,
         text: str,
-        callback: Optional[Callable] = None,
+        callback: Callable | None = None,
         enabled: bool = True,
         checkable: bool = False,
         checked: bool = False,
-        action_key: Optional[str] = None,
+        action_key: str | None = None,
     ) -> ContextActionSpec:
         return ContextActionSpec(
             action_id=action_id,
@@ -91,7 +93,7 @@ class ContextMenuManager:
         action_key: str,
         callback: Callable,
         enabled: bool = True,
-        action_id: Optional[ContextActionId] = None,
+        action_id: ContextActionId | None = None,
     ) -> QtGui.QAction:
         spec = ContextMenuManager.action_spec(
             action_id,

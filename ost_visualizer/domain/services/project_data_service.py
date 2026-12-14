@@ -1,6 +1,7 @@
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+
 from ...domain.aggregates.ost_aggregate import OstAggregate
 from ...domain.entities.area import (
     UNASSIGNED_AREA_UID,
@@ -18,6 +19,9 @@ from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.page import Page
 from ...domain.entities.project_factory import build_bid, build_projects
 from ...domain.entities.takeoff import Takeoff
+from ...shared.texts import (
+    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
+)
 from ..entities.annotation import BidAnnotation
 from ..entities.condition_folder import BidConditionFolder
 from ..entities.layer import (
@@ -43,15 +47,12 @@ from .takeoff_domain_service import (
     takeoffs_can_reassign_to_condition,
 )
 from .uom_service import normalize_condition_uoms_for_system
-from ...shared.texts import (
-    PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
-)
 
 
 @dataclass
 class CollectedTakeoffsResult:
-    takeoffs: List[Takeoff] = field(default_factory=list)
-    valid_page_uids: List[str] = field(default_factory=list)
+    takeoffs: list[Takeoff] = field(default_factory=list)
+    valid_page_uids: list[str] = field(default_factory=list)
     page_count: int = 0
     total_takeoffs: int = 0
 
@@ -68,18 +69,18 @@ class CollectedTakeoffsResult:
 class ProjectDataService:
     def __init__(self, model: OstAggregate):
         self.model = model
-        self._default_layers_by_database: Dict[str, Tuple[BidLayer, ...]] = {}
-        self._job_statuses_by_database: Dict[str, tuple] = {}
-        self._employees_by_database: Dict[str, tuple] = {}
-        self._pay_classes_by_database: Dict[str, tuple] = {}
-        self._used_job_status_uids_by_database: Dict[str, frozenset[str]] = {}
-        self._used_employee_uids_by_database: Dict[str, frozenset[str]] = {}
-        self._cover_sheet_by_database_bid: Dict[tuple[str, str], object] = {}
-        self._page_delete_content_by_database_bid: Dict[
+        self._default_layers_by_database: dict[str, tuple[BidLayer, ...]] = {}
+        self._job_statuses_by_database: dict[str, tuple] = {}
+        self._employees_by_database: dict[str, tuple] = {}
+        self._pay_classes_by_database: dict[str, tuple] = {}
+        self._used_job_status_uids_by_database: dict[str, frozenset[str]] = {}
+        self._used_employee_uids_by_database: dict[str, frozenset[str]] = {}
+        self._cover_sheet_by_database_bid: dict[tuple[str, str], object] = {}
+        self._page_delete_content_by_database_bid: dict[
             tuple[str, str], frozenset[str]
         ] = {}
-        self._settings_defaults_by_database: Dict[str, dict] = {}
-        self._transient_takeoffs: Dict[str, Takeoff] = {}
+        self._settings_defaults_by_database: dict[str, dict] = {}
+        self._transient_takeoffs: dict[str, Takeoff] = {}
 
     def reset(self) -> None:
         self.model.clear_bid()
@@ -127,7 +128,7 @@ class ProjectDataService:
                 used_employee_uids
             )
 
-    def get_default_layer_snapshot(self, database_id: str) -> List[BidLayer]:
+    def get_default_layer_snapshot(self, database_id: str) -> list[BidLayer]:
         return deepcopy(list(self._default_layers_by_database.get(database_id, ())))
 
     def get_job_status_snapshot(self, database_id: str) -> list:
@@ -199,10 +200,10 @@ class ProjectDataService:
         return self.model.has_takeoffs_for_pages(page_uids)
 
     def collect_takeoffs_for_pages(
-        self, page_uids: List[str], visible_only: bool = True
+        self, page_uids: list[str], visible_only: bool = True
     ) -> CollectedTakeoffsResult:
-        all_takeoffs: List[Takeoff] = []
-        valid_pages: List[str] = []
+        all_takeoffs: list[Takeoff] = []
+        valid_pages: list[str] = []
         bid_conditions = self.model.bid_conditions
         for page_uid in page_uids:
             takeoffs = self.model.get_page_takeoffs(page_uid)
@@ -219,10 +220,10 @@ class ProjectDataService:
             takeoffs=all_takeoffs, valid_page_uids=valid_pages
         )
 
-    def get_selected_page_uids(self) -> List[str]:
+    def get_selected_page_uids(self) -> list[str]:
         return self.model.get_selected_pages()
 
-    def get_current_bid(self) -> Optional[Bid]:
+    def get_current_bid(self) -> Bid | None:
         return self.model.current_bid
 
     def get_hierarchy(self) -> HierarchyData:
@@ -231,7 +232,7 @@ class ProjectDataService:
     def replace_database_hierarchy(
         self,
         file_entry: HierarchyFileEntry,
-        cdn_types: Dict[str, CdnType],
+        cdn_types: dict[str, CdnType],
     ) -> None:
         hierarchy = self.model.file_manager.register_loaded_hierarchy(
             file_entry,
@@ -286,7 +287,7 @@ class ProjectDataService:
                 current_bid.folders = refreshed_bid.folders
                 current_bid.replace_pages(self.model.get_all_pages())
 
-    def get_current_file_path(self) -> Optional[str]:
+    def get_current_file_path(self) -> str | None:
         return self.model.get_current_file_path()
 
     def clear_page_selection(self) -> None:
@@ -299,16 +300,16 @@ class ProjectDataService:
     def deselect_pages(self) -> None:
         self.model.deselect_pages()
 
-    def select_pages(self, page_uids: List[str]) -> List[str]:
+    def select_pages(self, page_uids: list[str]) -> list[str]:
         return self.model.select_pages(page_uids)
 
-    def get_page(self, page_uid: str) -> Optional[Page]:
+    def get_page(self, page_uid: str) -> Page | None:
         return self.model.get_page(page_uid)
 
-    def get_all_pages(self) -> List[Page]:
+    def get_all_pages(self) -> list[Page]:
         return self.model.get_all_pages()
 
-    def get_bid(self, bid_ref: BidRef) -> Optional[Bid]:
+    def get_bid(self, bid_ref: BidRef) -> Bid | None:
         bid_info = self.model.find_bid_info(bid_ref)
         if not bid_info:
             return None
@@ -316,14 +317,14 @@ class ProjectDataService:
             return self.model.current_bid
         return build_bid(bid_info)
 
-    def get_bid_conditions(self) -> Dict[str, Condition]:
+    def get_bid_conditions(self) -> dict[str, Condition]:
         return self.model.bid_conditions
 
     def replace_condition_family(
         self,
         bid_ref: BidRef,
-        conditions: Dict[str, Condition],
-        folders: Dict[str, BidConditionFolder],
+        conditions: dict[str, Condition],
+        folders: dict[str, BidConditionFolder],
     ) -> bool:
         if self.model.current_bid_ref != bid_ref:
             return False
@@ -429,7 +430,7 @@ class ProjectDataService:
         self._sync_page_metadata(bid_ref, {page.uid: page})
         return True
 
-    def _sync_page_metadata(self, bid_ref: BidRef, pages: Dict[str, Page]) -> None:
+    def _sync_page_metadata(self, bid_ref: BidRef, pages: dict[str, Page]) -> None:
         containers = [
             self.model.find_bid_info(bid_ref),
             self.model.current_bid,
@@ -479,7 +480,7 @@ class ProjectDataService:
             self.model.set_pages(dict(bid_data.pages))
             self.model.page_area_selections = dict(bid_data.page_area_selections)
         if "takeoffs" in families:
-            takeoffs_by_page: Dict[str, List[Takeoff]] = {}
+            takeoffs_by_page: dict[str, list[Takeoff]] = {}
             for takeoff in self.model.bid_takeoffs:
                 takeoffs_by_page.setdefault(str(takeoff.page_uid), []).append(takeoff)
             for page in self.model.get_all_pages():
@@ -491,7 +492,7 @@ class ProjectDataService:
         return True
 
     def _synchronize_annotation_visibility(
-        self, layer_uids: Optional[set[str]] = None
+        self, layer_uids: set[str] | None = None
     ) -> None:
         layer_set = self._bid_layer_set()
         for annotation in self.model.get_all_annotations():
@@ -535,7 +536,7 @@ class ProjectDataService:
             if not visible
         }
 
-    def get_bid_layer_snapshot(self) -> List[BidLayer]:
+    def get_bid_layer_snapshot(self) -> list[BidLayer]:
         layers = list(self.model.bid_layers or [])
         if layers:
             return [
@@ -576,9 +577,9 @@ class ProjectDataService:
         return used
 
     def get_bid_area_snapshot(
-        self, takeoffs: Optional[Iterable[Takeoff]] = None
-    ) -> List[BidArea]:
-        used_area_uids: Optional[set[str]] = None
+        self, takeoffs: Iterable[Takeoff] | None = None
+    ) -> list[BidArea]:
+        used_area_uids: set[str] | None = None
         if takeoffs is not None:
             used_area_uids = {
                 normalize_area_uid(takeoff.area_uid)
@@ -612,10 +613,10 @@ class ProjectDataService:
             return layer_set.annotation_layer_visible()
         return self.model.bid_layer_visibility_by_name.get(ANNOTATION_LAYER_NAME, True)
 
-    def get_annotation_layer_uid(self) -> Optional[str]:
+    def get_annotation_layer_uid(self) -> str | None:
         return self._bid_layer_set().annotation_layer_uid()
 
-    def get_bid_annotation_layer_uid(self, bid_ref: BidRef) -> Optional[str]:
+    def get_bid_annotation_layer_uid(self, bid_ref: BidRef) -> str | None:
         current = self.model.current_bid_ref
         if (
             current is None
@@ -644,11 +645,11 @@ class ProjectDataService:
         layer_name = self.model.bid_layer_names_by_uid.get(str(layer_uid))
         return normalize_layer_name(layer_name or "") == IMAGE_LAYER_NAME
 
-    def get_image_layer_uid(self) -> Optional[str]:
+    def get_image_layer_uid(self) -> str | None:
         return self._bid_layer_set().uid_by_name(IMAGE_LAYER_NAME)
 
-    def update_layer_visibility(self, layer_uid: str, show: bool) -> List[str]:
-        changed_pages: List[str] = []
+    def update_layer_visibility(self, layer_uid: str, show: bool) -> list[str]:
+        changed_pages: list[str] = []
         layer_key = str(layer_uid)
         visible = bool(show)
         self.model.bid_layer_visibility[layer_key] = visible
@@ -676,7 +677,7 @@ class ProjectDataService:
             if is_shared_template_layer(layer, current_bid_ref.bid_uid)
         }
 
-    def update_all_layer_visibility(self, show: bool) -> List[str]:
+    def update_all_layer_visibility(self, show: bool) -> list[str]:
         visible = bool(show)
         shared_layer_uids = self._shared_template_layer_uids()
         for layer_uid in list(self.model.bid_layer_visibility):
@@ -698,22 +699,22 @@ class ProjectDataService:
         if image_layer_uid in shared_layer_uids:
             return []
         page_visible = visible if image_layer_uid is not None else True
-        changed_pages: List[str] = []
+        changed_pages: list[str] = []
         for page in self.model.get_all_pages():
             page.layer_visible = page_visible
             changed_pages.append(page.uid)
         return changed_pages
 
-    def get_page_takeoffs(self, page_uid: str) -> List[Takeoff]:
+    def get_page_takeoffs(self, page_uid: str) -> list[Takeoff]:
         return self.model.get_page_takeoffs(page_uid)
 
-    def get_takeoff_extras(self, takeoff_uid: str) -> Dict[str, object]:
+    def get_takeoff_extras(self, takeoff_uid: str) -> dict[str, object]:
         return self.model.get_takeoff_extras(takeoff_uid)
 
-    def get_page_annotations(self, page_uid: str) -> List[BidAnnotation]:
+    def get_page_annotations(self, page_uid: str) -> list[BidAnnotation]:
         return self.model.get_page_annotations(page_uid)
 
-    def get_page_area_selections(self) -> Dict[str, Optional[str]]:
+    def get_page_area_selections(self) -> dict[str, str | None]:
         return self.model.page_area_selections
 
     def set_current_file(self, file_path: str) -> None:
@@ -722,10 +723,10 @@ class ProjectDataService:
     def get_page_name(self, page_uid: str) -> str:
         return self.model.get_page_name(page_uid)
 
-    def get_all_annotations(self) -> List[BidAnnotation]:
+    def get_all_annotations(self) -> list[BidAnnotation]:
         return self.model.get_all_annotations()
 
-    def add_annotations(self, annotations: List[BidAnnotation]) -> None:
+    def add_annotations(self, annotations: list[BidAnnotation]) -> None:
         if annotations:
             self.model.add_annotations(annotations)
             self._synchronize_annotation_visibility(
@@ -733,19 +734,19 @@ class ProjectDataService:
             )
 
     def remove_annotations_by_keys(
-        self, annotation_keys: Iterable[Tuple[str, str]]
-    ) -> List[str]:
+        self, annotation_keys: Iterable[tuple[str, str]]
+    ) -> list[str]:
         return self.model.remove_annotations_by_keys(annotation_keys)
 
     def get_page_uids_for_annotation_keys(
-        self, annotation_keys: Iterable[Tuple[str, str]]
-    ) -> List[str]:
+        self, annotation_keys: Iterable[tuple[str, str]]
+    ) -> list[str]:
         wanted = {
             (str(uid), str(annotation_type)) for uid, annotation_type in annotation_keys
         }
         if not wanted:
             return []
-        page_uids: List[str] = []
+        page_uids: list[str] = []
         seen = set()
         for annotation in self.model.get_all_annotations():
             key = (str(annotation.uid), str(annotation.annotation_type))
@@ -759,8 +760,8 @@ class ProjectDataService:
         return page_uids
 
     def update_annotation_positions(
-        self, positions: Iterable[Tuple[str, str, List[float]]]
-    ) -> List[str]:
+        self, positions: Iterable[tuple[str, str, list[float]]]
+    ) -> list[str]:
         changes = [
             (str(uid), str(annotation_type), list(position))
             for uid, annotation_type, position in positions
@@ -779,8 +780,8 @@ class ProjectDataService:
         return page_uids
 
     def update_annotation_text_properties(
-        self, updates: Iterable[Tuple[str, str, Dict[str, object]]]
-    ) -> List[str]:
+        self, updates: Iterable[tuple[str, str, dict[str, object]]]
+    ) -> list[str]:
         changes = [
             (str(uid), str(annotation_type), dict(properties))
             for uid, annotation_type, properties in updates
@@ -799,8 +800,8 @@ class ProjectDataService:
         return page_uids
 
     def update_annotation_styles(
-        self, updates: Iterable[Tuple[str, str, Dict[str, object]]]
-    ) -> List[str]:
+        self, updates: Iterable[tuple[str, str, dict[str, object]]]
+    ) -> list[str]:
         changes = [
             (str(uid), str(annotation_type), dict(style))
             for uid, annotation_type, style in updates
@@ -821,10 +822,10 @@ class ProjectDataService:
                 annotation.width = float(style["Width"] or 0.0)
         return page_uids
 
-    def update_named_view_names(self, updates: Iterable[Tuple[str, str]]) -> List[str]:
+    def update_named_view_names(self, updates: Iterable[tuple[str, str]]) -> list[str]:
         changes = [(str(uid), str(name)) for uid, name in updates]
-        by_uid = {uid: name for uid, name in changes}
-        page_uids: List[str] = []
+        by_uid = dict(changes)
+        page_uids: list[str] = []
         seen_pages = set()
         if not by_uid:
             return page_uids
@@ -842,7 +843,7 @@ class ProjectDataService:
 
     def find_hotlinks_targeting(
         self, namedview_uids: Iterable[str]
-    ) -> List[BidAnnotation]:
+    ) -> list[BidAnnotation]:
         target_uids = {str(uid) for uid in namedview_uids if uid}
         if not target_uids:
             return []
@@ -852,13 +853,13 @@ class ProjectDataService:
             if a.is_hotlink and a.hotlink_target_view_uid in target_uids
         ]
 
-    def get_current_bid_ref(self) -> Optional[BidRef]:
+    def get_current_bid_ref(self) -> BidRef | None:
         return self.model.current_bid_ref
 
-    def get_current_bid_file_path(self) -> Optional[str]:
+    def get_current_bid_file_path(self) -> str | None:
         return self.model.current_bid_file_path
 
-    def get_all_selected_takeoffs(self) -> List[Takeoff]:
+    def get_all_selected_takeoffs(self) -> list[Takeoff]:
         return self.model.get_all_selected_takeoffs()
 
     def is_current_bid_locked(self) -> bool:
@@ -867,13 +868,13 @@ class ProjectDataService:
     def set_current_bid_locked(self, locked: bool) -> None:
         self.model.current_bid_locked = locked
 
-    def get_last_selected_page_uid(self) -> Optional[str]:
+    def get_last_selected_page_uid(self) -> str | None:
         return self.model.last_selected_page_uid
 
-    def get_all_takeoffs(self) -> List[Takeoff]:
+    def get_all_takeoffs(self) -> list[Takeoff]:
         return self.model.get_all_takeoffs()
 
-    def add_takeoffs(self, takeoffs: List[Takeoff]) -> None:
+    def add_takeoffs(self, takeoffs: list[Takeoff]) -> None:
         if not takeoffs:
             return
         self.model.bid_takeoffs.extend(takeoffs)
@@ -882,15 +883,15 @@ class ProjectDataService:
             if page is not None:
                 page.takeoffs.append(takeoff)
 
-    def add_transient_takeoffs(self, takeoffs: List[Takeoff]) -> None:
+    def add_transient_takeoffs(self, takeoffs: list[Takeoff]) -> None:
         for takeoff in takeoffs:
             self._transient_takeoffs[str(takeoff.uid)] = takeoff
         self.add_takeoffs(takeoffs)
 
-    def remove_transient_takeoffs(self, takeoff_uids: Iterable[str]) -> List[str]:
+    def remove_transient_takeoffs(self, takeoff_uids: Iterable[str]) -> list[str]:
         return self.remove_takeoffs(takeoff_uids)
 
-    def get_page_uids_for_takeoffs(self, takeoff_uids: Iterable[str]) -> List[str]:
+    def get_page_uids_for_takeoffs(self, takeoff_uids: Iterable[str]) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         if not wanted:
             return []
@@ -902,7 +903,7 @@ class ProjectDataService:
                 seen.add(takeoff.page_uid)
         return page_uids
 
-    def get_condition_uids_for_takeoffs(self, takeoff_uids: Iterable[str]) -> List[str]:
+    def get_condition_uids_for_takeoffs(self, takeoff_uids: Iterable[str]) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         if not wanted:
             return []
@@ -916,7 +917,7 @@ class ProjectDataService:
 
     def update_takeoffs_area(
         self, takeoff_uids: Iterable[str], area_uid: str
-    ) -> List[str]:
+    ) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         page_uids = self.get_page_uids_for_takeoffs(wanted)
         if not wanted:
@@ -929,7 +930,7 @@ class ProjectDataService:
 
     def update_takeoffs_condition(
         self, takeoff_uids: Iterable[str], condition_uid: str
-    ) -> List[str]:
+    ) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         if not wanted:
             return []
@@ -957,7 +958,7 @@ class ProjectDataService:
 
     def update_takeoffs_negative(
         self, takeoff_uids: Iterable[str], is_negative: bool
-    ) -> List[str]:
+    ) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         page_uids = self.get_page_uids_for_takeoffs(wanted)
         if not wanted:
@@ -968,8 +969,8 @@ class ProjectDataService:
         return page_uids
 
     def update_takeoff_curve(
-        self, takeoff_uid: str, position: List[float], curve: int
-    ) -> List[str]:
+        self, takeoff_uid: str, position: list[float], curve: int
+    ) -> list[str]:
         page_uids = self.get_page_uids_for_takeoffs([takeoff_uid])
         for takeoff in self.model.get_all_takeoffs():
             if takeoff.uid == str(takeoff_uid):
@@ -979,11 +980,11 @@ class ProjectDataService:
         return page_uids
 
     def update_takeoff_positions(
-        self, positions: Iterable[Tuple[str, List[float]]]
-    ) -> List[str]:
+        self, positions: Iterable[tuple[str, list[float]]]
+    ) -> list[str]:
         changes = [(str(uid), list(position)) for uid, position in positions]
         page_uids = self.get_page_uids_for_takeoffs(uid for uid, _ in changes)
-        by_uid = {uid: position for uid, position in changes}
+        by_uid = dict(changes)
         for takeoff in self.model.get_all_takeoffs():
             position = by_uid.get(takeoff.uid)
             if position is not None:
@@ -991,22 +992,22 @@ class ProjectDataService:
         return page_uids
 
     def update_takeoff_rotations(
-        self, rotations: Iterable[Tuple[str, float]]
-    ) -> List[str]:
+        self, rotations: Iterable[tuple[str, float]]
+    ) -> list[str]:
         changes = [(str(uid), rotation) for uid, rotation in rotations]
         page_uids = self.get_page_uids_for_takeoffs(uid for uid, _ in changes)
-        by_uid = {uid: rotation for uid, rotation in changes}
+        by_uid = dict(changes)
         for takeoff in self.model.get_all_takeoffs():
             if takeoff.uid in by_uid:
                 takeoff.rotation = by_uid[takeoff.uid]
         return page_uids
 
     def update_takeoff_text_properties(
-        self, updates: Iterable[Tuple[str, Dict[str, object]]]
-    ) -> List[str]:
+        self, updates: Iterable[tuple[str, dict[str, object]]]
+    ) -> list[str]:
         changes = [(str(uid), dict(properties)) for uid, properties in updates]
         page_uids = self.get_page_uids_for_takeoffs(uid for uid, _ in changes)
-        by_uid = {uid: properties for uid, properties in changes}
+        by_uid = dict(changes)
         for takeoff in self.model.get_all_takeoffs():
             properties = by_uid.get(takeoff.uid)
             if properties is not None:
@@ -1014,7 +1015,7 @@ class ProjectDataService:
         return page_uids
 
     def _apply_takeoff_text_properties(
-        self, takeoff: Takeoff, properties: Dict[str, object]
+        self, takeoff: Takeoff, properties: dict[str, object]
     ) -> None:
         if "dimension_font_name" in properties:
             takeoff.dimension_font_name = str(properties["dimension_font_name"])
@@ -1043,7 +1044,7 @@ class ProjectDataService:
         if "name_font_underline" in properties:
             takeoff.name_font_underline = bool(properties["name_font_underline"])
 
-    def remove_takeoffs(self, takeoff_uids: Iterable[str]) -> List[str]:
+    def remove_takeoffs(self, takeoff_uids: Iterable[str]) -> list[str]:
         wanted = {str(uid) for uid in takeoff_uids if uid}
         if not wanted:
             return []
@@ -1063,13 +1064,13 @@ class ProjectDataService:
                 ]
         return page_uids
 
-    def get_takeoff(self, uid: str) -> Optional[Takeoff]:
+    def get_takeoff(self, uid: str) -> Takeoff | None:
         for t in self.model.get_all_takeoffs():
             if t.uid == uid:
                 return t
         return None
 
-    def get_condition(self, uid: str) -> Optional[Condition]:
+    def get_condition(self, uid: str) -> Condition | None:
         return self.model.bid_conditions.get(uid)
 
     def get_area_uids_with_takeoff(self) -> set:
@@ -1098,13 +1099,13 @@ class ProjectDataService:
             if is_takeoff_relevant_for_area_usage(t, bid_conditions)
         }
 
-    def get_bid_condition_folders(self) -> Dict[str, BidConditionFolder]:
+    def get_bid_condition_folders(self) -> dict[str, BidConditionFolder]:
         return self.model.bid_condition_folders
 
     def get_cdn_types(self) -> dict:
         return self.model.cdn_types
 
-    def find_project_uid_for_bid(self, bid_ref: BidRef) -> Optional[str]:
+    def find_project_uid_for_bid(self, bid_ref: BidRef) -> str | None:
         hierarchy = self.model.get_hierarchy_data()
         for file_entry in hierarchy.loaded_files:
             if file_entry.file_path != bid_ref.file_path:
@@ -1114,25 +1115,21 @@ class ProjectDataService:
                     return project_uid
         return None
 
-    def find_owning_bid_uid_for_page(
-        self, file_path: str, page_uid: str
-    ) -> Optional[str]:
+    def find_owning_bid_uid_for_page(self, file_path: str, page_uid: str) -> str | None:
         return self.model.get_hierarchy_data().find_bid_uid_for_page(
             page_uid, file_path
         )
 
     def compute_quantities_for_pages(
-        self, page_uids: List[str], only_condition_uids: Optional[set] = None
-    ) -> Dict[str, Tuple[float, float, float]]:
+        self, page_uids: list[str], only_condition_uids: set | None = None
+    ) -> dict[str, tuple[float, float, float]]:
         conditions = self.model.bid_conditions
-        all_takeoffs: List[Takeoff] = []
+        all_takeoffs: list[Takeoff] = []
         for uid in page_uids:
             all_takeoffs.extend(self.model.get_page_takeoffs(uid))
         return compute_page_quantities(conditions, all_takeoffs, only_condition_uids)
 
-    def project_has_bids(
-        self, project_uid: str, file_path: Optional[str] = None
-    ) -> bool:
+    def project_has_bids(self, project_uid: str, file_path: str | None = None) -> bool:
         hierarchy = self.model.get_hierarchy_data()
         for file_entry in hierarchy.loaded_files:
             if file_path is not None and file_entry.file_path != file_path:
@@ -1151,7 +1148,7 @@ class ProjectDataService:
 
     def get_project_bid_uids(
         self, file_path: str, project_uids: Iterable[str]
-    ) -> List[str]:
+    ) -> list[str]:
         wanted = set(project_uids)
         hierarchy = self.model.get_hierarchy_data()
         for file_entry in hierarchy.loaded_files:

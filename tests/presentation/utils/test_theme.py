@@ -3,6 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.presentation.utils.theme import (
     ActiveIndicatorStyle,
     configure_application_style,

@@ -1,6 +1,7 @@
 import datetime
 import decimal
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any
+
 from ...domain.services.ost_text_values import format_ost_datetime, format_ost_decimal
 from ..mdb.components.serialization import (
     ANNOTATION_TEXT_BLOB_TABLES,
@@ -16,7 +17,7 @@ def _format_float(value: float) -> str:
 
 
 def serialize_value(
-    value: Any, col_type: Optional[Type] = None, *, encoding: str = TEXT_BLOB_ENCODING
+    value: Any, col_type: type | None = None, *, encoding: str = TEXT_BLOB_ENCODING
 ) -> str:
     if value is None:
         return "NULL"
@@ -35,9 +36,9 @@ def serialize_value(
 
 
 def serialize_row(
-    row: Any, cursor_description: List[Tuple], *, table: str = ""
-) -> Dict[str, str]:
-    result: Dict[str, str] = {}
+    row: Any, cursor_description: list[tuple], *, table: str = ""
+) -> dict[str, str]:
+    result: dict[str, str] = {}
     for i, col_info in enumerate(cursor_description):
         col_name = col_info[0]
         col_type = col_info[1]

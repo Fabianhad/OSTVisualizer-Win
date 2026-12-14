@@ -2,13 +2,15 @@ import math
 import re
 import tempfile
 import unittest
-import zlib
 from itertools import product
 from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QTransform
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
-from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
 from ost_visualizer.application.dtos.page_export_data_dto import PageExportData
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
@@ -28,17 +30,14 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
     PageRenderer,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QTransform
 from tests.integration.rendering.pdf_geometry_support import (
-    _ColorService as _pdf_geometry_support__ColorService,
-    _TakeoffService as _pdf_geometry_support__TakeoffService,
-    _UomService as _pdf_geometry_support__UomService,
     _annotation_blocks as _pdf_geometry_support__annotation_blocks,
     _appearance_block as _pdf_geometry_support__appearance_block,
     _appearance_stream as _pdf_geometry_support__appearance_stream,
     _array_values as _pdf_geometry_support__array_values,
-    _object_blocks as _pdf_geometry_support__object_blocks,
+    _ColorService as _pdf_geometry_support__ColorService,
+    _TakeoffService as _pdf_geometry_support__TakeoffService,
+    _UomService as _pdf_geometry_support__UomService,
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
 
@@ -109,8 +108,8 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             for x1, y1, x2, y2 in SHEET_00008_RECTANGLES
         )
         self.assertEqual(len(exported), len(expected))
-        for got, want in zip(exported, expected):
-            for got_value, want_value in zip(got, want):
+        for got, want in zip(exported, expected, strict=False):
+            for got_value, want_value in zip(got, want, strict=False):
                 self.assertAlmostEqual(got_value, want_value, places=1)
             self.assertGreater(got[0], 100.0)
 
@@ -288,12 +287,15 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             (270, 270, True, True, [320.0, 230.0, 170.0, 140.0]),
         )
         for native_rotation, user_rotation, flip_x, flip_y, expected_line in cases:
-            with self.subTest(
-                native_rotation=native_rotation,
-                user_rotation=user_rotation,
-                flip_x=flip_x,
-                flip_y=flip_y,
-            ), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(
+                    native_rotation=native_rotation,
+                    user_rotation=user_rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                ),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
                 source_path = Path(temp_dir) / "annotated-source.pdf"
                 output_path = Path(temp_dir) / "annotated-export.pdf"
                 _pdf_geometry_support__write_pdf(
@@ -478,12 +480,15 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             (False, True),
         )
         for native_rotation, user_rotation, flip_x, flip_y in cases:
-            with self.subTest(
-                native_rotation=native_rotation,
-                user_rotation=user_rotation,
-                flip_x=flip_x,
-                flip_y=flip_y,
-            ), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(
+                    native_rotation=native_rotation,
+                    user_rotation=user_rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                ),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
                 source_path = Path(temp_dir) / "geometry-source.pdf"
                 output_path = Path(temp_dir) / "geometry-export.pdf"
                 _pdf_geometry_support__write_pdf(
@@ -598,7 +603,9 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                 self.assertEqual(actual_vertices, expected_vertices)
                 ink_blocks = _pdf_geometry_support__annotation_blocks(pdf_text, "Ink")
                 self.assertEqual(len(ink_blocks), len(inks))
-                for ink, block, original in zip(inks, ink_blocks, ink_positions):
+                for ink, block, original in zip(
+                    inks, ink_blocks, ink_positions, strict=False
+                ):
                     coordinates = original[1:] if len(original) % 2 else original
                     expected_ink = self._canonical_pdf_points(
                         coordinates,
@@ -736,7 +743,8 @@ class NativePdfExportGeometryTests(unittest.TestCase):
     ) -> list[float]:
         output_height = width if rotation in (90, 270) else height
         result = []
-        for x, y in zip(position[::2], position[1::2]):
+        for point_x, point_y in zip(position[::2], position[1::2], strict=False):
+            x, y = point_x, point_y
             if flip_x:
                 x = width - x
             if flip_y:

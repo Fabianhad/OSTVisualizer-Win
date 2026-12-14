@@ -1,5 +1,4 @@
 import itertools
-from collections import defaultdict
 import linecache
 import math
 import random
@@ -7,26 +6,29 @@ import re
 import sys
 import time
 import unittest
+from collections import defaultdict
 from dataclasses import FrozenInstanceError
+from typing import ClassVar
 from unittest import mock
+
 from ost_visualizer.domain.services import ai_planar_regions as planar
 from ost_visualizer.domain.services.ai_linework import SegmentGrid
 from ost_visualizer.domain.services.ai_planar_regions import (
     DEADLINE_CHECK_EVERY,
     MAX_REGION_SEGMENTS,
     PAIR_MAX_CELLS_PER_SEGMENT,
-    RegionSearchTimeout,
     PlanarRegion,
     PlanarRegionReport,
     RegionGap,
+    RegionSearchTimeout,
     RegionTooComplex,
-    _VertexIndex,
     _candidate_pairs,
     _candidate_pairs_with_work,
     _finite_pairs,
     _intersection,
     _ring_inside,
     _segment_point_parameter,
+    _VertexIndex,
     find_planar_regions,
     find_planar_regions_report,
     opening_candidates,
@@ -40,7 +42,7 @@ def _rect(x1, y1, x2, y2):
 
 
 def _polyline(points):
-    return [(*a, *b) for a, b in zip(points, points[1:])]
+    return [(*a, *b) for a, b in itertools.pairwise(points)]
 
 
 def _point_segment_distance(p, a, b):
@@ -113,7 +115,7 @@ class PlanarRegionTests(unittest.TestCase):
         self.assertEqual({gap.p1, gap.p2}, {(0.0, 4.5), (0.0, 0.0)})
 
     def test_crossing_lines_are_split_into_faces(self):
-        segments = _rect(0, 0, 200, 100) + [(100, -20, 100, 120), (-20, 50, 220, 50)]
+        segments = [*_rect(0, 0, 200, 100), (100, -20, 100, 120), (-20, 50, 220, 50)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual(
             sorted(round(region.area) for region in regions), [5000] * 4 + [20000]
@@ -122,19 +124,19 @@ class PlanarRegionTests(unittest.TestCase):
         self.assertEqual(len(whole.outer), 8)
 
     def test_t_junctions_and_near_misses_within_tolerance_connect(self):
-        segments = _rect(0, 0, 200, 100) + [(100.3, 0.4, 100.0, 100.2)]
+        segments = [*_rect(0, 0, 200, 100), (100.3, 0.4, 100.0, 100.2)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual(
             sorted(round(region.area) for region in regions), [9985, 10015, 20000]
         )
 
     def test_duplicate_and_overlapping_lines_do_not_create_extra_faces(self):
-        segments = _rect(0, 0, 100, 100) + [(0, 0, 100, 0), (20, 0, 60, 0)]
+        segments = [*_rect(0, 0, 100, 100), (0, 0, 100, 0), (20, 0, 60, 0)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual([round(region.area) for region in regions], [10000])
 
     def test_dangling_lines_are_ignored(self):
-        segments = _rect(0, 0, 100, 100) + [(50, 50, 70, 70), (100, 100, 150, 150)]
+        segments = [*_rect(0, 0, 100, 100), (50, 50, 70, 70), (100, 100, 150, 150)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual([round(region.area) for region in regions], [10000])
 
@@ -181,8 +183,8 @@ GAPPED_FRAME = [
 
 class PlanarRegionPlacementTests(unittest.TestCase):
     def test_results_do_not_depend_on_position_or_rotation(self):
-        near_miss_t = _rect(0, 0, 200, 100) + [(100.3, 0.4, 100.0, 100.2)]
-        crossing = _rect(0, 0, 200, 100) + [(100, -20, 100, 120), (-20, 50, 220, 50)]
+        near_miss_t = [*_rect(0, 0, 200, 100), (100.3, 0.4, 100.0, 100.2)]
+        crossing = [*_rect(0, 0, 200, 100), (100, -20, 100, 120), (-20, 50, 220, 50)]
         l_slab = _polyline(
             [(0, 0), (300, 0), (300, 100), (100, 100), (100, 200), (0, 200), (0, 0)]
         )
@@ -212,16 +214,18 @@ class PlanarRegionPlacementTests(unittest.TestCase):
                         # of the tolerance in area (0.25 % here), never in topology.
                         got = _areas(regions)
                         self.assertEqual(len(got), len(expected))
-                        for area, clean in zip(got, expected):
+                        for area, clean in zip(got, expected, strict=False):
                             self.assertAlmostEqual(area, clean, delta=0.0025 * clean)
                     else:
                         self.assertEqual(_areas(regions), expected)
 
     def test_a_slanted_line_drawn_first_splits_a_rectangle_in_two(self):
-        segments = [(-0.7, 3.1, 10.3, 7.9)] + _rect(0.1, 0.2, 9.9, 10.3)
+        segments = [(-0.7, 3.1, 10.3, 7.9), *_rect(0.1, 0.2, 9.9, 10.3)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual([len(region.outer) for region in regions], [6, 4, 4])
-        for region, expected in zip(regions, (98.98, 52.795273, 46.184727)):
+        for region, expected in zip(
+            regions, (98.98, 52.795273, 46.184727), strict=False
+        ):
             self.assertAlmostEqual(region.area, expected, places=5)
 
     def test_a_sub_point_drawing_keeps_its_small_faces(self):
@@ -275,7 +279,7 @@ class PlanarRegionBoundaryTests(unittest.TestCase):
         self.assertEqual(MAX_REGION_SEGMENTS, 20000)
         segments = [(float(i), 0.0, float(i), 1.0) for i in range(MAX_REGION_SEGMENTS)]
         self.assertEqual(find_planar_regions(segments, snap_tol=0.1, gap_close=0.0), [])
-        non_finite = segments + [(float("nan"), 0.0, 1.0, 1.0)]
+        non_finite = [*segments, (float("nan"), 0.0, 1.0, 1.0)]
         self.assertEqual(
             find_planar_regions(non_finite, snap_tol=0.1, gap_close=0.0), []
         )
@@ -292,24 +296,24 @@ class PlanarRegionBoundaryTests(unittest.TestCase):
                 )
 
     def test_zero_length_segments_are_ignored(self):
-        segments = _rect(0, 0, 100, 100) + [(50, 50, 50, 50), (0, 0, 0, 0)]
+        segments = [*_rect(0, 0, 100, 100), (50, 50, 50, 50), (0, 0, 0, 0)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual(_areas(regions), [10000])
         self.assertEqual(len(regions[0].outer), 4)
 
     def test_an_end_exactly_the_snap_tolerance_from_a_line_joins_it(self):
-        joined = _rect(0, 0, 200, 100) + [(100, 0.5, 100, 100)]
+        joined = [*_rect(0, 0, 200, 100), (100, 0.5, 100, 100)]
         self.assertEqual(
             _areas(find_planar_regions(joined, snap_tol=0.5, gap_close=0.0)),
             [10000, 10000, 20000],
         )
-        apart = _rect(0, 0, 200, 100) + [(100, 0.5001, 100, 100)]
+        apart = [*_rect(0, 0, 200, 100), (100, 0.5001, 100, 100)]
         self.assertEqual(
             _areas(find_planar_regions(apart, snap_tol=0.5, gap_close=0.0)), [20000]
         )
 
     def test_a_near_miss_on_a_unit_length_line_joins_it(self):
-        segments = _rect(0, 0, 1, 1) + [(0.5, 0.005, 0.5, 0.995)]
+        segments = [*_rect(0, 0, 1, 1), (0.5, 0.005, 0.5, 0.995)]
         regions = find_planar_regions(segments, snap_tol=0.01, gap_close=0.0)
         self.assertEqual([round(region.area, 3) for region in regions], [1.0, 0.5, 0.5])
 
@@ -336,7 +340,7 @@ class PlanarRegionBoundaryTests(unittest.TestCase):
         )
 
     def test_regions_are_listed_largest_first(self):
-        segments = _rect(0, 0, 200, 100) + [(50, 0, 50, 100), (120, 0, 120, 100)]
+        segments = [*_rect(0, 0, 200, 100), (50, 0, 50, 100), (120, 0, 120, 100)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=0.0)
         self.assertEqual(
             [round(region.area) for region in regions], [20000, 8000, 7000, 5000]
@@ -364,7 +368,7 @@ class PlanarRegionBoundaryTests(unittest.TestCase):
 
 class PlanarGapClosingTests(unittest.TestCase):
     def test_a_short_line_crossing_a_wall_is_never_closed_onto_itself(self):
-        segments = _rect(0, 0, 100, 100) + [(50, 97, 50, 103)]
+        segments = [*_rect(0, 0, 100, 100), (50, 97, 50, 103)]
         for gap_close in (0.0, 5.0, 6.0, 10.0, 48.0):
             with self.subTest(gap_close=gap_close):
                 regions = find_planar_regions(segments, 0.5, gap_close)
@@ -381,8 +385,9 @@ class PlanarGapClosingTests(unittest.TestCase):
             half = generator.uniform(2.0, 12.0)
             dx, dy = half * math.cos(angle), half * math.sin(angle)
             top = bottom + 100.0
-            segments = _rect(left, bottom, left + 100.0, top) + [
-                (cross_x - dx, top - dy, cross_x + dx, top + dy)
+            segments = [
+                *_rect(left, bottom, left + 100.0, top),
+                (cross_x - dx, top - dy, cross_x + dx, top + dy),
             ]
             with self.subTest(trial=trial):
                 regions = find_planar_regions(segments, 0.5, 2.0 * half + 1.0)
@@ -392,14 +397,14 @@ class PlanarGapClosingTests(unittest.TestCase):
         self,
     ):
         for label, segments, snap_tol, gap_close in (
-            ("slanted", _rect(0, 0, 100, 100) + [(47, 97, 53, 103)], 0.5, 10.0),
+            ("slanted", [*_rect(0, 0, 100, 100), (47, 97, 53, 103)], 0.5, 10.0),
             (
                 "slanted and offset",
-                _rect(1000, 2000, 1100, 2100) + [(1047.3, 2097.1, 1052.9, 2103.3)],
+                [*_rect(1000, 2000, 1100, 2100), (1047.3, 2097.1, 1052.9, 2103.3)],
                 0.5,
                 10.0,
             ),
-            ("tiny", _rect(0, 0, 100, 100) + [(50, 99.6, 50, 100.4)], 0.1, 1.0),
+            ("tiny", [*_rect(0, 0, 100, 100), (50, 99.6, 50, 100.4)], 0.1, 1.0),
         ):
             with self.subTest(label):
                 regions = find_planar_regions(segments, snap_tol, gap_close)
@@ -420,7 +425,7 @@ class PlanarGapClosingTests(unittest.TestCase):
         self.assertEqual(find_planar_regions(segments, snap_tol=0.1, gap_close=0.0), [])
 
     def test_a_loose_end_closes_onto_a_corner_within_the_closing_distance(self):
-        segments = _rect(0, 0, 200, 100) + [(3, 100, 3, 4)]
+        segments = [*_rect(0, 0, 200, 100), (3, 100, 3, 4)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=5.0)
         self.assertEqual(_areas(regions), [294, 19706, 20000])
         self.assertEqual(_gap_edges(regions), {frozenset({(0.0, 0.0), (3.0, 4.0)})})
@@ -430,7 +435,7 @@ class PlanarGapClosingTests(unittest.TestCase):
         )
 
     def test_loose_ends_pair_with_each_other_before_reaching_for_corners(self):
-        segments = _rect(0, 0, 200, 100) + [(3, 100, 3, 3), (7.5, 100, 7.5, 3)]
+        segments = [*_rect(0, 0, 200, 100), (3, 100, 3, 3), (7.5, 100, 7.5, 3)]
         regions = find_planar_regions(segments, snap_tol=0.5, gap_close=5.0)
         self.assertEqual(
             sorted(region.area for region in regions), [436.5, 19563.5, 20000.0]
@@ -438,7 +443,7 @@ class PlanarGapClosingTests(unittest.TestCase):
         self.assertEqual(_gap_edges(regions), {frozenset({(3.0, 3.0), (7.5, 3.0)})})
 
     def test_a_third_loose_end_closes_onto_the_nearest_closed_end(self):
-        frame = _rect(0, 0, 200, 200) + [(0, 100, 100, 100), (200, 100, 101, 100)]
+        frame = [*_rect(0, 0, 200, 200), (0, 100, 100, 100), (200, 100, 101, 100)]
         first_pair = frozenset({(100.0, 100.0), (101.0, 100.0)})
         for third_end, nearest in (
             ((100, 101.5), (100.0, 100.0)),
@@ -454,7 +459,8 @@ class PlanarGapClosingTests(unittest.TestCase):
                 )
 
     def test_a_closed_end_is_not_preferred_over_a_nearer_corner(self):
-        segments = _rect(0, 0, 200, 200) + [
+        segments = [
+            *_rect(0, 0, 200, 200),
             (0, 100, 100, 100),
             (200, 100, 101, 100),
             (100, 200, 100, 101.5),
@@ -691,11 +697,15 @@ class PlanarScaleTests(unittest.TestCase):
         count = 60
         segments = []
         for row in range(count + 1):
-            for col in range(count):
-                segments.append((col * size, row * size, (col + 1) * size, row * size))
+            segments.extend(
+                (col * size, row * size, (col + 1) * size, row * size)
+                for col in range(count)
+            )
         for col in range(count + 1):
-            for row in range(count):
-                segments.append((col * size, row * size, col * size, (row + 1) * size))
+            segments.extend(
+                (col * size, row * size, col * size, (row + 1) * size)
+                for row in range(count)
+            )
         rng = random.Random(5)
         for _ in range(800):
             x, y = rng.uniform(0, count * size), rng.uniform(0, count * size)
@@ -730,7 +740,7 @@ def _openings(segments, min_length=1.0, max_length=50.0, ring=()):
 
 
 def _two_rooms(gap_top=30.0, gap_bottom=60.0):
-    return _rect(0, 0, 200, 100) + [(100, 0, 100, gap_top), (100, gap_bottom, 100, 100)]
+    return [*_rect(0, 0, 200, 100), (100, 0, 100, gap_top), (100, gap_bottom, 100, 100)]
 
 
 def _capped_rooms():
@@ -754,7 +764,7 @@ class OpeningCandidateTests(unittest.TestCase):
         )
 
     def test_a_wall_end_facing_another_wall_gets_its_foot(self):
-        segments = _rect(0, 0, 200, 100) + [(100, 0, 100, 60)]
+        segments = [*_rect(0, 0, 200, 100), (100, 0, 100, 60)]
         self.assertEqual(_openings(segments), [((100.0, 60.0), (100.0, 100.0))])
         self.assertEqual(_openings(segments, max_length=39.0), [])
 
@@ -770,12 +780,12 @@ class OpeningCandidateTests(unittest.TestCase):
         outline = _polyline([(40, 0), (0, 0), (0, 80), (80, 80), (80, 0), (60, 0)])
         self.assertEqual(_openings(outline), [((40.0, 0.0), (60.0, 0.0))])
         self.assertEqual(
-            _openings(outline + [(140.0, 0.0, 150.0, 0.0)], max_length=100.0),
+            _openings([*outline, (140.0, 0.0, 150.0, 0.0)], max_length=100.0),
             [((40.0, 0.0), (60.0, 0.0))],
         )
 
     def test_an_opening_across_a_drawn_line_is_left_out(self):
-        crossing = _two_rooms() + [(90.0, 45.0, 110.0, 45.0)]
+        crossing = [*_two_rooms(), (90.0, 45.0, 110.0, 45.0)]
         self.assertEqual(_openings(crossing), [])
 
     def test_capped_jambs_on_the_region_ring_are_an_opening(self):
@@ -801,17 +811,18 @@ class OpeningCandidateTests(unittest.TestCase):
 
     def test_an_l_shaped_room_and_its_straight_walls_have_no_opening(self):
         ring = ((100, 100), (300, 100), (300, 150), (150, 150), (150, 300), (100, 300))
-        segments = _polyline(list(ring) + [ring[0]]) + [(300, 125, 260, 125)]
+        segments = [*_polyline([*list(ring), ring[0]]), (300, 125, 260, 125)]
         self.assertEqual(_openings(segments, max_length=60.0, ring=ring), [])
 
     def test_both_wall_ends_must_face_each_other(self):
-        segments = _rect(0, 0, 200, 100) + [(100, 0, 100, 60), (200, 55, 130, 55)]
+        segments = [*_rect(0, 0, 200, 100), (100, 0, 100, 60), (200, 55, 130, 55)]
         self.assertEqual(
             _openings(segments, max_length=35.0), [((100.0, 55.0), (130.0, 55.0))]
         )
 
     def test_the_nearest_facing_wall_end_is_chosen(self):
-        segments = _rect(0, 0, 200, 100) + [
+        segments = [
+            *_rect(0, 0, 200, 100),
             (100, 0, 100, 30),
             (100, 100, 100, 60),
             (102, 100, 102, 90),
@@ -823,13 +834,13 @@ class OpeningCandidateTests(unittest.TestCase):
         )
 
     def test_the_nearest_foot_is_chosen(self):
-        segments = _rect(0, 0, 200, 100) + [(100, 0, 100, 40), (90, 70, 110, 70)]
+        segments = [*_rect(0, 0, 200, 100), (100, 0, 100, 40), (90, 70, 110, 70)]
         self.assertEqual(
             _openings(segments, max_length=70.0), [((100.0, 40.0), (100.0, 70.0))]
         )
 
     def test_a_loose_piece_is_never_an_opening_end(self):
-        segments = _two_rooms() + [(100.0, 45.0, 100.0, 50.0)]
+        segments = [*_two_rooms(), (100.0, 45.0, 100.0, 50.0)]
         self.assertEqual(_openings(segments), [((100.0, 30.0), (100.0, 60.0))])
 
     def test_a_jamb_pair_must_continue_a_wall_at_both_ends(self):
@@ -844,7 +855,7 @@ class OpeningCandidateTests(unittest.TestCase):
         )
 
     def test_a_line_drawn_across_the_opening_keeps_it_closed(self):
-        segments = _capped_rooms() + [(92.0, 32.0, 92.0, 58.0)]
+        segments = [*_capped_rooms(), (92.0, 32.0, 92.0, 58.0)]
         merged = _smallest_containing(find_planar_regions(segments, 0.5, 0.0), (50, 50))
         self.assertEqual(
             _openings(segments, ring=merged.outer), [((108.0, 30.0), (108.0, 60.0))]
@@ -861,7 +872,7 @@ class OpeningCandidateTests(unittest.TestCase):
             (200, 100),
             (0, 100),
         )
-        segments = _polyline(list(ring) + [ring[0]])
+        segments = _polyline([*list(ring), ring[0]])
         self.assertEqual(_openings(segments, ring=ring), [])
         alcove = (
             (0, 0),
@@ -873,7 +884,7 @@ class OpeningCandidateTests(unittest.TestCase):
             (200, 100),
             (0, 100),
         )
-        segments = _polyline(list(alcove) + [alcove[0]])
+        segments = _polyline([*list(alcove), alcove[0]])
         self.assertEqual(_openings(segments, ring=alcove), [((50.0, 0.0), (60.0, 0.0))])
 
     def test_points_along_a_curve_are_not_an_opening(self):
@@ -884,7 +895,7 @@ class OpeningCandidateTests(unittest.TestCase):
             )
             for i in range(400)
         )
-        segments = _polyline(list(ring) + [ring[0]])
+        segments = _polyline([*list(ring), ring[0]])
         self.assertEqual(_openings(segments, max_length=60.0, ring=ring), [])
 
     def test_ring_points_that_are_not_drawn_vertices_are_skipped(self):
@@ -1112,7 +1123,7 @@ class RegionSplitWorkTests(unittest.TestCase):
 
     def test_parallel_diagonal_hatch_pairs_grow_linearly(self):
         segments = _diagonal_hatch(600, 2.5, 45.0)
-        pairs, productive = self.assert_near_linear(segments)
+        _pairs, productive = self.assert_near_linear(segments)
         self.assertEqual(productive, [])
         self.assertGreater(
             len(_box_candidate_pairs(_finite_pairs(segments), TOLERANCE)), 50000
@@ -1157,13 +1168,17 @@ class RegionSplitWorkTests(unittest.TestCase):
 
     def test_a_giant_segment_walks_a_bounded_number_of_cells(self):
         short = [(i * 3.0, -5.0, i * 3.0 + 1.0, 5.0) for i in range(50)]
-        _pairs, work = self.assert_bounded_registrations([(0.0, 0.0, 1e6, 0.0)] + short)
+        _pairs, work = self.assert_bounded_registrations(
+            [(0.0, 0.0, 1000000.0, 0.0), *short]
+        )
         self.assertEqual(work.oversized, 1)
         self.assertLessEqual(work.registered, 60 * 50)
 
     def test_a_very_tall_segment_walks_a_bounded_number_of_cells(self):
         short = [(-5.0, i * 3.0, 5.0, i * 3.0 + 1.0) for i in range(50)]
-        _pairs, work = self.assert_bounded_registrations([(0.0, 0.0, 0.0, 1e6)] + short)
+        _pairs, work = self.assert_bounded_registrations(
+            [(0.0, 0.0, 0.0, 1000000.0), *short]
+        )
         self.assertEqual(work.oversized, 1)
 
     def test_tiny_pieces_mixed_with_very_long_lines_stay_bounded(self):
@@ -1175,7 +1190,7 @@ class RegionSplitWorkTests(unittest.TestCase):
             segments.append(
                 (x, y, x + 0.3 * math.cos(angle), y + 0.3 * math.sin(angle))
             )
-        for index in range(20):
+        for _index in range(20):
             angle = rng.uniform(0, math.pi)
             cx, cy = rng.uniform(0, 2000), rng.uniform(0, 2000)
             dx, dy = 5e4 * math.cos(angle), 5e4 * math.sin(angle)
@@ -1186,7 +1201,7 @@ class RegionSplitWorkTests(unittest.TestCase):
     def test_giant_segments_give_the_same_regions_as_the_old_pairing(self):
         rooms = _room_walls(4, extent=120.0)
         for giant in ((0.0, 60.0, 1e9, 60.0), (60.0, -1e9, 60.0, 50.0)):
-            segments = rooms + [giant]
+            segments = [*rooms, giant]
             current = find_planar_regions_report(segments, TOLERANCE, 0.0)
             with mock.patch.object(planar, "_candidate_pairs", _box_candidate_pairs):
                 reference = find_planar_regions_report(segments, TOLERANCE, 0.0)
@@ -1214,9 +1229,11 @@ class RegionSearchDeadlineTests(unittest.TestCase):
         segments = _room_walls(30, extent=600.0) + _diagonal_hatch(
             300, 3.0, 45.0, extent=600.0
         )
-        with mock.patch.object(planar, "time", clock):
-            with self.assertRaises(RegionSearchTimeout):
-                find_planar_regions_report(segments, TOLERANCE, 0.0, deadline=3.0)
+        with (
+            mock.patch.object(planar, "time", clock),
+            self.assertRaises(RegionSearchTimeout),
+        ):
+            find_planar_regions_report(segments, TOLERANCE, 0.0, deadline=3.0)
         self.assertEqual(clock.calls, 3)
 
     def test_the_pairing_stage_checks_the_deadline(self):
@@ -1229,20 +1246,23 @@ class RegionSearchDeadlineTests(unittest.TestCase):
             walked.append(1)
             return real_near_cells(*args)
 
-        with mock.patch.object(planar, "time", clock), mock.patch.object(
-            planar, "_near_cells", counted
+        with (
+            mock.patch.object(planar, "time", clock),
+            mock.patch.object(planar, "_near_cells", counted),
+            self.assertRaises(RegionSearchTimeout),
         ):
-            with self.assertRaises(RegionSearchTimeout):
-                _candidate_pairs(segments, TOLERANCE, deadline=1.0)
+            _candidate_pairs(segments, TOLERANCE, deadline=1.0)
         self.assertEqual(clock.calls, 1)
         self.assertEqual(walked, [])
 
     def test_registration_checks_the_deadline_for_every_segment(self):
         clock = _CountingClock()
         segments = _finite_pairs(_diagonal_hatch(40, 3.0, 45.0, extent=300.0))
-        with mock.patch.object(planar, "time", clock):
-            with self.assertRaises(RegionSearchTimeout):
-                _candidate_pairs(segments, TOLERANCE, deadline=30.0)
+        with (
+            mock.patch.object(planar, "time", clock),
+            self.assertRaises(RegionSearchTimeout),
+        ):
+            _candidate_pairs(segments, TOLERANCE, deadline=30.0)
         self.assertEqual(clock.calls, 30)
 
     def test_hole_assignment_checks_the_deadline_for_every_region(self):
@@ -1321,20 +1341,24 @@ class RegionDeadlineCoverageTests(unittest.TestCase):
         )
         clock = _ExpiringClock()
         deadlines = []
-        with mock.patch.object(planar, "time", clock), _expire_after_splitting(
-            clock, deadlines
+        with (
+            mock.patch.object(planar, "time", clock),
+            _expire_after_splitting(clock, deadlines),
+            self.assertRaises(RegionSearchTimeout),
         ):
-            with self.assertRaises(RegionSearchTimeout):
-                opening_candidates(_doorway_room(), TOLERANCE, 1.0, 50.0, deadline=5.0)
+            opening_candidates(_doorway_room(), TOLERANCE, 1.0, 50.0, deadline=5.0)
         self.assertEqual(deadlines, [5.0])
 
     def test_the_jamb_scan_checks_the_deadline(self):
         ring = ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0))
         closed = [(*ring[index], *ring[(index + 1) % len(ring)]) for index in range(4)]
         clock = _ExpiringClock()
-        with mock.patch.object(planar, "time", clock), _expire_after_splitting(clock):
-            with self.assertRaises(RegionSearchTimeout):
-                opening_candidates(closed, TOLERANCE, 1.0, 50.0, ring, deadline=5.0)
+        with (
+            mock.patch.object(planar, "time", clock),
+            _expire_after_splitting(clock),
+            self.assertRaises(RegionSearchTimeout),
+        ):
+            opening_candidates(closed, TOLERANCE, 1.0, 50.0, ring, deadline=5.0)
 
     def test_gap_closing_stops_at_the_deadline(self):
         strokes = [
@@ -1354,11 +1378,13 @@ class RegionDeadlineCoverageTests(unittest.TestCase):
         self.assertGreater(len(examined), 1000)
         examined.clear()
         clock = _ExpiringClock()
-        with mock.patch.object(planar, "time", clock), _expire_after_splitting(
-            clock
-        ), mock.patch.object(planar, "_runs_along_an_edge", runs):
-            with self.assertRaises(RegionSearchTimeout):
-                find_planar_regions_report(strokes, TOLERANCE, 4.0, deadline=5.0)
+        with (
+            mock.patch.object(planar, "time", clock),
+            _expire_after_splitting(clock),
+            mock.patch.object(planar, "_runs_along_an_edge", runs),
+            self.assertRaises(RegionSearchTimeout),
+        ):
+            find_planar_regions_report(strokes, TOLERANCE, 4.0, deadline=5.0)
         self.assertEqual(examined, [])
 
 
@@ -1375,7 +1401,7 @@ class PairingEdgeCaseTests(unittest.TestCase):
                 for index in range(1, 50)
             )
         ]
-        clean = _finite_pairs([steep] + crossings)
+        clean = _finite_pairs([steep, *crossings])
         yielded = []
         real_near_cells = planar._near_cells
 
@@ -1400,7 +1426,7 @@ class PairingEdgeCaseTests(unittest.TestCase):
         tiny = (0.0, 30.0, 1e-170, 30.0)
         self.assertNotEqual(tiny[0], tiny[2])
         self.assertEqual(
-            find_planar_regions_report(rooms + [tiny], TOLERANCE, 0.0),
+            find_planar_regions_report([*rooms, tiny], TOLERANCE, 0.0),
             find_planar_regions_report(rooms, TOLERANCE, 0.0),
         )
         pairs = _candidate_pairs(
@@ -1463,7 +1489,7 @@ class DeadlineCadenceTests(unittest.TestCase):
         self.assertNotIn(("_candidate_pairs_with_work", "second"), sites)
 
     def test_the_oversized_segment_scan_checks_on_the_cadence(self):
-        giant = [(0.0, 0.0, 1e6, 0.0)] + _isolated_strokes(256)[:256]
+        giant = [(0.0, 0.0, 1000000.0, 0.0), *_isolated_strokes(256)[:256]]
         clean = _finite_pairs(giant)
         sites = _record_cadence(
             lambda: _candidate_pairs_with_work(clean, TOLERANCE, 1e18)
@@ -1513,9 +1539,10 @@ class DeadlineCadenceTests(unittest.TestCase):
                 calls.append(True)
                 raise RegionSearchTimeout("expired")
 
-        with mock.patch.object(
-            planar, "check_deadline", expire_in_the_near_split_pass
-        ), self.assertRaises(RegionSearchTimeout):
+        with (
+            mock.patch.object(planar, "check_deadline", expire_in_the_near_split_pass),
+            self.assertRaises(RegionSearchTimeout),
+        ):
             find_planar_regions_report(star, TOLERANCE, 0.0, deadline=1e18)
         self.assertEqual(calls, [True])
 
@@ -1868,7 +1895,7 @@ class PlanarInputAndOutputShapeTests(unittest.TestCase):
         self.assertEqual(len(sized.suppressed), 1)
 
     def test_report_collections_are_tuples(self):
-        gap = _rect(0, 0, 10, 10)[:3] + [(0, 10, 0, 4.5), (0, 4, 0, 0)]
+        gap = [*_rect(0, 0, 10, 10)[:3], (0, 10, 0, 4.5), (0, 4, 0, 0)]
         report = find_planar_regions_report(
             gap + _rect(2, 2, 3, 3), 0.001, 1.0, symbol_max=2.0
         )
@@ -1880,7 +1907,7 @@ class PlanarInputAndOutputShapeTests(unittest.TestCase):
             self.assertIs(type(region.gaps), tuple)
 
     def test_a_closed_gap_is_reported_on_the_region_it_closes(self):
-        gap = _rect(0, 0, 10, 10)[:3] + [(0, 10, 0, 4.5), (0, 4, 0, 0)]
+        gap = [*_rect(0, 0, 10, 10)[:3], (0, 10, 0, 4.5), (0, 4, 0, 0)]
         (region,) = find_planar_regions_report(gap, 0.001, 1.0).regions
         self.assertEqual(region.gaps, (RegionGap((0.0, 4.0), (0.0, 4.5), 0.5),))
 
@@ -1937,11 +1964,11 @@ class OpeningBoundaryTests(unittest.TestCase):
     def test_a_drawn_line_across_a_gap_exactly_as_long_as_the_limit_still_blocks_it(
         self,
     ):
-        crossing = _two_rooms() + [(90.0, 45.0, 110.0, 45.0)]
+        crossing = [*_two_rooms(), (90.0, 45.0, 110.0, 45.0)]
         self.assertEqual(_openings(crossing, max_length=30.0), [])
 
     def test_a_wall_foot_exactly_as_far_as_the_limit_is_an_opening(self):
-        segments = _rect(0, 0, 200, 100) + [(100, 0, 100, 60)]
+        segments = [*_rect(0, 0, 200, 100), (100, 0, 100, 60)]
         self.assertEqual(
             _openings(segments, max_length=40.0), [((100.0, 60.0), (100.0, 100.0))]
         )
@@ -1964,7 +1991,7 @@ class OpeningBoundaryTests(unittest.TestCase):
         ]
         (found,) = opening_candidates(small, 0.0, 0.01, 0.5)
         ends = sorted([found[:2], found[2:]])
-        for got, want in zip(ends[0] + ends[1], (1.0, 0.3, 1.0, 0.6)):
+        for got, want in zip(ends[0] + ends[1], (1.0, 0.3, 1.0, 0.6), strict=False):
             self.assertAlmostEqual(got, want)
 
 
@@ -2037,7 +2064,7 @@ class SmallHelperBoundaryTests(unittest.TestCase):
 class PairingWorkOnKnownSegmentsTests(unittest.TestCase):
     # One horizontal 10-unit segment with padding 0.5: the cell is the segment length
     # (10), the reach is just above 0.5, so the segment spans 3 columns and 2 rows.
-    SEGMENT = [((0.0, 0.0), (10.0, 0.0))]
+    SEGMENT: ClassVar[list] = [((0.0, 0.0), (10.0, 0.0))]
 
     def test_a_segment_registers_in_every_cell_its_padded_box_touches(self):
         pairs, work = _candidate_pairs_with_work(self.SEGMENT, 0.5)
@@ -2079,7 +2106,7 @@ class PairingWorkOnKnownSegmentsTests(unittest.TestCase):
 
     def test_a_cell_floor_of_eight_paddings_sets_the_cell_of_short_segments(self):
         # A 7.5-unit segment with padding 1.0 gets 8-unit cells: it reaches 3 columns x 2 rows.
-        pairs, work = _candidate_pairs_with_work([((0.0, 0.0), (7.5, 0.0))], 1.0)
+        _pairs, work = _candidate_pairs_with_work([((0.0, 0.0), (7.5, 0.0))], 1.0)
         self.assertEqual((work.registered, work.longest_walk), (6, 6))
 
 
@@ -2234,7 +2261,7 @@ class OpeningAngleLimitTests(unittest.TestCase):
         with mock.patch.object(planar, "OPENING_ANGLE_DEG", 0.0):
             facing = self._found(self._omega(0.0, 2.0))
             foot = opening_candidates(
-                _rect(0, 0, 200, 100) + [(100, 0, 100, 60)], 0.5, 1.0, 50.0
+                [*_rect(0, 0, 200, 100), (100, 0, 100, 60)], 0.5, 1.0, 50.0
             )
             jambs = _openings(capped, min_length=1.0, max_length=30.0, ring=ring)
         self.assertEqual(len(facing), 1)
@@ -2406,7 +2433,7 @@ class PairingContractTests(unittest.TestCase):
             ((50.0 + index * 7.0, 50.0), (50.0 + index * 7.0 + 0.1, 50.0))
             for index in range(20)
         ]
-        segments = [((0.0, 0.0), (0.0, 24.0))] + tiny
+        segments = [((0.0, 0.0), (0.0, 24.0)), *tiny]
         self.assertEqual(planar._pair_cell_size(segments, 0.5), 4.0)
         # the estimate (14) is below the real walk (2 columns x 8 rows = 16)
         self.assertEqual(planar._walk_estimate((0.0, 0.0), (0.0, 24.0), 0.5, 4.0), 14)
@@ -2501,7 +2528,7 @@ class PairingContractTests(unittest.TestCase):
                 # two lines in the same one-degree bucket, 0.998 degrees apart
                 first = _short_line(base - 0.499 * sign, corner)
                 second = _short_line(base + 0.499 * sign, corner)
-                segments = _finite_pairs(filler + [first, second])
+                segments = _finite_pairs([*filler, first, second])
                 with self.subTest(base=base, corner=corner, sign=sign):
                     self.assertEqual(planar._pair_cell_size(segments, 0.5), cell)
                     self.assertIn((5, 6), _candidate_pairs(segments, 0.5))
@@ -2574,7 +2601,7 @@ class PlanarFloorAndDefaultTests(unittest.TestCase):
 
 class GapClosingJunctionTests(unittest.TestCase):
     def test_a_loose_end_closes_onto_a_junction_of_three_walls(self):
-        frame = _rect(0, 0, 200, 200) + [(0, 100, 200, 100), (3, 200, 3, 103)]
+        frame = [*_rect(0, 0, 200, 200), (0, 100, 200, 100), (3, 200, 3, 103)]
         regions = find_planar_regions(frame, 0.5, 5.0)
         self.assertEqual(_areas(regions), [296, 19704, 20000, 40000])
         self.assertEqual(_gap_edges(regions), {frozenset({(3.0, 103.0), (0.0, 100.0)})})
@@ -2644,7 +2671,7 @@ class OpeningJambAndKeyTests(unittest.TestCase):
                 (10.1, [mouth]),
             ):
                 ring = _recess_ring(depth, start)
-                segments = _polyline(list(ring) + [ring[0]])
+                segments = _polyline([*list(ring), ring[0]])
                 with self.subTest(depth=depth, start=start):
                     self.assertEqual(_openings(segments, ring=ring), expected)
 
@@ -2659,7 +2686,8 @@ class OpeningJambAndKeyTests(unittest.TestCase):
                 self.assertEqual(len(_openings(segments + piece, ring=ring)), expected)
 
     def test_openings_in_one_column_and_openings_a_vertex_apart_are_both_kept(self):
-        two_doors = _rect(0, 0, 200, 300) + [
+        two_doors = [
+            *_rect(0, 0, 200, 300),
             (100, 0, 100, 30),
             (100, 60, 100, 130),
             (100, 160, 100, 300),
@@ -2668,14 +2696,14 @@ class OpeningJambAndKeyTests(unittest.TestCase):
             _openings(two_doors),
             [((100.0, 30.0), (100.0, 60.0)), ((100.0, 130.0), (100.0, 160.0))],
         )
-        twins = _rect(0, 0, 200, 100) + [(100, 0, 100, 68), (100.6, 0, 100.6, 68)]
+        twins = [*_rect(0, 0, 200, 100), (100, 0, 100, 68), (100.6, 0, 100.6, 68)]
         self.assertEqual(
             _openings(twins),
             [((100.0, 68.0), (100.0, 100.0)), ((100.6, 68.0), (100.6, 100.0))],
         )
 
     def test_openings_are_found_and_blocked_at_any_position_and_angle(self):
-        crossing = _two_rooms() + [(90.0, 45.0, 110.0, 45.0)]
+        crossing = [*_two_rooms(), (90.0, 45.0, 110.0, 45.0)]
         for degrees, dx, dy in (
             (0, 0, 0),
             (30, 1234.5, -678.25),
@@ -2931,7 +2959,8 @@ def _quarter_turned(segments, quarter_turns, dx, dy):
     moved = []
     for x1, y1, x2, y2 in segments:
         values = []
-        for x, y in ((x1, y1), (x2, y2)):
+        for point_x, point_y in ((x1, y1), (x2, y2)):
+            x, y = point_x, point_y
             for _ in range(quarter_turns):
                 x, y = -y, x
             values += [x + dx, y + dy]
@@ -2996,7 +3025,7 @@ class SmallPaddingPairingTests(unittest.TestCase):
             for sign in (1.0, -1.0):
                 first = _short_line(base - 0.499 * sign, corner)
                 second = _short_line(base + 0.499 * sign, corner)
-                segments = _finite_pairs(filler + [first, second])
+                segments = _finite_pairs([*filler, first, second])
                 with self.subTest(base=base, corner=corner, sign=sign):
                     self.assertEqual(planar._pair_cell_size(segments, padding), cell)
                     self.assertIn((5, 6), _candidate_pairs(segments, padding))
@@ -3018,7 +3047,7 @@ class NonFiniteCoordinateTests(unittest.TestCase):
             values[position] = float("nan") if position % 2 else float("inf")
             with self.subTest(position=position):
                 found = find_planar_regions(
-                    _rect(0, 0, 10, 10) + [tuple(values)], 0.5, 0.0
+                    [*_rect(0, 0, 10, 10), tuple(values)], 0.5, 0.0
                 )
                 self.assertEqual(_areas(found), [100])
 
@@ -3067,11 +3096,15 @@ class PlanarScaleWorkTests(unittest.TestCase):
         # floor stays close to the number of real crossings.
         segments = []
         for row in range(61):
-            for col in range(60):
-                segments.append((col * 10.0, row * 10.0, (col + 1) * 10.0, row * 10.0))
+            segments.extend(
+                (col * 10.0, row * 10.0, (col + 1) * 10.0, row * 10.0)
+                for col in range(60)
+            )
         for col in range(61):
-            for row in range(60):
-                segments.append((col * 10.0, row * 10.0, col * 10.0, (row + 1) * 10.0))
+            segments.extend(
+                (col * 10.0, row * 10.0, col * 10.0, (row + 1) * 10.0)
+                for row in range(60)
+            )
         rng = random.Random(5)
         for _ in range(800):
             x, y = rng.uniform(0, 600), rng.uniform(0, 600)
@@ -3336,7 +3369,7 @@ class SegmentOrderIndependenceTests(unittest.TestCase):
         segments, snap, gap = scenes["walled box"]
         areas = [r.area for r in find_planar_regions(segments, snap, gap)]
         self.assertEqual(len(areas), 3)
-        for area, clean in zip(areas, (1000.0, 600.0, 400.0)):
+        for area, clean in zip(areas, (1000.0, 600.0, 400.0), strict=False):
             self.assertAlmostEqual(area, clean, delta=0.01 * clean)
 
     def test_closing_segments_and_gaps_do_not_depend_on_the_order_either(self):
@@ -3524,11 +3557,11 @@ class CanonicalOrderHelperTests(unittest.TestCase):
     def test_equal_distance_corners_are_closed_to_the_first_vertex_number(self):
         # One loose end and two corners at the same distance: the vertex created first
         # wins, whatever order the lines were drawn in.
-        lines = (
-            [(-20.0, 0.0, 0.0, 0.0)]
-            + _polyline([(5.0, 25.0), (5.0, 5.0), (25.0, 5.0)])
-            + _polyline([(5.0, -25.0), (5.0, -5.0), (25.0, -5.0)])
-        )
+        lines = [
+            (-20.0, 0.0, 0.0, 0.0),
+            *_polyline([(5.0, 25.0), (5.0, 5.0), (25.0, 5.0)]),
+            *_polyline([(5.0, -25.0), (5.0, -5.0), (25.0, -5.0)]),
+        ]
         rng = random.Random(8)
         for _ in range(10):
             index = _VertexIndex(0.5)
@@ -3759,7 +3792,7 @@ class PlanarReportOrderTests(unittest.TestCase):
             for flips in itertools.product((False, True), repeat=3):
                 given = [
                     (x2, y2, x1, y1) if flip else (x1, y1, x2, y2)
-                    for (x1, y1, x2, y2), flip in zip(order, flips)
+                    for (x1, y1, x2, y2), flip in zip(order, flips, strict=False)
                 ]
                 reports.add(find_planar_regions_report(frame, 0.5, 3.0, closures=given))
         self.assertEqual(len(reports), 1)
@@ -3790,7 +3823,7 @@ class PlanarTieRuleTests(unittest.TestCase):
     depending on how the hash order of the edge set happens to fall.
     """
 
-    COPIES = [(1000.0 * copy, 700.0 * (copy % 2)) for copy in range(8)]
+    COPIES: ClassVar[list] = [(1000.0 * copy, 700.0 * (copy % 2)) for copy in range(8)]
 
     def closures(self, scene, reach):
         segments = []
@@ -3871,7 +3904,8 @@ class PlanarTieRuleTests(unittest.TestCase):
         # gap in each. The longer piece of each pair is read first, so its end is the
         # first end of the opening, and the openings follow the longest piece first:
         # 50 (x 160), 45 (x 100) and 40 (x 40).
-        segments = _rect(0, 0, 200, 100) + [
+        segments = [
+            *_rect(0, 0, 200, 100),
             (40, 0, 40, 25),
             (40, 60, 40, 100),
             (100, 0, 100, 45),

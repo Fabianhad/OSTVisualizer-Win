@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Dict
+
 from ....application.interfaces.i_color_service import IColorService
 from .adapters.obj_writer import OBJMeshWriter
 from .base_exporter import BaseExporter
@@ -22,9 +22,9 @@ class OBJExporter(BaseExporter):
     def _write_output(
         self,
         output_path: str,
-        takeoffs_by_group: Dict,
-        materials_info: Dict,
-        bid_conditions: Dict,
+        takeoffs_by_group: dict,
+        materials_info: dict,
+        bid_conditions: dict,
         display_mode: str,
     ):
         base_name = Path(output_path).stem
@@ -36,16 +36,16 @@ class OBJExporter(BaseExporter):
             output_path, takeoffs_by_group, materials_info, bid_conditions, mtl_filename
         )
 
-    def _write_mtl_file(self, mtl_path: str, materials_info: Dict, display_mode: str):
+    def _write_mtl_file(self, mtl_path: str, materials_info: dict, display_mode: str):
         with open(mtl_path, "w") as mtl:
-            mtl.write(f"# Created by OST Visualizer\n")
+            mtl.write("# Created by OST Visualizer\n")
             mtl.write(f"# Display Mode: {display_mode}\n")
             mtl.write(f"# Materials: {len(materials_info)}\n\n")
-            for key, (
+            for (
                 material_name,
                 original_name,
                 hex_color,
-            ) in materials_info.items():
+            ) in materials_info.values():
                 mtl.write(f"newmtl {material_name}\n")
                 mtl.write(f"# {_comment_text(original_name)}\n")
                 r, g, b = self._color_service.hex_to_rgb(hex_color)
@@ -60,9 +60,9 @@ class OBJExporter(BaseExporter):
     def _write_obj_file(
         self,
         output_path: str,
-        takeoffs_by_group: Dict,
-        materials_info: Dict,
-        bid_conditions: Dict,
+        takeoffs_by_group: dict,
+        materials_info: dict,
+        bid_conditions: dict,
         mtl_filename: str,
     ):
         with open(output_path, "w") as f:
@@ -74,7 +74,7 @@ class OBJExporter(BaseExporter):
                 f.write(f"# {_comment_text(original_name)}\n")
                 f.write(f"g {material_name}\n")
                 f.write(f"usemtl {material_name}\n")
-                for takeoff, condition in pairs:
+                for takeoff, _condition in pairs:
                     if takeoff.is_negative:
                         continue
                     mesh_data = self._exported_mesh_for_takeoff(takeoff)

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List, Optional, Set
+
 from ...domain.entities.identity_refs import BidRef
 
 
@@ -20,75 +20,75 @@ class UIStateManager:
             display_mode_2d=config_model.display_mode_2d,
             grayscale_enabled=config_model.grayscale_enabled,
         )
-        self._selected_bid_ref: Optional[BidRef] = None
-        self._selected_bid_refs: List[BidRef] = []
-        self._selected_page_uids: List[str] = []
-        self._database_file_path: Optional[str] = None
-        self._selected_project_uid: Optional[str] = None
-        self._selected_project_uids: List[str] = []
-        self._selected_project_file_path: Optional[str] = None
-        self._active_page_uid: Optional[str] = None
-        self._place_condition_uid: Optional[str] = None
-        self._place_condition_uids: List[str] = []
-        self._highlighted_condition_uids: Set[str] = set()
+        self._selected_bid_ref: BidRef | None = None
+        self._selected_bid_refs: list[BidRef] = []
+        self._selected_page_uids: list[str] = []
+        self._database_file_path: str | None = None
+        self._selected_project_uid: str | None = None
+        self._selected_project_uids: list[str] = []
+        self._selected_project_file_path: str | None = None
+        self._active_page_uid: str | None = None
+        self._place_condition_uid: str | None = None
+        self._place_condition_uids: list[str] = []
+        self._highlighted_condition_uids: set[str] = set()
         self._selected_area_uid: str = ""
 
     @property
-    def selected_page_uids(self) -> List[str]:
+    def selected_page_uids(self) -> list[str]:
         return self._selected_page_uids[:]
 
     @property
-    def selected_file_path(self) -> Optional[str]:
+    def selected_file_path(self) -> str | None:
         if self._selected_bid_ref:
             return self._selected_bid_ref.file_path
         return self._database_file_path
 
     @property
-    def selected_project_uid(self) -> Optional[str]:
+    def selected_project_uid(self) -> str | None:
         return self._selected_project_uid
 
     @property
-    def selected_project_uids(self) -> List[str]:
+    def selected_project_uids(self) -> list[str]:
         return self._selected_project_uids[:]
 
     @property
-    def selected_project_file_path(self) -> Optional[str]:
+    def selected_project_file_path(self) -> str | None:
         return self._selected_project_file_path
 
-    def get_selected_bid_ref(self) -> Optional[BidRef]:
+    def get_selected_bid_ref(self) -> BidRef | None:
         return self._selected_bid_ref
 
-    def get_selected_bid_refs(self) -> List[BidRef]:
+    def get_selected_bid_refs(self) -> list[BidRef]:
         return self._selected_bid_refs[:]
 
     @property
-    def active_page_uid(self) -> Optional[str]:
+    def active_page_uid(self) -> str | None:
         return self._active_page_uid
 
     @active_page_uid.setter
-    def active_page_uid(self, value: Optional[str]) -> None:
+    def active_page_uid(self, value: str | None) -> None:
         self._active_page_uid = value
 
     @property
-    def place_condition_uid(self) -> Optional[str]:
+    def place_condition_uid(self) -> str | None:
         return self._place_condition_uid
 
     @place_condition_uid.setter
-    def place_condition_uid(self, value: Optional[str]) -> None:
+    def place_condition_uid(self, value: str | None) -> None:
         self._place_condition_uid = value
 
     @property
-    def place_condition_uids(self) -> List[str]:
+    def place_condition_uids(self) -> list[str]:
         return self._place_condition_uids[:]
 
-    def set_place_condition_uids(self, uids: List[str]) -> None:
+    def set_place_condition_uids(self, uids: list[str]) -> None:
         self._place_condition_uids = uids[:]
 
     @property
-    def highlighted_condition_uids(self) -> Set[str]:
+    def highlighted_condition_uids(self) -> set[str]:
         return set(self._highlighted_condition_uids)
 
-    def set_highlighted_conditions(self, uids: Set[str]) -> None:
+    def set_highlighted_conditions(self, uids: set[str]) -> None:
         self._highlighted_condition_uids = set(uids)
 
     @property
@@ -122,10 +122,10 @@ class UIStateManager:
         self._selected_area_uid = ""
         self.clear_place_condition()
 
-    def set_page_selection(self, page_uids: List[str]) -> None:
+    def set_page_selection(self, page_uids: list[str]) -> None:
         self._selected_page_uids = page_uids[:]
 
-    def set_bid_selection(self, bid_ref: Optional[BidRef]) -> None:
+    def set_bid_selection(self, bid_ref: BidRef | None) -> None:
         self._selected_bid_ref = bid_ref
         self._selected_bid_refs = [bid_ref] if bid_ref else []
         self._selected_project_uid = None
@@ -136,23 +136,23 @@ class UIStateManager:
         self._highlighted_condition_uids = set()
         self._selected_area_uid = ""
 
-    def set_bid_multi_selection(self, bid_refs: List[BidRef]) -> None:
+    def set_bid_multi_selection(self, bid_refs: list[BidRef]) -> None:
         self._selected_bid_refs = list(bid_refs)
 
     def set_project_multi_selection(
-        self, project_uids: List[str], file_path: Optional[str]
+        self, project_uids: list[str], file_path: str | None
     ) -> None:
         self._selected_project_uids = list(project_uids)
         self._selected_project_file_path = file_path if project_uids else None
 
-    def set_file_path(self, file_path: Optional[str]) -> None:
+    def set_file_path(self, file_path: str | None) -> None:
         if file_path and self._selected_bid_ref:
             self._selected_bid_ref = BidRef(
                 file_path=file_path, bid_uid=self._selected_bid_ref.bid_uid
             )
         self._database_file_path = file_path
 
-    def set_project_uid(self, project_uid: Optional[str]) -> None:
+    def set_project_uid(self, project_uid: str | None) -> None:
         self._selected_project_uid = project_uid
         self._selected_project_uids = [project_uid] if project_uid else []
         self._selected_project_file_path = (
@@ -160,7 +160,7 @@ class UIStateManager:
         )
 
     def set_database_selected(
-        self, selected: bool, file_path: Optional[str] = None
+        self, selected: bool, file_path: str | None = None
     ) -> None:
         if selected:
             self._selected_bid_ref = None

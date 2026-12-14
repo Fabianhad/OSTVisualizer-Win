@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import re
 import unittest
-from tests.paths import REPO_ROOT
+
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
     SQL_SERVER_ROOT as _environment_support_SQL_SERVER_ROOT,
 )

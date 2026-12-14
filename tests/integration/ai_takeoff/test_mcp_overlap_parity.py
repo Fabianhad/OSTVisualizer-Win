@@ -1,5 +1,7 @@
 import unittest
+
 from PySide6 import QtWidgets
+
 from tests.integration.ai_takeoff.access_app_support import run_in_access_child
 from tests.integration.ai_takeoff.mcp_overlap_support import (
     CLEAN_LINE_CONDITION_NAME,
@@ -97,7 +99,7 @@ class McpOverlapParityTests(unittest.TestCase):
         for name, (values, takeoffs, holes) in expected.items():
             other_values, other_takeoffs, other_holes = actual[name]
             padded = values + [0.0] * (3 - len(values))
-            for left, right in zip(padded, other_values):
+            for left, right in zip(padded, other_values, strict=False):
                 self.assertAlmostEqual(
                     left, right, delta=TOLERANCE, msg=f"{label} {name}"
                 )
@@ -127,7 +129,7 @@ class McpOverlapParityTests(unittest.TestCase):
             self.assertEqual(set(expected), set(by_hand))
             for name, (values, takeoffs, holes) in by_hand.items():
                 self.assertEqual(expected[name][1:], (takeoffs, holes), name)
-                for actual, wanted in zip(expected[name][0], values):
+                for actual, wanted in zip(expected[name][0], values, strict=False):
                     self.assertAlmostEqual(actual, wanted, delta=TOLERANCE, msg=name)
                 self.assertEqual(len(expected[name][0]), len(values), name)
             summarize = {
@@ -260,7 +262,7 @@ class McpOverlapParityTests(unittest.TestCase):
             )
             for output in outputs.values():
                 text = str(output)
-                self.assertNotIn("‮", text)
+                self.assertNotIn("\u202e", text)
 
     def test_coordinate_space_is_declared_and_the_two_servers_agree_on_it(self):
         if self.skip_body:
@@ -322,7 +324,7 @@ class McpOverlapParityTests(unittest.TestCase):
                 ),
             ):
                 self.assertEqual(
-                    output["coordinate_space"], {f: "pdf_pts_y_up" for f in fields}
+                    output["coordinate_space"], dict.fromkeys(fields, "pdf_pts_y_up")
                 )
             slab_takeoff = next(
                 r for r in takeoff_text["runs"] if r["text"]["value"] == "SLAB"
@@ -382,9 +384,12 @@ class McpOverlapParityTests(unittest.TestCase):
             ),
         )
         for label, boxes, size, rotated in cases:
-            with self.subTest(label=label), overlap_scenario(
-                self, page_boxes=boxes, page_size_pts=size
-            ) as scenario:
+            with (
+                self.subTest(label=label),
+                overlap_scenario(
+                    self, page_boxes=boxes, page_size_pts=size
+                ) as scenario,
+            ):
                 takeoff = scenario.takeoff("list_text", page_uid=scenario.page_uid)[
                     "data"
                 ]

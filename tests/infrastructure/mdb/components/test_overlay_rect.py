@@ -7,8 +7,8 @@ from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
     full_page_overlay_rect,
     overlay_path_storage_identity,
-    replacement_overlay_storage_values,
     parse_overlay_rect_storage,
+    replacement_overlay_storage_values,
     serialize_overlay_rect_storage,
 )
 
@@ -49,9 +49,11 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             ("0,0,inf,1920", "must be finite"),
             ("-inf,0,10,10", "must be finite"),
         ):
-            with self.subTest(stored_rect=stored_rect):
-                with self.assertRaisesRegex(ValueError, message + "$"):
-                    parse_overlay_rect_storage(stored_rect)
+            with (
+                self.subTest(stored_rect=stored_rect),
+                self.assertRaisesRegex(ValueError, message + "$"),
+            ):
+                parse_overlay_rect_storage(stored_rect)
 
     def test_serialized_rect_uses_six_decimals_and_rejects_invalid_geometry(self):
         self.assertEqual(
@@ -65,9 +67,8 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             (-1.103146, 2.5, 10.25, 20.5),
         )
         for rect in ((0, 0, -1, 5), (0, 0, 5, -1), (0, 0, float("nan"), 5), (0, 0, 5)):
-            with self.subTest(rect=rect):
-                with self.assertRaises(ValueError):
-                    serialize_overlay_rect_storage(rect)
+            with self.subTest(rect=rect), self.assertRaises(ValueError):
+                serialize_overlay_rect_storage(rect)
 
     def test_full_page_rect_spans_page_in_calibrated_units_and_rejects_bad_inputs(self):
         self.assertEqual(
@@ -82,9 +83,8 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             (42.0, -1.0, 0.125, 12.0),
             (float("inf"), 30.0, 0.125, 12.0),
         ):
-            with self.subTest(args=args):
-                with self.assertRaises(ValueError):
-                    full_page_overlay_rect(*args)
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                full_page_overlay_rect(*args)
 
 
 class OverlayStorageIdentityAndReplacementTests(unittest.TestCase):
@@ -120,9 +120,11 @@ class OverlayStorageIdentityAndReplacementTests(unittest.TestCase):
                 "Overlay calibration must contain finite positive values",
             ),
         ):
-            with self.subTest(args=args):
-                with self.assertRaisesRegex(ValueError, message + "$"):
-                    full_page_overlay_rect(*args)
+            with (
+                self.subTest(args=args),
+                self.assertRaisesRegex(ValueError, message + "$"),
+            ):
+                full_page_overlay_rect(*args)
 
     def test_replacement_values_for_a_new_overlay_reset_placement_and_keep_the_show_mode(
         self,
@@ -216,7 +218,7 @@ class OverlayDecimalPageSizeTests(unittest.TestCase):
 
         expected = "0.000000,0.000000,4032.000000,2880.000000"
         for width, height in (
-            (Decimal("42.0"), Decimal("30")),
+            (Decimal("42.0"), Decimal(30)),
             ("42", "30"),
             (42, 30),
         ):

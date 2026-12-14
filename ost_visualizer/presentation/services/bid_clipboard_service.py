@@ -1,4 +1,3 @@
-from typing import List
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.hierarchy_data import HierarchyData
 from ...domain.entities.identity_refs import BidRef
@@ -7,14 +6,14 @@ from ...domain.entities.project_constants import DELETED_BIDS_PROJECT_UID
 
 class BidClipboardService:
     def __init__(self) -> None:
-        self._bid_refs: List[BidRef] = []
+        self._bid_refs: list[BidRef] = []
         self._cut: bool = False
         self._ownership_revision: int = 0
 
-    def copy(self, bid_refs: List[BidRef]) -> None:
+    def copy(self, bid_refs: list[BidRef]) -> None:
         self._set_refs(bid_refs, cut=False)
 
-    def cut(self, bid_refs: List[BidRef]) -> None:
+    def cut(self, bid_refs: list[BidRef]) -> None:
         self._set_refs(bid_refs, cut=True)
 
     def clear(self) -> None:
@@ -64,7 +63,7 @@ class BidClipboardService:
         return self._cut
 
     @property
-    def bid_refs(self) -> List[BidRef]:
+    def bid_refs(self) -> list[BidRef]:
         return self._bid_refs[:]
 
     @property
@@ -83,7 +82,7 @@ class BidClipboardService:
         )
 
     @staticmethod
-    def refs_share_database(bid_refs: List[BidRef]) -> bool:
+    def refs_share_database(bid_refs: list[BidRef]) -> bool:
         if not bid_refs:
             return False
         file_path = bid_refs[0].file_path
@@ -92,7 +91,7 @@ class BidClipboardService:
             for ref in bid_refs
         )
 
-    def _set_refs(self, bid_refs: List[BidRef], cut: bool) -> None:
+    def _set_refs(self, bid_refs: list[BidRef], cut: bool) -> None:
         self._bid_refs = list(bid_refs)
         self._cut = bool(cut and self._bid_refs)
         self._ownership_revision += 1
@@ -100,7 +99,7 @@ class BidClipboardService:
     def complete_cut(
         self,
         ownership_revision: int,
-        moved_bid_refs: List[BidRef],
+        moved_bid_refs: list[BidRef],
     ) -> bool:
         if not self._cut or ownership_revision != self._ownership_revision:
             return False

@@ -21,10 +21,10 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
-from tools import check_ui_texts as ui_texts  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import check_ui_texts as ui_texts
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 PRESENTATION = REPO_ROOT / "ost_visualizer" / "presentation"
 TEXTS = PRESENTATION / "texts.py"
 SHARED_TEXTS = REPO_ROOT / "ost_visualizer" / "shared" / "texts.py"
@@ -311,8 +311,9 @@ def _structural_kinds(tree):
             and node.elts[0].value in ui_texts.MENU_ENTRY_KINDS
             and isinstance(node.elts[1], ast.Name)
         ):
-            yield node.elts[1].id, (
-                "menu" if node.elts[0].value == "cascade" else "action"
+            yield (
+                node.elts[1].id,
+                ("menu" if node.elts[0].value == "cascade" else "action"),
             )
         elif isinstance(node, ast.Dict) and any(
             isinstance(value, ast.List) and ui_texts._menu_entry_nodes(value)
@@ -506,11 +507,11 @@ def mechanical_problems(text):
         problems.append(REFRESH_PROBLEM)
     if LOG_HINT.search(text):
         problems.append(LOG_HINT_PROBLEM)
-    for word in re.findall(r"[A-Za-z][A-Za-z\-]*", text):
-        if word.lower() in BRITISH_SPELLINGS:
-            problems.append(
-                f"British spelling {word!r} (use {BRITISH_SPELLINGS[word.lower()]!r})"
-            )
+    problems.extend(
+        f"British spelling {word!r} (use {BRITISH_SPELLINGS[word.lower()]!r})"
+        for word in re.findall(r"[A-Za-z][A-Za-z\-]*", text)
+        if word.lower() in BRITISH_SPELLINGS
+    )
     for term, preferred in TERMS.items():
         match = re.search(rf"\b{term}\b", text, re.IGNORECASE)
         if match:
@@ -643,14 +644,18 @@ def check(texts=None, kinds=None):
                 problems = problems + label_problems(value)
             problems = problems + name_problems(name, value)
             if "_LOG_" in name:
-                for problem in mechanical_problems(value):
-                    if problem.startswith(LOG_TEXT_RULES):
-                        findings.append((name, value, problem))
+                findings.extend(
+                    (name, value, problem)
+                    for problem in mechanical_problems(value)
+                    if problem.startswith(LOG_TEXT_RULES)
+                )
                 continue
             if kind in ("label", None) and reads_as_sentence(value):
                 problems.append("sentence without a final period")
-            for problem in mechanical_problems(value) + problems:
-                findings.append((name, value, problem))
+            findings.extend(
+                (name, value, problem)
+                for problem in mechanical_problems(value) + problems
+            )
     return findings + ellipsis_problems(texts, kinds)
 
 

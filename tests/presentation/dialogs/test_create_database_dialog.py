@@ -5,6 +5,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete
+
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )

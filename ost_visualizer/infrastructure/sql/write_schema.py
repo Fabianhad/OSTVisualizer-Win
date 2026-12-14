@@ -1,10 +1,10 @@
 from __future__ import annotations
-from typing import Optional
-from ..database.schema_model import DatabaseSchemaModel, sql_server_type_for_access
-from .errors import sql_schema_mismatch
+
 from ...shared.texts import (
     WRITE_SCHEMA_MESSAGE_THE_CURRENT_SQL_SCHEMA_DOES_NOT,
 )
+from ..database.schema_model import DatabaseSchemaModel, sql_server_type_for_access
+from .errors import sql_schema_mismatch
 
 
 class CurrentSqlWriteSchema:
@@ -57,7 +57,7 @@ class CurrentSqlWriteSchema:
         table_name: str,
         column_name: str,
         default_sql: str,
-        alias: Optional[str] = None,
+        alias: str | None = None,
     ) -> str:
         del default_sql
         self.require_column(table_name, column_name)

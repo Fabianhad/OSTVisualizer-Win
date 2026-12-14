@@ -1,12 +1,13 @@
 import math
 import unittest
+from unittest.mock import patch
+
 import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.presentation.handlers import (
     plan_view_action_handler as handler_module,
 )
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from unittest.mock import patch
 
 
 class TextAnnotationHistoryTests(unittest.TestCase):
@@ -64,19 +65,28 @@ class TextAnnotationHistoryTests(unittest.TestCase):
                     original = data.annotations[0]
                     if kind == "text":
                         before, after = "Before", "After"
-                        value = lambda item: item.properties["Text"]
+
+                        def value(item):
+                            return item.properties["Text"]
+
                         handler.on_annotation_text_properties_flushed(
                             [("a1", "text", {"Text": before}, {"Text": after})]
                         )
                     elif kind == "style":
                         before, after = original.color, "#0000ff"
-                        value = lambda item: item.color
+
+                        def value(item):
+                            return item.color
+
                         handler.on_annotation_styles_flushed(
                             [("a1", "text", {"Color": before}, {"Color": after})]
                         )
                     else:
                         before, after = list(original.position), [10.015625, 10, 80, 24]
-                        value = lambda item: item.position
+
+                        def value(item):
+                            return item.position
+
                         if kind == "rotation":
                             after = [10, 10, 80, 24, math.pi / 3]
                             handler.on_group_rotation_flushed(
@@ -296,12 +306,14 @@ class DetachedTextHistoryTests(unittest.TestCase):
         f.refresh()
 
     def test_late_sql_text_completion_cannot_recreate_invalidated_history(self):
-        queue = lambda: self.window._queue_sql_annotation_properties(
-            self.fixture.bid_ref.file_path,
-            "annotation_text",
-            [("text", "text", {"Text": "Before"}, {"Text": "After"})],
-            lambda: None,
-        )
+        def queue():
+            return self.window._queue_sql_annotation_properties(
+                self.fixture.bid_ref.file_path,
+                "annotation_text",
+                [("text", "text", {"Text": "Before"}, {"Text": "After"})],
+                lambda: None,
+            )
+
         # Positive control: an undisturbed completion does record history.
         queue()
         self.write.queued_properties[-1][-1](TextAnnotationHistoryTests.committed())
@@ -643,7 +655,7 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
             maps = (
                 (
                     "annotations",
-                    tuple(zip(payload.annotation_source_uids, new_uids)),
+                    tuple(zip(payload.annotation_source_uids, new_uids, strict=False)),
                 ),
             )
         return action_fixtures.QueuedMutationResult(
@@ -838,7 +850,9 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
 
     def place_link_through_dialog(self, target):
         from types import SimpleNamespace
+
         from PySide6 import QtWidgets
+
         from ost_visualizer.presentation.windows.components import (
             window as window_module,
         )

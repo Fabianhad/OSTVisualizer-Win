@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
+
 from tests.helpers.import_workflow import FakeOspCab, hostile_cab_member_names
 
 

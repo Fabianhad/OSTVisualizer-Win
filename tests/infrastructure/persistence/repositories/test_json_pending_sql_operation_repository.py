@@ -6,20 +6,11 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
-    DurableOperationResult,
-    MutationOutcomeStatus,
-    PageSettingsPayload,
     PendingMutationState,
     PendingSqlOperationRecord,
-    PlanPropertyPayload,
-    ProjectImportPayload,
-    ProjectWritePayload,
-    QueuedMutationRequest,
-    QueuedMutationResult,
     ResourceRef,
 )
 from ost_visualizer.infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
@@ -280,18 +271,18 @@ class PendingSqlOperationRepositoryTests(unittest.TestCase):
 
 
 def _pending_record(**overrides):
-    values = dict(
-        database_id="database",
-        operation_id=str(uuid.UUID(int=1)),
-        mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
-        request_hash="a" * 64,
-        owning_surface="main-plan",
-        resources=(ResourceRef("takeoff", "10", 1),),
-        dependency_resources=(ResourceRef("takeoffs_collection", "1", 1),),
-        bid_uid=1,
-        page_uid="20",
-        state=PendingMutationState.UNCERTAIN,
-    )
+    values = {
+        "database_id": "database",
+        "operation_id": str(uuid.UUID(int=1)),
+        "mutation_type": CollaborationMutationType.PLAN_ITEMS_DELETE,
+        "request_hash": "a" * 64,
+        "owning_surface": "main-plan",
+        "resources": (ResourceRef("takeoff", "10", 1),),
+        "dependency_resources": (ResourceRef("takeoffs_collection", "1", 1),),
+        "bid_uid": 1,
+        "page_uid": "20",
+        "state": PendingMutationState.UNCERTAIN,
+    }
     values.update(overrides)
     return PendingSqlOperationRecord(**values)
 
@@ -475,12 +466,16 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             with patch.object(
                 Path, "replace", side_effect=PermissionError("rename blocked")
             ):
-                with self.assertLogs(repository.logger, level="ERROR"):
-                    with self.assertRaisesRegex(PermissionError, "rename blocked"):
-                        repository.save(newer)
-                with self.assertLogs(repository.logger, level="ERROR"):
-                    with self.assertRaises(PermissionError):
-                        repository.remove(original.operation_id)
+                with (
+                    self.assertLogs(repository.logger, level="ERROR"),
+                    self.assertRaisesRegex(PermissionError, "rename blocked"),
+                ):
+                    repository.save(newer)
+                with (
+                    self.assertLogs(repository.logger, level="ERROR"),
+                    self.assertRaises(PermissionError),
+                ):
+                    repository.remove(original.operation_id)
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(repository.list_all(), (original,))
             self.assertEqual(
@@ -499,10 +494,12 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             path, repository = self._repository(directory)
             repository.save(original)
             before = path.read_bytes()
-            with patch("os.fsync", side_effect=OSError(28, "No space left on device")):
-                with self.assertLogs(repository.logger, level="ERROR"):
-                    with self.assertRaises(OSError):
-                        repository.save(newer)
+            with (
+                patch("os.fsync", side_effect=OSError(28, "No space left on device")),
+                self.assertLogs(repository.logger, level="ERROR"),
+                self.assertRaises(OSError),
+            ):
+                repository.save(newer)
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(
                 [item.name for item in Path(directory).iterdir()], [path.name]

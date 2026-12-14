@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+
 from ...domain.entities.license import LicenseStatus
 
 
@@ -22,5 +22,5 @@ class LicenseOperationResultDto:
     success: bool
     operation_status: LicenseOperationStatus
     message: str
-    license_status: Optional[LicenseStatus] = None
-    error_code: Optional[int] = None
+    license_status: LicenseStatus | None = None
+    error_code: int | None = None

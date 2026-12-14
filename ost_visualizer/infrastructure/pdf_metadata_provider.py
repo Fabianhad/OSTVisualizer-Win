@@ -3,15 +3,16 @@ import logging
 import os
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Optional
+
 from ..application.dtos.pdf_metadata_dtos import (
     PdfPageInfoDto,
     PdfTextRunDto,
     PdfVectorSegmentDto,
 )
 
-_FileSignature = Optional[tuple[int, int]]
+_FileSignature = tuple[int, int] | None
 _MetadataCacheKey = tuple[str, _FileSignature, int]
 
 
@@ -33,11 +34,11 @@ class NativePdfMetadataProvider:
         self._page_info_cache: OrderedDict[_MetadataCacheKey, PdfPageInfoDto] = (
             OrderedDict()
         )
-        self._text_runs_cache: OrderedDict[_MetadataCacheKey, List[PdfTextRunDto]] = (
+        self._text_runs_cache: OrderedDict[_MetadataCacheKey, list[PdfTextRunDto]] = (
             OrderedDict()
         )
         self._segments_cache: OrderedDict[
-            _MetadataCacheKey, List[PdfVectorSegmentDto]
+            _MetadataCacheKey, list[PdfVectorSegmentDto]
         ] = OrderedDict()
 
     @staticmethod
@@ -103,7 +104,7 @@ class NativePdfMetadataProvider:
             self._store_lru(self._page_info_cache, key, info)
         return info
 
-    def get_text_runs(self, file_path: str, page_index: int) -> List[PdfTextRunDto]:
+    def get_text_runs(self, file_path: str, page_index: int) -> list[PdfTextRunDto]:
         key = self._cache_key(file_path, page_index)
         clean_path, _file_signature, clean_page_index = key
         with self._lock:
@@ -118,7 +119,7 @@ class NativePdfMetadataProvider:
 
     def get_vector_segments(
         self, file_path: str, page_index: int
-    ) -> List[PdfVectorSegmentDto]:
+    ) -> list[PdfVectorSegmentDto]:
         key = self._cache_key(file_path, page_index)
         clean_path, _file_signature, clean_page_index = key
         with self._lock:
@@ -168,7 +169,7 @@ class NativePdfMetadataProvider:
             if opened:
                 renderer.close()
 
-    def _read_text_runs(self, file_path: str, page_index: int) -> List[PdfTextRunDto]:
+    def _read_text_runs(self, file_path: str, page_index: int) -> list[PdfTextRunDto]:
         path = Path(file_path)
         if not file_path or path.suffix.lower() != ".pdf":
             return []
@@ -182,7 +183,7 @@ class NativePdfMetadataProvider:
                 return []
             clean_index = self._clean_page_index(page_index, int(renderer.page_count()))
             origin_x, origin_y = self._visible_origin(file_path, clean_index)
-            runs: List[PdfTextRunDto] = []
+            runs: list[PdfTextRunDto] = []
             for native_run in renderer.extract_text_runs(clean_index):
                 try:
                     runs.append(
@@ -206,7 +207,7 @@ class NativePdfMetadataProvider:
 
     def _read_vector_segments(
         self, file_path: str, page_index: int
-    ) -> List[PdfVectorSegmentDto]:
+    ) -> list[PdfVectorSegmentDto]:
         path = Path(file_path)
         if not file_path or path.suffix.lower() != ".pdf":
             return []
@@ -220,7 +221,7 @@ class NativePdfMetadataProvider:
                 return []
             clean_index = self._clean_page_index(page_index, int(renderer.page_count()))
             origin_x, origin_y = self._visible_origin(file_path, clean_index)
-            segments: List[PdfVectorSegmentDto] = []
+            segments: list[PdfVectorSegmentDto] = []
             for x1, y1, x2, y2 in renderer.extract_path_segments(clean_index):
                 segments.append(
                     PdfVectorSegmentDto(

@@ -13,7 +13,10 @@ class DialogLifecycleTests(unittest.TestCase):
     def test_event_coordinator_cleanup_releases_event_bus_reference(self):
         event_bus = _dialog_lifecycle_support_FakeEventBus()
         coordinator = EventCoordinator(event_bus)
-        callback = lambda **_: None
+
+        def callback(**_):
+            return None
+
         coordinator.register(AppEvents.LICENSE_STATUS_CHANGED, callback)
         coordinator.cleanup()
         coordinator.cleanup()
@@ -33,8 +36,13 @@ class DialogLifecycleTests(unittest.TestCase):
 
         event_bus = FailingEventBus()
         coordinator = EventCoordinator(event_bus)
-        first = lambda **_: None
-        second = lambda **_: None
+
+        def first(**_):
+            return None
+
+        def second(**_):
+            return None
+
         coordinator.register(AppEvents.LICENSE_STATUS_CHANGED, first)
         coordinator.register(AppEvents.FILE_OPENED, second)
         with self.assertRaisesRegex(RuntimeError, "unsubscribe failed"):
@@ -60,8 +68,13 @@ class DialogLifecycleTests(unittest.TestCase):
 
         event_bus = FailingEventBus()
         coordinator = EventCoordinator(event_bus)
-        first = lambda **_: None
-        second = lambda **_: None
+
+        def first(**_):
+            return None
+
+        def second(**_):
+            return None
+
         coordinator.register(AppEvents.LICENSE_STATUS_CHANGED, first)
         coordinator.register(AppEvents.FILE_OPENED, second)
         with self.assertRaises(ExceptionGroup) as captured:
@@ -108,8 +121,13 @@ class DialogLifecycleTests(unittest.TestCase):
         event_bus = TransientEventBus()
         coordinator = EventCoordinator(event_bus)
         delivered = []
-        first = lambda: delivered.append("first")
-        second = lambda: delivered.append("second")
+
+        def first():
+            return delivered.append("first")
+
+        def second():
+            return delivered.append("second")
+
         coordinator.register(AppEvents.LICENSE_STATUS_CHANGED, first)
         coordinator.register(AppEvents.FILE_OPENED, second)
         with self.assertRaises(ExceptionGroup):
@@ -137,8 +155,13 @@ class DialogLifecycleTests(unittest.TestCase):
 
         event_bus = FlakyEventBus()
         coordinator = EventCoordinator(event_bus)
-        first = lambda **_: None
-        second = lambda **_: None
+
+        def first(**_):
+            return None
+
+        def second(**_):
+            return None
+
         coordinator.register(AppEvents.LICENSE_STATUS_CHANGED, first)
         coordinator.register(AppEvents.FILE_OPENED, second)
         with self.assertRaisesRegex(RuntimeError, "flaky"):
@@ -160,9 +183,16 @@ class DialogLifecycleTests(unittest.TestCase):
     def test_event_coordinator_register_many_accepts_dict_and_pairs_in_order(self):
         event_bus = _dialog_lifecycle_support_FakeEventBus()
         coordinator = EventCoordinator(event_bus)
-        first = lambda **_: None
-        second = lambda **_: None
-        third = lambda **_: None
+
+        def first(**_):
+            return None
+
+        def second(**_):
+            return None
+
+        def third(**_):
+            return None
+
         coordinator.register_many({AppEvents.LICENSE_STATUS_CHANGED: first})
         coordinator.register_many(
             [(AppEvents.FILE_OPENED, second), (AppEvents.FILE_OPENED, third)]

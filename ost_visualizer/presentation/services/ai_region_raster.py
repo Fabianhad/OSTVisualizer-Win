@@ -1,6 +1,7 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+
 from PySide6.QtCore import QLineF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
@@ -9,12 +10,12 @@ RASTER_MAX_PX_PER_PT = 4.0
 LINE_BATCH = 256
 SIMPLIFY_TOLERANCE_PX = 0.75
 _FREE = 255
-Point = Tuple[float, float]
+Point = tuple[float, float]
 
 
 @dataclass(frozen=True)
 class RasterRegion:
-    ring: Tuple[Point, ...]
+    ring: tuple[Point, ...]
     leak: bool
     width_px: int
     height_px: int
@@ -22,11 +23,11 @@ class RasterRegion:
 
 
 def raster_fill_region(
-    segments: Sequence[Tuple[float, float, float, float]],
-    bbox: Tuple[float, float, float, float],
+    segments: Sequence[tuple[float, float, float, float]],
+    bbox: tuple[float, float, float, float],
     seed: Point,
     pen_width_pts: float,
-) -> Optional[RasterRegion]:
+) -> RasterRegion | None:
     left, top, right, bottom = (float(value) for value in bbox)
     if not (left < seed[0] < right and top < seed[1] < bottom):
         return None
@@ -117,8 +118,8 @@ def _flood(mask: bytes, width: int, height: int, stride: int, sx: int, sy: int):
     return filled, leak
 
 
-def _outer_boundary(filled: bytearray, width: int, height: int) -> List[Point]:
-    outgoing: Dict[Tuple[int, int], List[Tuple[int, int]]] = {}
+def _outer_boundary(filled: bytearray, width: int, height: int) -> list[Point]:
+    outgoing: dict[tuple[int, int], list[tuple[int, int]]] = {}
 
     def add(start, end):
         outgoing.setdefault(start, []).append(end)
@@ -137,7 +138,7 @@ def _outer_boundary(filled: bytearray, width: int, height: int) -> List[Point]:
             if px == 0 or not filled[row + px - 1]:
                 add((px, y + 1), (px, y))
             x = filled.find(1, x + 1, row + width)
-    best: List[Point] = []
+    best: list[Point] = []
     while outgoing:
         start = next(iter(outgoing))
         loop = [start]
@@ -166,7 +167,7 @@ def _perpendicular_distance(point: Point, a: Point, b: Point) -> float:
     return abs(dx * (a[1] - point[1]) - dy * (a[0] - point[0])) / length
 
 
-def _simplify(points: List[Point], tolerance: float) -> List[Point]:
+def _simplify(points: list[Point], tolerance: float) -> list[Point]:
     keep = [False] * len(points)
     keep[0] = keep[-1] = True
     stack = [(0, len(points) - 1)]
@@ -184,17 +185,17 @@ def _simplify(points: List[Point], tolerance: float) -> List[Point]:
             keep[index] = True
             stack.append((first, index))
             stack.append((index, last))
-    return [point for point, flag in zip(points, keep) if flag]
+    return [point for point, flag in zip(points, keep, strict=False) if flag]
 
 
-def _simplify_ring(ring: List[Point], tolerance: float) -> List[Point]:
+def _simplify_ring(ring: list[Point], tolerance: float) -> list[Point]:
     far = max(range(len(ring)), key=lambda index: math.dist(ring[0], ring[index]))
     first = _simplify(ring[: far + 1], tolerance)
     second = _simplify(ring[far:] + ring[:1], tolerance)
     return first[:-1] + second[:-1]
 
 
-def _offset_ring(ring: List[Point], distance: float) -> List[Point]:
+def _offset_ring(ring: list[Point], distance: float) -> list[Point]:
     count = len(ring)
     signed = sum(
         ring[i][0] * ring[(i + 1) % count][1] - ring[(i + 1) % count][0] * ring[i][1]

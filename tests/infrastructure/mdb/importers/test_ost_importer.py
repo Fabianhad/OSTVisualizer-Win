@@ -4,50 +4,32 @@ import sqlite3
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-from collections import namedtuple
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
-import pyodbc
+from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ResourceRef,
 )
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.infrastructure.mdb.components.import_operations import (
-    ImportOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
 from ost_visualizer.infrastructure.mdb.importers import (
     ost_importer as ost_importer_module,
 )
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
-    RAW_BID_RELATIONSHIPS,
-    prepare_raw_bid_data_for_export,
     validate_raw_bid_integrity,
-)
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    UnsupportedMdbSchemaError,
-)
-from tests.helpers.mdb.import_export_support import (
-    _CapturingImportWriter as _import_export_support__CapturingImportWriter,
-    _Rows as _import_export_support__Rows,
-    _SqliteConnection as _import_export_support__SqliteConnection,
-    _SqliteCursor as _import_export_support__SqliteCursor,
-    _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
-    _SqliteSchema as _import_export_support__SqliteSchema,
-    _create_import_schema as _import_export_support__create_import_schema,
-    _named_row as _import_export_support__named_row,
-    _orphan_named_view_hotlink_xml as _import_export_support__orphan_named_view_hotlink_xml,
 )
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+)
+from tests.helpers.mdb.import_export_support import (
+    _CapturingImportWriter as _import_export_support__CapturingImportWriter,
+    _create_import_schema as _import_export_support__create_import_schema,
+    _orphan_named_view_hotlink_xml as _import_export_support__orphan_named_view_hotlink_xml,
+    _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
 )
 
 
@@ -66,8 +48,8 @@ class OstImporterRelationshipTests(unittest.TestCase):
     def _mutation_recorder():
         records = []
         recorder = SimpleNamespace(
-            record=lambda resource, operation, *, changed_fields=(), payload="": records.append(
-                (resource, operation)
+            record=lambda resource, operation, *, changed_fields=(), payload="": (
+                records.append((resource, operation))
             )
         )
         return recorder, records
@@ -176,13 +158,15 @@ class OstImporterRelationshipTests(unittest.TestCase):
             with self.subTest(value=value):
                 importer, _calls = self._mutation_importer(value)
                 recorder, records = self._mutation_recorder()
-                with patch.object(
-                    importer, "_validated_raw_data", return_value=raw_data
+                with (
+                    patch.object(
+                        importer, "_validated_raw_data", return_value=raw_data
+                    ),
+                    self.assertRaisesRegex(RuntimeError, message),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, message):
-                        importer.import_ost_mutation(
-                            "source.ost", "database", "9", recorder
-                        )
+                    importer.import_ost_mutation(
+                        "source.ost", "database", "9", recorder
+                    )
                 self.assertEqual(records, [])
 
     def test_ost_import_restores_database_column_name_for_copy_timestamp(self):
@@ -207,12 +191,14 @@ class OstImporterRelationshipTests(unittest.TestCase):
                 self.assertFalse(
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
-            with self.assertRaises(ValueError) as caught:
-                with self.assertLogs(
+            with (
+                self.assertRaises(ValueError) as caught,
+                self.assertLogs(
                     "ost_visualizer.infrastructure.mdb.importers.ost_importer",
                     level="ERROR",
-                ) as logs:
-                    OstImporter(writer)._parse_ost_xml(str(ost_path))
+                ) as logs,
+            ):
+                OstImporter(writer)._parse_ost_xml(str(ost_path))
             self.assertEqual(
                 str(caught.exception), OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID
             )
@@ -715,8 +701,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
         for table, geometry in expected_geometry.items():
             with self.subTest(table=table):
                 row = connection.execute(
-                    f"SELECT BidTakeoffFromUID, BidTakeoffToUID, Position "
-                    f"FROM {table}"
+                    f"SELECT BidTakeoffFromUID, BidTakeoffToUID, Position FROM {table}"
                 ).fetchone()
                 self.assertEqual(row, (None, None, geometry))
         warning = logs.output[0]
@@ -1043,9 +1028,10 @@ class OstImporterRelationshipTests(unittest.TestCase):
 
     def test_ost_import_drops_only_stale_named_views_and_their_hotlinks(self):
         for bid_uid in ("1", "2"):
-            with self.subTest(
-                bid_uid=bid_uid
-            ), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(bid_uid=bid_uid),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
                 root = ET.fromstring(
                     _import_export_support__orphan_named_view_hotlink_xml()
                 )
@@ -1112,9 +1098,10 @@ class OstImporterRelationshipTests(unittest.TestCase):
         self,
     ):
         for invalid_attributes in ({"BidUID": "2"}, {"UID": "30"}, {"UID": "bad"}):
-            with self.subTest(
-                attributes=invalid_attributes
-            ), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(attributes=invalid_attributes),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
                 root = ET.fromstring(
                     _import_export_support__orphan_named_view_hotlink_xml()
                 )
@@ -1335,9 +1322,11 @@ class OstImporterRelationshipTests(unittest.TestCase):
         self.assertEqual(len(raw_data.bid_tables["BidHotLinks"]), 1)
 
     def test_page_selection_references_map_only_known_non_zero_pages(self):
-        remap = lambda value, page_map: OstImporter(None)._remap_uid_value(
-            "BidPageSelectedUID", value, {}, page_map, {}, {}, {}, {}
-        )
+        def remap(value, page_map):
+            return OstImporter(None)._remap_uid_value(
+                "BidPageSelectedUID", value, {}, page_map, {}, {}, {}, {}
+            )
+
         pages = {"": "5", "0": "6", "7": "17"}
         self.assertEqual(remap("7", pages), "17")
         self.assertEqual(remap(" 7 ", pages), "17")
@@ -2022,8 +2011,10 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Skipping 1 invalid takeoff(s) during OST import; missing-parent "
-                "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID"
+                (
+                    "Skipping 1 invalid takeoff(s) during OST import; missing-parent "
+                    "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID"
+                )
             ],
         )
         with self.assertLogs(_OST_LOGGER, level="WARNING") as logs:
@@ -2031,10 +2022,12 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Skipping 2 invalid takeoff(s) during OST import; missing-parent "
-                "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID; "
-                "skipped dependent descendants: "
-                "BidTakeoffs.UID=33 ParentUID=32 missing BidTakeoffs.UID"
+                (
+                    "Skipping 2 invalid takeoff(s) during OST import; missing-parent "
+                    "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID; "
+                    "skipped dependent descendants: "
+                    "BidTakeoffs.UID=33 ParentUID=32 missing BidTakeoffs.UID"
+                )
             ],
         )
 
@@ -2059,12 +2052,14 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             ),
         ):
             with self.subTest(case=label):
-                with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
-                    with self.assertRaisesRegex(
+                with (
+                    self.assertLogs(_OST_LOGGER, level="ERROR") as logs,
+                    self.assertRaisesRegex(
                         ValueError,
                         "^The imported project contains invalid references[.]$",
-                    ):
-                        self._validated(xml(attributes))
+                    ),
+                ):
+                    self._validated(xml(attributes))
                 self.assertEqual(len(logs.records), 1)
                 self.assertIn(diagnostic, logs.records[0].getMessage())
 
@@ -2116,15 +2111,19 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
             (
                 "selected page",
                 selected,
-                "Cleared 1 missing selected-page reference(s) during OST import: "
-                "BidSettings.UID=30 BidPageSelectedUID=999 missing BidPages.UID",
+                (
+                    "Cleared 1 missing selected-page reference(s) during OST import: "
+                    "BidSettings.UID=30 BidPageSelectedUID=999 missing BidPages.UID"
+                ),
             ),
             (
                 "annotation attachment",
                 attachment,
-                "Cleared 1 missing annotation takeoff attachment reference(s) "
-                "during OST import: "
-                "BidDimensions.UID=31 BidTakeoffFromUID=901 missing BidTakeoffs.UID",
+                (
+                    "Cleared 1 missing annotation takeoff attachment reference(s) "
+                    "during OST import: "
+                    "BidDimensions.UID=31 BidTakeoffFromUID=901 missing BidTakeoffs.UID"
+                ),
             ),
         ):
             with self.subTest(case=label):
@@ -2240,19 +2239,23 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
             '<BidNamedView UID="32" BidUID="2" BidPageUID="20"/>'
             "</BidNamedViews></Bid></XML_ROOT>"
         )
-        with self.assertLogs(_OST_LOGGER, level="DEBUG") as logs:
-            with self.assertRaisesRegex(
+        with (
+            self.assertLogs(_OST_LOGGER, level="DEBUG") as logs,
+            self.assertRaisesRegex(
                 ValueError, "^The imported project contains invalid references[.]$"
-            ):
-                self._validated(xml)
+            ),
+        ):
+            self._validated(xml)
         self.assertEqual(
             [(record.levelno, record.getMessage()) for record in logs.records],
             [
                 (
                     logging.ERROR,
-                    "Rejecting OST import because it contains invalid database "
-                    "references: BidNamedViews.UID=32 BidUID=2 missing Bids.UID; "
-                    "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID",
+                    (
+                        "Rejecting OST import because it contains invalid database "
+                        "references: BidNamedViews.UID=32 BidUID=2 missing Bids.UID; "
+                        "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID"
+                    ),
                 )
             ],
         )
@@ -2269,12 +2272,14 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
                     f'<BidNamedView UID="30" BidUID="1" BidPageUID="{value}"/>'
                     "</BidNamedViews></Bid></XML_ROOT>"
                 )
-                with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
-                    with self.assertRaisesRegex(
+                with (
+                    self.assertLogs(_OST_LOGGER, level="ERROR") as logs,
+                    self.assertRaisesRegex(
                         ValueError,
                         "^The imported project contains invalid references[.]$",
-                    ):
-                        self._validated(xml)
+                    ),
+                ):
+                    self._validated(xml)
                 self.assertIn(
                     f"BidNamedViews.UID=30 BidPageUID={value} missing BidPages.UID",
                     logs.records[0].getMessage(),
@@ -2371,9 +2376,11 @@ class OstImporterStaleNamedViewCountAndMissingPageTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Discarded 1 stale Named View(s) and 2 dependent Hot Link(s) during "
-                "OST import for Bid 1; absent Page references: "
-                "BidNamedViews.UID=30 BidPageUID=99 missing BidPages.UID"
+                (
+                    "Discarded 1 stale Named View(s) and 2 dependent Hot Link(s) during "
+                    "OST import for Bid 1; absent Page references: "
+                    "BidNamedViews.UID=30 BidPageUID=99 missing BidPages.UID"
+                )
             ],
         )
         self.assertEqual(
@@ -2411,9 +2418,11 @@ class OstImporterStaleNamedViewCountAndMissingPageTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Discarded 1 stale Named View(s) and 0 dependent Hot Link(s) during "
-                "OST import for Bid 1; absent Page references: "
-                "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID"
+                (
+                    "Discarded 1 stale Named View(s) and 0 dependent Hot Link(s) during "
+                    "OST import for Bid 1; absent Page references: "
+                    "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID"
+                )
             ],
         )
         self.assertEqual(
@@ -2462,11 +2471,13 @@ class OstImportResultTests(unittest.TestCase):
         return result
 
     def _queued_message(self, xml):
-        with self.assertRaises(Exception) as caught:
-            with self.assertLogs(_OST_LOGGER, level="ERROR"):
-                OstImporter(_RecordingImportWriter()).import_ost_mutation(
-                    self._write(xml), "database", "9", _bare_recorder()[0]
-                )
+        with (
+            self.assertRaises(Exception) as caught,
+            self.assertLogs(_OST_LOGGER, level="ERROR"),
+        ):
+            OstImporter(_RecordingImportWriter()).import_ost_mutation(
+                self._write(xml), "database", "9", _bare_recorder()[0]
+            )
         return str(caught.exception)
 
     def test_each_refusal_has_its_status_and_the_queued_import_sentence(self):

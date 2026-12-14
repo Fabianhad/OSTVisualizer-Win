@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.infrastructure.mdb.reference_validation import (
     UID_NULL_VALUES,
     is_present_uid,

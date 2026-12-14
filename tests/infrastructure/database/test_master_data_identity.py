@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.infrastructure.database.master_data_identity import (
     AmbiguousMasterDataIdentityError,
     DuplicateMasterDataUidError,

@@ -1,32 +1,27 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
-from typing import Optional
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.export_dto import (
     ExportErrorCode,
     ExportProgressCallback,
-    ExportRequestDto,
     ExportResultDto,
 )
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.presentation.visualization.exporters import osp_exporter
 from ost_visualizer.presentation.visualization.exporters.osp_exporter import OspExporter
-import os
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.export_dto import (
-    ExportProgressCallback,
-    ExportResultDto,
-)
-from ost_visualizer.presentation.visualization.exporters import (
-    osp_exporter as osp_exporter_module,
-)
 from ost_visualizer.presentation.texts import (
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING,
     OSP_EXPORTER_MESSAGE_CANNOT_EXPORT_OSP_BECAUSE_REFERENCED_DRAWING_AND_MORE,
+)
+from ost_visualizer.presentation.visualization.exporters import (
+    osp_exporter as osp_exporter_module,
 )
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
@@ -403,9 +398,11 @@ class OspExporterProgressTests(unittest.TestCase):
         member = exporter._collision_package_image_member_path(
             "c:\\a\\plan.pdf", "plan.pdf", "p-1"
         )
-        digest = hashlib.sha1(b"c:\\a\\plan.pdf").hexdigest()[:16]
+        digest = hashlib.sha1(b"c:\\a\\plan.pdf", usedforsecurity=False).hexdigest()[
+            :16
+        ]
         self.assertEqual(member, f"TempImages!.tmp\\p_1_{digest}_plan.pdf")
-        key_digest = hashlib.sha1(b"k").hexdigest()[:16]
+        key_digest = hashlib.sha1(b"k", usedforsecurity=False).hexdigest()[:16]
         self.assertEqual(
             exporter._collision_package_image_member_path("k", "x.pdf", ""),
             f"TempImages!.tmp\\page_{key_digest}_x.pdf",
@@ -511,7 +508,7 @@ class OspExporterProgressTests(unittest.TestCase):
                 self,
                 _raw_data,
                 output_path,
-                on_progress: Optional[ExportProgressCallback] = None,
+                on_progress: ExportProgressCallback | None = None,
             ):
                 Path(output_path).write_text("ost", encoding="utf-8")
                 return ExportResultDto(success=True, format_name="OST")
@@ -530,10 +527,12 @@ class OspExporterProgressTests(unittest.TestCase):
             original_create_cab = osp_exporter.ost_cab.create_cab_with_names
             try:
                 osp_exporter.ost_cab.create_cab_with_names = (
-                    lambda source_files, archive_names, output_file: cab_calls.append(
-                        (list(source_files), list(archive_names), output_file)
+                    lambda source_files, archive_names, output_file: (
+                        cab_calls.append(
+                            (list(source_files), list(archive_names), output_file)
+                        )
+                        or True
                     )
-                    or True
                 )
                 exporter = self._make_osp_exporter(
                     lambda uom_service: FakeOstExporter(uom_service)
@@ -567,7 +566,7 @@ class OspExporterProgressTests(unittest.TestCase):
 
     def test_osp_export_preserves_database_image_paths_in_embedded_ost(self):
         class FakeOstExporter:
-            captured_rows = []
+            captured_rows: ClassVar[list] = []
 
             def __init__(self, _uom_service):
                 pass
@@ -576,7 +575,7 @@ class OspExporterProgressTests(unittest.TestCase):
                 self,
                 raw_data,
                 output_path,
-                on_progress: Optional[ExportProgressCallback] = None,
+                on_progress: ExportProgressCallback | None = None,
             ):
                 self.captured_rows = [
                     dict(row) for row in raw_data.bid_tables.get("BidPages", [])
@@ -778,15 +777,17 @@ class OspExporterProgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "existing.osp"
             output.write_bytes(b"existing archive")
-            with patch.object(
-                osp_exporter.ost_cab,
-                "create_cab_with_names",
-                side_effect=OSError("cab exploded"),
+            with (
+                patch.object(
+                    osp_exporter.ost_cab,
+                    "create_cab_with_names",
+                    side_effect=OSError("cab exploded"),
+                ),
+                self.assertLogs(osp_exporter.logger.name, "ERROR"),
             ):
-                with self.assertLogs(osp_exporter.logger.name, "ERROR"):
-                    result = self._make_osp_exporter(
-                        lambda _uom_service: self._OkOstExporter()
-                    ).export(RawBidData(), str(output))
+                result = self._make_osp_exporter(
+                    lambda _uom_service: self._OkOstExporter()
+                ).export(RawBidData(), str(output))
             self.assertEqual(output.read_bytes(), b"existing archive")
             self.assertEqual(os.listdir(tmp), ["existing.osp"])
         self.assertFalse(result.success)
@@ -858,7 +859,7 @@ class OspExporterProgressTests(unittest.TestCase):
             )
             expected = {
                 f"TempImages!.tmp\\page_"
-                f"{hashlib.sha1(str(path.resolve()).casefold().encode()).hexdigest()[:16]}"
+                f"{hashlib.sha1(str(path.resolve()).casefold().encode(), usedforsecurity=False).hexdigest()[:16]}"
                 f"_sheet.pdf": str(path.resolve())
                 for path in (first, second)
             }
@@ -879,7 +880,7 @@ class PresentationImportExportWorkflowTests(unittest.TestCase):
                 self,
                 raw_data,
                 output_path,
-                on_progress: Optional[ExportProgressCallback] = None,
+                on_progress: ExportProgressCallback | None = None,
             ):
                 CapturingOstExporter.captured_raw_data = raw_data
                 Path(output_path).write_text("<XML_ROOT />", encoding="utf-8")
@@ -919,10 +920,12 @@ class PresentationImportExportWorkflowTests(unittest.TestCase):
             original_create_cab = osp_exporter_module.ost_cab.create_cab_with_names
             try:
                 osp_exporter_module.ost_cab.create_cab_with_names = (
-                    lambda source_files, archive_names, output_file: cab_calls.append(
-                        (list(source_files), list(archive_names), output_file)
+                    lambda source_files, archive_names, output_file: (
+                        cab_calls.append(
+                            (list(source_files), list(archive_names), output_file)
+                        )
+                        or True
                     )
-                    or True
                 )
                 exporter = OspExporter(
                     SimpleNamespace(),
@@ -958,7 +961,7 @@ class PresentationImportExportWorkflowTests(unittest.TestCase):
         self.assertEqual(len(image_archive_names), 2)
         self.assertEqual(len(set(image_archive_names)), 2)
         self.assertCountEqual(image_archive_names, page_paths)
-        archive_sources = dict(zip(cab_calls[0][1], cab_calls[0][0]))
+        archive_sources = dict(zip(cab_calls[0][1], cab_calls[0][0], strict=False))
         self.assertEqual(archive_sources[page_paths[0]], str(first.resolve()))
         self.assertEqual(archive_sources[page_paths[1]], str(second.resolve()))
         self.assertEqual(

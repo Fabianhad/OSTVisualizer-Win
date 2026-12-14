@@ -9,8 +9,10 @@ import traceback
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+
 from PySide6 import QtWidgets
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
 from .application.dtos.file_import_args import (
     ParsedProjectFileArg,
     ProjectFileArgs,
@@ -40,16 +42,20 @@ def _bootstrap_logging() -> logging.Logger:
     return LoggerFactory.get_logger("ost_visualizer.bootstrap")
 
 
+def _open_crash_log(log_dir: Path):
+    return open(
+        log_dir / _CRASH_LOG_FILE,
+        mode="a",
+        encoding="utf-8",
+        buffering=1,
+    )
+
+
 def _enable_faulthandler(log_dir: Path, logger: logging.Logger) -> None:
     global _crash_log_stream
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        _crash_log_stream = open(
-            log_dir / _CRASH_LOG_FILE,
-            mode="a",
-            encoding="utf-8",
-            buffering=1,
-        )
+        _crash_log_stream = _open_crash_log(log_dir)
         faulthandler.enable(file=_crash_log_stream, all_threads=True)
     except (OSError, RuntimeError):
         logger.exception("Failed to enable faulthandler")

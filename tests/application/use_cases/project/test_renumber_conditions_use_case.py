@@ -1,6 +1,7 @@
 import logging
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.interfaces.i_mdb_writer import IMdbWriter
 from ost_visualizer.application.use_cases.project.renumber_conditions_use_case import (
     RenumberConditionsUseCase,
@@ -24,8 +25,10 @@ class RenumberConditionsUseCaseExecuteTests(unittest.TestCase):
         self.assertEqual(
             logs.output,
             [
-                "WARNING:test.renumber_conditions:"
-                "Duplicate condition IDs passed to renumber"
+                (
+                    "WARNING:test.renumber_conditions:"
+                    "Duplicate condition IDs passed to renumber"
+                )
             ],
         )
         writer.renumber_conditions.assert_not_called()

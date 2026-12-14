@@ -1,10 +1,10 @@
 import unittest
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.parsers.ost_serializer import (
     serialize_row,
-    serialize_value,
 )
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
-import tests.helpers.mdb.schema_support as access
 
 
 class CrossSystemRawTextWorkflowTests(unittest.TestCase):

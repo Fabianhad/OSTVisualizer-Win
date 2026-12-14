@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_ANNOTATION_PLACE,

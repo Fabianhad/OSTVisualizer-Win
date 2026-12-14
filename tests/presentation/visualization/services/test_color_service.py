@@ -1,14 +1,15 @@
+import unittest
+
 from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
     hex_to_rgb,
     int_to_hex,
     parse_hex_color,
 )
-from ost_visualizer.domain.entities.condition import Condition
-import unittest
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.takeoff import Takeoff
 
 
 class ColorServiceTests(unittest.TestCase):

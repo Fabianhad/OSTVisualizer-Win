@@ -1,17 +1,25 @@
-from ost_visualizer.application.services.visualization_service import (
-    VisualizationService,
-)
-from types import SimpleNamespace
-import unittest
-import threading
-import random
 import queue
+import random
+import threading
+import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
     MeshSceneIdentity,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_event_bus import IEventBus
+from ost_visualizer.application.interfaces.i_mesh_generator import IMeshGenerator
+from ost_visualizer.application.interfaces.i_visualization_provider import (
+    IVisualizationProvider,
+)
+from ost_visualizer.application.services.visualization_service import (
+    VisualizationService,
+)
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
@@ -19,17 +27,10 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.project_data_service import (
     CollectedTakeoffsResult,
     ProjectDataService,
-)
-from ost_visualizer.application.interfaces.i_event_bus import IEventBus
-from ost_visualizer.application.interfaces.i_mesh_generator import IMeshGenerator
-from ost_visualizer.application.interfaces.i_visualization_provider import (
-    IVisualizationProvider,
 )
 
 
@@ -467,8 +468,8 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
                 takeoffs=[object()]
             ),
-            get_bid_conditions=lambda: {},
-            get_page_area_selections=lambda: {},
+            get_bid_conditions=dict,
+            get_page_area_selections=dict,
             get_page=lambda uid: page if uid == page.uid else None,
         )
         service.config_model = SimpleNamespace(
@@ -621,8 +622,8 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
                 takeoffs=[object()]
             ),
-            get_bid_conditions=lambda: {},
-            get_page_area_selections=lambda: {},
+            get_bid_conditions=dict,
+            get_page_area_selections=dict,
             get_page=lambda uid: _page(uid),
         )
         service.config_model = SimpleNamespace(
@@ -665,8 +666,8 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
                 takeoffs=[object()]
             ),
-            get_bid_conditions=lambda: {},
-            get_page_area_selections=lambda: {},
+            get_bid_conditions=dict,
+            get_page_area_selections=dict,
             get_page=lambda uid: _page(uid),
         )
         service.config_model = SimpleNamespace(
@@ -735,8 +736,8 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
                 takeoffs=[object()]
             ),
-            get_bid_conditions=lambda: {},
-            get_page_area_selections=lambda: {},
+            get_bid_conditions=dict,
+            get_page_area_selections=dict,
             get_page=lambda uid: _page(uid),
         )
         service.config_model = SimpleNamespace(
@@ -795,12 +796,12 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
             current_bid = [BidRef("db.mdb", "bid-a")]
             service = VisualizationService.__new__(VisualizationService)
             service.project_data = SimpleNamespace(
-                get_current_bid_ref=lambda: current_bid[0],
+                get_current_bid_ref=lambda *, current_bid=current_bid: current_bid[0],
                 collect_takeoffs_for_pages=lambda _pages: SimpleNamespace(
                     takeoffs=[object()]
                 ),
-                get_bid_conditions=lambda: {},
-                get_page_area_selections=lambda: {},
+                get_bid_conditions=dict,
+                get_page_area_selections=dict,
                 get_page=lambda uid: _page(uid),
             )
             service.config_model = SimpleNamespace(
@@ -809,7 +810,9 @@ class VisualizationServiceDatabaseMonitoringTests(unittest.TestCase):
                 inactive_object_color="#2468ac",
             )
             service.event_bus = SimpleNamespace(
-                publish=lambda event, **payload: published.append((event, payload))
+                publish=lambda event, *, _published=published, **payload: (
+                    _published.append((event, payload))
+                )
             )
             service._mesh_generation_lock = threading.Lock()
             service._mesh_generation_id = 0

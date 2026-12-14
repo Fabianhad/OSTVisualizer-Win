@@ -1,9 +1,11 @@
-from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 import unittest
 from dataclasses import replace
 from pathlib import Path
+
+from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
+from tests.domain.entities.test_config import custom_config
 
 
 class _ConfigRepository:
@@ -135,9 +137,6 @@ class AiTakeoffOptionAggregateTests(unittest.TestCase):
         self.assertIs(aggregate.snapshot().ai_takeoff_enabled, True)
         self.assertIs(repository.saved[-1].ai_takeoff_enabled, True)
         self.assertIs(ConfigAggregate(repository).snapshot().ai_takeoff_enabled, True)
-
-
-from tests.domain.entities.test_config import custom_config
 
 
 class _RecordingLogger:
@@ -598,8 +597,10 @@ class ConfigAggregateChoiceTests(unittest.TestCase):
         self.assertEqual(
             logger.messages(),
             [
-                "Invalid or duplicate PDF annotation caption identifiers in config; "
-                "using the supported identifiers in canonical order"
+                (
+                    "Invalid or duplicate PDF annotation caption identifiers in config; "
+                    "using the supported identifiers in canonical order"
+                )
             ],
         )
         aggregate, repository = _loaded(
@@ -703,7 +704,7 @@ class ConfigAggregateCorrectionSaveTests(unittest.TestCase):
 
     def test_a_failed_correction_save_is_logged_but_keeps_the_corrected_config(self):
         logger = _RecordingLogger()
-        aggregate, repository = _loaded(
+        aggregate, _repository = _loaded(
             replace(Config(), default_auto_zoom_level=5000),
             logger,
             save_error=OSError("read-only"),
@@ -787,14 +788,14 @@ class ConfigAggregateColorTests(unittest.TestCase):
 
 class ConfigAggregateFontTests(unittest.TestCase):
     def font(self, **changes):
-        values = dict(
-            family="Arial",
-            style_name="Bold",
-            point_size=12,
-            weight=700,
-            italic=False,
-            underline=False,
-        )
+        values = {
+            "family": "Arial",
+            "style_name": "Bold",
+            "point_size": 12,
+            "weight": 700,
+            "italic": False,
+            "underline": False,
+        }
         values.update(changes)
         return FontDefinition(**values)
 
@@ -870,9 +871,11 @@ class ConfigAggregateFontTests(unittest.TestCase):
         self.assertEqual(
             logger.messages(),
             [
-                "Invalid default_style_label_font 'FontDefinition(family='Arial', "
-                "style_name='Bold', point_size=12, weight=500, italic=False, "
-                "underline=False)' in config; using canonical default"
+                (
+                    "Invalid default_style_label_font 'FontDefinition(family='Arial', "
+                    "style_name='Bold', point_size=12, weight=500, italic=False, "
+                    "underline=False)' in config; using canonical default"
+                )
             ],
         )
         self.assertEqual(
@@ -946,7 +949,7 @@ class ConfigAggregateLoadFailureTests(unittest.TestCase):
         self,
     ):
         logger = _RecordingLogger()
-        aggregate, repository = _loaded(
+        aggregate, _repository = _loaded(
             FileNotFoundError("none"), logger, save_error=OSError("read-only")
         )
         self.assertEqual(aggregate.snapshot(), Config())
@@ -1117,8 +1120,10 @@ class PdfPageNamingConfigTests(unittest.TestCase):
         self.assertEqual(
             logger.messages(),
             [
-                "Invalid pdf_page_naming 'sheet_title' in config; using default "
-                "'extracted'"
+                (
+                    "Invalid pdf_page_naming 'sheet_title' in config; using default "
+                    "'extracted'"
+                )
             ],
         )
         self.assertEqual(repository.saved[-1].pdf_page_naming, "extracted")

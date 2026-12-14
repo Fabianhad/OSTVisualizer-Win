@@ -3,6 +3,8 @@ class Raised:
         self.error_type = error_type
         self.message = message
 
+    __hash__ = None
+
     def __eq__(self, other):
         if not isinstance(other, BaseException):
             return NotImplemented

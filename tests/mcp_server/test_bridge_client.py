@@ -2,6 +2,7 @@ import ctypes
 import unittest
 from ctypes import wintypes
 from unittest.mock import patch
+
 from ost_visualizer.mcp_server import bridge_client as bridge_module
 from ost_visualizer.mcp_server.bridge_client import McpBridgeClient
 
@@ -286,14 +287,18 @@ class McpBridgeWin32ContractTests(unittest.TestCase):
 
     def test_pipe_failures_carry_their_operation_in_the_message(self):
         waiting = FakeKernel32(wait_ok=False)
-        with patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: waiting)):
-            with self.assertRaises(OSError) as raised:
-                McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
+        with (
+            patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: waiting)),
+            self.assertRaises(OSError) as raised,
+        ):
+            McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
         self.assertEqual(raised.exception.strerror, "Named pipe is unavailable")
         refused = FakeKernel32(handle=INVALID_HANDLE)
-        with patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: refused)):
-            with self.assertRaises(OSError) as raised:
-                McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
+        with (
+            patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: refused)),
+            self.assertRaises(OSError) as raised,
+        ):
+            McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
         self.assertEqual(raised.exception.strerror, "Failed to open named pipe")
         with self.assertRaises(OSError) as raised:
             McpBridgeClient._write_pipe(FakeKernel32(write_ok=False), 77, b"abc")
@@ -509,9 +514,8 @@ class McpBridgeSecondPassTests(unittest.TestCase):
         # Characterisation: other exception types are programming errors and
         # must surface instead of being folded into "bridge_unavailable".
         client = FakeBridgeClient(KeyError("bug"))
-        with patch("sys.platform", "win32"):
-            with self.assertRaises(KeyError):
-                client.get_context()
+        with patch("sys.platform", "win32"), self.assertRaises(KeyError):
+            client.get_context()
 
     def test_an_invalid_handle_is_recognised_by_value_not_by_identity(self):
         # The real CreateFileW hands back a fresh int equal to the constant.
@@ -519,9 +523,11 @@ class McpBridgeSecondPassTests(unittest.TestCase):
         self.assertEqual(fresh, INVALID_HANDLE)
         self.assertIsNot(fresh, INVALID_HANDLE)
         kernel32 = FakeKernel32(handle=fresh)
-        with patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: kernel32)):
-            with self.assertRaises(OSError) as raised:
-                McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
+        with (
+            patch.object(McpBridgeClient, "_kernel32", staticmethod(lambda: kernel32)),
+            self.assertRaises(OSError) as raised,
+        ):
+            McpBridgeClient(server_name="OstBridge")._request_windows_pipe(b"x")
         self.assertEqual(raised.exception.strerror, "Failed to open named pipe")
         self.assertEqual(kernel32.closed, [])
         self.assertEqual([call[0] for call in kernel32.calls], ["wait", "create"])

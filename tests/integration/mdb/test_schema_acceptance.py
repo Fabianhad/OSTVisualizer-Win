@@ -1,5 +1,3 @@
-import gc
-import json
 import shutil
 import subprocess
 import sys
@@ -7,8 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from tests.paths import FIXTURES_ROOT, REPO_ROOT
-import pyodbc
+
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
@@ -16,7 +13,6 @@ from ost_visualizer.infrastructure.database.writer_router import DatabaseProject
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_creator import (
     DatabaseCreator,
-    get_reference_schema_model,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
@@ -24,25 +20,22 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
     FileProjectRepository,
     MdbFileParser,
 )
+from tests.helpers import skips
 from tests.helpers.mdb.schema_support import (
-    _ACCESS_DRIVER as _schema_support__ACCESS_DRIVER,
     _KEY_TABLES as _schema_support__KEY_TABLES,
-    _REFERENCE_SCHEMA_FIXTURE as _schema_support__REFERENCE_SCHEMA_FIXTURE,
     _column_names as _schema_support__column_names,
     _connect_mdb as _schema_support__connect_mdb,
     _dao_created_schema_snapshot as _schema_support__dao_created_schema_snapshot,
     _extract_mdb_metadata as _schema_support__extract_mdb_metadata,
     _fetch_dicts as _schema_support__fetch_dicts,
     _load_reference_schema_fixture as _schema_support__load_reference_schema_fixture,
-    _next_table_uid as _schema_support__next_table_uid,
     _primary_index_columns as _schema_support__primary_index_columns,
     _relationship_targets as _schema_support__relationship_targets,
     _seed_minimal_bid as _schema_support__seed_minimal_bid,
     _unique_index_columns as _schema_support__unique_index_columns,
-    _win32_client as _schema_support__win32_client,
 )
 from tests.integration.ai_takeoff.access_app_support import in_access_child
-from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
@@ -511,6 +504,7 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=90,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -772,9 +766,7 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 rows = page_settings()
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["BidAreaUID"], expected_area)
-                self.assertEqual(
-                    rows[0]["BidAreaSelected"], expected_selected
-                )
+                self.assertEqual(rows[0]["BidAreaSelected"], expected_selected)
         finally:
             writer._conn_manager.close()
         self.assertGreater(rows[0]["UID"], ids["page_uid"])
@@ -806,5 +798,6 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=90,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

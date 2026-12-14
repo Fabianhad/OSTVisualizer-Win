@@ -2,6 +2,8 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from ost_visualizer.presentation.components.project_tree_view import ProjectView
 from ost_visualizer.presentation.components.tree_popup_combo import (
@@ -10,9 +12,7 @@ from ost_visualizer.presentation.components.tree_popup_combo import (
 from ost_visualizer.presentation.dialogs.cover_sheet.components import PlanTreeWidget
 from ost_visualizer.presentation.utils.condition_tree_style import (
     CONDITION_TREE_INDENTATION,
-    apply_tree_indentation,
 )
-from PySide6 import QtWidgets
 
 
 def _app():

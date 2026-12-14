@@ -1,11 +1,14 @@
 from __future__ import annotations
+
+import contextlib
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Iterable
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.application_info import APPLICATION_VERSION
-from ...application.utils.user_text import user_error_message
 from ...application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
     IDatabaseCatalog,
@@ -16,10 +19,12 @@ from ...application.interfaces.i_sql_database_creator import (
     SqlDatabaseRuntimeCredentials,
 )
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
+from ...application.utils.user_text import user_error_message
 from ...domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
     validate_sql_database_creation_name,
 )
+from ...domain.services.file_error_reasons import user_failure_message
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
 from ..config import (
     COMPACT_SPACING,
@@ -27,27 +32,26 @@ from ..config import (
     RELAXED_SPACING,
     SQL_DATABASE_PROPERTIES_DIALOG_WIDTH,
 )
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import show_warning
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
-from .sql_connection_dialog import (
-    SqlConnectionDialog,
-    SqlConnectionDialogResult,
-    SqlConnectionFormMixin,
-)
-from ...domain.services.file_error_reasons import user_failure_message
 from ..texts import (
     PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
     SQL_DATABASE_DIALOG_LABEL_DATABASE,
+    SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     SQL_DATABASE_DIALOG_MESSAGE_DATABASE_SETUP_DID_NOT_COMPLETE_INSPECT,
     SQL_DATABASE_DIALOG_MESSAGE_SELECT_A_DATABASE,
-    SQL_DATABASE_DIALOG_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     SQL_DATABASE_DIALOG_MESSAGE_SETUP_FAILED_UNEXPECTEDLY,
     SQL_DATABASE_DIALOG_MESSAGE_THE_SQL_SERVER_COULD_NOT_BE_REACHED,
     SQL_DATABASE_DIALOG_MESSAGE_YOU_DO_NOT_HAVE_PERMISSION_TO,
     SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER,
     SQL_DATABASE_DIALOG_TITLE_SQL_SERVER,
     SQL_DATABASE_DIALOG_TOOLTIP_THE_ACCOUNT_SELECTED_HERE_IS_USED,
+)
+from ..utils.messagebox import show_warning
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
+from .sql_connection_dialog import (
+    SqlConnectionDialog,
+    SqlConnectionDialogResult,
+    SqlConnectionFormMixin,
 )
 
 
@@ -371,10 +375,8 @@ class SqlDatabasePropertiesDialog(SqlConnectionFormMixin, QtWidgets.QDialog):
                 self.password_input.returnPressed,
                 self.database_name_input.returnPressed,
             ):
-                try:
+                with contextlib.suppress(TypeError, RuntimeError):
                     signal.disconnect()
-                except (TypeError, RuntimeError):
-                    pass
             self.database_combo.clear()
         self._icon_provider = None
         self._catalog = None

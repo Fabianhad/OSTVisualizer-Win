@@ -1,4 +1,6 @@
 import unittest
+
+import tests.integration.sql.test_global_condition_scope as test_sql_global_condition_scope
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ResourceRef,
@@ -8,7 +10,6 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter, _RecordedMutation
-import tests.integration.sql.test_global_condition_scope as test_sql_global_condition_scope
 from tests.helpers.sql.collaboration import _change
 
 

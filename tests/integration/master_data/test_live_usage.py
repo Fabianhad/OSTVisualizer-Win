@@ -3,10 +3,15 @@ import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.infrastructure.mdb.components.settings_reader import (
     SettingsReaderMixin,
 )
@@ -22,9 +27,7 @@ from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesD
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
-from ost_visualizer.infrastructure.events.event_bus import EventBus
+from tests.helpers.dialog_log import records_for_shown_box
 from tests.helpers.mdb.import_export_support import (
     _SqliteConnection as _import_export_support__SqliteConnection,
     _SqliteSchema as _import_export_support__SqliteSchema,
@@ -33,7 +36,6 @@ from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
 )
-from tests.helpers.dialog_log import records_for_shown_box
 
 
 class _CountingMasterDataReader:
@@ -118,7 +120,7 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     make_workspace_state_model(),
                     save_fn=save,
                     used_uids_fn=usage,
-                    **kwargs
+                    **kwargs,
                 )
                 usage.assert_not_called()
                 try:
@@ -131,15 +133,15 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     )
                     dialog.tree.setCurrentItem(item)
                     scroll = dialog.tree.verticalScrollBar().value()
-                    with patch.object(
-                        QtWidgets.QMessageBox,
-                        "question",
-                        return_value=QtWidgets.QMessageBox.StandardButton.No,
-                    ) as question, patch.object(
-                        QtWidgets.QMessageBox, "warning"
-                    ) as warning, patch.object(
-                        dialog, "_populate"
-                    ) as rebuild:
+                    with (
+                        patch.object(
+                            QtWidgets.QMessageBox,
+                            "question",
+                            return_value=QtWidgets.QMessageBox.StandardButton.No,
+                        ) as question,
+                        patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                        patch.object(dialog, "_populate") as rebuild,
+                    ):
                         dialog._on_delete()
                         self.assertEqual(
                             question.call_count,
@@ -206,40 +208,52 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     coordinator.event_bus = EventBus()
                     interacted = []
 
-                    def interact(dialog, *_args, **_kwargs):
-                        interacted.append(dialog)
+                    def interact(
+                        dialog,
+                        *_args,
+                        _data=data,
+                        _employees=employees,
+                        _interacted=interacted,
+                        _reader=reader,
+                        _sql=sql,
+                        **_kwargs,
+                    ):
+                        _interacted.append(dialog)
                         try:
-                            self.assertEqual(reader.usage_calls, 0)
+                            self.assertEqual(_reader.usage_calls, 0)
                             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
                             item = dialog.tree.currentItem()
                             # Same authoritative replacement used by SQL reconciliation;
                             # local read queries observe the corresponding current rows.
-                            data.replace_database_settings(
+                            _data.replace_database_settings(
                                 "db",
                                 employees=[Employee("1", first_name="Same")],
                                 used_employee_uids=set(),
                                 used_job_status_uids=set(),
                             )
-                            with patch.object(
-                                QtWidgets.QMessageBox,
-                                "question",
-                                return_value=QtWidgets.QMessageBox.StandardButton.No,
-                            ) as question, patch.object(
-                                QtWidgets.QMessageBox, "warning"
-                            ) as warning:
+                            with (
+                                patch.object(
+                                    QtWidgets.QMessageBox,
+                                    "question",
+                                    return_value=QtWidgets.QMessageBox.StandardButton.No,
+                                ) as question,
+                                patch.object(
+                                    QtWidgets.QMessageBox, "warning"
+                                ) as warning,
+                            ):
                                 dialog._on_delete()
                                 question.assert_called_once()
                                 warning.assert_not_called()
-                                data.replace_database_settings(
+                                _data.replace_database_settings(
                                     "db",
-                                    employees=employees,
+                                    employees=_employees,
                                     used_employee_uids={"1"},
                                     used_job_status_uids={"1"},
                                 )
                                 dialog._on_delete()
                                 warning.assert_called_once()
                                 self.assertIs(dialog.tree.currentItem(), item)
-                            self.assertEqual(reader.usage_calls, 0 if sql else 2)
+                            self.assertEqual(_reader.usage_calls, 0 if _sql else 2)
                         finally:
                             dialog.cleanup()
                             delete(dialog)
@@ -323,12 +337,13 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     _master_data_support_FakeIconProvider(),
                     make_workspace_state_model(),
                     used_uids_fn=usage,
-                    **kwargs
+                    **kwargs,
                 )
                 try:
-                    first, current = dialog.tree.topLevelItem(
-                        0
-                    ), dialog.tree.topLevelItem(1)
+                    first, current = (
+                        dialog.tree.topLevelItem(0),
+                        dialog.tree.topLevelItem(1),
+                    )
                     first.setSelected(True)
                     dialog.tree.setCurrentItem(
                         current, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
@@ -378,13 +393,14 @@ class MasterDataActionUsageTests(unittest.TestCase):
             usage.assert_not_called()
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
             item = dialog.tree.currentItem()
-            with patch.object(
-                QtWidgets.QMessageBox, "warning"
-            ) as warning, patch.object(
-                QtWidgets.QMessageBox,
-                "question",
-                return_value=QtWidgets.QMessageBox.StandardButton.No,
-            ) as question:
+            with (
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                patch.object(
+                    QtWidgets.QMessageBox,
+                    "question",
+                    return_value=QtWidgets.QMessageBox.StandardButton.No,
+                ) as question,
+            ):
                 with self.assertLogs("ost_visualizer", "WARNING") as logs:
                     dialog._on_delete()
                 warning.assert_called_once()
@@ -445,20 +461,21 @@ class MasterDataActionUsageTests(unittest.TestCase):
                     make_workspace_state_model(),
                     used_uids_fn=usage,
                     save_fn=save,
-                    **kwargs
+                    **kwargs,
                 )
                 try:
                     usage.assert_not_called()
                     item = dialog.tree.topLevelItem(0)
                     dialog.tree.setCurrentItem(item)
                     usage.return_value = {"1"}
-                    with patch.object(
-                        QtWidgets.QMessageBox,
-                        "question",
-                        return_value=QtWidgets.QMessageBox.StandardButton.Yes,
-                    ) as question, patch.object(
-                        QtWidgets.QMessageBox, "warning"
-                    ) as warning:
+                    with (
+                        patch.object(
+                            QtWidgets.QMessageBox,
+                            "question",
+                            return_value=QtWidgets.QMessageBox.StandardButton.Yes,
+                        ) as question,
+                        patch.object(QtWidgets.QMessageBox, "warning") as warning,
+                    ):
                         with self.assertLogs("ost_visualizer", "WARNING") as logs:
                             dialog._on_delete()
                         warning.assert_called_once()

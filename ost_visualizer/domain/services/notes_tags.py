@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Dict, Mapping, Optional, Sequence, Tuple, Union
+
 from ...shared.texts import (
     NOTES_TAGS_LABEL_ONE_SECTION_LENGTH,
     NOTES_TAGS_LABEL_ONE_SECTION_REACH,
@@ -50,7 +52,7 @@ _TOKEN_RE = re.compile(r'[^\s,="\']+="[^"]*"|[^\s,="\']+=\'[^\']*\'|[^\s,]+')
 _UNCLOSED_RE = re.compile(r"\[\s*([A-Za-z_]\w*)[^\[\]]*(?=\[|$)")
 
 
-def parse_length_ft(text: str, *, bare_is_feet: bool = True) -> Optional[float]:
+def parse_length_ft(text: str, *, bare_is_feet: bool = True) -> float | None:
     match = _LENGTH_RE.match(str(text).strip().lower())
     if match is None:
         return None
@@ -70,13 +72,13 @@ class TagLength:
     feet: float
 
 
-TagValue = Union[int, str, TagFraction, TagLength]
-MessagePair = Tuple[str, str]
+TagValue = int | str | TagFraction | TagLength
+MessagePair = tuple[str, str]
 
 
 def _range_messages(
-    minimum: Optional[float],
-    maximum: Optional[float],
+    minimum: float | None,
+    maximum: float | None,
     outside: MessagePair,
     below: MessagePair,
     above: MessagePair,
@@ -119,9 +121,9 @@ _LENGTH_RANGES = (
 @dataclass(frozen=True)
 class SectionsOrLength:
     pitch_ft: float
-    reach_base_ft: Optional[float] = None
+    reach_base_ft: float | None = None
 
-    def parse(self, text: str) -> Optional[TagValue]:
+    def parse(self, text: str) -> TagValue | None:
         if _WHOLE_NUMBER_RE.match(text):
             return int(text)
         length = parse_length_ft(text, bare_is_feet=False)
@@ -132,7 +134,7 @@ class SectionsOrLength:
     def magnitude(self, value: TagValue) -> float:
         return float(value)
 
-    def note(self, label: str, token: str, text: str, value: TagValue) -> Optional[str]:
+    def note(self, label: str, token: str, text: str, value: TagValue) -> str | None:
         if _WHOLE_NUMBER_RE.match(text):
             return None
         if self.reach_base_ft is not None:
@@ -161,23 +163,23 @@ class SectionsOrLength:
     def range_messages(self, minimum, maximum) -> MessagePair:
         return _range_messages(minimum, maximum, *_SECTION_RANGES)
 
-    def message_fields(self) -> Dict[str, str]:
+    def message_fields(self) -> dict[str, str]:
         return {}
 
 
 @dataclass(frozen=True)
 class PercentOrLength:
-    def parse(self, text: str) -> Optional[TagValue]:
+    def parse(self, text: str) -> TagValue | None:
         percent = _PERCENT_RE.match(text.strip())
         if percent is not None:
             return TagFraction(float(percent.group(1)) / 100.0)
         length = parse_length_ft(text)
         return None if length is None else TagLength(length)
 
-    def magnitude(self, value: TagValue) -> Optional[float]:
+    def magnitude(self, value: TagValue) -> float | None:
         return None
 
-    def note(self, label: str, token: str, text: str, value: TagValue) -> Optional[str]:
+    def note(self, label: str, token: str, text: str, value: TagValue) -> str | None:
         return None
 
     def not_valid_messages(self) -> MessagePair:
@@ -189,20 +191,20 @@ class PercentOrLength:
     def range_messages(self, minimum, maximum) -> MessagePair:
         return _range_messages(minimum, maximum, *_LENGTH_RANGES)
 
-    def message_fields(self) -> Dict[str, str]:
+    def message_fields(self) -> dict[str, str]:
         return {}
 
 
 @dataclass(frozen=True)
 class Length:
-    def parse(self, text: str) -> Optional[TagValue]:
+    def parse(self, text: str) -> TagValue | None:
         length = parse_length_ft(text)
         return None if length is None else TagLength(length)
 
     def magnitude(self, value: TagValue) -> float:
         return value.feet
 
-    def note(self, label: str, token: str, text: str, value: TagValue) -> Optional[str]:
+    def note(self, label: str, token: str, text: str, value: TagValue) -> str | None:
         return None
 
     def not_valid_messages(self) -> MessagePair:
@@ -214,22 +216,22 @@ class Length:
     def range_messages(self, minimum, maximum) -> MessagePair:
         return _range_messages(minimum, maximum, *_LENGTH_RANGES)
 
-    def message_fields(self) -> Dict[str, str]:
+    def message_fields(self) -> dict[str, str]:
         return {}
 
 
 @dataclass(frozen=True)
 class Choice:
-    values: Tuple[str, ...]
+    values: tuple[str, ...]
 
-    def parse(self, text: str) -> Optional[TagValue]:
+    def parse(self, text: str) -> TagValue | None:
         folded = text.strip().casefold()
         return folded if folded in self.values else None
 
-    def magnitude(self, value: TagValue) -> Optional[float]:
+    def magnitude(self, value: TagValue) -> float | None:
         return None
 
-    def note(self, label: str, token: str, text: str, value: TagValue) -> Optional[str]:
+    def note(self, label: str, token: str, text: str, value: TagValue) -> str | None:
         return None
 
     def not_valid_messages(self) -> MessagePair:
@@ -241,11 +243,11 @@ class Choice:
     def range_messages(self, minimum, maximum) -> MessagePair:
         return _range_messages(minimum, maximum, *_LENGTH_RANGES)
 
-    def message_fields(self) -> Dict[str, str]:
+    def message_fields(self) -> dict[str, str]:
         return {"choices": ", ".join(self.values)}
 
 
-ValueKind = Union[SectionsOrLength, PercentOrLength, Length, Choice]
+ValueKind = SectionsOrLength | PercentOrLength | Length | Choice
 
 
 @dataclass(frozen=True)
@@ -253,12 +255,12 @@ class KeySpec:
     name: str
     kind: ValueKind
     default_text: str
-    minimum: Optional[float] = None
-    maximum: Optional[float] = None
+    minimum: float | None = None
+    maximum: float | None = None
     bad_value_message: str = ""
     out_of_range_message: str = ""
 
-    def message_fields(self, label: str, token: str) -> Dict[str, object]:
+    def message_fields(self, label: str, token: str) -> dict[str, object]:
         return {
             "label": label,
             "token": token,
@@ -272,9 +274,9 @@ class KeySpec:
 @dataclass(frozen=True)
 class TagSchema:
     name: str
-    keys: Tuple[KeySpec, ...]
+    keys: tuple[KeySpec, ...]
 
-    def key(self, name: str) -> Optional[KeySpec]:
+    def key(self, name: str) -> KeySpec | None:
         folded = name.casefold()
         return next((key for key in self.keys if key.name == folded), None)
 
@@ -290,14 +292,14 @@ class TagWarning:
 class ParsedTag:
     present: bool = False
     values: Mapping[str, TagValue] = field(default_factory=dict)
-    warnings: Tuple[TagWarning, ...] = ()
-    notes: Tuple[str, ...] = ()
+    warnings: tuple[TagWarning, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class ParsedNotes:
     tags: Mapping[str, ParsedTag]
-    warnings: Tuple[TagWarning, ...] = ()
+    warnings: tuple[TagWarning, ...] = ()
 
     def tag(self, name: str) -> ParsedTag:
         return self.tags.get(name, ParsedTag())
@@ -325,7 +327,7 @@ def _unquote(value: str) -> str:
 
 def _parse_arguments(schema: TagSchema, arguments: str) -> ParsedTag:
     label = f"[{schema.name}]"
-    values: Dict[str, TagValue] = {}
+    values: dict[str, TagValue] = {}
     warnings = []
     notes = []
     rejected = []
@@ -417,8 +419,8 @@ def _looks_like_tag(arguments: str) -> bool:
 def parse_notes_tags(notes: str, schemas: Sequence[TagSchema]) -> ParsedNotes:
     text = str(notes or "")
     by_name = {schema.name: schema for schema in schemas}
-    tags: Dict[str, ParsedTag] = {}
-    first_tag_at: Dict[str, int] = {}
+    tags: dict[str, ParsedTag] = {}
+    first_tag_at: dict[str, int] = {}
     warnings = []
     for match in _BRACKET_RE.finditer(text):
         named = _NAME_RE.match(match.group(1))

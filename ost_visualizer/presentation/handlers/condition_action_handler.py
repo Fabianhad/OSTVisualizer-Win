@@ -1,11 +1,12 @@
 import logging
 import weakref
-from dataclasses import fields as dataclass_fields
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import fields as dataclass_fields, replace
 from types import SimpleNamespace
-from typing import Callable, Optional
+
 from PySide6.QtCore import QSignalBlocker
 from shiboken6 import isValid
+
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -18,8 +19,8 @@ from ...application.dtos.collaboration_dtos import (
 from ...application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
-from ...application.dtos.create_condition_spec_dto import CreateConditionSpec
 from ...application.dtos.create_condition_result import CreatedConditionProjection
+from ...application.dtos.create_condition_spec_dto import CreateConditionSpec
 from ...application.dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
@@ -28,26 +29,23 @@ from ...domain.entities.condition import Condition
 from ...domain.entities.layer import Layer
 from ...domain.entities.pattern import TRANSPARENT as PAT_TRANSPARENT
 from ...domain.services.dimension_format_service import mm_to_inches
+from ...shared.texts import (
+    CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+)
 from ..dialogs.edit_condition_dialog import TYPE_DEFAULTS, EditConditionDialog
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import (
-    DB_LOCKED_HINT,
-    queued_change_failure_message,
-    confirm,
-    confirm_delete_conditions,
-    confirm_multi_delete,
-    show_error,
-    show_warning,
-)
-from ..utils.ost_blocking import exec_with_ost_blocking
 from ..texts import (
+    CONDITION_ACTION_HANDLER_LABEL_NEW_FOLDER_NUMBERED,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_CONDITION,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_THE_CONDITION_FOLDER,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_CONDITION_FOLDERS,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION_FOLDER,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENUMBER_CONDITIONS,
-    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_RENUMBERED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
     CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE,
@@ -59,22 +57,18 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DUPLICATED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_MOVED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_UPDATED_BUT_THE_CONDITIONS,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_RENUMBERED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_CREATED_BUT_THE_CONDITIONS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_DELETED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_RENAMED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDERS_WERE_DELETED_BUT_THE,
-    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_CREATE_THE_CONDITION_FOLDER,
-    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_CONDITION_FOLDERS,
-    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DELETE_THE_CONDITION_FOLDER,
-    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER,
-    CONDITION_ACTION_HANDLER_LABEL_NEW_FOLDER_NUMBERED,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_OPERATION_COULD_NOT_COMPLETE_RELOAD,
     CONDITION_ACTION_HANDLER_TITLE_CONDITION_TYPES,
     CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION,
     CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION_FOLDER,
-    CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITIONS,
     CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITION_FOLDERS,
+    CONDITION_ACTION_HANDLER_TITLE_DELETE_CONDITIONS,
     CONDITION_ACTION_HANDLER_TITLE_DELETE_FOLDER,
     CONDITION_ACTION_HANDLER_TITLE_DELETE_LAYER,
     CONDITION_ACTION_HANDLER_TITLE_DUPLICATE_AND_REASSIGN_TAKEOFF,
@@ -92,10 +86,17 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
     CONDITION_ACTION_HANDLER_TITLE_UPDATE_CONDITIONS,
 )
-from ...shared.texts import (
-    CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm,
+    confirm_delete_conditions,
+    confirm_multi_delete,
+    queued_change_failure_message,
+    show_error,
+    show_warning,
 )
+from ..utils.ost_blocking import exec_with_ost_blocking
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
 _SKIPPED_DUPLICATE = SimpleNamespace(
@@ -408,7 +409,7 @@ class ConditionActionHandler:
 
     def _insert_layer_from_dialog(
         self, bid_ref, write_service, name: str, after_sequence: int
-    ) -> Optional[str]:
+    ) -> str | None:
         result = write_service.insert_layer_result(
             bid_ref.file_path, bid_ref.bid_uid, name, after_sequence
         )
@@ -535,7 +536,7 @@ class ConditionActionHandler:
             )
 
         def advance_create_owner_after_save(
-            projection: Optional[CreatedConditionProjection] = None,
+            projection: CreatedConditionProjection | None = None,
         ) -> bool:
             nonlocal bid_owner
             if projection is not None:
@@ -577,9 +578,12 @@ class ConditionActionHandler:
             if uses_sql_queue
             else self._read_service.get_cdn_types(bid_ref.file_path)
         )
-        save_condition_types = lambda changes: self._save_condition_types_from_dialog(
-            bid_ref, write_service, changes
-        )
+
+        def save_condition_types(changes):
+            return self._save_condition_types_from_dialog(
+                bid_ref, write_service, changes
+            )
+
         reload_condition_types = (
             (lambda: list(self._project_data.get_cdn_types().values()))
             if uses_sql_queue
@@ -596,9 +600,12 @@ class ConditionActionHandler:
                 bid_ref, write_service, uids
             )
         )
-        delete_condition_types = lambda uids: (
-            self._delete_condition_types_from_dialog(bid_ref, write_service, uids)
-        )
+
+        def delete_condition_types(uids):
+            return self._delete_condition_types_from_dialog(
+                bid_ref, write_service, uids
+            )
+
         all_layers = (
             self._project_data.get_bid_layer_snapshot()
             if uses_sql_queue
@@ -667,7 +674,7 @@ class ConditionActionHandler:
         created_uid = [None]
         created_refresh_failed = [False]
         created_owner_valid = [False]
-        created_condition_owner: list[Optional[Condition]] = [None]
+        created_condition_owner: list[Condition | None] = [None]
 
         def build_spec(dto) -> CreateConditionSpec:
             changes = dto.get_changes()
@@ -867,8 +874,8 @@ class ConditionActionHandler:
         self,
         condition_uids: list,
         *,
-        reassign_takeoffs: Optional[ConditionTakeoffReassignment] = None,
-        context_is_current: Optional[Callable[[], bool]] = None,
+        reassign_takeoffs: ConditionTakeoffReassignment | None = None,
+        context_is_current: Callable[[], bool] | None = None,
     ) -> None:
         if not condition_uids:
             return
@@ -904,8 +911,13 @@ class ConditionActionHandler:
                 return
             property_complete = None
             abort = None
-            finish_is_current = lambda: True
-            selection_is_current = lambda: True
+
+            def finish_is_current():
+                return True
+
+            def selection_is_current():
+                return True
+
             if reassign_takeoffs is not None:
                 plan = self._coordinator.plan_view
                 owner = plan._context_menu_owner()
@@ -941,9 +953,11 @@ class ConditionActionHandler:
                     )
                 )
                 selection_revision = plan.selection_revision
-                selection_is_current = lambda: (
-                    isValid(plan) and plan.selection_revision == selection_revision
-                )
+
+                def selection_is_current():
+                    return (
+                        isValid(plan) and plan.selection_revision == selection_revision
+                    )
 
                 def finish_is_current():
                     return (
@@ -1425,7 +1439,7 @@ class ConditionActionHandler:
         self,
         bid_ref,
         bid_owner,
-        replacement_uid: Optional[str],
+        replacement_uid: str | None,
     ) -> None:
         if not self._bid_owner_is_current(bid_ref, bid_owner):
             return
@@ -1963,9 +1977,12 @@ class ConditionActionHandler:
             if uses_sql_queue
             else self._read_service.get_cdn_types(bid_ref.file_path)
         )
-        save_condition_types = lambda changes: self._save_condition_types_from_dialog(
-            bid_ref, write_service, changes
-        )
+
+        def save_condition_types(changes):
+            return self._save_condition_types_from_dialog(
+                bid_ref, write_service, changes
+            )
+
         reload_condition_types = (
             (lambda: list(self._project_data.get_cdn_types().values()))
             if uses_sql_queue
@@ -1982,9 +1999,12 @@ class ConditionActionHandler:
                 bid_ref, write_service, uids
             )
         )
-        delete_condition_types = lambda uids: (
-            self._delete_condition_types_from_dialog(bid_ref, write_service, uids)
-        )
+
+        def delete_condition_types(uids):
+            return self._delete_condition_types_from_dialog(
+                bid_ref, write_service, uids
+            )
+
         all_bid_layers = (
             self._project_data.get_bid_layer_snapshot()
             if uses_sql_queue

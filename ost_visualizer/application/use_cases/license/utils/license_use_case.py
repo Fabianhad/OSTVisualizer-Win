@@ -1,10 +1,10 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Literal, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Literal
+
 from .....config.license_config import MAX_HWID_LENGTH, MAX_LICENSE_KEY_LENGTH
 from .....domain.entities.license import LicenseStatus
 from .....domain.services.hardware_identity import is_canonical_hwid
-from ....dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .....shared.texts import (
     LICENSE_USE_CASE_LOG_ACTIVATION_FAILED,
     LICENSE_USE_CASE_LOG_DEACTIVATION_FAILED,
@@ -22,6 +22,7 @@ from .....shared.texts import (
     LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_HAS_EXPIRED_AND_CANNOT,
     LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_KEY_HAS_EXPIRED_PLEASE,
 )
+from ....dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 
 LicenseOperation = Literal["activate", "deactivate", "validate"]
 ERROR_LICENSE_NOT_FOUND = "LICENSE_NOT_FOUND"
@@ -53,10 +54,10 @@ class SignedLicenseResponse:
 class LicenseFailureResponse:
     result: LicenseOperationResultDto
     server_message: str
-    error_code: Optional[int]
+    error_code: int | None
 
 
-def clean_license_key(license_key: Optional[str]) -> Optional[str]:
+def clean_license_key(license_key: str | None) -> str | None:
     if license_key is None:
         return None
     cleaned = license_key.strip()
@@ -65,7 +66,7 @@ def clean_license_key(license_key: Optional[str]) -> Optional[str]:
     return cleaned
 
 
-def clean_hwid(hwid: Optional[str]) -> Optional[str]:
+def clean_hwid(hwid: str | None) -> str | None:
     if hwid is None:
         return None
     cleaned = hwid.strip()
@@ -74,7 +75,7 @@ def clean_hwid(hwid: Optional[str]) -> Optional[str]:
     return cleaned
 
 
-def parse_expiry_date(expiry_date_str: Optional[str]) -> Optional[datetime]:
+def parse_expiry_date(expiry_date_str: str | None) -> datetime | None:
     if not expiry_date_str:
         return None
     try:
@@ -82,7 +83,7 @@ def parse_expiry_date(expiry_date_str: Optional[str]) -> Optional[datetime]:
     except (TypeError, ValueError):
         return None
     if expiry_date.tzinfo is None:
-        expiry_date = expiry_date.replace(tzinfo=timezone.utc)
+        expiry_date = expiry_date.replace(tzinfo=UTC)
     return expiry_date
 
 
@@ -102,14 +103,14 @@ def build_success_result(
 def map_error(
     error_name: str,
     operation: LicenseOperation = "activate",
-) -> Tuple[LicenseOperationStatus, LicenseStatus, str]:
+) -> tuple[LicenseOperationStatus, LicenseStatus, str]:
     if error_name == ERROR_LICENSE_NOT_FOUND:
         return (
             LicenseOperationStatus.INVALID_KEY,
             LicenseStatus.INVALID,
             LICENSE_USE_CASE_MESSAGE_LICENSE_KEY_NOT_FOUND_PLEASE_CHECK,
         )
-    elif error_name == ERROR_LICENSE_EXPIRED:
+    if error_name == ERROR_LICENSE_EXPIRED:
         return (
             LicenseOperationStatus.EXPIRED,
             LicenseStatus.EXPIRED if operation == "validate" else LicenseStatus.INVALID,
@@ -119,31 +120,31 @@ def map_error(
                 else LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_HAS_EXPIRED_AND_CANNOT
             ),
         )
-    elif error_name == ERROR_LICENSE_REVOKED:
+    if error_name == ERROR_LICENSE_REVOKED:
         return (
             LicenseOperationStatus.REVOKED,
             LicenseStatus.INVALID,
             LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_HAS_BEEN_REVOKED_PLEASE,
         )
-    elif error_name == ERROR_MAX_ACTIVATIONS_REACHED:
+    if error_name == ERROR_MAX_ACTIVATIONS_REACHED:
         return (
             LicenseOperationStatus.ACTIVATION_LIMIT_REACHED,
             LicenseStatus.INVALID,
             LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATION_LIMIT_REACHED_THIS_LICENSE,
         )
-    elif error_name == ERROR_DEVICE_ACTIVATION_INACTIVE:
+    if error_name == ERROR_DEVICE_ACTIVATION_INACTIVE:
         return (
             LicenseOperationStatus.DEVICE_ACTIVATION_INACTIVE,
             LicenseStatus.INVALID,
             LICENSE_USE_CASE_MESSAGE_THIS_DEVICE_IS_NOT_CURRENTLY_ACTIVATED,
         )
-    elif error_name == ERROR_INVALID_HWID:
+    if error_name == ERROR_INVALID_HWID:
         return (
             LicenseOperationStatus.FAILED,
             LicenseStatus.INVALID,
             (LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_REJECTED_THIS_COMPUTER),
         )
-    elif error_name == ERROR_INVALID_ACTIVATION_IDENTITY:
+    if error_name == ERROR_INVALID_ACTIVATION_IDENTITY:
         return (
             LicenseOperationStatus.FAILED,
             LicenseStatus.INVALID,
@@ -157,7 +158,7 @@ def parse_signed_success_response(
     *,
     success_field: Literal["success", "valid"],
     operation: Literal["activate", "validate"],
-) -> tuple[Optional[SignedLicenseResponse], Optional[LicenseOperationResultDto]]:
+) -> tuple[SignedLicenseResponse | None, LicenseOperationResultDto | None]:
     marker = response.get(success_field)
     if marker is False:
         return None, None
@@ -186,7 +187,7 @@ def parse_signed_success_response(
 
 def parse_deactivate_success_response(
     response: dict,
-) -> tuple[Optional[str], Optional[LicenseOperationResultDto]]:
+) -> tuple[str | None, LicenseOperationResultDto | None]:
     marker = response.get("success")
     if marker is False:
         return None, None
@@ -207,7 +208,7 @@ _OPERATION_FAILED_LOG_TEXTS = {
 
 
 def parse_failure_response(
-    response: Optional[dict],
+    response: dict | None,
     *,
     operation: LicenseOperation,
     network_message: str,
@@ -245,8 +246,8 @@ def parse_failure_response(
             server_message=contract_result.message,
             error_code=error_code if type(error_code) is int else None,
         )
-    server_message = _required_string(response, "error") or (
-        _OPERATION_FAILED_LOG_TEXTS[operation]
+    server_message = (
+        _required_string(response, "error") or (_OPERATION_FAILED_LOG_TEXTS[operation])
     )
     operation_status, license_status, user_message = map_error(
         error_name, operation=operation
@@ -276,8 +277,8 @@ def create_server_contract_error(
 def create_error_result(
     operation_status: LicenseOperationStatus,
     message: str,
-    license_status: Optional[LicenseStatus] = None,
-    error_code: Optional[int] = None,
+    license_status: LicenseStatus | None = None,
+    error_code: int | None = None,
 ) -> LicenseOperationResultDto:
     return LicenseOperationResultDto(
         success=False,

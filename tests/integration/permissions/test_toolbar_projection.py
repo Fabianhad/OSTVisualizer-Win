@@ -1,8 +1,11 @@
 import os
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
+
 from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationState,
@@ -10,23 +13,23 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.services.database_capability_service import (
     DatabaseCapabilityService,
 )
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.presentation.components import (
     conditions_sidebar as conditions_sidebar_module,
 )
@@ -41,7 +44,6 @@ from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
 )
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
     MAIN_PLAN_SURFACE_ID,
     Feature,
     UIAccessManager,
@@ -49,12 +51,16 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
 from ost_visualizer.presentation.services.bid_clipboard_service import (
     BidClipboardService,
 )
+from ost_visualizer.presentation.texts import (
+    PROJECT_TREE_VIEW_ACTION_COPY,
+    PROJECT_TREE_VIEW_ACTION_RENAME,
+)
 from tests.application.services.write_permission_support import (
     _DatabaseCapability as _permissions__DatabaseCapability,
     _EventBus as _permissions__EventBus,
+    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
     _ProjectData as _permissions__ProjectData,
     _TransactionMonitor as _permissions__TransactionMonitor,
-    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
 )
 from tests.presentation.managers.permission_support import (
     _FakeAccess as _permissions__FakeAccess,
@@ -65,10 +71,6 @@ from tests.presentation.managers.permission_support import (
     _License as _permissions__License,
     _ToolbarUiState as _permissions__ToolbarUiState,
     _UiState as _permissions__UiState,
-)
-from ost_visualizer.presentation.texts import (
-    PROJECT_TREE_VIEW_ACTION_COPY,
-    PROJECT_TREE_VIEW_ACTION_RENAME,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -260,7 +262,7 @@ class BidLockPermissionTests(unittest.TestCase):
             selected_project_uids=["project-2"],
             selected_project_file_path="C:\\jobs\\test.mdb",
             get_selected_bid_ref=lambda: None,
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
         )
         access = _permissions__FakeAccess({Feature.DUPLICATE_BID})
         toolbar = ToolbarStateCoordinator(
@@ -289,7 +291,7 @@ class BidLockPermissionTests(unittest.TestCase):
             selected_project_uids=["project-2"],
             selected_project_file_path="C:/jobs/test.mdb",
             get_selected_bid_ref=lambda: None,
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
         )
         toolbar = ToolbarStateCoordinator(
             ui_state,
@@ -326,7 +328,7 @@ class BidLockPermissionTests(unittest.TestCase):
             selected_project_uids=["project-2"],
             selected_project_file_path="C:/jobs/test.mdb",
             get_selected_bid_ref=lambda: None,
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
         )
         toolbar = ToolbarStateCoordinator(
             ui_state,
@@ -351,7 +353,7 @@ class BidLockPermissionTests(unittest.TestCase):
             selected_project_file_path="C:/jobs/test.mdb",
             place_condition_uid=None,
             get_selected_bid_ref=lambda: None,
-            get_selected_bid_refs=lambda: [],
+            get_selected_bid_refs=list,
             is_database_selected=lambda: False,
         )
         manager = self._access_manager(project_data, ui_state)
@@ -416,11 +418,11 @@ class LockedBidConditionFolderControlsTests(unittest.TestCase):
                 for action in menu.actions()[0].menu().actions()
             }
 
-        with patch.object(sidebar.tree, "itemAt", return_value=item):
-            with patch.object(
-                conditions_sidebar_module, "exec_transient_menu", capture
-            ):
-                sidebar._on_context_menu(sidebar.tree.viewport().rect().center())
+        with (
+            patch.object(sidebar.tree, "itemAt", return_value=item),
+            patch.object(conditions_sidebar_module, "exec_transient_menu", capture),
+        ):
+            sidebar._on_context_menu(sidebar.tree.viewport().rect().center())
         return captured
 
     def _write_signals(self, sidebar):
@@ -694,7 +696,7 @@ class _ProjectTreeData(_permissions__ProjectData):
 class _ProjectSelectionUiState(_permissions__ToolbarUiState):
     """Project-tree selection: one empty project selected, no Bid refs."""
 
-    selected_project_uids = ["2"]
+    selected_project_uids: ClassVar[list] = ["2"]
     selected_project_file_path = "C:/jobs/test.mdb"
 
     def get_selected_bid_refs(self):

@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 
 
@@ -25,7 +27,7 @@ class _UiState:
 
 class _ToolbarUiState(_UiState):
     selected_project_uid = None
-    selected_project_uids = []
+    selected_project_uids: ClassVar[list] = []
 
     def get_selected_bid_refs(self):
         return [self._bid_ref] if self._bid_ref else []

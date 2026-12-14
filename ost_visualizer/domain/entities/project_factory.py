@@ -1,4 +1,8 @@
-from typing import List, Optional
+from ...shared.texts import (
+    PROJECT_FACTORY_LABEL_BIDS_WITHOUT_A_PROJECT,
+    PROJECT_FACTORY_LABEL_PROJECT,
+    PROJECT_FACTORY_LABEL_UNASSIGNED_BIDS,
+)
 from .bid import Bid
 from .folder import Folder
 from .hierarchy_data import (
@@ -10,18 +14,13 @@ from .hierarchy_data import (
 from .loaded_file import LoadedFile
 from .page import Page
 from .project import Project
-from ...shared.texts import (
-    PROJECT_FACTORY_LABEL_BIDS_WITHOUT_A_PROJECT,
-    PROJECT_FACTORY_LABEL_PROJECT,
-    PROJECT_FACTORY_LABEL_UNASSIGNED_BIDS,
-)
 
 
-def build_projects(hierarchy: HierarchyData) -> List[Project]:
+def build_projects(hierarchy: HierarchyData) -> list[Project]:
     if not hierarchy or not hierarchy.loaded_files:
         return []
-    projects: List[Project] = []
-    all_orphan_bids: List[HierarchyBidInfo] = []
+    projects: list[Project] = []
+    all_orphan_bids: list[HierarchyBidInfo] = []
     for file_entry in hierarchy.loaded_files:
         for project_uid, project_info in file_entry.bid_projects.items():
             bids = [build_bid(bid_info) for bid_info in project_info.bids]
@@ -49,12 +48,12 @@ def build_projects(hierarchy: HierarchyData) -> List[Project]:
     return projects
 
 
-def build_loaded_files(hierarchy: HierarchyData) -> List[LoadedFile]:
+def build_loaded_files(hierarchy: HierarchyData) -> list[LoadedFile]:
     if not hierarchy or not hierarchy.loaded_files:
         return []
-    result: List[LoadedFile] = []
+    result: list[LoadedFile] = []
     for file_entry in hierarchy.loaded_files:
-        projects: List[Project] = []
+        projects: list[Project] = []
         for project_uid, project_info in file_entry.bid_projects.items():
             bids = [build_bid(b) for b in project_info.bids]
             projects.append(
@@ -78,7 +77,7 @@ def build_loaded_files(hierarchy: HierarchyData) -> List[LoadedFile]:
     return result
 
 
-def build_bid(bid_info: Optional[HierarchyBidInfo]) -> Bid:
+def build_bid(bid_info: HierarchyBidInfo | None) -> Bid:
     if not bid_info:
         return Bid(uid="", name="")
     return Bid(
@@ -125,7 +124,7 @@ def _build_folder(uid: str, folder_info: HierarchyFolderInfo) -> Folder:
 
 def _build_page(
     page_info: HierarchyPageInfo,
-    folder_uid: Optional[str] = None,
+    folder_uid: str | None = None,
 ) -> Page:
     return Page(
         uid=page_info.uid,

@@ -3,7 +3,14 @@
 import json
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
+from ost_visualizer.domain.entities.database_descriptor import (
+    SqlServerDatabaseLocation,
+)
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionRequest,
+)
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,
@@ -18,6 +25,11 @@ from ost_visualizer.shared.texts import (
     SCHEMA_LOCK_MESSAGE_ANOTHER_CLIENT_IS_INITIALIZING_THIS_DATABASE,
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
     SCHEMA_LOCK_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    StrictSqlServer,
+    StrictSqlViolation,
+    applock_rules,
 )
 
 
@@ -148,11 +160,10 @@ class ResourceTransactionLockTests(unittest.TestCase):
     def test_invalid_mode_is_rejected_before_any_query(self):
         cursor = Mock(spec=["execute", "fetchall"])
         for mode in ("invalid", "shared", ""):
-            with self.subTest(mode=mode):
-                with self.assertRaises(ValueError):
-                    acquire_resource_transaction_locks(
-                        cursor, (self.resources[0], (self.resources[1][0], mode))
-                    )
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                acquire_resource_transaction_locks(
+                    cursor, (self.resources[0], (self.resources[1][0], mode))
+                )
         cursor.execute.assert_not_called()
 
     def test_partial_and_failed_result_sets_cannot_count_as_success(self):
@@ -171,21 +182,6 @@ class ResourceTransactionLockTests(unittest.TestCase):
                 self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
 
 
-import pyodbc  # noqa: E402
-from ost_visualizer.domain.entities.database_descriptor import (  # noqa: E402
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (  # noqa: E402
-    SqlConnectionRequest,
-)
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    Reply,
-    StrictSqlServer,
-    StrictSqlViolation,
-    applock_rules,
-)
-
-
 class StrictApplockSemanticsTests(unittest.TestCase):
     """The lock helpers against the strict `sp_getapplock` model (not Mock cursors)."""
 
@@ -198,50 +194,56 @@ class StrictApplockSemanticsTests(unittest.TestCase):
         )
 
     def _locked(self, call, *, autocommit=False):
-        with self.server.patched():
-            with self.manager.connection(self.request, autocommit=autocommit) as lease:
-                with lease.cursor() as cursor:
-                    call(cursor)
-                    return lease
+        with (
+            self.server.patched(),
+            self.manager.connection(self.request, autocommit=autocommit) as lease,
+            lease.cursor() as cursor,
+        ):
+            call(cursor)
+            return lease
 
     def test_schema_lock_is_exclusive_across_connections_and_freed_by_each_transaction_end(
         self,
     ):
-        with self.server.patched():
-            with self.manager.connection(self.request) as first:
-                with first.cursor() as cursor:
+        with (
+            self.server.patched(),
+            self.manager.connection(self.request) as first,
+        ):
+            with first.cursor() as cursor:
+                acquire_schema_transaction_lock(cursor)
+            self.assertEqual(
+                self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), [1]
+            )
+            with self.manager.connection(self.request) as second:
+                with (
+                    second.cursor() as cursor,
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                ):
                     acquire_schema_transaction_lock(cursor)
-                self.assertEqual(
-                    self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), [1]
-                )
-                with self.manager.connection(self.request) as second:
-                    with second.cursor() as cursor:
-                        with self.assertRaises(SqlInfrastructureError) as raised:
-                            acquire_schema_transaction_lock(cursor)
-                    self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
-                first.rollback()
-                self.assertEqual(
-                    self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), []
-                )
-                with self.manager.connection(self.request) as third:
-                    with third.cursor() as cursor:
-                        acquire_schema_transaction_lock(cursor)
-                    third.commit()
-                self.assertEqual(
-                    self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), []
-                )
+                self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
+            first.rollback()
+            self.assertEqual(self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), [])
+            with self.manager.connection(self.request) as third:
+                with third.cursor() as cursor:
+                    acquire_schema_transaction_lock(cursor)
+                third.commit()
+            self.assertEqual(self.server.applocks.holders(SQL_SCHEMA_LOCK_RESOURCE), [])
 
     def test_operation_lock_serialises_two_sessions_resolving_the_same_operation(self):
-        with self.server.patched():
-            with self.manager.connection(self.request) as first:
-                with first.cursor() as cursor:
+        with (
+            self.server.patched(),
+            self.manager.connection(self.request) as first,
+        ):
+            with first.cursor() as cursor:
+                acquire_operation_transaction_lock(cursor, "op-1")
+            with (
+                self.manager.connection(self.request) as other,
+                other.cursor() as cursor,
+            ):
+                # a different operation is independent
+                acquire_operation_transaction_lock(cursor, "op-2")
+                with self.assertRaises(SqlInfrastructureError):
                     acquire_operation_transaction_lock(cursor, "op-1")
-                with self.manager.connection(self.request) as other:
-                    with other.cursor() as cursor:
-                        # a different operation is independent
-                        acquire_operation_transaction_lock(cursor, "op-2")
-                        with self.assertRaises(SqlInfrastructureError):
-                            acquire_operation_transaction_lock(cursor, "op-1")
 
     def test_transaction_owned_locks_require_a_transaction(self):
         with self.assertRaisesRegex(StrictSqlViolation, "autocommit"):
@@ -266,9 +268,11 @@ class StrictApplockSemanticsTests(unittest.TestCase):
             holder = self.server.connect("holder", autocommit=False)
             self.server.applocks.acquire(holder, "OSTV:takeoff:10", "Exclusive")
             with self.manager.connection(self.request) as lease:
-                with lease.cursor() as cursor:
-                    with self.assertRaises(SqlInfrastructureError) as raised:
-                        acquire_resource_transaction_locks(cursor, resources)
+                with (
+                    lease.cursor() as cursor,
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                ):
+                    acquire_resource_transaction_locks(cursor, resources)
                 self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
                 lease.rollback()
         mine = [
@@ -289,15 +293,19 @@ class StrictApplockSemanticsTests(unittest.TestCase):
 
             return call
 
-        with self.server.patched():
-            with self.manager.connection(self.request) as first:
-                with first.cursor() as cursor:
-                    lock("Shared")(cursor)
-                with self.manager.connection(self.request) as second:
-                    with second.cursor() as cursor:
-                        lock("Shared")(cursor)
-                        with self.assertRaises(SqlInfrastructureError):
-                            lock("Exclusive")(cursor)
+        with (
+            self.server.patched(),
+            self.manager.connection(self.request) as first,
+        ):
+            with first.cursor() as cursor:
+                lock("Shared")(cursor)
+            with (
+                self.manager.connection(self.request) as second,
+                second.cursor() as cursor,
+            ):
+                lock("Shared")(cursor)
+                with self.assertRaises(SqlInfrastructureError):
+                    lock("Exclusive")(cursor)
         self.assertEqual(self.server.applocks.holders("OSTV:bid:3"), [])
 
     def test_empty_resource_set_is_a_valid_complete_batch(self):

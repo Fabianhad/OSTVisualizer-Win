@@ -4,6 +4,7 @@ sentence; developer guards and log texts never do."""
 
 import unittest
 import unittest.mock
+
 from ost_visualizer.application.utils.user_text import (
     shared_user_text,
     user_error_message,
@@ -90,8 +91,8 @@ if __name__ == "__main__":
 class SharedUserTextTemplateEdgeTests(unittest.TestCase):
     def test_an_empty_placeholder_still_matches_its_template(self):
         from ost_visualizer.shared.texts import (
-            OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST as log_template,
             BID_OWNED_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE as template,
+            OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST as log_template,
         )
 
         filled = template.format(table="BidLayers", missing="")

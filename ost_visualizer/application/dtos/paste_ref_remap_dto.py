@@ -1,18 +1,18 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Dict, Mapping
 
 
 @dataclass
 class PasteRefRemap:
-    takeoff_uids: Dict[str, str] = field(default_factory=dict)
-    namedview_uids: Dict[str, str] = field(default_factory=dict)
+    takeoff_uids: dict[str, str] = field(default_factory=dict)
+    namedview_uids: dict[str, str] = field(default_factory=dict)
 
     def is_empty(self) -> bool:
         return not self.takeoff_uids and not self.namedview_uids
 
     def remap_annotation_properties(
         self, properties: Mapping[str, object]
-    ) -> Dict[str, object]:
+    ) -> dict[str, object]:
         remapped_properties = dict(properties)
         for key in ("BidTakeoffFromUID", "BidTakeoffToUID"):
             raw_uid = remapped_properties.get(key)

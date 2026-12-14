@@ -1,76 +1,36 @@
-from tests.helpers.sql.strict_sql_fakes import StrictLeaseProxy, strict_manager
-from tests.helpers.sql.collaboration import (
-    SQL_SCHEMA_V1,
-    DatabaseCapabilityService,
-    DatabaseDescriptor,
-    DatabaseDescriptorRegistry,
-    DatabaseSessionRegistry,
-    SqlServerDatabaseLocation,
-    _CollaborationStore,
-    _coordinator,
-    _Dispatcher,
-    _EventBus,
-    _PermissionProbe,
-    _Reconciliation,
-    _RemoteReader,
-    _shutdown_coordinator,
-    _token_service,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionManager,
-    SqlConnectionRequest,
-)
-from ost_visualizer.infrastructure.sql.collaboration_store import SqlCollaborationStore
-from unittest.mock import Mock, patch
-import unittest
-import threading
 import json
+import threading
+import unittest
 import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import Mock, patch
+
+import pyodbc
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
-    CollaborationPollingPolicy,
-    CollaborationShutdownState,
-    CollaborationStatus,
     ConcurrencyToken,
-    DatabaseChange,
-    DatabaseChangeBatch,
-    DatabaseChangePollResult,
-    DatabaseMutationRequest,
-    DatabaseMutationResult,
     DatabaseSession,
-    DurableOperationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
     HydratedDatabaseChangeBatch,
-    MutationExecutionResult,
     MutationOutcomeStatus,
-    PendingMutationState,
-    PendingSqlOperationRecord,
     PresenceMode,
-    QueuedMutationRequest,
-    QueuedMutationResult,
-    ReconciliationFailureKind,
-    ReconciliationResult,
     ResourceLock,
     ResourceRef,
-    SynchronizationConflict,
-    SynchronizationConflictKind,
-    SynchronizationState,
-    queued_takeoff_preview_uid,
     session_identities_equal,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.infrastructure.sql.collaboration_store import (
     SqlCollaborationStore,
     _change_from_row,
+)
+from ost_visualizer.infrastructure.sql.connection_manager import (
+    SqlConnectionManager,
+    SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.database_metadata_contract import (
     DATABASE_METADATA_CURRENT_DATABASE_PREDICATE,
@@ -80,13 +40,25 @@ from ost_visualizer.infrastructure.sql.descriptor_connection import (
 )
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
-    SqlErrorDetails,
     SqlInfrastructureError,
 )
 from tests.helpers.sql.collaboration import (
     _ReadRequestFactory,
-    _RemoteReader,
-    _batch,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    MAX_PARAMETERS,
+    Reply,
+    StrictSqlServer,
+    applock_rules,
+    collaboration_lock_batch_rule,
+    snapshot_transaction_rules,
+    sql_server_error,
+    strict_manager,
+)
+from tests.infrastructure.sql.test_writer import (
+    _DatabaseMutationRequest as _WriterMutationRequest,
+    _strict_writer,
+    _StrictMutationServer,
 )
 
 
@@ -957,7 +929,9 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
             fetchone=lambda sql: (
                 (expected_guid.upper(),)
                 if "DatabaseMetadata" in sql
-                else (8,) if "CHANGE_TRACKING_CURRENT_VERSION" in sql else None
+                else (8,)
+                if "CHANGE_TRACKING_CURRENT_VERSION" in sql
+                else None
             )
         )
         request = SimpleNamespace(
@@ -1107,7 +1081,7 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
 
     def test_lock_acquisition_without_resources_does_not_connect(self):
         cursor = _StoreCursor()
-        store, lease = _store_with(cursor)
+        store, _lease = _store_with(cursor)
         self.assertEqual(store.acquire_locks("database", "session", (), "edit"), ())
         self.assertEqual(store._requests.calls, [])
         self.assertEqual(store._connections.autocommits, [])
@@ -1184,7 +1158,7 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
                 ],
             ),
         )
-        store, lease = _store_with(cursor, object(), _RecordingRemoteReader)
+        store, _ = _store_with(cursor, object(), _RecordingRemoteReader)
         batch = store.poll_changes("database", 11, 2, "local-session").observed_batch
         self.assertEqual(batch.delivered_through_version, 13)
         self.assertEqual(batch.high_water_version, 20)
@@ -1291,16 +1265,6 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
                 self.assertEqual(lease.commits, 1)
                 self.assertEqual(lease.rollbacks, 1)
 
-
-import pyodbc  # noqa: E402
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    MAX_PARAMETERS,
-    Reply,
-    StrictSqlServer,
-    applock_rules,
-    snapshot_transaction_rules,
-    sql_server_error,
-)
 
 _STRICT_GUID = "859945fa-fbf8-4b90-bafe-735976033238"
 
@@ -1530,7 +1494,7 @@ class StoreStrictReadTests(unittest.TestCase):
             [("S1", "Ana", None, PresenceMode.EDITING)],
         )
         self.assertEqual(
-            [(l.resource, l.lock_token) for l in locks],
+            [(lock.resource, lock.lock_token) for lock in locks],
             [(ResourceRef("takeoff", "10", 8), "TOKEN")],
         )
         self.assertEqual(
@@ -1751,7 +1715,7 @@ class StoreStrictOperationTests(unittest.TestCase):
             12,
             "epoch-1",
             self.OPERATION if marker else None,
-            *(log if log else (None,) * 12),
+            *(log or (None,) * 12),
         )
 
     def test_hydrate_operation_reads_marker_and_payload_in_one_snapshot_then_hydrates(
@@ -1935,12 +1899,12 @@ class StoreStrictFeedTests(unittest.TestCase):
                 )
                 self.assertEqual(len(result.observed_batch.changes), count)
                 # 500 markers send 1000 parameters: below the 2100 request limit
-                loader = [
+                loader = next(
                     params
                     for cursor in fixture.raw.cursors
                     for sql, params in cursor.executed
                     if "MarkerVersions" in sql
-                ][0]
+                )
                 self.assertEqual(len(loader), 2 * count)
                 self.assertLess(len(loader), MAX_PARAMETERS)
                 fixture.server.assert_everything_closed()
@@ -2236,12 +2200,12 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         )
         self.assertEqual(started.last_acknowledged_version, 0)
         # the stale-session cutoff is bound as a NEGATIVE number of seconds
-        cleanup = [
+        cleanup = next(
             params
             for cursor in fixture.raw.cursors
             for sql, params in cursor.executed
             if sql.startswith("UPDATE [ostv].[Sessions] SET [DisconnectedAt]")
-        ][0]
+        )
         self.assertEqual(cleanup, (-COLLABORATION_STALE_SECONDS,))
         self.assertLess(cleanup[0], 0)
 
@@ -2252,30 +2216,30 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
 
         fixture = self._full_fixture()
         fixture.run(lambda s: s.heartbeat("db", "S", 5, 8, 9, PresenceMode.EDITING))
-        heartbeat = [
+        heartbeat = next(
             params
             for cursor in fixture.raw.cursors
             for sql, params in cursor.executed
             if "OUTPUT INSERTED.[LastAcknowledgedVersion]" in sql
-        ][0]
+        )
         self.assertEqual(heartbeat, (5, 5, "S", -COLLABORATION_STALE_SECONDS))
         fixture = self._full_fixture()
         fixture.run(lambda s: s.list_presence("db", 8, "me"))
-        presence = [
+        presence = next(
             params
             for cursor in fixture.raw.cursors
             for sql, params in cursor.executed
             if "FROM [ostv].[Presence] p" in sql
-        ][0]
+        )
         self.assertEqual(presence, (8, "me", -COLLABORATION_STALE_SECONDS))
         fixture = self._full_fixture()
         fixture.run(lambda s: s.renew_lock("db", "S", "token"))
-        liveness = [
+        liveness = next(
             params
             for cursor in fixture.raw.cursors
             for sql, params in cursor.executed
             if sql.startswith("SELECT 1 FROM [ostv].[Sessions]")
-        ][0]
+        )
         self.assertEqual(liveness, ("S", -COLLABORATION_STALE_SECONDS))
 
     def test_presence_and_lock_rows_map_each_catalog_column_to_its_own_field(self):
@@ -2319,7 +2283,7 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         )
         locks = fixture.run(lambda s: s.list_locks("db", "me"))
         self.assertEqual(
-            [(l.resource, l.lock_token) for l in locks],
+            [(lock.resource, lock.lock_token) for lock in locks],
             [
                 (ResourceRef("takeoff", "10", 8), "TOKEN-1"),
                 (ResourceRef("bid", "9"), "TOKEN-2"),
@@ -2383,8 +2347,9 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
                     fixture.server.rules.insert(
                         0,
                         (
-                            lambda sql: sql
-                            == "SELECT CHANGE_TRACKING_CURRENT_VERSION()",
+                            lambda sql: (
+                                sql == "SELECT CHANGE_TRACKING_CURRENT_VERSION()"
+                            ),
                             Reply.rows(
                                 *(
                                     [arguments["high_water"]]
@@ -2471,20 +2436,23 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
             (None, None, None, (), ""),
         )
         self.assertEqual(
-            _change_from_row(row[:9] + ("", "", "ost_visualizer")).changed_fields, ()
+            _change_from_row((*row[:9], "", "", "ost_visualizer")).changed_fields, ()
         )
         for invalid in ('{"a": 1}', "[1, 2]", '["a", 1]', "not json"):
-            with self.subTest(changed_fields=invalid):
-                with self.assertRaises(ValueError):
-                    _change_from_row(row[:9] + (invalid, None, "ost_visualizer"))
+            with (
+                self.subTest(changed_fields=invalid),
+                self.assertRaises(ValueError),
+            ):
+                _change_from_row((*row[:9], invalid, None, "ost_visualizer"))
 
     def test_query_operation_returns_every_marker_column(self):
         fixture = self._full_fixture()
         fixture.server.rules.insert(
             0,
             (
-                lambda sql: "FROM [ostv].[ChangeTransactions] WHERE [TransactionId]=?"
-                in sql,
+                lambda sql: (
+                    "FROM [ostv].[ChangeTransactions] WHERE [TransactionId]=?" in sql
+                ),
                 Reply.rows(("takeoff_placement", "b" * 64, 1, '{"value":["1"]}')),
             ),
         )
@@ -2526,7 +2494,7 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
             ("no log rows", [no_log], "no ChangeLog records"),
             (
                 "version NULL only",
-                [(None, "epoch-1", marker) + no_log[3:]],
+                [(None, "epoch-1", marker, *no_log[3:])],
                 "metadata is unavailable",
             ),
         ):
@@ -2663,16 +2631,6 @@ class StoreStrictRowShapeTests(unittest.TestCase):
         )
 
 
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    collaboration_lock_batch_rule,
-)
-from tests.infrastructure.sql.test_writer import (  # noqa: E402
-    _DatabaseMutationRequest as _WriterMutationRequest,
-    _strict_writer,
-    _StrictMutationServer,
-)
-
-
 class StoreWriterLockOrderTests(unittest.TestCase):
     """Decision D1: ONE application-lock order shared by the store and the writer.
     The store's edit-lock batch and the writer's mutation locks both take
@@ -2686,7 +2644,7 @@ class StoreWriterLockOrderTests(unittest.TestCase):
     ANNOTATION = ResourceRef("annotation", "line/7", 8)
     AREA = ResourceRef("area", "3", 8)
     TAKEOFF = ResourceRef("takeoff", "10", 8)
-    BID_FIRST = [
+    BID_FIRST: ClassVar[list] = [
         "OSTV:bid:8",
         "OSTV:annotation:line/7",
         "OSTV:area:3",

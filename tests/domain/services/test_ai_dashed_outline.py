@@ -2,13 +2,14 @@ import math
 import time
 import unittest
 from unittest import mock
+
 from ost_visualizer.domain.services import ai_dashed_outline as dashed_module
 from ost_visualizer.domain.services.ai_dashed_outline import (
     DASH_BRIDGE_TOLERANCE_PTS,
     DashedAnalysisTimeout,
     DashedBoundary,
-    _touching_chains,
     _pattern_gap,
+    _touching_chains,
     bridge_limit,
     dash_bridges,
     dash_pattern_gap,
@@ -29,8 +30,8 @@ from ost_visualizer.domain.services.ai_planar_regions import (
 )
 from tests.helpers import ai_mat_outline as mat
 
-OUTLINE = dict(width=mat.OUTLINE_WIDTH, color="#000000")
-HATCH = dict(width=0.24, color="#ababab")
+OUTLINE = {"width": mat.OUTLINE_WIDTH, "color": "#000000"}
+HATCH = {"width": 0.24, "color": "#ababab"}
 
 
 def _line(segment, **style):
@@ -147,9 +148,9 @@ class DashedPieceTests(unittest.TestCase):
     def test_two_dashes_are_not_a_pattern(self):
         lines = [_line((0, 0, 6, 0)), _line((9, 0, 15, 0))]
         self.assertEqual(dashed_pieces(lines, classify_linework(lines)), {})
-        far = lines + [_line((40, 0, 46, 0)), _line((80, 0, 86, 0))]
+        far = [*lines, _line((40, 0, 46, 0)), _line((80, 0, 86, 0))]
         self.assertEqual(dashed_pieces(far, classify_linework(far)), {})
-        three = lines + [_line((33, 0, 39, 0))]
+        three = [*lines, _line((33, 0, 39, 0))]
         self.assertEqual(
             dashed_pieces(three, classify_linework(three)), {0: 10.5, 1: 10.5, 2: 10.5}
         )
@@ -199,12 +200,12 @@ class DashedPieceTests(unittest.TestCase):
 
     def test_pieces_within_half_a_point_touch(self):
         dashes = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
-        near = dashes + [_line((24.3, 0, 26, 1))]
+        near = [*dashes, _line((24.3, 0, 26, 1))]
         self.assertIn(3, dashed_pieces(near, classify_linework(near)))
-        apart = dashes + [_line((24.6, 0, 26, 1))]
+        apart = [*dashes, _line((24.6, 0, 26, 1))]
         self.assertNotIn(3, dashed_pieces(apart, classify_linework(apart)))
         shifted = [_line((x, 0, x + 5.8, 0)) for x in (0.1, 9.1, 18.1)]
-        across = shifted + [_line((24.2, 0, 26, 1)), _line((26, 1, 26.5, 2.5))]
+        across = [*shifted, _line((24.2, 0, 26, 1)), _line((26, 1, 26.5, 2.5))]
         self.assertEqual(set(dashed_pieces(across, [KIND_THIN] * 5)), {0, 1, 2, 3, 4})
 
     def test_gaps_just_over_the_dash_limit_are_not_a_pattern(self):
@@ -223,7 +224,7 @@ class DashedPieceTests(unittest.TestCase):
 
     def test_a_long_solid_piece_touching_a_dash_is_not_a_corner(self):
         dashes = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
-        lines = dashes + [_line((24, 0, 24, 25))]
+        lines = [*dashes, _line((24, 0, 24, 25))]
         self.assertEqual(set(dashed_pieces(lines, classify_linework(lines))), {0, 1, 2})
 
     def test_unstroked_pieces_are_never_dashes(self):
@@ -272,7 +273,9 @@ class DashBridgeTests(unittest.TestCase):
         )
         diagonal = [
             (a, b)
-            for a, b in zip(region.outer, region.outer[1:] + region.outer[:1])
+            for a, b in zip(
+                region.outer, region.outer[1:] + region.outer[:1], strict=False
+            )
             if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6
         ]
         self.assertGreaterEqual(len(diagonal), 4 * mat.CORNER_PIECES)
@@ -465,6 +468,7 @@ class CornerChainScalingTests(unittest.TestCase):
 
     def test_corner_chains_match_a_brute_force_reference_on_random_pages(self):
         import random
+
         from ost_visualizer.domain.services.ai_dashed_outline import _corner_chains
 
         rng = random.Random(29)
@@ -499,6 +503,7 @@ class CornerChainScalingTests(unittest.TestCase):
 
     def test_an_expired_deadline_stops_the_analysis(self):
         import time
+
         from ost_visualizer.domain.services.ai_dashed_outline import (
             DashedAnalysisTimeout,
         )
@@ -534,6 +539,7 @@ class CornerChainScalingTests(unittest.TestCase):
 
     def test_each_stage_honours_an_expired_deadline(self):
         import time
+
         from ost_visualizer.domain.services import ai_dashed_outline as dashed
 
         lines, _kinds = self.fan(50)
@@ -547,12 +553,15 @@ class CornerChainScalingTests(unittest.TestCase):
             lambda: dashed.dash_bridges(lines, {0: 3.0}, expired),
         )
         for stage in stages:
-            with self.subTest(stage=stage):
-                with self.assertRaises(dashed.DashedAnalysisTimeout):
-                    stage()
+            with (
+                self.subTest(stage=stage),
+                self.assertRaises(dashed.DashedAnalysisTimeout),
+            ):
+                stage()
 
     def test_thousands_of_ends_sharing_cells_join_in_near_linear_time(self):
         import time
+
         from ost_visualizer.domain.services.ai_dashed_outline import _corner_chains
         from ost_visualizer.domain.services.ai_linework import LineSegment
 
@@ -607,7 +616,7 @@ class DashedDeadlineTests(unittest.TestCase):
                     **OUTLINE,
                 )
             )
-        boundary = DashedBoundary({index: 3.0 for index in range(count)}, ())
+        boundary = DashedBoundary(dict.fromkeys(range(count), 3.0), ())
         calls = []
         original = dashed_module.point_segment_distance
 
@@ -624,9 +633,11 @@ class DashedDeadlineTests(unittest.TestCase):
         segments = [LineSegment(0.01, 0.01, 0.02, 0.01, **OUTLINE) for _ in range(300)]
         segments += [LineSegment(1.05, 0.01, 1.04, 0.01, **OUTLINE) for _ in range(300)]
         clock = _CountingClock()
-        with mock.patch.object(dashed_module, "time", clock):
-            with self.assertRaises(DashedAnalysisTimeout):
-                _touching_chains(segments, 50.0)
+        with (
+            mock.patch.object(dashed_module, "time", clock),
+            self.assertRaises(DashedAnalysisTimeout),
+        ):
+            _touching_chains(segments, 50.0)
         self.assertLessEqual(clock.calls, 60)
 
 

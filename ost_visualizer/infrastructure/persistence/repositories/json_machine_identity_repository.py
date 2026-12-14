@@ -1,7 +1,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+
 from ....domain.services.hardware_identity import MachineIdentity
 from .json_repository_base import JsonRepositoryBase
 
@@ -10,14 +10,14 @@ class JsonMachineIdentityRepository(JsonRepositoryBase):
     def __init__(
         self,
         identity_path: Path,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(identity_path, "machine identity", logger)
         self._initialized_marker_path = identity_path.with_name(
             f"{identity_path.name}.initialized"
         )
 
-    def load(self) -> Optional[MachineIdentity]:
+    def load(self) -> MachineIdentity | None:
         try:
             identity = MachineIdentity.from_dict(self._load_json())
         except FileNotFoundError:

@@ -5,11 +5,16 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+
+from PySide6 import QtCore
+from PySide6.QtNetwork import QLocalSocket
+from shiboken6 import isValid
+
+from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.dtos.ai_takeoff_audit_dtos import (
     AuditEntry,
     hash_arguments,
 )
-from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMANDS,
     AiTakeoffRequestError,
@@ -41,9 +46,6 @@ from ost_visualizer.presentation.services.ai_takeoff_write_commands import (
     AiTakeoffWriteCommands,
     DeferredReply,
 )
-from PySide6 import QtCore
-from PySide6.QtNetwork import QLocalSocket
-from shiboken6 import isValid
 from tests.presentation.services.test_ai_takeoff_bridge import (
     BridgeTestCase,
     FakePdfSource,
@@ -328,14 +330,14 @@ class WriteCommandBridgeTests(BridgeTestCase):
 
     def start_bridge(self, **overrides):
         self.release_bridge(self.bridge)
-        options = dict(
-            read_service=self.service,
-            pdf_source=FakePdfSource(),
-            access_allowed=lambda: self.allowed,
-            token_path=self.token_path,
-            server_name=self.server_name,
-            token_factory=lambda: "write-token",
-            write_commands=AiTakeoffWriteCommands(
+        options = {
+            "read_service": self.service,
+            "pdf_source": FakePdfSource(),
+            "access_allowed": lambda: self.allowed,
+            "token_path": self.token_path,
+            "server_name": self.server_name,
+            "token_factory": lambda: "write-token",
+            "write_commands": AiTakeoffWriteCommands(
                 read_service=self.service,
                 proposal_service=self.proposal,
                 proposals=self.proposals,
@@ -343,10 +345,10 @@ class WriteCommandBridgeTests(BridgeTestCase):
                 top_view=self.top_view,
                 apply_requested=self.requested.append,
             ),
-            audit=lambda tool, arguments, outcome: self.audit.append(
+            "audit": lambda tool, arguments, outcome: self.audit.append(
                 (tool, dict(arguments), outcome)
             ),
-        )
+        }
         options.update(overrides)
         self.bridge = TakeoffCommandBridge(**options)
         self.assertTrue(self.bridge.start())

@@ -1,9 +1,21 @@
 import logging
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
+
 from ...domain.aggregates.license_aggregate import LicenseAggregate
 from ...domain.entities.license import LicenseStatus
 from ...domain.entities.license_info import LicenseInfo
 from ...domain.services.hardware_identity import HardwareIdentityError
+from ...shared.texts import (
+    LICENSE_ORCHESTRATOR_LOG_ERROR_IN_LICENSE_ORCHESTRATOR_CLEANUP_THE,
+    LICENSE_ORCHESTRATOR_LOG_LICENSE_SERVER_UNAVAILABLE_USING_CACHED_LICENSE,
+    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_ACTIVATION,
+    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_DEACTIVATION,
+    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_LICENSE_CHECK,
+    LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
+    LICENSE_ORCHESTRATOR_MESSAGE_NO_ACTIVE_LICENSE,
+    LICENSE_ORCHESTRATOR_MESSAGE_THIS_COMPUTER_S_HARDWARE_IDENTITY_IS,
+)
 from ..dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from ..dtos.license_view_model_dto import LicenseViewModelDto
 from ..interfaces.i_license_validation_scheduler import ILicenseValidationScheduler
@@ -13,16 +25,6 @@ from ..use_cases.license.deactivate_license_use_case import DeactivateLicenseUse
 from ..use_cases.license.validate_license_use_case import ValidateLicenseUseCase
 from .license_event_publisher import LicenseEventPublisher
 from .license_thread_manager import LicenseThreadManager
-from ...shared.texts import (
-    LICENSE_ORCHESTRATOR_LOG_ERROR_IN_LICENSE_ORCHESTRATOR_CLEANUP_THE,
-    LICENSE_ORCHESTRATOR_LOG_LICENSE_SERVER_UNAVAILABLE_USING_CACHED_LICENSE,
-    LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
-    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_ACTIVATION,
-    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_DEACTIVATION,
-    LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_LICENSE_CHECK,
-    LICENSE_ORCHESTRATOR_MESSAGE_NO_ACTIVE_LICENSE,
-    LICENSE_ORCHESTRATOR_MESSAGE_THIS_COMPUTER_S_HARDWARE_IDENTITY_IS,
-)
 
 
 class LicenseOrchestrator:
@@ -47,8 +49,8 @@ class LicenseOrchestrator:
         self._thread_manager = thread_manager
         self._callback_bridge = callback_bridge
         self._logger = logger
-        self._current_license_status: Optional[LicenseStatus] = None
-        self._status_message: Optional[str] = None
+        self._current_license_status: LicenseStatus | None = None
+        self._status_message: str | None = None
         self._operation_in_progress: bool = False
         self._closed = False
 
@@ -201,14 +203,14 @@ class LicenseOrchestrator:
     ) -> None:
         self._ensure_hwid()
 
-        def operation() -> tuple[bool, str, Optional[LicenseStatus]]:
+        def operation() -> tuple[bool, str, LicenseStatus | None]:
             result = self._validate_use_case.execute()
             result = self._reactivate_once_if_device_activation_inactive(result)
             self._apply_result(result)
             return result.success, result.message, result.license_status
 
         def on_main(
-            _s: bool, message: str, license_status: Optional[LicenseStatus]
+            _s: bool, message: str, license_status: LicenseStatus | None
         ) -> None:
             self._publish_validation_outcome(_s, message, license_status)
             callback(_s, message)
@@ -268,7 +270,7 @@ class LicenseOrchestrator:
     def _ensure_hwid(self) -> None:
         self._model.ensure_hwid()
 
-    def _perform_periodic_validation(self) -> Optional[LicenseOperationResultDto]:
+    def _perform_periodic_validation(self) -> LicenseOperationResultDto | None:
         if self._closed:
             return None
         if not self._model.has_license():
@@ -302,7 +304,7 @@ class LicenseOrchestrator:
         return result
 
     def _publish_periodic_validation_outcome(
-        self, outcome: tuple[bool, str, Optional[LicenseStatus]]
+        self, outcome: tuple[bool, str, LicenseStatus | None]
     ) -> None:
         if self._closed:
             return
@@ -313,7 +315,7 @@ class LicenseOrchestrator:
         self,
         success: bool,
         message: str,
-        license_status: Optional[LicenseStatus],
+        license_status: LicenseStatus | None,
     ) -> None:
         if self._closed:
             return

@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.dimension_format_service import (
     MM_PER_INCH,
     display_to_inches,
@@ -234,7 +235,7 @@ class DimensionParsingTableTests(unittest.TestCase):
         self.assertIsNone(display_to_mm("mm mm x"))
 
     def test_display_and_parse_round_trip_every_eighth_up_to_three_feet(self):
-        for eighths in range(0, 8 * 36 + 1):
+        for eighths in range(8 * 36 + 1):
             inches = eighths / 8
             with self.subTest(inches=inches):
                 self.assertEqual(display_to_inches(inches_to_display(inches)), inches)

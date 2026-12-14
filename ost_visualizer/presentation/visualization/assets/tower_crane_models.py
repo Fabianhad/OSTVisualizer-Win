@@ -1,9 +1,11 @@
 from __future__ import annotations
+
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Tuple
+
 from ....domain.entities.tower_crane_spec import (
     TowerCraneCatalog,
     TowerCraneModel,
@@ -35,11 +37,11 @@ class TowerCraneKit:
     metadata: Mapping = field(compare=False, hash=False, repr=False)
 
     @property
-    def credit(self) -> Dict[str, str]:
+    def credit(self) -> dict[str, str]:
         return dict(self.metadata["credit"])
 
     @property
-    def parts_without_edges(self) -> Tuple[str, ...]:
+    def parts_without_edges(self) -> tuple[str, ...]:
         return tower_crane_parts_without_edges(self.metadata)
 
     def read_bytes(self) -> bytes:
@@ -54,9 +56,9 @@ def load_tower_crane_kit(path: Path) -> TowerCraneKit:
     credit = metadata.get("credit")
     if not isinstance(credit, Mapping):
         raise ValueError(f"{path.name} has no credit")
-    for field in TOWER_CRANE_CREDIT_FIELDS:
-        if not isinstance(credit.get(field), str) or not credit[field]:
-            raise ValueError(f"{path.name}: its credit lacks {field}")
+    for credit_field in TOWER_CRANE_CREDIT_FIELDS:
+        if not isinstance(credit.get(credit_field), str) or not credit[credit_field]:
+            raise ValueError(f"{path.name}: its credit lacks {credit_field}")
     try:
         build_tower_crane_layout(
             default_tower_crane_spec(TowerCraneCatalog((model,))), metadata
@@ -69,7 +71,7 @@ def load_tower_crane_kit(path: Path) -> TowerCraneKit:
 
 
 @lru_cache(maxsize=1)
-def tower_crane_kits() -> Tuple[TowerCraneKit, ...]:
+def tower_crane_kits() -> tuple[TowerCraneKit, ...]:
     kits = []
     for name in TOWER_CRANE_KIT_FILES:
         try:
@@ -79,7 +81,7 @@ def tower_crane_kits() -> Tuple[TowerCraneKit, ...]:
     return tuple(kits)
 
 
-def tower_crane_kit(model_id: str) -> Optional[TowerCraneKit]:
+def tower_crane_kit(model_id: str) -> TowerCraneKit | None:
     return next((kit for kit in tower_crane_kits() if kit.model.id == model_id), None)
 
 

@@ -4,26 +4,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.page_view_dto import PageViewDto
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.dialogs.select_named_view_dialog import (
     SelectNamedViewDialog,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    PlanSurfaceAccessState,
-)
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
-from PySide6 import QtCore, QtWidgets
+from tests.presentation.windows.detached_access_support import (
+    _full_plan_surface_access as _detached_support__full_plan_surface_access,
+)
 from tests.presentation.windows.detached_annotation_support import (
     FakeAnnotationWriteService as _detached_support_FakeAnnotationWriteService,
     FakeDetachedPlanView as _detached_support_FakeDetachedPlanView,
 )
 from tests.presentation.windows.detached_controls_support import (
     FakeDetachedPageData as _detached_support_FakeDetachedPageData,
-)
-from tests.presentation.windows.detached_access_support import (
-    _full_plan_surface_access as _detached_support__full_plan_surface_access,
 )
 
 

@@ -11,7 +11,6 @@ import io
 import json
 import os
 import re
-import secrets
 import sys
 import tempfile
 import unittest
@@ -19,8 +18,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
-from tools import manage_sql_development
-from tools import provision_sql_integration as provision
+
+from tools import manage_sql_development, provision_sql_integration as provision
 
 PASSWORD = "stored-executor-password"
 PROCEDURES = {
@@ -294,9 +293,11 @@ class ValidatedBackupRootTests(unittest.TestCase):
             Path(self.program_data.name),
         )
         for candidate in candidates:
-            with self.subTest(candidate=str(candidate)):
-                with self.assertRaisesRegex(ValueError, "dedicated path"):
-                    provision._validated_backup_root(str(candidate))
+            with (
+                self.subTest(candidate=str(candidate)),
+                self.assertRaisesRegex(ValueError, "dedicated path"),
+            ):
+                provision._validated_backup_root(str(candidate))
         self.assertFalse(elsewhere.exists())
         self.assertFalse(self.expected.exists())
 
@@ -669,7 +670,9 @@ class ProvisionMainTests(unittest.TestCase):
             "tokens": patch.object(
                 provision.secrets,
                 "token_urlsafe",
-                side_effect=lambda _n: f"generated-{len(self.events)}-{uuid.uuid4().hex}",
+                side_effect=lambda _n: (
+                    f"generated-{len(self.events)}-{uuid.uuid4().hex}"
+                ),
             ),
         }
         self.mocks = {}
@@ -812,10 +815,12 @@ class ProvisionMainTests(unittest.TestCase):
         self.mocks["pyodbc.connect"].assert_not_called()
 
     def test_the_backup_root_argument_is_required(self):
-        with patch.object(sys, "argv", ["provision_sql_integration.py"]):
-            with contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit) as raised:
-                    provision.main()
+        with (
+            patch.object(sys, "argv", ["provision_sql_integration.py"]),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            provision.main()
         self.assertEqual(raised.exception.code, 2)
         self.mocks["pyodbc.connect"].assert_not_called()
 

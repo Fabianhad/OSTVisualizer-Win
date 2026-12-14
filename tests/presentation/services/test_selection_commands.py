@@ -1,19 +1,31 @@
 import unittest
-from unittest import mock
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
+
+from PySide6 import QtGui, QtWidgets
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
+    MutationExecutionResult,
+    MutationOutcomeStatus,
+)
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    parse_annotation_resource_id,
+)
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
+from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_CLOUD,
-    ANNOTATION_TYPE_POLYGON,
-    ANNOTATION_TYPE_RECT,
-    ANNOTATION_TYPE_TEXT,
     BidAnnotation,
-    hex_color_to_int,
 )
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.services.selection_commands import (
     DeleteAnnotationsCommand,
     InsertAnnotationsCommand,
@@ -21,34 +33,10 @@ from ost_visualizer.presentation.services.selection_commands import (
     PasteAnnotationsCommand,
     PasteTakeoffsCommand,
 )
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
-from dataclasses import replace
-from pathlib import Path
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
-    MutationExecutionResult,
-    MutationOutcomeStatus,
-    PlanItemsPastePayload,
-    QueuedMutationResult,
-    ResourceLock,
-)
-from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-    parse_annotation_resource_id,
-)
-from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
-from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_style_for_tool,
-    set_annotation_styles_by_tool,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def _command_annotation_history(uids, kind="rect"):
@@ -891,7 +879,7 @@ class FakeWriteService:
             )
         takeoff_map = {
             payload.takeoff_source_uids[index]: uid
-            for index, uid in zip(regular_indexes, regular_uids)
+            for index, uid in zip(regular_indexes, regular_uids, strict=False)
         }
         hole_specs = []
         for index in hole_indexes:
@@ -920,7 +908,7 @@ class FakeWriteService:
         takeoff_map.update(
             {
                 payload.takeoff_source_uids[index]: uid
-                for index, uid in zip(hole_indexes, hole_uids)
+                for index, uid in zip(hole_indexes, hole_uids, strict=False)
             }
         )
         annotation_uids = []
@@ -945,7 +933,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                for index, uid in zip(named_indexes, named_uids):
+                for index, uid in zip(named_indexes, named_uids, strict=False):
                     by_index[index] = uid
                     remap.namedview_uids[
                         parse_annotation_resource_id(
@@ -960,7 +948,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                by_index.update(dict(zip(other_indexes, other_uids)))
+                by_index.update(dict(zip(other_indexes, other_uids, strict=False)))
             if len(by_index) != len(payload.annotation_specs):
                 return MutationExecutionResult(
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
@@ -976,10 +964,12 @@ class FakeWriteService:
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 message="Incomplete annotation identity map",
             )
-        annotation_map = dict(zip(payload.annotation_source_uids, annotation_uids))
+        annotation_map = dict(
+            zip(payload.annotation_source_uids, annotation_uids, strict=False)
+        )
         if options.get("publish_database_refreshed_after_write", True):
             self.reload_and_notify(database_id)
-        created_ids = tuple((*takeoff_map.values(), *annotation_map.values()))
+        created_ids = (*takeoff_map.values(), *annotation_map.values())
         return MutationExecutionResult(
             outcome_status=MutationOutcomeStatus.COMMITTED,
             created_resource_ids=created_ids,
@@ -1273,17 +1263,19 @@ class SelectionCommandIdentityTests(unittest.TestCase):
             insert_saved_annotations_fn=lambda _bid_ref, _saved: [saved[0]],
             delete_saved_annotations_fn=lambda _db_path, _saved: True,
         )
-        with mock.patch.object(
-            history,
-            "rebind",
-            side_effect=lambda _uids: self.fail(
-                "Incomplete results must not rebind history identities"
+        with (
+            mock.patch.object(
+                history,
+                "rebind",
+                side_effect=lambda _uids: self.fail(
+                    "Incomplete results must not rebind history identities"
+                ),
+            ),
+            self.assertRaisesRegex(
+                ValueError, "returned 1 annotations for 2 requested"
             ),
         ):
-            with self.assertRaisesRegex(
-                ValueError, "returned 1 annotations for 2 requested"
-            ):
-                command.undo()
+            command.undo()
 
     def test_annotation_restore_with_no_restored_rows_reports_failure_untouched(self):
         saved = [_rect_annotation("old-1")]
@@ -1346,17 +1338,17 @@ class SelectionCommandIdentityTests(unittest.TestCase):
             insert_annotations_fn=lambda _bid_ref, _specs, _remap: ["new-1"],
             delete_annotations_fn=lambda _db_path, _uids, _specs: True,
         )
-        with mock.patch.object(
-            history,
-            "rebind",
-            side_effect=lambda _uids: self.fail(
-                "Incomplete results must not rebind history identities"
+        with (
+            mock.patch.object(
+                history,
+                "rebind",
+                side_effect=lambda _uids: self.fail(
+                    "Incomplete results must not rebind history identities"
+                ),
             ),
+            self.assertRaisesRegex(ValueError, "returned 1 identities for 2 requested"),
         ):
-            with self.assertRaisesRegex(
-                ValueError, "returned 1 identities for 2 requested"
-            ):
-                command.redo()
+            command.redo()
         self.assertEqual(command._current_uids, ["old-1", "old-2"])
 
 

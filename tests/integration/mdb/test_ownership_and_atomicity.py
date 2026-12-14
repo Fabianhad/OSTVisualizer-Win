@@ -1,49 +1,12 @@
-import logging
 import sqlite3
 import unittest
 from contextlib import contextmanager
-from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
-    AnnotationOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+
 from tests.helpers.mdb.operations import (
-    _ParameterLimitedSqliteConnectionWrapper,
-    _ParameterLimitedSqliteCursorWrapper,
     _ParameterLimitedSqliteOps,
     _SqliteAnnotationOps,
     _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
     _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
 )
 
 
@@ -52,8 +15,10 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
         fixtures = (
             (
                 "condition folders",
-                "CREATE TABLE BidConditionFolders ("
-                "UID INTEGER, BidUID INTEGER, ParentUID INTEGER)",
+                (
+                    "CREATE TABLE BidConditionFolders ("
+                    "UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+                ),
                 "BidConditionFolders",
             ),
             (
@@ -63,8 +28,10 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
             ),
             (
                 "takeoffs",
-                "CREATE TABLE BidTakeoffs ("
-                "UID INTEGER, BidUID INTEGER, ParentUID INTEGER)",
+                (
+                    "CREATE TABLE BidTakeoffs ("
+                    "UID INTEGER, BidUID INTEGER, ParentUID INTEGER)"
+                ),
                 "BidTakeoffs",
             ),
         )
@@ -539,7 +506,7 @@ class OwnershipAndAtomicityPersistenceTests(unittest.TestCase):
         )
         conn.execute("INSERT INTO BidTakeoffs VALUES (7, 99, 0)")
         conn.execute(
-            "CREATE TABLE BidNamedViews (" "UID INTEGER, BidUID INTEGER, Name TEXT)"
+            "CREATE TABLE BidNamedViews (UID INTEGER, BidUID INTEGER, Name TEXT)"
         )
         conn.execute("INSERT INTO BidNamedViews VALUES (8, 99, 'Orphan view')")
         takeoff_ops = _SqliteDuplicateOps(conn)

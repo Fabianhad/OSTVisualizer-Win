@@ -1,21 +1,21 @@
 import os
 import unittest
 from pathlib import Path
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.presentation.config import COMPACT_SPACING, FONT_DIALOG_WIDTH
 from ost_visualizer.presentation.dialogs.options.font_dialog import FontDialog
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
-    set_annotation_styles_by_tool,
-)
-from ost_visualizer.presentation.utils.annotation_style_controls import TEXT_FONT_SIZES
-from PySide6 import QtCore, QtGui, QtWidgets
 from ost_visualizer.presentation.texts import (
     ANNOTATION_STYLE_CONTROLS_ACTION_BOLD,
     ANNOTATION_STYLE_CONTROLS_ACTION_ITALIC,
 )
+from ost_visualizer.presentation.utils.annotation_defaults import (
+    set_annotation_styles_by_tool,
+)
+from ost_visualizer.presentation.utils.annotation_style_controls import TEXT_FONT_SIZES
 
 
 class FontDialogTests(unittest.TestCase):

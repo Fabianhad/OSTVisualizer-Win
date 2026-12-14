@@ -1,28 +1,31 @@
-from tests.helpers.sql.strict_sql_fakes import (
-    StrictLeaseProxy,
-    strict_cursor,
-    strict_manager,
-)
 import contextlib
 import os
 import unittest
 
+from ost_visualizer.infrastructure.sql.database_metadata_contract import (
+    DATABASE_METADATA_SINGLETON_PREDICATE,
+)
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlErrorCode,
+    SqlInfrastructureError,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    EXPECTED_DATABASE_METADATA_PREDICATE,
+    Reply,
+    StrictLeaseProxy,
+    StrictSqlServer,
+    sql_server_error,
+    strict_manager,
+)
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
     SqlServerDatabaseLocation,
-    credential_target_for,
 )
-from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
-    SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.database_metadata_contract import (
     DATABASE_METADATA_CURRENT_DATABASE_PREDICATE,
 )
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import (
     SqlColumnInventory,
     SqlForeignKeyInventory,
@@ -35,7 +38,6 @@ from tests.helpers.sql.cleanup_support import (
     _InspectionCursor as _cleanup_support__InspectionCursor,
     _InspectionLease as _cleanup_support__InspectionLease,
     _InspectionManager as _cleanup_support__InspectionManager,
-    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
 )
 
 
@@ -346,21 +348,6 @@ class SchemaInspectorInventoryParsingTests(unittest.TestCase):
         self.assertTrue(requests[0].read_only)
 
 
-from ost_visualizer.infrastructure.sql.errors import (  # noqa: E402
-    SqlErrorCode,
-    SqlInfrastructureError,
-)
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    EXPECTED_DATABASE_METADATA_PREDICATE,
-    Reply,
-    StrictSqlServer,
-    sql_server_error,
-)
-from ost_visualizer.infrastructure.sql.database_metadata_contract import (  # noqa: E402
-    DATABASE_METADATA_SINGLETON_PREDICATE,
-)
-
-
 class SchemaInspectorStrictServerTests(unittest.TestCase):
     LOCATION = SqlServerDatabaseLocation(server="localhost", database="OSTV_TEST")
 
@@ -414,9 +401,11 @@ class SchemaInspectorStrictServerTests(unittest.TestCase):
             raise sql_server_error("08S01", "Communication link failure")
 
         server.rules.insert(0, (lambda sql: "FROM sys.foreign_keys fk" in sql, fail))
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                SqlSchemaInspector(server.manager()).inspect(self.LOCATION)
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+        ):
+            SqlSchemaInspector(server.manager()).inspect(self.LOCATION)
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         server.assert_everything_closed()
 

@@ -1,5 +1,8 @@
 import logging
 import unittest
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.use_cases.project.load_file_use_case import (
     LoadFileUseCase,
 )
@@ -12,7 +15,6 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
-from PySide6 import QtWidgets
 from ost_visualizer.shared.texts import (
     LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE,
 )

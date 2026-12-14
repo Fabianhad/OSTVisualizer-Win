@@ -1,7 +1,9 @@
 import datetime
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.config import Config
@@ -9,7 +11,6 @@ from ...domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.entities.file_state import normalize_path
 from ..actions.action_ids import (
-    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
     ACTION_BACKOUT_MODE,
@@ -18,13 +19,14 @@ from ..actions.action_ids import (
     ACTION_DELETE_PAGE,
     ACTION_FLIP_IMAGE_HORIZONTAL,
     ACTION_FLIP_IMAGE_VERTICAL,
+    ACTION_KEYBOARD_SHORTCUTS,
     ACTION_LAYERS_SIDEBAR,
     ACTION_NEW_DATABASE,
     ACTION_NEW_FOLDER,
     ACTION_NEW_PROJECT,
     ACTION_NEXT_PAGE,
-    ACTION_PAN_SIDEBAR,
     ACTION_OPEN_FILES,
+    ACTION_PAN_SIDEBAR,
     ACTION_PREVIOUS_PAGE,
     ACTION_REMOVE_OVERLAY_IMAGE,
     ACTION_RESET_VIEW,
@@ -47,26 +49,20 @@ from ..actions.action_ids import (
 from ..components.menu_builder import MenuBuilder
 from ..components.scene_navigation_controls import scene_navigation_available
 from ..dialogs.about_dialog import AboutDialog
-from ..dialogs.keyboard_shortcuts_dialog import KeyboardShortcutsDialog
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog
+from ..dialogs.keyboard_shortcuts_dialog import KeyboardShortcutsDialog
 from ..dialogs.new_database_type_dialog import NewDatabaseTypeDialog
 from ..dialogs.options.dialog import OptionsDialog
 from ..interfaces.i_workspace_shell import CurrentAreaSelectionContext
 from ..managers.ui_access_manager import Feature
-from ..utils.dialog import delete_later_if_valid
-from ..utils.image_show_mode import mode_to_flags
-from ..utils.messagebox import DB_LOCKED_HINT, show_error, show_warning
-from ..utils.ost_blocking import exec_with_ost_blocking
-from ..utils.plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS, PLAN_TOOL_ACTION_KEYS
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
+    MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MENU_CONTROLLER_ACTION_DELETE_PAGE,
     MENU_CONTROLLER_LABEL_DATABASE_NAME,
     MENU_CONTROLLER_LABEL_NEW_PROJECT_NUMBERED,
     MENU_CONTROLLER_LABEL_PAGE_1,
     MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID,
-    MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_PROJECT,
     MENU_CONTROLLER_MESSAGE_THE_ACTIVE_PLAN_VIEW_IS_NO,
     MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE,
@@ -79,6 +75,12 @@ from ..texts import (
     MENU_CONTROLLER_TITLE_REFRESH_ERROR,
     MENU_CONTROLLER_TITLE_SELECT_OBJECTS_IN_CURRENT_AREA,
 )
+from ..utils.image_show_mode import mode_to_flags
+from ..utils.messagebox import DB_LOCKED_HINT, show_error, show_warning
+from ..utils.ost_blocking import exec_with_ost_blocking
+from ..utils.plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS, PLAN_TOOL_ACTION_KEYS
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.windows import remove_minimize_maximize
 
 _ANNOTATION_TOOL_ACTION_KEYS = {spec.action_key for spec in PLAN_ANNOTATION_TOOL_SPECS}
 _TAKEOFF_SCOPED_VARIABLE_KEYS = {
@@ -133,14 +135,14 @@ class MenuController:
         self._workspace_state_model = workspace_state_model
         self._shared_actions = dict(shared_actions or {})
         self.menu_bar: QtWidgets.QMenuBar | None = None
-        self._actions: Dict[str, QtWidgets.QAction] = {}
-        self._menus: Dict[str, QtWidgets.QMenu] = {}
-        self._variable_actions: Dict[str, list[QtWidgets.QAction]] = {}
-        self._state_getters: Dict[str, Callable[[], object]] = {}
-        self._export_formats: List[str] = export_service.get_available_formats()
-        self._tool_action_enabled_state: Dict[str, bool] = {}
+        self._actions: dict[str, QtWidgets.QAction] = {}
+        self._menus: dict[str, QtWidgets.QMenu] = {}
+        self._variable_actions: dict[str, list[QtWidgets.QAction]] = {}
+        self._state_getters: dict[str, Callable[[], object]] = {}
+        self._export_formats: list[str] = export_service.get_available_formats()
+        self._tool_action_enabled_state: dict[str, bool] = {}
 
-    def _flush_deferred_for_file(self, file_path: Optional[str]) -> bool:
+    def _flush_deferred_for_file(self, file_path: str | None) -> bool:
         if not file_path:
             return True
         return bool(self._deferred_persistence.flush_for_file(file_path))
@@ -167,7 +169,7 @@ class MenuController:
         self.update_menu_states()
         return self.menu_bar
 
-    def _get_menu_callbacks(self) -> Dict[str, Callable]:
+    def _get_menu_callbacks(self) -> dict[str, Callable]:
         callbacks = {
             ACTION_NEW_PROJECT: self._new_project,
             ACTION_NEW_FOLDER: self._new_folder,
@@ -236,8 +238,8 @@ class MenuController:
             ACTION_KEYBOARD_SHORTCUTS: self._show_keyboard_shortcuts_dialog,
         }
         for fmt in self._export_formats:
-            callbacks[f"export_as_{fmt}"] = (
-                lambda _checked=False, f=fmt: self.handlers.export.export_format(
+            callbacks[f"export_as_{fmt}"] = lambda _checked=False, f=fmt: (
+                self.handlers.export.export_format(
                     f,
                     self.project_data.get_selected_page_uids(),
                     self.ui_state_manager.active_page_uid,
@@ -245,7 +247,7 @@ class MenuController:
             )
         return callbacks
 
-    def _get_state_getters(self) -> Dict[str, Callable[[], object]]:
+    def _get_state_getters(self) -> dict[str, Callable[[], object]]:
         return {
             "display_modes_synced": (
                 lambda: self.ui_state_manager.state.display_modes_synced
@@ -582,10 +584,10 @@ class MenuController:
             "checked": False,
         }
 
-    def get_export_formats(self) -> List[str]:
+    def get_export_formats(self) -> list[str]:
         return list(self._export_formats)
 
-    def _export_action_enabled_states(self) -> Dict[str, bool]:
+    def _export_action_enabled_states(self) -> dict[str, bool]:
         command_keys = [f"export_as_{fmt}" for fmt in self._export_formats]
         command_keys.extend(
             ["export_summary_csv", "export_as_pdf", "export_as_ost", "export_as_osp"]
@@ -595,7 +597,7 @@ class MenuController:
             for command_key in command_keys
         }
 
-    def _export_command_enabled(self, command_key: str) -> Optional[bool]:
+    def _export_command_enabled(self, command_key: str) -> bool | None:
         export_allowed = self.ui_access_manager.is_allowed(Feature.EXPORT)
         if command_key == "export_summary_csv":
             return export_allowed and self._should_enable_summary_csv_export()
@@ -655,7 +657,7 @@ class MenuController:
         for action in self._variable_actions.get(variable, ()):
             action.setEnabled(enabled)
 
-    def _sync_variable_actions(self, takeoff_active: Optional[bool] = None) -> None:
+    def _sync_variable_actions(self, takeoff_active: bool | None = None) -> None:
         if takeoff_active is None:
             takeoff_active = self.window.is_takeoff_tab_active()
         for variable, actions in self._variable_actions.items():
@@ -799,10 +801,10 @@ class MenuController:
             and self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
         )
 
-    def _resolve_master_data_file_path(self) -> Optional[str]:
+    def _resolve_master_data_file_path(self) -> str | None:
         return self.window.get_selected_database_context_file_path()
 
-    def _resolve_target_project_uid(self) -> Optional[str]:
+    def _resolve_target_project_uid(self) -> str | None:
         selected_project = self.ui_state_manager.selected_project_uid
         if selected_project and selected_project != "1":
             return selected_project
@@ -822,13 +824,13 @@ class MenuController:
             require_current_context=True,
         )
 
-    def new_project_at(self, file_path: str, target_project_uid: Optional[str]) -> None:
+    def new_project_at(self, file_path: str, target_project_uid: str | None) -> None:
         self._new_project_at(file_path, target_project_uid)
 
     def _new_project_at(
         self,
         file_path: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         *,
         require_current_context: bool = False,
     ) -> None:
@@ -931,14 +933,16 @@ class MenuController:
             save_job_statuses_async_fn=(
                 (
                     lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self.handlers.cover_sheet.save_master_data_async(
-                            file_path,
-                            MENU_CONTROLLER_TITLE_JOB_STATUSES,
-                            self._project_write_service.queue_job_statuses_save,
-                            changes,
-                            lease_completed,
-                            "job_statuses",
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self.handlers.cover_sheet.save_master_data_async(
+                                file_path,
+                                MENU_CONTROLLER_TITLE_JOB_STATUSES,
+                                self._project_write_service.queue_job_statuses_save,
+                                changes,
+                                lease_completed,
+                                "job_statuses",
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -964,14 +968,16 @@ class MenuController:
             save_employees_async_fn=(
                 (
                     lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self.handlers.cover_sheet.save_master_data_async(
-                            file_path,
-                            MENU_CONTROLLER_TITLE_EMPLOYEES,
-                            self._project_write_service.queue_employees_save,
-                            changes,
-                            lease_completed,
-                            "employees",
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self.handlers.cover_sheet.save_master_data_async(
+                                file_path,
+                                MENU_CONTROLLER_TITLE_EMPLOYEES,
+                                self._project_write_service.queue_employees_save,
+                                changes,
+                                lease_completed,
+                                "employees",
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -982,14 +988,16 @@ class MenuController:
             save_pay_classes_async_fn=(
                 (
                     lambda changes, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self.handlers.cover_sheet.save_master_data_async(
-                            file_path,
-                            MENU_CONTROLLER_TITLE_PAYROLL_CLASSES,
-                            self._project_write_service.queue_pay_classes_save,
-                            changes,
-                            lease_completed,
-                            "pay_classes",
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self.handlers.cover_sheet.save_master_data_async(
+                                file_path,
+                                MENU_CONTROLLER_TITLE_PAYROLL_CLASSES,
+                                self._project_write_service.queue_pay_classes_save,
+                                changes,
+                                lease_completed,
+                                "pay_classes",
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -1012,12 +1020,14 @@ class MenuController:
             save_cover_sheet_async_fn=(
                 (
                     lambda updates, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self.handlers.cover_sheet.create_bid_async(
-                            file_path,
-                            target_project_uid,
-                            updates,
-                            lambda success: lease_completed(success, None),
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self.handlers.cover_sheet.create_bid_async(
+                                file_path,
+                                target_project_uid,
+                                updates,
+                                lambda success: lease_completed(success, None),
+                                edit_lease_handle=handle,
+                            )
                         ),
                         lambda success, _value: completed(success),
                     )
@@ -1094,7 +1104,7 @@ class MenuController:
             )
         )
 
-    def _resolve_project_tree_file_path(self) -> Optional[str]:
+    def _resolve_project_tree_file_path(self) -> str | None:
         fp = self.ui_state_manager.selected_file_path
         if fp:
             return fp
@@ -1111,7 +1121,7 @@ class MenuController:
         return None
 
     def _resolve_project_tree_target_identity(
-        self, file_path: str, project_uid: Optional[str]
+        self, file_path: str, project_uid: str | None
     ):
         file_key = normalize_path(file_path)
         for file_entry in self.project_data.get_hierarchy().loaded_files:
@@ -1126,7 +1136,7 @@ class MenuController:
         return None
 
     def _project_tree_target_identity_is_current(
-        self, file_path: str, project_uid: Optional[str], expected_identity
+        self, file_path: str, project_uid: str | None, expected_identity
     ) -> bool:
         current = self._resolve_project_tree_target_identity(file_path, project_uid)
         return bool(

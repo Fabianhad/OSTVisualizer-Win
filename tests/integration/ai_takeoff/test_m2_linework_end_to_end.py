@@ -5,14 +5,17 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
-from tests.integration.ai_takeoff import s101_fixture as fx
+
+from tests.integration.ai_takeoff import (
+    s101_fixture as fx,
+    test_m1b_golden_end_to_end as m1b,
+)
 from tests.integration.ai_takeoff.access_app_support import (
     dump_tables,
     run_in_access_child,
     seed_access_bid,
     temporary_home,
 )
-from tests.integration.ai_takeoff import test_m1b_golden_end_to_end as m1b
 
 AREA_TOLERANCE = 0.005
 
@@ -48,7 +51,7 @@ class M2LineworkEndToEndTests(unittest.TestCase):
             return
         bid_uid, page_uid = self.seed()
         before = dump_tables(self.db_path)
-        with self.window(bid_uid) as (win, controller):
+        with self.window(bid_uid) as (win, _controller):
             segments = self.call("list_segments", {"page_uid": page_uid, "limit": 500})
             self.assertTrue(segments["success"], segments)
             data = segments["data"]

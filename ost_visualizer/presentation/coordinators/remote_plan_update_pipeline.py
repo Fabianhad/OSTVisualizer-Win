@@ -1,9 +1,13 @@
 from __future__ import annotations
+
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Generic, Optional, Protocol, TypeVar
+from typing import Generic, Protocol, TypeVar
+
 from PySide6 import QtCore
+
 from ...application.interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 
 logger = logging.getLogger(__name__)
@@ -13,6 +17,8 @@ PreparedT = TypeVar("PreparedT")
 
 class IRunnablePool(Protocol):
     def start(self, _runnable: QtCore.QRunnable) -> None: ...
+
+
 @dataclass
 class _Submission(Generic[RequestT]):
     request: RequestT
@@ -22,8 +28,8 @@ class _Submission(Generic[RequestT]):
 @dataclass(frozen=True)
 class _PreparationResult(Generic[RequestT, PreparedT]):
     request: RequestT
-    prepared: Optional[PreparedT]
-    error: Optional[Exception]
+    prepared: PreparedT | None
+    error: Exception | None
 
 
 class _PreparationRunnable(QtCore.QRunnable, Generic[RequestT, PreparedT]):
@@ -65,8 +71,8 @@ class RemotePlanUpdatePipeline(Generic[RequestT, PreparedT]):
         apply: Callable[[PreparedT], bool],
         is_current: Callable[[RequestT], bool],
         coalesce: Callable[[RequestT, RequestT], RequestT],
-        can_coalesce: Optional[Callable[[RequestT, RequestT], bool]] = None,
-        thread_pool: Optional[IRunnablePool] = None,
+        can_coalesce: Callable[[RequestT, RequestT], bool] | None = None,
+        thread_pool: IRunnablePool | None = None,
     ) -> None:
         self._callback_bridge = callback_bridge
         self._prepare = prepare
@@ -76,12 +82,12 @@ class RemotePlanUpdatePipeline(Generic[RequestT, PreparedT]):
         self._can_coalesce = can_coalesce
         self._thread_pool = thread_pool or QtCore.QThreadPool.globalInstance()
         self._lock = threading.Lock()
-        self._in_flight: Optional[_Submission[RequestT]] = None
-        self._pending: Optional[_Submission[RequestT]] = None
+        self._in_flight: _Submission[RequestT] | None = None
+        self._pending: _Submission[RequestT] | None = None
         self._closed = False
 
     def submit(self, request: RequestT, completion: Callable[[bool], None]) -> None:
-        start: Optional[_Submission[RequestT]] = None
+        start: _Submission[RequestT] | None = None
         superseded_completions: tuple[Callable[[bool], None], ...] = ()
         reject = False
         with self._lock:
@@ -121,7 +127,7 @@ class RemotePlanUpdatePipeline(Generic[RequestT, PreparedT]):
             return
         except Exception:
             logger.exception("Remote plan update worker could not be started")
-        next_submission: Optional[_Submission[RequestT]] = None
+        next_submission: _Submission[RequestT] | None = None
         with self._lock:
             if self._in_flight is not submission:
                 return
@@ -160,7 +166,7 @@ class RemotePlanUpdatePipeline(Generic[RequestT, PreparedT]):
                     result.error.__traceback__,
                 ),
             )
-        next_submission: Optional[_Submission[RequestT]] = None
+        next_submission: _Submission[RequestT] | None = None
         with self._lock:
             if self._in_flight is not submission:
                 return

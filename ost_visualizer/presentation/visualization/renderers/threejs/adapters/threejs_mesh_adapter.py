@@ -1,4 +1,3 @@
-from typing import Dict, List, Optional, Tuple
 from ......application.dtos.scene_data_dto import (
     SceneAreaEntry,
     SceneBoundsConfig,
@@ -16,18 +15,18 @@ from ......domain.entities.area import (
     normalize_area_uid,
 )
 from ......domain.entities.layer import BidLayer
-from ....core.mesh_generator import MeshData
-from ....services.color_service import ColorService
-from ..hover_text import hover_elevations, hover_name
-from ....utils.mesh import prepare_vertices_for_shading
-from .....texts import (
-    THREEJS_MESH_ADAPTER_LABEL_MESH,
-)
 from ......shared.texts import (
     PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
 )
+from .....texts import (
+    THREEJS_MESH_ADAPTER_LABEL_MESH,
+)
+from ....core.mesh_generator import MeshData
+from ....services.color_service import ColorService
+from ....utils.mesh import prepare_vertices_for_shading
+from ..hover_text import hover_elevations, hover_name
 
-Bounds = Tuple[float, float, float, float, float, float]
+Bounds = tuple[float, float, float, float, float, float]
 
 
 class ThreejsMeshAdapter:
@@ -36,16 +35,16 @@ class ThreejsMeshAdapter:
 
     def build_scene_data(
         self,
-        meshes: List[Tuple[MeshData, MeshMetadata]],
+        meshes: list[tuple[MeshData, MeshMetadata]],
         bounds: Bounds,
         title: str,
-        layers: Optional[List[BidLayer]] = None,
-        areas: Optional[List[BidArea]] = None,
-        page_image_layer: Optional[ScenePageImageLayer] = None,
+        layers: list[BidLayer] | None = None,
+        areas: list[BidArea] | None = None,
+        page_image_layer: ScenePageImageLayer | None = None,
     ) -> SceneData:
         geometries = []
-        conditions_by_uid: Dict[str, SceneConditionEntry] = {}
-        areas_by_uid: Dict[str, SceneAreaEntry] = self._convert_areas(areas or [])
+        conditions_by_uid: dict[str, SceneConditionEntry] = {}
+        areas_by_uid: dict[str, SceneAreaEntry] = self._convert_areas(areas or [])
         for mesh_data, metadata in meshes:
             geometry = self.convert_mesh(mesh_data, metadata)
             if geometry:
@@ -108,10 +107,10 @@ class ThreejsMeshAdapter:
 
     @staticmethod
     def _convert_layers(
-        layers: List[BidLayer],
-        page_image_layer: Optional[ScenePageImageLayer] = None,
-    ) -> List[SceneLayerEntry]:
-        scene_layers: List[SceneLayerEntry] = []
+        layers: list[BidLayer],
+        page_image_layer: ScenePageImageLayer | None = None,
+    ) -> list[SceneLayerEntry]:
+        scene_layers: list[SceneLayerEntry] = []
         seen = set()
         ordered_layers = sorted(
             layers,
@@ -145,8 +144,8 @@ class ThreejsMeshAdapter:
         return scene_layers
 
     @staticmethod
-    def _convert_areas(areas: List[BidArea]) -> Dict[str, SceneAreaEntry]:
-        scene_areas: Dict[str, SceneAreaEntry] = {}
+    def _convert_areas(areas: list[BidArea]) -> dict[str, SceneAreaEntry]:
+        scene_areas: dict[str, SceneAreaEntry] = {}
         ordered_areas = sorted(
             areas,
             key=lambda item: item.sequence if item.sequence is not None else 0,
@@ -168,7 +167,7 @@ class ThreejsMeshAdapter:
         self,
         mesh_data: MeshData,
         metadata: MeshMetadata,
-    ) -> Optional[SceneGeometryEntry]:
+    ) -> SceneGeometryEntry | None:
         if not mesh_data or not mesh_data.vertices or not mesh_data.faces:
             return None
         raw_vertices = [tuple(v) for v in mesh_data.vertices]

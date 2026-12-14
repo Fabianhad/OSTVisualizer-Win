@@ -1,5 +1,6 @@
 import threading
 import unittest
+
 from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
@@ -81,9 +82,11 @@ class DatabaseSessionRegistryCollaborationTests(unittest.TestCase):
         registry = DatabaseSessionRegistry()
         registry.register("database", "session")
         for database, session in (("", "new"), ("database", "")):
-            with self.subTest(database=database, session=session):
-                with self.assertRaisesRegex(ValueError, "IDs are required"):
-                    registry.register(database, session)
+            with (
+                self.subTest(database=database, session=session),
+                self.assertRaisesRegex(ValueError, "IDs are required"),
+            ):
+                registry.register(database, session)
         self.assertEqual(registry.require("database"), "session")
         self.assertEqual(registry.get("missing"), "")
 

@@ -3,12 +3,13 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtTest, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
     AdjustImagesDialog,
     ImageAdjustmentSettings,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
-from shiboken6 import delete
 from ost_visualizer.presentation.texts import (
     ADJUST_IMAGES_DIALOG_MESSAGE_FAILED_TO_SAVE_IMAGE_ADJUSTMENTS,
     ADJUST_IMAGES_DIALOG_TITLE_SAVE_FAILED,
@@ -39,9 +40,9 @@ class AdjustImagesDialogAsyncLifecycleTests(unittest.TestCase):
             False,
             False,
             lambda _settings: self.fail("SQL must not use the synchronous save"),
-            save_async_fn=lambda settings, completed: saved_settings.append(settings)
-            or callbacks.append(completed)
-            or True,
+            save_async_fn=lambda settings, completed: (
+                saved_settings.append(settings) or callbacks.append(completed) or True
+            ),
         )
         try:
             dialog._flip_x_check.setChecked(True)
@@ -75,14 +76,14 @@ class AdjustImagesDialogAsyncLifecycleTests(unittest.TestCase):
             False,
             False,
             lambda _settings: self.fail("SQL must not use the synchronous save"),
-            save_async_fn=lambda _settings, completed: callbacks.append(completed)
-            or True,
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            ),
         )
         try:
             dialog._flip_x_check.setChecked(True)
             with mock.patch(
-                "ost_visualizer.presentation.dialogs.adjust_images_dialog."
-                "show_warning"
+                "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
             ) as show_warning:
                 dialog._on_ok()
                 self.assertFalse(dialog._ok_btn.isEnabled())
@@ -113,8 +114,9 @@ class AdjustImagesDialogAsyncLifecycleTests(unittest.TestCase):
             False,
             False,
             lambda _settings: self.fail("SQL must not use the synchronous save"),
-            save_async_fn=lambda _settings, completed: callbacks.append(completed)
-            or True,
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            ),
         )
         dialog._flip_x_check.setChecked(True)
         dialog._on_apply()
@@ -274,8 +276,9 @@ class AdjustImagesDialogSingleClickOkTests(unittest.TestCase):
     def test_an_async_save_closes_when_its_completion_arrives(self):
         callbacks = []
         dialog, _ = self._dialog(
-            save_async_fn=lambda _settings, completed: callbacks.append(completed)
-            or True
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            )
         )
         _click_indicator(dialog._bitonal_check)
         self._click_ok(dialog)

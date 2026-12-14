@@ -2,9 +2,17 @@ import logging
 from dataclasses import dataclass
 from functools import partial
 from math import isclose
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
+from ...application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ...domain.entities.identity_refs import BidRef
+from ...shared.texts import (
+    EXPORT_SERVICE_TITLE_3D_VIEW,
+)
 from ..actions.action_ids import (
     ACTION_COPY,
     ACTION_CUT,
@@ -24,11 +32,10 @@ from ..adapters.hotlink_event_adapter import HotlinkEventAdapter
 from ..components.condition_summary import ConditionSummaryTab
 from ..components.conditions_sidebar import ConditionsSidebar
 from ..components.layers_sidebar import BidLayersSidebar
-from ..components.pan_sidebar import PanSidebar
 from ..components.mesh_view import OpenGLViewer
-from ..components.section_cut_controls import SectionCutControls
 from ..components.page_combo import PageComboBox
 from ..components.page_settings_bar import PageSettingsBar
+from ..components.pan_sidebar import PanSidebar
 from ..components.plan_view.view import TakeoffPlanView
 from ..components.popup_tracking_combo import (
     PopupTrackingComboBox,
@@ -37,6 +44,7 @@ from ..components.popup_tracking_combo import (
 )
 from ..components.project_tree_view import ProjectView
 from ..components.scene_navigation_controls import SceneNavigationControls
+from ..components.section_cut_controls import SectionCutControls
 from ..components.status_panel import StatusPanel
 from ..components.takeoff_toolbar_visibility import TakeoffToolbarVisibilityController
 from ..components.toolbar_overflow import (
@@ -63,9 +71,20 @@ from ..config import (
     VIEWER_ZOOM_LEVELS,
     VIEWER_ZOOM_POPUP_HIDDEN_DELAY_MS,
 )
-from ...shared.texts import (
-    EXPORT_SERVICE_TITLE_3D_VIEW,
+from ..controllers.menu_controller import MenuController
+from ..handlers.plan_view_action_handler import PlanViewActionHandler
+from ..managers.icon_manager import IconId, IconManager
+from ..managers.shortcut_manager import ShortcutManager
+from ..managers.ui_access_manager import Feature
+from ..modes.cursor import (
+    CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_DEFAULT,
+    CURSOR_MODE_PAN,
+    CURSOR_MODE_PLACE,
+    CURSOR_MODE_SELECT,
+    CURSOR_MODE_ZOOM,
 )
+from ..services.undo_redo_service import UndoRedoService
 from ..texts import (
     ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
     ACTION_ALIGN_OVERLAY_IMAGE_TOOLTIP,
@@ -128,27 +147,13 @@ from ..texts import (
     MAIN_TOOLBAR_LABEL,
     OVERLAY_TOOLS_TOOLBAR_LABEL,
     PLAN_TOOLS_TOOLBAR_LABEL,
-    VIEWER_2D_LABEL,
-    VIEWER_2D_TOOLTIP,
-    VIEWER_3D_TOOLTIP,
     VIEW_LABEL,
     VIEW_TOOLBAR_LABEL,
     VIEW_WINDOW_TITLE,
+    VIEWER_2D_LABEL,
+    VIEWER_2D_TOOLTIP,
+    VIEWER_3D_TOOLTIP,
 )
-from ..controllers.menu_controller import MenuController
-from ..handlers.plan_view_action_handler import PlanViewActionHandler
-from ..managers.icon_manager import IconId, IconManager
-from ..managers.shortcut_manager import ShortcutManager
-from ..managers.ui_access_manager import Feature
-from ..modes.cursor import (
-    CURSOR_MODE_ANNOTATION_PLACE,
-    CURSOR_MODE_DEFAULT,
-    CURSOR_MODE_PAN,
-    CURSOR_MODE_PLACE,
-    CURSOR_MODE_SELECT,
-    CURSOR_MODE_ZOOM,
-)
-from ..services.undo_redo_service import UndoRedoService
 from ..utils.annotation_style_controls import (
     apply_annotation_tool_icon_color,
     create_annotation_tool_split_button,
@@ -161,9 +166,6 @@ from ..utils.plan_tool_registry import (
     ZOOM_SELECTOR_ITEM,
 )
 from ..visualization.native_page_plane import NativePageImagePlaneProvider
-from ...application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -584,8 +586,10 @@ class ComponentBuilder:
                     main_toolbar,
                     split_button,
                     overflow_factory=(
-                        lambda parent, tool_action=action, annotation_type=spec.annotation_type: _create_annotation_split_button(
-                            parent, tool_action, annotation_type
+                        lambda parent, tool_action=action, annotation_type=spec.annotation_type: (
+                            _create_annotation_split_button(
+                                parent, tool_action, annotation_type
+                            )
                         )
                     ),
                     text=action.text(),
@@ -595,8 +599,8 @@ class ComponentBuilder:
                 takeoff_toolbar_items[spec.action_key] = add_overflow_widget(
                     main_toolbar,
                     _create_action_button(main_toolbar, action),
-                    overflow_factory=lambda parent, command=action: _create_action_button(
-                        parent, command
+                    overflow_factory=lambda parent, command=action: (
+                        _create_action_button(parent, command)
                     ),
                     text=action.text(),
                     visibility_action=action,
@@ -926,12 +930,11 @@ class ComponentBuilder:
                 if active_uid and placement.enter(active_uid, selected):
                     return
             selected_takeoff_condition_uid = plan_view.selected_takeoff_condition_uid()
-            if selected_takeoff_condition_uid:
-                if placement.enter(
-                    selected_takeoff_condition_uid,
-                    [selected_takeoff_condition_uid],
-                ):
-                    return
+            if selected_takeoff_condition_uid and placement.enter(
+                selected_takeoff_condition_uid,
+                [selected_takeoff_condition_uid],
+            ):
+                return
             select_action.setChecked(True)
 
         place_action.toggled.connect(_on_place_toggled)

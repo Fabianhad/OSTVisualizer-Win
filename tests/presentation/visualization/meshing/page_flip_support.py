@@ -1,14 +1,7 @@
-import unittest
-from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
-)
-from ost_visualizer.domain.services.uom_service import calculate_polygon_area
-from ost_visualizer.infrastructure.visualization_provider import _MeshGeneratorAdapter
-from ost_visualizer.presentation.visualization.factories.coordinate_transformer_factory import (
-    CoordinateTransformerFactory,
 )
 from ost_visualizer.presentation.visualization.meshing.mesh_factory import MeshFactory
 

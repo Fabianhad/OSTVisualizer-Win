@@ -1,13 +1,12 @@
-from typing import List, Optional
+from ....shared.texts import (
+    CONDITION_FOLDER_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+)
 from ...database.bid_owned_identity import (
     require_existing_bid_scoped_uid_match,
     require_existing_unique_bid_owned_uid_matches,
     require_single_bid_scope_for_uids,
 )
 from .identity_allocation import AccessIdentityAllocationMixin
-from ....shared.texts import (
-    CONDITION_FOLDER_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-)
 
 
 class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
@@ -16,8 +15,8 @@ class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
         db_path: str,
         bid_uid: str,
         name: str,
-        parent_uid: Optional[str] = None,
-    ) -> Optional[str]:
+        parent_uid: str | None = None,
+    ) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -87,7 +86,7 @@ class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
             return False
 
     @staticmethod
-    def _condition_folder_subtree_uids(cursor, schema, uids: List[int]) -> List[int]:
+    def _condition_folder_subtree_uids(cursor, schema, uids: list[int]) -> list[int]:
         subtree = list(uids)
         if not schema.column_exists(
             "BidConditionFolders", "ParentUID"
@@ -117,7 +116,7 @@ class ConditionFolderOperationsMixin(AccessIdentityAllocationMixin):
                     pending.append(child)
         return subtree
 
-    def delete_condition_folders(self, db_path: str, folder_uids: List[str]) -> bool:
+    def delete_condition_folders(self, db_path: str, folder_uids: list[str]) -> bool:
         if not folder_uids:
             return True
         try:

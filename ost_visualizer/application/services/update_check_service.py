@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Tuple
+
 from ...domain.entities.version_info import VersionInfo
 from ..dtos.application_info import APPLICATION_VERSION
 
@@ -15,7 +15,7 @@ class UpdateCheckService:
         self.api_client = api_client
         self.logger = logger
 
-    def check_for_updates(self) -> Tuple[bool, Optional[VersionInfo]]:
+    def check_for_updates(self) -> tuple[bool, VersionInfo | None]:
         try:
             success, response = self.api_client.check_version()
             if not success or not response:
@@ -54,7 +54,9 @@ class UpdateCheckService:
                 server_parts.append(0)
             while len(current_parts) < max_length:
                 current_parts.append(0)
-            for server_part, current_part in zip(server_parts, current_parts):
+            for server_part, current_part in zip(
+                server_parts, current_parts, strict=False
+            ):
                 if server_part > current_part:
                     return True
                 if server_part < current_part:
@@ -84,6 +86,6 @@ class UpdateCheckService:
         value = response.get(key, "")
         return value.strip() if isinstance(value, str) else ""
 
-    def _get_optional_string(self, response: dict, key: str) -> Optional[str]:
+    def _get_optional_string(self, response: dict, key: str) -> str | None:
         value = self._get_string(response, key)
         return value or None

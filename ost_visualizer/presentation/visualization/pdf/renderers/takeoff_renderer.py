@@ -1,7 +1,9 @@
-from typing import Any, List, Optional, Tuple
+from typing import Any
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsTextItem
+
 from .....application.dtos.color_dtos import ColorWithOpacity
 from .....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from .....domain.entities import pattern as pt
@@ -58,7 +60,7 @@ class TakeoffRenderer:
         takeoff: Takeoff | None = None,
         hole_positions: list[list[float]] | None = None,
     ) -> QGraphicsItem | list[QGraphicsItem]:
-        pattern_type = condition.pattern if condition.pattern else 1
+        pattern_type = condition.pattern or 1
         qcolor = QColor(color)
         pen = QPen(qcolor)
         pen.setWidthF(line_width)
@@ -82,7 +84,7 @@ class TakeoffRenderer:
                     pitem.setData(1, condition_uid)
                 items.extend(pattern_items)
         elif pattern_type in pt.LINE_PATTERNS:
-            spacing = condition.spacing if condition.spacing else 4.0
+            spacing = condition.spacing or 4.0
             orientation_angle = (
                 self._linear_pattern_angle(takeoff)
                 if condition.is_linear and takeoff is not None
@@ -235,7 +237,7 @@ class TakeoffRenderer:
 
     def _takeoff_label_style(
         self, takeoff: Takeoff | None, label_kind: str
-    ) -> tuple[Optional[str], Optional[int], Optional[int], bool, bool, bool]:
+    ) -> tuple[str | None, int | None, int | None, bool, bool, bool]:
         if takeoff is None:
             return None, None, None, False, False, False
         if label_kind == "display_dimension":
@@ -367,9 +369,9 @@ class TakeoffRenderer:
         spacing: float,
         line_width: float,
         orientation_angle: float | None = None,
-    ) -> Tuple[Optional[QBrush], List[QGraphicsPathItem]]:
+    ) -> tuple[QBrush | None, list[QGraphicsPathItem]]:
         fill_brush = pr.get_pattern_fill_brush(pattern_type, color, opacity)
-        pattern_items: List[QGraphicsPathItem] = []
+        pattern_items: list[QGraphicsPathItem] = []
         if pattern_type in pt.LINE_PATTERNS:
             pattern_items = pr.create_pattern_items(
                 path,
@@ -456,8 +458,9 @@ class TakeoffRenderer:
             return preferred
         return min(
             candidates,
-            key=lambda point: (point[0] - preferred[0]) ** 2
-            + (point[1] - preferred[1]) ** 2,
+            key=lambda point: (
+                (point[0] - preferred[0]) ** 2 + (point[1] - preferred[1]) ** 2
+            ),
         )
 
     def _calculate_polygon_centroid(
@@ -519,9 +522,9 @@ class TakeoffRenderer:
         tx_position = self._cs.transform_vertices_to_2d(position)
         if condition.is_linear:
             return self._create_linear_path(position, tx_position, takeoff, condition)
-        elif condition.is_area:
+        if condition.is_area:
             return self._create_area_path(tx_position, takeoff)
-        elif condition.is_count or condition.is_attachment:
+        if condition.is_count or condition.is_attachment:
             return self._create_count_path(tx_position, takeoff, condition)
         return None
 
@@ -546,7 +549,7 @@ class TakeoffRenderer:
         if len(position) < 4:
             return None
         curve = takeoff.curve
-        thickness_ost = condition.thickness if condition.thickness else 1.0
+        thickness_ost = condition.thickness or 1.0
         view_scale = self._cs.page_info.get("view_scale", 1.0)
         thickness_px = self._cs.ost_to_pdf_points(thickness_ost) * view_scale
         thickness_px = max(thickness_px, MINIMUM_RENDERED_LINEAR_THICKNESS)
@@ -631,20 +634,24 @@ class TakeoffRenderer:
         child_uids: set = set()
         for takeoff in takeoffs:
             parent_uid = takeoff.parent_uid
-            if parent_uid and str(parent_uid) != "0" and parent_uid != 0:
-                if parent_uid in takeoff_map:
-                    parent = takeoff_map[parent_uid]
-                    parent_condition_uid = parent.condition_uid
-                    if parent_condition_uid in conditions:
-                        parent_condition = conditions[parent_condition_uid]
-                        child_condition = conditions.get(takeoff.condition_uid)
-                        if (
-                            parent_condition.is_area
-                            and child_condition
-                            and child_condition.is_area
-                        ):
-                            area_holes_map.setdefault(parent_uid, []).append(takeoff)
-                            child_uids.add(takeoff.uid)
+            if (
+                parent_uid
+                and str(parent_uid) != "0"
+                and parent_uid != 0
+                and parent_uid in takeoff_map
+            ):
+                parent = takeoff_map[parent_uid]
+                parent_condition_uid = parent.condition_uid
+                if parent_condition_uid in conditions:
+                    parent_condition = conditions[parent_condition_uid]
+                    child_condition = conditions.get(takeoff.condition_uid)
+                    if (
+                        parent_condition.is_area
+                        and child_condition
+                        and child_condition.is_area
+                    ):
+                        area_holes_map.setdefault(parent_uid, []).append(takeoff)
+                        child_uids.add(takeoff.uid)
         items = []
         for takeoff in takeoffs:
             takeoff_uid = takeoff.uid

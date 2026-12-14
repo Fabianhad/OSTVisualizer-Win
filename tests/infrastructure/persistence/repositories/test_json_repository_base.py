@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.infrastructure.persistence.repositories.json_repository_base import (
     JsonRepositoryBase,
 )
@@ -25,10 +26,12 @@ class JsonRepositoryBaseTests(unittest.TestCase):
 
     def test_failed_replace_preserves_prior_record_and_removes_temporary_file(self):
         self.repository._save_json({"committed": True})
-        with patch.object(Path, "replace", side_effect=PermissionError("locked")):
-            with self.assertLogs(self.repository.logger, level="ERROR") as logs:
-                with self.assertRaises(PermissionError):
-                    self.repository._save_json({"committed": False})
+        with (
+            patch.object(Path, "replace", side_effect=PermissionError("locked")),
+            self.assertLogs(self.repository.logger, level="ERROR") as logs,
+            self.assertRaises(PermissionError),
+        ):
+            self.repository._save_json({"committed": False})
         self.assertEqual(len(logs.records), 1)
         self.assertIn("Failed to save test state", logs.records[0].getMessage())
         self.assertEqual(self.repository._load_json(), {"committed": True})
@@ -41,10 +44,12 @@ class JsonRepositoryBaseTests(unittest.TestCase):
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_failed_create_if_absent_leaves_no_record_or_temporary_file(self):
-        with patch("os.link", side_effect=PermissionError("denied")):
-            with self.assertLogs(self.repository.logger, level="ERROR") as logs:
-                with self.assertRaises(PermissionError):
-                    self.repository._save_json_if_absent({"owner": "first"})
+        with (
+            patch("os.link", side_effect=PermissionError("denied")),
+            self.assertLogs(self.repository.logger, level="ERROR") as logs,
+            self.assertRaises(PermissionError),
+        ):
+            self.repository._save_json_if_absent({"owner": "first"})
         self.assertEqual(len(logs.records), 1)
         self.assertIn("Failed to initialize test state", logs.records[0].getMessage())
         self.assertEqual(list(self.path.parent.iterdir()), [])

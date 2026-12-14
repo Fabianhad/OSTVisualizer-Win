@@ -2,6 +2,8 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseHandle,
     EditLeaseLoss,
@@ -13,7 +15,6 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.services.modal_edit_lease_session import (
     ModalEditLeaseSession,
 )
-from PySide6 import QtWidgets
 
 
 def _app():
@@ -35,15 +36,15 @@ def _handle(draft_id, runtime_generation=3, database_id="database"):
 
 
 def _loss(handle, **overrides):
-    values = dict(
-        database_id=handle.database_id,
-        draft_id=handle.draft_id,
-        runtime_generation=handle.runtime_generation,
-        operation_id=handle.operation_id,
-        owning_surface=handle.owning_surface,
-        resources=handle.resources,
-        reason="trust-lost",
-    )
+    values = {
+        "database_id": handle.database_id,
+        "draft_id": handle.draft_id,
+        "runtime_generation": handle.runtime_generation,
+        "operation_id": handle.operation_id,
+        "owning_surface": handle.owning_surface,
+        "resources": handle.resources,
+        "reason": "trust-lost",
+    }
     values.update(overrides)
     return EditLeaseLoss(**values)
 
@@ -182,7 +183,9 @@ class ModalEditLeaseSessionLifecycleTests(unittest.TestCase):
                 owner = _ScriptedOwner(EditLeaseResult(True, handle=handle))
                 dialog = QtWidgets.QDialog()
                 rejected = []
-                dialog.rejected.connect(lambda: rejected.append(True))
+                dialog.rejected.connect(
+                    lambda *, rejected=rejected: rejected.append(True)
+                )
                 session = ModalEditLeaseSession(
                     owner,
                     "database",
@@ -685,7 +688,7 @@ class ModalEditLeaseSessionClosedAcceptanceTests(unittest.TestCase):
                 handle = _handle("draft-1")
                 session.accept_initial_lease(EditLeaseResult(True, handle=handle))
 
-                def submit(held, done):
+                def submit(held, done, *, outcome=outcome, session=session):
                     session.close()
                     if outcome == "raises":
                         raise RuntimeError("boom")

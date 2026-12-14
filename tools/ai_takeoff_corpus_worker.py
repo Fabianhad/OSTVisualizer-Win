@@ -25,9 +25,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from tools.ai_takeoff_corpus import (
     KIND_PLAN,
-    PROXY_TIMEOUT_S,
     TextRun,
-    spread,
     classify_page,
     page_scale,
     sheet_number,
@@ -106,15 +104,15 @@ def prepare(pdf: Path, work: Path, out: Path) -> int:
             {
                 "job_name": "Corpus scratch",
                 "pages": [
-                    dict(
-                        name=f"Page {index + 1}",
-                        width=info.effective_width_pts / 72.0,
-                        height=info.effective_height_pts / 72.0,
-                        scale_factor1=DEFAULT_SCALE[0],
-                        scale_factor2=DEFAULT_SCALE[1],
-                        image_path=str(pdf),
-                        index=index + 1,
-                    )
+                    {
+                        "name": f"Page {index + 1}",
+                        "width": info.effective_width_pts / 72.0,
+                        "height": info.effective_height_pts / 72.0,
+                        "scale_factor1": DEFAULT_SCALE[0],
+                        "scale_factor2": DEFAULT_SCALE[1],
+                        "image_path": str(pdf),
+                        "index": index + 1,
+                    }
                     for index, info in enumerate(infos)
                 ],
             },
@@ -215,6 +213,7 @@ def sheet_hint_row(index: int, hints: dict) -> dict:
 
 def sheets(prepared: dict, out: Path) -> int:
     from PySide6 import QtWidgets
+
     from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
         PageCachePdfSource,
     )
@@ -312,7 +311,7 @@ def region_shape(polygon_ost, k: float, width: float, height: float) -> tuple:
         abs(
             sum(
                 a[0] * b[1] - b[0] * a[1]
-                for a, b in zip(points, points[1:] + points[:1])
+                for a, b in zip(points, points[1:] + points[:1], strict=False)
             )
         )
         / 2.0
@@ -462,6 +461,7 @@ def _interior_point(polygon_ost, k):
 
 def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
     from PySide6 import QtWidgets
+
     from ost_visualizer.application.services.ai_changeset_store import (
         AiChangesetProposals,
         AiChangesetStore,
@@ -482,11 +482,11 @@ def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
     from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
         PageCachePdfSource,
     )
+    from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
     from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
     from ost_visualizer.presentation.visualization.pdf.pdf_visible_origin import (
         read_visible_box_origin,
     )
-    from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     row = {"status": "ok"}
@@ -522,7 +522,7 @@ def measure_page(prepared: dict, page_uid: str, seeds: list) -> dict:
         _text_status, domain_lines = read.page_text_lines(snapshot)
         plan = plan_scale(scale_candidates(domain_lines))
         scale = plan.candidate if plan.status == "resolved" else None
-        status_code, linework, truncated = read.page_linework(snapshot)
+        _status_code, linework, truncated = read.page_linework(snapshot)
         line_items = [line for _segment_id, line in linework]
         kinds = classify_linework(line_items)
         kind_counts = Counter(kinds)

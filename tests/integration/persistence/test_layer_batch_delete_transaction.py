@@ -7,6 +7,7 @@ import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 from ost_visualizer.application.services.database_concurrency_token_service import (
     DatabaseConcurrencyTokenService,
 )

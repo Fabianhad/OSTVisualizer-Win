@@ -43,17 +43,18 @@ POSIX_ROOT = (
     "files): run it as root on the Linux deployment host."
 )
 WINDOWS = (
-    "Requires Windows: the behavior under test exists only there; run it on "
-    "Windows."
+    "Requires Windows: the behavior under test exists only there; run it on Windows."
 )
 NATIVE_WINDOWS_QT = (
     "Requires the native Windows Qt platform: set QT_QPA_PLATFORM=windows to run "
     "it (it opens windows, and the cursor tests move the mouse)."
 )
 NODE = "Requires Node.js on PATH: install Node.js to run the viewer script tests."
-POWERSHELL = (
-    "Requires Windows PowerShell (powershell.exe) on PATH: run it on Windows."
+RUFF = (
+    "Requires ruff on PATH: install it outside the app virtual environment "
+    "(python -m pip install ruff) to run the lint and format guard."
 )
+POWERSHELL = "Requires Windows PowerShell (powershell.exe) on PATH: run it on Windows."
 ACCESS = (
     "Requires the Microsoft Access ODBC driver and pywin32 (ADOX/DAO): install the "
     "Access Database Engine to run the real Access tests."
@@ -231,6 +232,7 @@ requires_posix_root = unless(_posix_root(), POSIX_ROOT)
 requires_windows = unless(sys.platform == "win32", WINDOWS)
 requires_native_windows_qt = unless(_native_windows_qt, NATIVE_WINDOWS_QT)
 requires_node = unless(shutil.which("node") is not None, NODE)
+requires_ruff = unless(shutil.which("ruff") is not None, RUFF)
 requires_powershell = unless(shutil.which("powershell.exe") is not None, POWERSHELL)
 requires_access = unless(_access, ACCESS)
 requires_access_driver = unless(_access_driver, ACCESS_DRIVER)
@@ -239,7 +241,8 @@ requires_reference_mdb = unless(
 )
 requires_s100_pdf = unless(bool(os.environ.get("OSTV_S100_PDF")), S100_PDF)
 requires_s100_seeds = unless(
-    bool(os.environ.get("OSTV_S100_SEEDS")) and bool(os.environ.get("OSTV_S100_HAND_SF")),
+    bool(os.environ.get("OSTV_S100_SEEDS"))
+    and bool(os.environ.get("OSTV_S100_HAND_SF")),
     S100_SEEDS,
 )
 requires_s100_leak_seed = unless(
@@ -250,4 +253,3 @@ requires_s101_pdf = unless(bool(os.environ.get("OSTV_S101_PDF")), S101_PDF)
 
 def reference_mdb_path() -> Path:
     return Path(os.environ["OSTV_REFERENCE_MDB"].strip())
-

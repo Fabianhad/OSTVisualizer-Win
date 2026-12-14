@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import threading
 from dataclasses import replace
-from typing import Optional
+
 from ..dtos.collaboration_dtos import (
     PendingMutation,
     PendingMutationState,
@@ -69,8 +70,8 @@ class PendingMutationRegistry:
         operation_id: str,
         state: PendingMutationState,
         *,
-        runtime_generation: Optional[int] = None,
-        message: Optional[str] = None,
+        runtime_generation: int | None = None,
+        message: str | None = None,
     ) -> PendingMutation:
         with self._lock:
             pending = self._mutations.get(operation_id)
@@ -97,11 +98,11 @@ class PendingMutationRegistry:
             self._mutations[operation_id] = pending
             return pending
 
-    def finish(self, operation_id: str) -> Optional[PendingMutation]:
+    def finish(self, operation_id: str) -> PendingMutation | None:
         with self._lock:
             return self._mutations.pop(operation_id, None)
 
-    def get(self, operation_id: str) -> Optional[PendingMutation]:
+    def get(self, operation_id: str) -> PendingMutation | None:
         with self._lock:
             return self._mutations.get(operation_id)
 

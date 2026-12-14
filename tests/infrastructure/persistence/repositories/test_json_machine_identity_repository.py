@@ -5,6 +5,7 @@ import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.domain.services.hardware_identity import (
     HardwareIdentitySource,
     MachineIdentity,
@@ -75,9 +76,11 @@ class JsonMachineIdentityRepositoryTests(unittest.TestCase):
         self.assertEqual(competing_repository.load(), self.identity)
 
     def test_record_disappearing_after_competing_create_is_failure(self):
-        with patch.object(self.repository, "_save_json_if_absent", return_value=False):
-            with self.assertRaisesRegex(OSError, "disappeared during initialization"):
-                self.repository.create_if_absent(self.identity)
+        with (
+            patch.object(self.repository, "_save_json_if_absent", return_value=False),
+            self.assertRaisesRegex(OSError, "disappeared during initialization"),
+        ):
+            self.repository.create_if_absent(self.identity)
         self.assertFalse(self.path.exists())
         self.assertFalse(self.repository._initialized_marker_path.exists())
 
@@ -109,9 +112,14 @@ class JsonMachineIdentityRepositoryTests(unittest.TestCase):
             ValueError("invalid identity"),
             PermissionError("read denied"),
         ):
-            with self.subTest(error=type(error).__name__), patch.object(
-                self.repository, "_load_json", side_effect=[FileNotFoundError(), error]
-            ) as reads:
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(
+                    self.repository,
+                    "_load_json",
+                    side_effect=[FileNotFoundError(), error],
+                ) as reads,
+            ):
                 expected_type = (
                     OSError if isinstance(error, FileNotFoundError) else type(error)
                 )

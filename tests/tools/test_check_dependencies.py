@@ -4,6 +4,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
 from tools import check_dependencies as dependencies
 
 _BUILD_SCRIPT = textwrap.dedent(

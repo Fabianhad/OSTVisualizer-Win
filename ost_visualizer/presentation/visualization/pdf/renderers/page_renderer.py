@@ -1,8 +1,9 @@
 import logging
 from pathlib import Path
-from typing import Dict, Optional
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
+
 from .....application.render_quality import RASTER_NATIVE_RENDER_SCALE
 from .....application.utils.path_probe import PathProbeState, probe_path
 from .....domain.entities.file_extensions import TIFF_EXTENSIONS, is_pdf_suffix
@@ -20,7 +21,7 @@ class PageRenderer:
 
     def __init__(self):
         self._pdf_renderer = None
-        self._current_pdf_path: Optional[str] = None
+        self._current_pdf_path: str | None = None
         self._current_pdf_signature: SourceFileSignature = None
 
     @staticmethod
@@ -83,7 +84,7 @@ class PageRenderer:
         scale: float,
         rotation: int,
         native_cancel_token=None,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not file_path:
             return None
         path = Path(file_path)
@@ -98,11 +99,10 @@ class PageRenderer:
                 rotation,
                 native_cancel_token,
             )
-        elif ext in self.IMAGE_EXTENSIONS:
+        if ext in self.IMAGE_EXTENSIONS:
             return self._render_image(file_path, scale)
-        else:
-            logger.warning("Unsupported file type: %s", ext)
-            return None
+        logger.warning("Unsupported file type: %s", ext)
+        return None
 
     def _render_pdf(
         self,
@@ -111,7 +111,7 @@ class PageRenderer:
         scale: float,
         rotation: int,
         native_cancel_token=None,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         with self._pdfium_lock:
             renderer = self._ensure_pdf_open_locked(file_path)
             if not renderer:
@@ -147,7 +147,7 @@ class PageRenderer:
         self,
         file_path: str,
         scale: float,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         QImageReader.setAllocationLimit(0)
         reader = QImageReader(file_path)
         image = reader.read()
@@ -178,7 +178,7 @@ class PageRenderer:
         frame_h_pts: float,
         rotation: int,
         native_cancel_token=None,
-    ) -> Optional[QImage]:
+    ) -> QImage | None:
         if not file_path:
             return None
         path = Path(file_path)
@@ -248,7 +248,7 @@ class PageRenderer:
                 return (float(size.width()), float(size.height()))
             return (0.0, 0.0)
 
-    def get_page_info(self, file_path: str, page_index: int = 0) -> Dict:
+    def get_page_info(self, file_path: str, page_index: int = 0) -> dict:
         info = {
             "pdf_width": 0.0,
             "pdf_height": 0.0,

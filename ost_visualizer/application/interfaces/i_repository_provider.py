@@ -1,4 +1,6 @@
-from typing import Callable, Optional, Protocol
+from collections.abc import Callable
+from typing import Protocol
+
 from ...domain.repositories.i_config_repository import IConfigRepository
 from ...domain.repositories.i_file_state_repository import IFileStateRepository
 from ...domain.repositories.i_license_repository import ILicenseRepository
@@ -19,6 +21,6 @@ class IRepositoryProvider(Protocol):
     def get_license_repository(self) -> ILicenseRepository: ...
     def get_license_signature_verifier(self) -> ILicenseSignatureVerifier: ...
     def get_project_repository(
-        self, conn_manager: Optional[IMdbConnectionManager] = None
+        self, conn_manager: IMdbConnectionManager | None = None
     ) -> IProjectRepository: ...
     def get_hwid_provider(self) -> Callable[[], str]: ...

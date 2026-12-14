@@ -1,6 +1,7 @@
 import datetime
 import unittest
 from decimal import Decimal
+
 from ost_visualizer.domain.services.ost_text_values import (
     format_ost_datetime,
     format_ost_decimal,

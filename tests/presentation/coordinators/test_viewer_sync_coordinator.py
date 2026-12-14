@@ -1,25 +1,22 @@
-from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
-    ViewerSyncCoordinator,
-)
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.identity_refs import BidRef
+import os
+import threading
+import unittest
+from types import SimpleNamespace
+
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
-from types import SimpleNamespace
-import unittest
-import threading
-import os
 from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_DIMENSION,
-    ANNOTATION_TYPE_HOTLINK,
-    ANNOTATION_TYPE_NAMED_VIEW,
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
 )
-from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
+    ViewerSyncCoordinator,
+)
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
@@ -373,6 +370,7 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
                 zip(
                     merged.changed_annotation_uids,
                     merged.changed_annotation_types,
+                    strict=False,
                 )
             ),
             {("z-annotation", "Alpha"), ("a-annotation", "Zulu")},
@@ -792,7 +790,7 @@ class ViewerSyncCoordinatorOverlayRefreshTests(unittest.TestCase):
         plan_view = FakePlanView(current_page_uid="page-1", overlay_result=True)
         coordinator = self._make_coordinator(plan_view)
         coordinator._ui_state = SimpleNamespace(active_page_uid=None)
-        coordinator._project_data.get_selected_page_uids = lambda: []
+        coordinator._project_data.get_selected_page_uids = list
         coordinator.update_plan_view_for_active()
         self.assertEqual(plan_view.clear_calls, 1)
         self.assertEqual(plan_view.overlay_calls, 0)
@@ -832,7 +830,7 @@ class PageAreaProjectionTests(unittest.TestCase):
     def test_page_area_projection_skips_other_page_and_missing_plan_view(self):
         calls = []
         viewer = ViewerSyncCoordinator.__new__(ViewerSyncCoordinator)
-        viewer._project_data = SimpleNamespace(get_page_area_selections=lambda: {})
+        viewer._project_data = SimpleNamespace(get_page_area_selections=dict)
         viewer.plan_view = SimpleNamespace(
             current_page_uid="42",
             refresh_page_area_selection=lambda value: calls.append(value) or True,
@@ -844,7 +842,7 @@ class PageAreaProjectionTests(unittest.TestCase):
 
     def test_page_area_projection_reports_plan_view_refusal(self):
         viewer = ViewerSyncCoordinator.__new__(ViewerSyncCoordinator)
-        viewer._project_data = SimpleNamespace(get_page_area_selections=lambda: {})
+        viewer._project_data = SimpleNamespace(get_page_area_selections=dict)
         viewer.plan_view = SimpleNamespace(
             current_page_uid="42",
             refresh_page_area_selection=lambda _value: False,

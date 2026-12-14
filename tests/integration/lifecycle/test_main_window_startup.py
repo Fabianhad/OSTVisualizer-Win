@@ -10,23 +10,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMANDS,
+    SIDECAR_REBIND_REQUIRED,
     AiTakeoffRequestError,
 )
-from ost_visualizer.domain.entities.ai_changeset import (
-    DATABASE_UNRESOLVED_MESSAGE,
-    KIND_ELEMENTS,
-    AiChangeset,
-    ProposedCondition,
-    ProposedTakeoff,
+from ost_visualizer.application.services.ai_changeset_store import (
+    AiChangesetProposals,
 )
 from ost_visualizer.application.services.ai_takeoff_read_service import (
     AiTakeoffReadService,
-)
-from ost_visualizer.application.dtos.ai_takeoff_dtos import SIDECAR_REBIND_REQUIRED
-from ost_visualizer.application.services.ai_changeset_store import (
-    AiChangesetProposals,
 )
 from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
     SidecarContext,
@@ -34,6 +29,13 @@ from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
 from ost_visualizer.config.di_config import (
     _sidecar_level_uids,
     configure_application,
+)
+from ost_visualizer.domain.entities.ai_changeset import (
+    DATABASE_UNRESOLVED_MESSAGE,
+    KIND_ELEMENTS,
+    AiChangeset,
+    ProposedCondition,
+    ProposedTakeoff,
 )
 from ost_visualizer.domain.entities.ai_takeoff import (
     AiTakeoffSidecar,
@@ -46,20 +48,19 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.main_window import MainWindow
-from ost_visualizer.presentation.services.ai_takeoff_bridge import (
-    TakeoffCommandBridge,
-)
 from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
 from ost_visualizer.presentation.services.ai_sidecar_rebind_prompt import (
     REBIND_PROMPT_TITLE,
 )
-from ost_visualizer.presentation.services.ai_undo_refusal_notice import (
-    UNDO_REFUSED_TITLE,
+from ost_visualizer.presentation.services.ai_takeoff_bridge import (
+    TakeoffCommandBridge,
 )
 from ost_visualizer.presentation.services.ai_takeoff_write_commands import (
     AiTakeoffWriteCommands,
 )
-from PySide6 import QtCore, QtWidgets
+from ost_visualizer.presentation.services.ai_undo_refusal_notice import (
+    UNDO_REFUSED_TITLE,
+)
 from ost_visualizer.presentation.utils.messagebox import (
     application_shutting_down,
 )

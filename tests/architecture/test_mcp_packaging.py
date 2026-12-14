@@ -1,4 +1,5 @@
 import unittest
+
 from tests.paths import REPO_ROOT
 
 _MCP_SERVER_MODULES = {
@@ -21,7 +22,7 @@ class McpProductionHardeningTests(unittest.TestCase):
         # Positive control: the glob must reach the real MCP modules, otherwise
         # every token scan would pass over an empty file list.
         self.assertTrue(
-            _MCP_SERVER_MODULES <= {path.name for path in files},
+            {path.name for path in files} >= _MCP_SERVER_MODULES,
             sorted(path.name for path in files),
         )
         return files

@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+
 from .collaboration_dtos import ConcurrencyToken, ResourceLock, ResourceRef
 
 
@@ -16,8 +17,8 @@ class LocalDraft:
     draft_id: str
     draft_type: str
     database_id: str
-    bid_uid: Optional[int]
-    page_uid: Optional[int]
+    bid_uid: int | None
+    page_uid: int | None
     owning_surface: str
     affected_resources: tuple[ResourceRef, ...]
     dependency_resources: tuple[ResourceRef, ...]

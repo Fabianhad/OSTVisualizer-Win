@@ -1,57 +1,42 @@
 import io
+import os
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
+from xml.etree.ElementTree import Element
+
 from ost_visualizer.application.dtos.export_dto import ExportErrorCode
 from ost_visualizer.application.interfaces.i_uom_service import IUOMService
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.services import uom_service
+from ost_visualizer.domain.services.uom_service import (
+    CALC_AREA,
+    CALC_COUNT,
+    CALC_LINEAR_LENGTH,
+    UOM_LINEAR_FEET,
+    UOM_M,
+    UOM_SQUARE_INCHES,
+)
+from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from ost_visualizer.infrastructure.mdb.exporters import (
     ost_exporter as ost_exporter_module,
 )
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
-from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
+from ost_visualizer.shared.texts import (
+    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
+    OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
+)
 from tests.helpers.mdb import ost_attribute_order_golden as golden
 from tests.helpers.mdb.import_export_support import (
     _orphan_named_view_hotlink_raw_data as _import_export_support__orphan_named_view_hotlink_raw_data,
     _reference_shape_export_raw_data as _import_export_support__reference_shape_export_raw_data,
 )
-from xml.etree.ElementTree import Element
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.services.uom_service import (
-    CALC_AREA,
-    CALC_COUNT,
-    UOM_SQUARE_INCHES,
-)
-from ost_visualizer.domain.services import uom_service
-import os
-from PySide6 import QtWidgets
-from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
-    CALC_AREA,
-    CALC_LINEAR_BOTH_SIDES,
-    CALC_LINEAR_LENGTH,
-    CALC_VOLUME,
-    UOM_CUBIC_FEET,
-    UOM_EACH,
-    UOM_LINEAR_FEET,
-    UOM_M,
-    UOM_M2,
-    UOM_M3,
-    UOM_SQUARE_FEET,
-    UOM_SQUARE_ROOFING,
-    get_uom_label,
-    normalize_condition_uoms_for_system,
-)
-from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from tests.integration.quantities.uom_support import (
     _app as _uom_support__app,
-)
-from ost_visualizer.shared.texts import (
-    EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
-    OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -254,18 +239,20 @@ class OstExporterRelationshipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "existing.ost"
             output_path.write_text("existing export", encoding="utf-8")
-            with patch(
-                "ost_visualizer.infrastructure.mdb.exporters.ost_exporter._write_element",
-                side_effect=fail_after_partial_write,
-            ):
-                with self.assertLogs(
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.exporters.ost_exporter._write_element",
+                    side_effect=fail_after_partial_write,
+                ),
+                self.assertLogs(
                     "ost_visualizer.infrastructure.mdb.exporters.ost_exporter",
                     level="ERROR",
-                ):
-                    result = OstExporter(SimpleNamespace()).export(
-                        raw_data,
-                        str(output_path),
-                    )
+                ),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    raw_data,
+                    str(output_path),
+                )
             self.assertFalse(result.success)
             self.assertEqual(
                 result.error_message,
@@ -1234,14 +1221,13 @@ class OstExporterHelperContractTests(unittest.TestCase):
             ),
         ):
             with self.subTest(element_type=element_type):
-                ordered = sort_attrs({key: "1" for key in shuffled}, element_type)
+                ordered = sort_attrs(dict.fromkeys(shuffled, "1"), element_type)
                 self.assertEqual(list(ordered), expected)
 
     def test_sort_attrs_for_other_elements_uses_priority_keys_then_alphabetical(self):
         ordered = ost_exporter_module._sort_attrs(
-            {
-                key: "1"
-                for key in (
+            dict.fromkeys(
+                (
                     "Zeta",
                     "CdnTypeUID",
                     "ParentUID",
@@ -1257,8 +1243,9 @@ class OstExporterHelperContractTests(unittest.TestCase):
                     "UID",
                     "Alpha",
                     "Middle",
-                )
-            },
+                ),
+                "1",
+            ),
             "BidHighlight",
         )
         self.assertEqual(
@@ -2094,7 +2081,7 @@ class OstExporterNormalizationTests(unittest.TestCase):
                 {"Quantity1": "", "UOM1": ""},
             ]
 
-        for bid_row, expected in (
+        for bid_row, listed_expected in (
             (
                 {"MeasureBase": "1"},
                 [
@@ -2123,6 +2110,7 @@ class OstExporterNormalizationTests(unittest.TestCase):
             ({"MeasureBase": ""}, None),
         ):
             with self.subTest(bid_row=bid_row):
+                expected = listed_expected
                 tables = {"BidConditions": rows()}
                 ost_exporter_module._normalize_condition_uoms_for_bid_system(
                     bid_row, tables
@@ -2354,7 +2342,7 @@ class OstExporterFileWriteTests(unittest.TestCase):
             result = OstExporter(SimpleNamespace()).export(self.RAW, str(output_path))
             self.assertTrue(result.success, result.error_message)
             raw_bytes = output_path.read_bytes()
-        self.assertIn('JobName="Café ñ"'.encode("utf-8"), raw_bytes)
+        self.assertIn('JobName="Café ñ"'.encode(), raw_bytes)
         self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\r\r", raw_bytes)
         self.assertTrue(
@@ -2403,16 +2391,20 @@ class OstExporterFileWriteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "target.ost"
             output_path.write_text("keep me", encoding="utf-8")
-            with patch.object(
-                ost_exporter_module.os, "replace", side_effect=OSError("replace failed")
-            ):
-                with self.assertLogs(
+            with (
+                patch.object(
+                    ost_exporter_module.os,
+                    "replace",
+                    side_effect=OSError("replace failed"),
+                ),
+                self.assertLogs(
                     "ost_visualizer.infrastructure.mdb.exporters.ost_exporter",
                     level="ERROR",
-                ):
-                    result = OstExporter(SimpleNamespace()).export(
-                        self.RAW, str(output_path)
-                    )
+                ),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    self.RAW, str(output_path)
+                )
             self.assertIs(result.success, False)
             self.assertEqual(
                 result.error_message,
@@ -2428,14 +2420,16 @@ class OstExporterFileWriteTests(unittest.TestCase):
         locked.winerror = 32
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "target.ost"
-            with patch.object(ost_exporter_module.os, "replace", side_effect=locked):
-                with self.assertLogs(
+            with (
+                patch.object(ost_exporter_module.os, "replace", side_effect=locked),
+                self.assertLogs(
                     "ost_visualizer.infrastructure.mdb.exporters.ost_exporter",
                     level="ERROR",
-                ):
-                    result = OstExporter(SimpleNamespace()).export(
-                        self.RAW, str(output_path)
-                    )
+                ),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    self.RAW, str(output_path)
+                )
         self.assertIs(result.success, False)
         self.assertEqual(
             result.error_message,
@@ -2450,16 +2444,18 @@ class OstExporterFileWriteTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "target.ost"
-            with patch.object(
-                ost_exporter_module.os, "replace", side_effect=vanishing_replace
-            ):
-                with self.assertLogs(
+            with (
+                patch.object(
+                    ost_exporter_module.os, "replace", side_effect=vanishing_replace
+                ),
+                self.assertLogs(
                     "ost_visualizer.infrastructure.mdb.exporters.ost_exporter",
                     level="ERROR",
-                ):
-                    result = OstExporter(SimpleNamespace()).export(
-                        self.RAW, str(output_path)
-                    )
+                ),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    self.RAW, str(output_path)
+                )
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
         self.assertIs(result.success, False)
         self.assertEqual(result.format_name, "OST")
@@ -2508,18 +2504,18 @@ class OstExporterGoldenTableTests(unittest.TestCase):
     def test_sort_attrs_reproduces_the_golden_order_for_every_element(self):
         for element, expected in golden.ATTRIBUTE_ORDER_BY_ELEMENT.items():
             with self.subTest(element=element):
-                attrs = {name: "1" for name in reversed(expected)}
+                attrs = dict.fromkeys(reversed(expected), "1")
                 attrs["Zzz"] = "1"
                 attrs["Aaa"] = "1"
                 self.assertEqual(
                     list(ost_exporter_module._sort_attrs(attrs, element)),
-                    list(expected) + ["Aaa", "Zzz"],
+                    [*list(expected), "Aaa", "Zzz"],
                 )
-        attrs = {name: "1" for name in reversed(golden.PRIORITY_ATTRS)}
+        attrs = dict.fromkeys(reversed(golden.PRIORITY_ATTRS), "1")
         attrs["Zzz"] = "1"
         self.assertEqual(
             list(ost_exporter_module._sort_attrs(attrs, "BidHighlight")),
-            list(golden.PRIORITY_ATTRS) + ["Zzz"],
+            [*list(golden.PRIORITY_ATTRS), "Zzz"],
         )
 
     def test_zero_default_columns_match_the_golden_snapshot(self):
@@ -2571,8 +2567,12 @@ class ConditionRowDefaultsTests(unittest.TestCase):
     @staticmethod
     def _rows(root):
         return [
-            (row.get("UID"), row.get("AreaUID"), row.get("TypAreaUID"))
-            + tuple(row.get(f"Quantity{i}") for i in (1, 2, 3))
+            (
+                row.get("UID"),
+                row.get("AreaUID"),
+                row.get("TypAreaUID"),
+                *tuple(row.get(f"Quantity{i}") for i in (1, 2, 3)),
+            )
             for row in root.findall(
                 "./BidConditions/BidCondition/BidAreaConditions/BidAreaCondition"
             )
@@ -2607,7 +2607,7 @@ class ConditionRowDefaultsTests(unittest.TestCase):
             "RoundUp",
         )
         for label, condition in (
-            ("blank", {"UID": "10", **{name: "" for name in numeric}}),
+            ("blank", {"UID": "10", **dict.fromkeys(numeric, "")}),
             ("absent", {"UID": "10"}),
         ):
             with self.subTest(label):
@@ -2949,8 +2949,7 @@ class OstExporterDurableWriteTests(unittest.TestCase):
         def recording_fsync(fd):
             events.append("fsync")
             # at sync time the temp file must already hold the complete document
-            for path in Path(temp_dir).iterdir():
-                snapshots.append(path.read_bytes())
+            snapshots.extend(path.read_bytes() for path in Path(temp_dir).iterdir())
             return real_fsync(fd)
 
         def recording_replace(source, destination):
@@ -2959,11 +2958,13 @@ class OstExporterDurableWriteTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "durable.ost"
-            with patch.object(ost_exporter_module.os, "fsync", recording_fsync):
-                with patch.object(ost_exporter_module.os, "replace", recording_replace):
-                    result = OstExporter(SimpleNamespace()).export(
-                        self.RAW, str(output_path)
-                    )
+            with (
+                patch.object(ost_exporter_module.os, "fsync", recording_fsync),
+                patch.object(ost_exporter_module.os, "replace", recording_replace),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    self.RAW, str(output_path)
+                )
             self.assertTrue(result.success, result.error_message)
         self.assertEqual(events, ["fsync", "replace"])
         self.assertEqual(len(snapshots), 1)

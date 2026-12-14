@@ -4,7 +4,7 @@ import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
-from typing import Optional
+
 from ..application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_BRIDGE_SERVER_NAME,
     ERROR_APP_NOT_RUNNING,
@@ -45,7 +45,7 @@ class PipeBusy(Exception):
     """Raised when every pipe instance stays in use for the whole retry window."""
 
 
-def read_session_token(token_path: Path) -> Optional[str]:
+def read_session_token(token_path: Path) -> str | None:
     try:
         text = Path(token_path).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
@@ -141,7 +141,7 @@ class TakeoffPipeClient:
                 if error_code != _ERROR_SEM_TIMEOUT:
                     raise OSError(error_code, "Named pipe is unavailable")
             if time.monotonic() >= deadline:
-                raise PipeBusy()
+                raise PipeBusy
 
 
 def _write_all(kernel32, handle, payload: bytes) -> None:
@@ -161,7 +161,7 @@ def _wait_for_data(kernel32, handle, deadline: float) -> None:
         if not ok or available.value:
             return
         if time.monotonic() >= deadline:
-            raise PipeReadTimeout()
+            raise PipeReadTimeout
         time.sleep(_POLL_INTERVAL_SECONDS)
 
 

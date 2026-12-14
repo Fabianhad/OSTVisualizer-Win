@@ -9,12 +9,18 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
+)
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
 )
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
@@ -67,8 +73,11 @@ from ost_visualizer.presentation.managers.deferred_persistence_manager import (
 from ost_visualizer.presentation.managers.detached_page_view_manager import (
     DetachedPageViewManager,
 )
-from ost_visualizer.presentation.utils.dialog import delete_later_if_valid
+from ost_visualizer.presentation.texts import (
+    VIEW_CONTEXT_MENU_ACTION_PX,
+)
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
+from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneData,
     NativePageImagePlaneProvider,
@@ -81,8 +90,28 @@ from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
+from tests.application.services.test_project_write_service import _CapturedQueueProvider
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
+from tests.presentation.components.plan_view.overlay_support import (
+    FakeAnnotationRenderer,
+    FakeColorService,
+    FakeLinearGeometry,
+    FakeLoadCoordinator,
+    FakeProjectData,
+    FakeRenderingService,
+    FakeTakeoffRenderer,
+    FakeUiState,
+)
+from tests.presentation.controllers.test_menu_controller import (
+    _controller as export_menu_controller,
+    _ProjectData as MenuProjectData,
+    _UiState as MenuUiState,
+)
+from tests.presentation.coordinators.ui_event_coordinator_support import (
+    configure_mesh_state,
+    mesh_geometry,
+)
 from tests.presentation.dialogs.cover_sheet.path_support import (
     CoverSheetDialog,
     _cover_sheet_data,
@@ -97,36 +126,6 @@ from tests.presentation.windows.detached_access_support import (
     _full_plan_surface_access,
 )
 from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
-from tests.presentation.controllers.test_menu_controller import (
-    _controller as export_menu_controller,
-)
-from tests.presentation.controllers.test_menu_controller import (
-    _ProjectData as MenuProjectData,
-)
-from tests.presentation.controllers.test_menu_controller import _UiState as MenuUiState
-from tests.application.services.test_project_write_service import _CapturedQueueProvider
-from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
-from tests.presentation.coordinators.ui_event_coordinator_support import (
-    configure_mesh_state,
-    mesh_geometry,
-)
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeProjectData,
-    FakeRenderingService,
-    FakeTakeoffRenderer,
-    FakeUiState,
-)
-from tests.helpers.workspace_state import make_workspace_state_model
-from ost_visualizer.presentation.texts import (
-    VIEW_CONTEXT_MENU_ACTION_PX,
-)
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
-)
 
 
 class PresentationUiState(FakeUiState):
@@ -290,8 +289,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             ),
         )
         self.coordinator._request_or_defer_mesh_refresh = lambda _pages: None
-        self.coordinator._apply_pending_hotlink_named_view_focus = (
-            lambda **_options: None
+        self.coordinator._apply_pending_hotlink_named_view_focus = lambda **_options: (
+            None
         )
         self.bar.area_change_requested.connect(self.coordinator._on_page_area_changed)
         self.refresh()
@@ -349,9 +348,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
     def _wait_for_pages_loaded(self):
         self.assertTrue(
             self._wait_until(
-                lambda: not any(
-                    surface._pending_page_data
-                    for surface in (self.main_plan, self.detached.plan_view)
+                lambda: (
+                    not any(
+                        surface._pending_page_data
+                        for surface in (self.main_plan, self.detached.plan_view)
+                    )
                 )
             ),
             "a plan surface is still loading its page data",
@@ -362,9 +363,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         # rewrites it in place (a torn read would be a test race, not a product result).
         self.assertTrue(
             self._wait_until(
-                lambda: not any(
-                    surface._pending_page_data or surface._current_render_requests
-                    for surface in (self.main_plan, self.detached.plan_view)
+                lambda: (
+                    not any(
+                        surface._pending_page_data or surface._current_render_requests
+                        for surface in (self.main_plan, self.detached.plan_view)
+                    )
                 )
             ),
             "a plan surface still has render requests in flight",
@@ -474,7 +477,16 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     replacement = deepcopy(original)
 
                     class TransitionMenu(QtWidgets.QMenu):
-                        def exec(menu, _point):
+                        def exec(
+                            menu,
+                            _point,
+                            *,
+                            original=original,
+                            other=other,
+                            replacement=replacement,
+                            surface=surface,
+                            transition=transition,
+                        ):
                             width_menu = next(
                                 child
                                 for child in menu.findChildren(QtWidgets.QMenu)
@@ -504,8 +516,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         QtCore.QPoint(5, 5),
                     )
                     # Persistence is outside this menu test; inspect the actual local style mutation.
-                    with QtCore.QSignalBlocker(surface), patch.object(
-                        input_handler, "QMenu", TransitionMenu
+                    with (
+                        QtCore.QSignalBlocker(surface),
+                        patch.object(input_handler, "QMenu", TransitionMenu),
                     ):
                         surface._show_annotation_context_menu(event, state, None)
                     self.assertEqual(
@@ -592,14 +605,14 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             get_takeoff_plan_view=lambda: None,
             _annotation_window_action=action,
         )
-        owner.get_active_takeoff_page_uid = (
-            lambda: MainWindow.get_active_takeoff_page_uid(owner)
+        owner.get_active_takeoff_page_uid = lambda: (
+            MainWindow.get_active_takeoff_page_uid(owner)
         )
-        owner.can_open_annotation_window = (
-            lambda: MainWindow.can_open_annotation_window(owner)
+        owner.can_open_annotation_window = lambda: (
+            MainWindow.can_open_annotation_window(owner)
         )
-        owner.can_restore_annotation_window = (
-            lambda: MainWindow.can_restore_annotation_window(owner)
+        owner.can_restore_annotation_window = lambda: (
+            MainWindow.can_restore_annotation_window(owner)
         )
         close_calls = []
 
@@ -633,9 +646,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self.assertEqual(action.isEnabled(), expected)
                 self.assertEqual(action.isChecked(), is_open)
                 if is_open and not has_page:
-                    close = lambda checked: MainWindow.set_annotation_window_visible(
-                        owner, checked
-                    )
+
+                    def close(checked):
+                        return MainWindow.set_annotation_window_visible(owner, checked)
+
                     action.triggered.connect(close)
                     action.trigger()
                     action.triggered.disconnect(close)
@@ -1259,7 +1273,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         handler._queue_sql_annotation_insert(
                             self.bid_ref,
                             [spec],
-                            lambda: surface.activate_annotation_placement("text"),
+                            lambda *, surface=surface: (
+                                surface.activate_annotation_placement("text")
+                            ),
                         )
                     queued = write.queued_pastes[-1]
                     if intent != "unchanged":
@@ -1345,7 +1361,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         histories = [UndoRedoService(), UndoRedoService()]
         handler._undo_svc, self.detached._undo_svc = histories
         for surface, history in zip(
-            (self.main_plan, self.detached.plan_view), histories
+            (self.main_plan, self.detached.plan_view), histories, strict=False
         ):
             history.set_active_bid(self.bid_ref)
             surface.undo_requested.connect(history.undo)
@@ -1402,7 +1418,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             handler._queue_sql_annotation_insert(
                                 self.bid_ref,
                                 [spec],
-                                lambda: surface.activate_annotation_placement("text"),
+                                lambda *, surface=surface: (
+                                    surface.activate_annotation_placement("text")
+                                ),
                             )
                         queued = write.queued_pastes[-1]
                         history = histories[int(detached)]
@@ -1799,7 +1817,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         histories = [UndoRedoService(), UndoRedoService()]
         handler._undo_svc, self.detached._undo_svc = histories
         for surface, history in zip(
-            (self.main_plan, self.detached.plan_view), histories
+            (self.main_plan, self.detached.plan_view), histories, strict=False
         ):
             history.set_active_bid(self.bid_ref)
             surface.undo_requested.connect(history.undo)
@@ -1857,7 +1875,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     insert("other-surface")
                     other.set_selected_uids({"other-surface"})
 
-                    def paste():
+                    def paste(*, detached=detached):
                         if detached:
                             self.detached._queue_sql_annotation_insert(
                                 self.bid_ref, [spec], source_uids=["rect/source"]
@@ -1931,7 +1949,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         histories = [UndoRedoService(), UndoRedoService()]
         handler._undo_svc, self.detached._undo_svc = histories
         for surface, history in zip(
-            (self.main_plan, self.detached.plan_view), histories
+            (self.main_plan, self.detached.plan_view), histories, strict=False
         ):
             history.set_active_bid(self.bid_ref)
             surface.undo_requested.connect(history.undo)
@@ -1997,8 +2015,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                 after = {"Width": 4.0}
                                 style_changes = [("old", "rect", before, after)]
                                 restore.side_effect = (
-                                    lambda: surface.restore_annotation_styles(
-                                        style_changes
+                                    lambda *, style_changes=style_changes, surface=surface: (
+                                        surface.restore_annotation_styles(style_changes)
                                     )
                                 )
                                 if detached:
@@ -2253,9 +2271,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             show=False,
                         )
                         self.assertFalse(self.main_plan.get_selected_uids())
-                        coordinator.visualization_service.pending_mesh_scene_identity = (
-                            pending
-                        )
+                        coordinator.visualization_service.pending_mesh_scene_identity = pending
                         for mesh in (main_mesh, detached_mesh.viewer):
                             mesh.prepare_scene_refresh(self.bid_ref, [page.uid])
                         if timing == "closed-before-delete":
@@ -2279,9 +2295,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             current_plan, current_mesh = reopen()
                             self.assertIsNot(current_plan, detached_plan)
                             self.assertIsNot(current_mesh, detached_mesh)
-                        coordinator.visualization_service.pending_mesh_scene_identity = (
-                            None
-                        )
+                        coordinator.visualization_service.pending_mesh_scene_identity = None
                         coordinator._on_native_scene_updated(
                             geometries=[
                                 mesh_geometry(page.uid, 0.0, takeoff_uid=takeoff.uid)
@@ -2360,11 +2374,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             _project_data_service=self.data,
             is_takeoff_tab_active=lambda: True,
         )
-        owner.get_active_takeoff_page_uid = (
-            lambda: MainWindow.get_active_takeoff_page_uid(owner)
+        owner.get_active_takeoff_page_uid = lambda: (
+            MainWindow.get_active_takeoff_page_uid(owner)
         )
-        owner.can_open_annotation_window = (
-            lambda: MainWindow.can_open_annotation_window(owner)
+        owner.can_open_annotation_window = lambda: (
+            MainWindow.can_open_annotation_window(owner)
         )
         selected_bid = [self.bid_ref]
         self.state.get_selected_bid_ref = lambda: selected_bid[0]
@@ -2381,8 +2395,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         restore._takeoff_workspace_ready = True
         restore._schedule_track_detached_window = lambda _key: None
         restore._shell = SimpleNamespace(
-            can_restore_annotation_window=lambda: MainWindow.can_restore_annotation_window(
-                owner
+            can_restore_annotation_window=lambda: (
+                MainWindow.can_restore_annotation_window(owner)
             ),
             set_annotation_window_visible=open_current,
             is_annotation_window_open=self.manager.is_view_open,
@@ -2397,7 +2411,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     old_uid = self.data.page.uid
                     pages = {}
                     self.data.get_page = pages.get
-                    self.data.get_all_pages = lambda: list(pages.values())
+                    self.data.get_all_pages = lambda *, pages=pages: list(
+                        pages.values()
+                    )
                     self.data.bid.pages_without_folder.clear()
                     selected_bid[0] = None if bid_unavailable else self.bid_ref
                     restore._state = repository.load()
@@ -2776,14 +2792,13 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
         handler.window = None
         handler._write_service = SimpleNamespace(
-            queue_cover_sheet_save=lambda _database, _bid, updates, callback: queued.append(
-                (updates, callback)
+            queue_cover_sheet_save=lambda _database, _bid, updates, callback: (
+                queued.append((updates, callback)) or 1
             )
-            or 1
         )
         handler._ui_event_coordinator = SimpleNamespace(
-            present_queued_mutation_error=lambda _database, title, result: errors.append(
-                (title, result.message)
+            present_queued_mutation_error=lambda _database, title, result: (
+                errors.append((title, result.message))
             )
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -2905,8 +2920,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 FakeWindowIconProvider(),
                 None,
                 data,
-                save_cover_sheet_async_fn=lambda updates, completed: handler._save_cover_sheet_async(
-                    self.bid_ref, updates, completed
+                save_cover_sheet_async_fn=lambda updates, completed: (
+                    handler._save_cover_sheet_async(self.bid_ref, updates, completed)
                 ),
             )
             self.addCleanup(dialog.deleteLater)
@@ -2982,14 +2997,13 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         original_handler = CoverSheetHandler.__new__(CoverSheetHandler)
         original_handler.window = None
         original_handler._write_service = SimpleNamespace(
-            queue_cover_sheet_save=lambda _db, _bid, updates, callback: original_queue.append(
-                (updates, callback)
+            queue_cover_sheet_save=lambda _db, _bid, updates, callback: (
+                original_queue.append((updates, callback)) or 1
             )
-            or 1
         )
         original_handler._ui_event_coordinator = self.coordinator
-        self.coordinator.present_queued_mutation_error = (
-            lambda _db, title, _result: errors.append(title)
+        self.coordinator.present_queued_mutation_error = lambda _db, title, _result: (
+            errors.append(title)
         )
         service = FakeProjectWriteService()
         service.queue_sql_settings = True
@@ -3169,11 +3183,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 _project_data_service=self.data,
                 is_takeoff_tab_active=lambda: True,
             )
-            owner.get_active_takeoff_page_uid = (
-                lambda: MainWindow.get_active_takeoff_page_uid(owner)
+            owner.get_active_takeoff_page_uid = lambda: (
+                MainWindow.get_active_takeoff_page_uid(owner)
             )
-            owner.can_open_annotation_window = (
-                lambda: MainWindow.can_open_annotation_window(owner)
+            owner.can_open_annotation_window = lambda: (
+                MainWindow.can_open_annotation_window(owner)
             )
 
             def restore_workspace():
@@ -3188,11 +3202,13 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 )
                 restore._schedule_track_detached_window = lambda _key: None
                 restore._shell = SimpleNamespace(
-                    can_restore_annotation_window=lambda: MainWindow.can_restore_annotation_window(
-                        owner
+                    can_restore_annotation_window=lambda: (
+                        MainWindow.can_restore_annotation_window(owner)
                     ),
-                    set_annotation_window_visible=lambda _visible, **options: self.manager.open_view(
-                        self.bid_ref, owner.get_active_takeoff_page_uid(), **options
+                    set_annotation_window_visible=lambda _visible, **options: (
+                        self.manager.open_view(
+                            self.bid_ref, owner.get_active_takeoff_page_uid(), **options
+                        )
                     ),
                     is_annotation_window_open=self.manager.is_view_open,
                     is_takeoff_tab_active=lambda: True,
@@ -3285,8 +3301,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                     FakeWindowIconProvider(),
                                     None,
                                     data,
-                                    save_cover_sheet_async_fn=lambda updates, completed: original_handler._save_cover_sheet_async(
-                                        self.bid_ref, updates, completed
+                                    save_cover_sheet_async_fn=lambda updates, completed: (
+                                        original_handler._save_cover_sheet_async(
+                                            self.bid_ref, updates, completed
+                                        )
                                     ),
                                 )
                                 self.addCleanup(dialog.deleteLater)
@@ -3422,7 +3440,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                         (paths["green"], paths["yellow"], mode),
                                     )
                                     for mesh, texture in zip(
-                                        (main_mesh, detached_mesh.viewer), textures
+                                        (main_mesh, detached_mesh.viewer),
+                                        textures,
+                                        strict=False,
                                     ):
                                         self.assertEqual(
                                             mesh._current_plan_texture.pixels_rgba,
@@ -3710,6 +3730,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self, *, remote, setting_kind="overlay_rect", raster_overlay=False
     ):
         from contextlib import ExitStack
+
         from ost_visualizer.application.services.base_write_service import (
             BaseWriteService,
         )
@@ -3797,14 +3818,20 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 )
                 return image.pixelColor(plane.width_px // 2, plane.height_px // 2)
 
-            with patch.object(
-                PageRenderer, "render", autospec=True, side_effect=PageRenderer.render
-            ) as raster, patch.object(
-                CompositeRenderer,
-                "_composite_images",
-                autospec=True,
-                side_effect=CompositeRenderer._composite_images,
-            ) as compose:
+            with (
+                patch.object(
+                    PageRenderer,
+                    "render",
+                    autospec=True,
+                    side_effect=PageRenderer.render,
+                ) as raster,
+                patch.object(
+                    CompositeRenderer,
+                    "_composite_images",
+                    autospec=True,
+                    side_effect=CompositeRenderer._composite_images,
+                ) as compose,
+            ):
                 before_planes = planes()
                 self.refresh()
                 self._wait_for_scene_colors([center(before_planes[0])] * 2)
@@ -3962,6 +3989,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         setting_kind="scale",
     ):
         from contextlib import ExitStack
+
         from ost_visualizer.application.services.base_write_service import (
             BaseWriteService,
         )
@@ -4082,8 +4110,8 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         service._project_data = SimpleNamespace(
                             get_page=lambda _uid: page,
                             apply_page_name=lambda _ref, _page, _name: True,
-                            apply_page_scales=lambda _bid_ref, page_uids, _sf1, _sf2: tuple(
-                                page_uids
+                            apply_page_scales=lambda _bid_ref, page_uids, _sf1, _sf2: (
+                                tuple(page_uids)
                             ),
                         )
                         service._execute_boolean_resource_mutation = (
@@ -4374,7 +4402,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     wait_for_color("red")
                     results = []
 
-                    def request():
+                    def request(*, page=page, results=results):
                         barrier = RemoteProjectionBarrier(
                             database_id=self.bid_ref.file_path,
                             runtime_generation=1,
@@ -4478,9 +4506,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.addCleanup(window.cleanup)
             return window
 
-        with tempfile.TemporaryDirectory() as directory, patch(
-            "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
-            side_effect=create_window,
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch(
+                "ost_visualizer.presentation.coordinators.ui_event_coordinator.MeshViewWindow",
+                side_effect=create_window,
+            ),
         ):
             page = self.data.page
             for name, color in (("original", "red"), ("overlay", "blue")):
@@ -4584,9 +4615,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                             1
                                         )
                                     self.assertTrue(persistence.flush())
-                                    coordinator.visualization_service.pending_mesh_scene_identity = (
-                                        identity
-                                    )
+                                    coordinator.visualization_service.pending_mesh_scene_identity = identity
                                     if reopen_pending:
                                         previous_window = window
                                         coordinator.set_mesh_window_visible(False)
@@ -4600,7 +4629,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                         window = coordinator.get_mesh_window()
                                         self.assertIsNot(window, previous_window)
 
-                                    def image_complete():
+                                    def image_complete(*, outcome=outcome):
                                         service.queued_setting_callbacks[-1](
                                             QueuedMutationResult(
                                                 database_id=self.bid_ref.file_path,
@@ -4610,10 +4639,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                             )
                                         )
 
-                                    def scene_complete():
-                                        coordinator.visualization_service.pending_mesh_scene_identity = (
-                                            None
-                                        )
+                                    def scene_complete(
+                                        *, identity=identity, scene_failed=scene_failed
+                                    ):
+                                        coordinator.visualization_service.pending_mesh_scene_identity = None
                                         coordinator._on_native_scene_updated(
                                             geometries=(
                                                 []
@@ -4795,9 +4824,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 image.fill(QtGui.QColor(color))
                 self.assertTrue(image.save(str(Path(directory) / f"{name}.tif")))
             page = self.data.page
-            page.image_path, page.overlay_image_path = str(
-                Path(directory) / "original.tif"
-            ), str(Path(directory) / "overlay.tif")
+            page.image_path, page.overlay_image_path = (
+                str(Path(directory) / "original.tif"),
+                str(Path(directory) / "overlay.tif"),
+            )
             page.width_pts = page.height_pts = 64.0
             page.overlay_rect = (0.0, 0.0, 64.0 / 72.0, 64.0 / 72.0)
             for surface in (self.main_plan, self.detached.plan_view):
@@ -5009,9 +5039,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     ("replacement.tif", "Replace Overlay Image"),
                     ("", "Remove Overlay Image"),
                 ):
-                    with self.subTest(replacement=replacement), patch(
-                        "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_warning"
-                    ) as warning:
+                    with (
+                        self.subTest(replacement=replacement),
+                        patch(
+                            "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_warning"
+                        ) as warning,
+                    ):
                         self.coordinator._save_page_overlay_image(
                             self.bid_ref.file_path, page.uid, replacement
                         )
@@ -5888,9 +5921,7 @@ class SceneControlPresentationTests(unittest.TestCase):
                         pending = MeshSceneIdentity(
                             bid_ref, (page.uid,), generation + 1
                         )
-                        coordinator.visualization_service.pending_mesh_scene_identity = (
-                            pending
-                        )
+                        coordinator.visualization_service.pending_mesh_scene_identity = pending
                         coordinator._request_or_defer_mesh_refresh(selected_pages)
                         if closed_when_deleted:
                             coordinator.set_mesh_window_visible(False)
@@ -5900,9 +5931,7 @@ class SceneControlPresentationTests(unittest.TestCase):
                         self.assertIsNone(coordinator.project_data.get_page(page.uid))
                         coordinator.ui_state_manager.active_page_uid = None
                         coordinator._request_or_defer_mesh_refresh([])
-                        coordinator.visualization_service.pending_mesh_scene_identity = (
-                            None
-                        )
+                        coordinator.visualization_service.pending_mesh_scene_identity = None
                         coordinator._on_native_scene_updated(
                             geometries=[],
                             scene_identity=MeshSceneIdentity(

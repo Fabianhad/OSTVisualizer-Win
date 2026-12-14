@@ -32,7 +32,9 @@ class ProjectFilterBarTests(unittest.TestCase):
         layout.addWidget(self.bar)
         self.window.show()
         self.changes = []
-        self.bar.filter_changed.connect(lambda: self.changes.append(self.bar.current_filter()))
+        self.bar.filter_changed.connect(
+            lambda: self.changes.append(self.bar.current_filter())
+        )
 
     def settle(self):
         QtTest.QTest.qWait(self.bar.DEBOUNCE_MS + 60)
@@ -46,8 +48,13 @@ class ProjectFilterBarTests(unittest.TestCase):
             PROJECT_FILTER_BAR_LABEL_JOB_STATUS,
         ):
             self.assertIn(text, labels)
-        self.assertEqual(self.bar.estimator_combo.itemText(0), PROJECT_FILTER_BAR_LABEL_ALL_ESTIMATORS)
-        self.assertEqual(self.bar.status_combo.itemText(0), PROJECT_FILTER_BAR_LABEL_ALL_JOB_STATUSES)
+        self.assertEqual(
+            self.bar.estimator_combo.itemText(0),
+            PROJECT_FILTER_BAR_LABEL_ALL_ESTIMATORS,
+        )
+        self.assertEqual(
+            self.bar.status_combo.itemText(0), PROJECT_FILTER_BAR_LABEL_ALL_JOB_STATUSES
+        )
         order = self.bar.tab_order()
         self.assertEqual(
             order,
@@ -75,7 +82,9 @@ class ProjectFilterBarTests(unittest.TestCase):
         self.bar.job_no_edit.setText("25-")
         self.settle()
         self.bar.estimator_combo.setFocus()
-        QtTest.QTest.mouseClick(self.bar.job_no_clear_button, QtCore.Qt.MouseButton.LeftButton)
+        QtTest.QTest.mouseClick(
+            self.bar.job_no_clear_button, QtCore.Qt.MouseButton.LeftButton
+        )
         self.app.processEvents()
         self.assertEqual(self.bar.job_no_edit.text(), "")
         self.assertTrue(self.bar.job_no_edit.hasFocus())
@@ -91,11 +100,17 @@ class ProjectFilterBarTests(unittest.TestCase):
     def test_combos_list_present_values_after_the_all_entry(self):
         self.bar.set_choices(["Bob", "Ann"], ["Won", "Bidding"])
         self.assertEqual(
-            [self.bar.estimator_combo.itemText(i) for i in range(self.bar.estimator_combo.count())],
+            [
+                self.bar.estimator_combo.itemText(i)
+                for i in range(self.bar.estimator_combo.count())
+            ],
             [PROJECT_FILTER_BAR_LABEL_ALL_ESTIMATORS, "Ann", "Bob"],
         )
         self.assertEqual(
-            [self.bar.status_combo.itemText(i) for i in range(self.bar.status_combo.count())],
+            [
+                self.bar.status_combo.itemText(i)
+                for i in range(self.bar.status_combo.count())
+            ],
             [PROJECT_FILTER_BAR_LABEL_ALL_JOB_STATUSES, "Bidding", "Won"],
         )
 
@@ -135,7 +150,9 @@ class ProjectFilterBarTests(unittest.TestCase):
 
     def test_the_x_button_cancels_a_pending_report(self):
         QtTest.QTest.keyClicks(self.bar.name_edit, "hos")
-        QtTest.QTest.mouseClick(self.bar.name_clear_button, QtCore.Qt.MouseButton.LeftButton)
+        QtTest.QTest.mouseClick(
+            self.bar.name_clear_button, QtCore.Qt.MouseButton.LeftButton
+        )
         self.settle()
         self.assertEqual(self.changes, [ProjectFilter()])
 

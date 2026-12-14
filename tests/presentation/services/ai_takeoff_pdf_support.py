@@ -60,7 +60,7 @@ def write_content_pdf(
         _stream("", content),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-    for name, matrix, form_content in forms:
+    for _name, matrix, form_content in forms:
         objects.append(
             _stream(
                 "/Type /XObject /Subtype /Form /BBox [-10000 -10000 10000 10000] "

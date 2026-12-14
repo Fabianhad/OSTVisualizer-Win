@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
+
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
@@ -21,7 +23,6 @@ from ost_visualizer.presentation.windows.view_window import (
     _VIEW_WINDOW_CONFIG,
     ViewWindow,
 )
-from PySide6.QtWidgets import QApplication
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,

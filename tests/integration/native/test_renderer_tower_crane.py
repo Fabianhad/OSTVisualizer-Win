@@ -4,10 +4,12 @@ platform the normal test runs use."""
 
 import math
 import unittest
+
 from PySide6 import QtCore, QtWidgets
+
+from tests.helpers import skips
 from tests.integration.native.glb_support import cube_glb
 from tests.integration.native.test_renderer_section_cuts import _box
-from tests.helpers import skips
 
 UNITS_PER_METRE = 10.0
 RED_CUBE = ("red", 0.5, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 1.0), False)
@@ -370,7 +372,7 @@ class NativeInstancedModelTests(unittest.TestCase):
         for model in ("classic", "liebherr"):
             with self.subTest(model=model):
 
-                def column(edges):
+                def column(edges, *, model=model):
                     self.renderer.scene.clear()
                     self.renderer.scene.add_mesh(self._footing())
                     layout = self.renderer.scene.add_model_layout(
@@ -444,8 +446,8 @@ class NativeInstancedModelTests(unittest.TestCase):
 
     def assertBounds(self, expected):
         got = self._instance_bounds()
-        for got_corner, want_corner in zip(got, expected):
-            for got_value, want_value in zip(got_corner, want_corner):
+        for got_corner, want_corner in zip(got, expected, strict=False):
+            for got_value, want_value in zip(got_corner, want_corner, strict=False):
                 self.assertAlmostEqual(got_value, want_value, places=3)
 
     def test_layout_matrices_place_components_exactly_like_the_reference(self):
@@ -499,8 +501,8 @@ class NativeInstancedModelTests(unittest.TestCase):
         )
         self.assertBounds(
             (
-                tuple(min(a, b) for a, b in zip(low, low_2)),
-                tuple(max(a, b) for a, b in zip(high, high_2)),
+                tuple(min(a, b) for a, b in zip(low, low_2, strict=False)),
+                tuple(max(a, b) for a, b in zip(high, high_2, strict=False)),
             )
         )
         self.renderer.scene.add_mesh(self._footing())
@@ -609,11 +611,9 @@ class NativeInstancedModelTests(unittest.TestCase):
             resolve_tower_crane,
         )
         from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_layout,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
             tower_crane_catalog,
             tower_crane_kit,
+            tower_crane_layout,
         )
 
         # Both kits side by side, each under its own prefix, as the viewer loads them.
@@ -660,13 +660,16 @@ class NativeInstancedModelTests(unittest.TestCase):
                 self._place(index, **pose)
                 expected = self._kit_bounds(layout, kit, INCHES_PER_METRE, **pose)
                 got = self._instance_bounds()
-                for got_corner, want_corner in zip(got, expected):
-                    for got_value, want_value in zip(got_corner, want_corner):
+                for got_corner, want_corner in zip(got, expected, strict=False):
+                    for got_value, want_value in zip(
+                        got_corner, want_corner, strict=False
+                    ):
                         # Part boxes in the metadata are rounded to 0.1 mm.
                         self.assertAlmostEqual(got_value, want_value, delta=0.05)
 
     def test_the_default_kit_crane_renders_with_edges_cuts_and_no_gl_error(self):
         import ctypes
+
         from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
             INCHES_PER_METRE,
         )
@@ -674,11 +677,9 @@ class NativeInstancedModelTests(unittest.TestCase):
             default_tower_crane_spec,
         )
         from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
-            tower_crane_layout,
-        )
-        from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
             tower_crane_catalog,
             tower_crane_kit,
+            tower_crane_layout,
         )
 
         r = self.r
@@ -706,7 +707,9 @@ class NativeInstancedModelTests(unittest.TestCase):
         column = [self._pixel(centre, y) for y in range(8, self.SIZE - 8, 4)]
         background = self._pixel(4, self.SIZE - 4)
         different = [
-            p for p in column if sum(abs(a - b) for a, b in zip(p, background)) > 40
+            p
+            for p in column
+            if sum(abs(a - b) for a, b in zip(p, background, strict=False)) > 40
         ]
         # The mast crosses the middle column of the picture.
         self.assertGreater(len(different), 3, column)

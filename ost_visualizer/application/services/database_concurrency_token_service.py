@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import threading
 from contextlib import contextmanager
 from weakref import WeakValueDictionary
+
 from ..dtos.collaboration_dtos import (
     ConcurrencyToken,
     DatabaseChange,
@@ -128,12 +130,11 @@ class DatabaseConcurrencyTokenService:
     def apply_remote_changes(
         self, database_id: str, changes: tuple[DatabaseChange, ...]
     ) -> None:
-        with self.mutation_scope(database_id):
-            with self._lock:
-                for change in changes:
-                    if change.resulting_version is not None:
-                        key = (database_id, change.resource)
-                        self._tokens[key] = change.resulting_version
+        with self.mutation_scope(database_id), self._lock:
+            for change in changes:
+                if change.resulting_version is not None:
+                    key = (database_id, change.resource)
+                    self._tokens[key] = change.resulting_version
 
     def tokens_for_resources(
         self, database_id: str, resources: tuple[ResourceRef, ...]
@@ -146,11 +147,10 @@ class DatabaseConcurrencyTokenService:
             )
 
     def clear_database(self, database_id: str) -> None:
-        with self.mutation_scope(database_id):
-            with self._lock:
-                stale = [key for key in self._tokens if key[0] == database_id]
-                for key in stale:
-                    del self._tokens[key]
-                self._loaded_bids = {
-                    key for key in self._loaded_bids if key[0] != database_id
-                }
+        with self.mutation_scope(database_id), self._lock:
+            stale = [key for key in self._tokens if key[0] == database_id]
+            for key in stale:
+                del self._tokens[key]
+            self._loaded_bids = {
+                key for key in self._loaded_bids if key[0] != database_id
+            }

@@ -4,17 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.components.page_settings_bar import (
-    PageSettingsBar as MasterPageSettingsBar,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPageSettingsBar as _master_data_support_MasterPageSettingsBar,
@@ -83,8 +77,10 @@ class PageAreaPickerBackendContractTests(unittest.TestCase):
                     save_areas_fn=save_areas,
                     save_areas_async_fn=save_areas_async,
                     uses_async_areas_fn=lambda _file_path, value=uses_async: value,
-                    refresh_areas_fn=lambda *args: refreshes.append(args)
-                    or [BidArea("area-1", "bid-1", "", "Area 1", 1)],
+                    refresh_areas_fn=lambda *args: (
+                        refreshes.append(args)
+                        or [BidArea("area-1", "bid-1", "", "Area 1", 1)]
+                    ),
                     ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
                     get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
                 )

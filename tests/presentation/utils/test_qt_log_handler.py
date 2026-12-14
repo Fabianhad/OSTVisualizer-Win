@@ -1,7 +1,9 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
+
 from PySide6 import QtCore
+
 from ost_visualizer.presentation.utils import qt_log_handler
 
 SCREEN = SimpleNamespace(category="qt.qpa.screen")
@@ -30,15 +32,19 @@ class UnreadableMonitorWarningTests(unittest.TestCase):
             [
                 (
                     "DEBUG",
-                    "Qt could not read the EDID of monitor \\\\.\\DISPLAY2 "
-                    "(qt.qpa.screen, SetupAPI 0xe0000225); "
-                    "Qt keeps its fallback screen metrics",
+                    (
+                        "Qt could not read the EDID of monitor \\\\.\\DISPLAY2 "
+                        "(qt.qpa.screen, SetupAPI 0xe0000225); "
+                        "Qt keeps its fallback screen metrics"
+                    ),
                 ),
                 (
                     "DEBUG",
-                    "Qt could not read the EDID of monitor \\\\.\\DISPLAY3 "
-                    "(qt.qpa.screen, SetupAPI 0xe0000225); "
-                    "Qt keeps its fallback screen metrics",
+                    (
+                        "Qt could not read the EDID of monitor \\\\.\\DISPLAY3 "
+                        "(qt.qpa.screen, SetupAPI 0xe0000225); "
+                        "Qt keeps its fallback screen metrics"
+                    ),
                 ),
             ],
         )
@@ -157,7 +163,9 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
     def setUp(self):
         self.now = [100.0]
         for patcher in (
-            patch.object(qt_log_handler, "_painter_burst", qt_log_handler._PainterBurst()),
+            patch.object(
+                qt_log_handler, "_painter_burst", qt_log_handler._PainterBurst()
+            ),
             patch.object(qt_log_handler.time, "monotonic", lambda: self.now[0]),
         ):
             patcher.start()
@@ -188,9 +196,14 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
             str(package / "presentation" / "components" / "page_combo.py"), 42, "paint"
         )
         outer = traceback.FrameSummary("C:/Python311/Lib/runpy.py", 1, "_run")
-        with patch.object(
-            qt_log_handler.traceback, "extract_stack", return_value=[outer, app_frame]
-        ), self.assertLogs("ost_visualizer.qt", level="WARNING") as logs:
+        with (
+            patch.object(
+                qt_log_handler.traceback,
+                "extract_stack",
+                return_value=[outer, app_frame],
+            ),
+            self.assertLogs("ost_visualizer.qt", level="WARNING") as logs,
+        ):
             self.send(BURST[0])
         self.assertIn(
             "ost_visualizer/presentation/components/page_combo.py:42 in paint",

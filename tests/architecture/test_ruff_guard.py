@@ -1,0 +1,186 @@
+import io
+import os
+import re
+import shutil
+import subprocess
+import tokenize
+import tomllib
+import unittest
+
+from tests.helpers import skips
+from tests.paths import REPO_ROOT
+
+ENTRY_SCRIPTS = ("Visualizer.py", "McpServer.py", "McpTakeoffServer.py")
+SCANNED_ROOTS = ("ost_visualizer", "sql_server", "tests", "tools")
+SKIPPED_DIRECTORIES = frozenset(
+    {
+        ".claude",
+        ".git",
+        ".venv",
+        "__pycache__",
+        "build",
+        "dist_mcp",
+        "dist_takeoff_mcp",
+        "dist_visualizer",
+        "ostv_corpus",
+        "pdfium",
+        "scratch",
+        "scratchpad",
+        "vendor",
+        "venv",
+    }
+)
+SUPPRESSION_PATTERN = re.compile(
+    r"#\s*(?:noqa\b|type\s*:|fmt\s*:|ruff\s*:\s*noqa|isort\s*:)", re.IGNORECASE
+)
+PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
+
+
+def suppression_comments(source: str, label: str) -> list[str]:
+    findings = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        if SUPPRESSION_PATTERN.search(token.string):
+            findings.append(f"{label}:{token.start[0]}: {token.string}")
+    return findings
+
+
+def _skipped(name: str) -> bool:
+    return name in SKIPPED_DIRECTORIES or name.startswith("qpdf")
+
+
+def python_files():
+    for root in SCANNED_ROOTS:
+        for folder, directories, files in os.walk(REPO_ROOT / root):
+            directories[:] = sorted(name for name in directories if not _skipped(name))
+            for name in sorted(files):
+                if name.endswith(".py"):
+                    yield REPO_ROOT / folder / name
+    for name in ENTRY_SCRIPTS:
+        yield REPO_ROOT / name
+
+
+def per_file_rule_tables(configuration: dict) -> list[str]:
+    sections = (("", configuration), ("lint", configuration.get("lint", {})))
+    return [
+        f"{section_name}.{key}".lstrip(".")
+        for section_name, section in sections
+        for key in PER_FILE_KEYS
+        if key in section
+    ]
+
+
+@skips.requires_ruff
+class RuffGuardTests(unittest.TestCase):
+    def run_ruff(self, *arguments):
+        return subprocess.run(
+            [shutil.which("ruff"), *arguments, "--no-cache", "--quiet", "."],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+
+    def test_the_enforced_lint_rules_find_nothing(self):
+        result = self.run_ruff("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_every_python_file_keeps_the_ruff_format(self):
+        result = self.run_ruff("format", "--check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class RuffConfigurationTests(unittest.TestCase):
+    def configuration(self):
+        with (REPO_ROOT / "ruff.toml").open("rb") as handle:
+            return tomllib.load(handle)
+
+    def test_the_formatter_keeps_each_file_line_ending(self):
+        self.assertEqual(self.configuration()["format"]["line-ending"], "auto")
+
+    def test_every_file_follows_the_same_rules(self):
+        self.assertEqual(per_file_rule_tables(self.configuration()), [])
+
+    def test_no_python_file_silences_a_rule_with_a_comment(self):
+        findings = []
+        for path in python_files():
+            label = path.relative_to(REPO_ROOT).as_posix()
+            findings.extend(
+                suppression_comments(path.read_text(encoding="utf-8"), label)
+            )
+        self.assertEqual(findings, [])
+
+
+class SuppressionScannerSelfTests(unittest.TestCase):
+    def test_suppression_comments_are_reported_and_plain_text_is_not(self):
+        source = (
+            "import os  # noqa: F401\n"
+            "value = 1  # type: ignore[assignment]\n"
+            "text = '# noqa inside a string'\n"
+            "# fmt: off\n"
+            "x = 2  # NOQA: E402\n"
+            "y = []  # type: list[int]\n"
+            "# the record type is read once\n"
+            "z = 3  # fmt: skip\n"
+        )
+        self.assertEqual(
+            suppression_comments(source, "x.py"),
+            [
+                "x.py:1: # noqa: F401",
+                "x.py:2: # type: ignore[assignment]",
+                "x.py:4: # fmt: off",
+                "x.py:5: # NOQA: E402",
+                "x.py:6: # type: list[int]",
+                "x.py:8: # fmt: skip",
+            ],
+        )
+
+    def test_the_scan_covers_production_tests_tools_and_entry_scripts(self):
+        labels = {path.relative_to(REPO_ROOT).parts[0] for path in python_files()}
+        self.assertEqual(
+            labels,
+            {
+                "ost_visualizer",
+                "sql_server",
+                "tests",
+                "tools",
+                "Visualizer.py",
+                "McpServer.py",
+                "McpTakeoffServer.py",
+            },
+        )
+
+    def test_the_scan_includes_this_guard_and_skips_build_output(self):
+        labels = {path.relative_to(REPO_ROOT).as_posix() for path in python_files()}
+        self.assertIn("tests/architecture/test_ruff_guard.py", labels)
+        self.assertFalse(
+            any(
+                set(label.split("/")) & SKIPPED_DIRECTORIES
+                or any(part.startswith("qpdf") for part in label.split("/"))
+                for label in labels
+            )
+        )
+
+    def test_per_file_rule_tables_are_found_at_top_level_and_under_lint(self):
+        configuration = {
+            "per-file-ignores": {"tests/*": ["F401"]},
+            "lint": {
+                "per-file-ignores": {"tools/x.py": ["E402"]},
+                "extend-per-file-ignores": {"a.py": ["E501"]},
+            },
+        }
+        self.assertEqual(
+            per_file_rule_tables(configuration),
+            [
+                "per-file-ignores",
+                "lint.per-file-ignores",
+                "lint.extend-per-file-ignores",
+            ],
+        )
+        self.assertEqual(per_file_rule_tables({"lint": {"ignore": ["E501"]}}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

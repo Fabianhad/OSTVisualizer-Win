@@ -1,15 +1,12 @@
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
-    set_annotation_styles_by_tool,
-)
-from ost_visualizer.domain.entities.font_definition import FontDefinition
-from ost_visualizer.domain.entities.config import Config
-from pathlib import Path
-import unittest
 import os
+import unittest
+from pathlib import Path
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.annotation_style import AnnotationStyle
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
     build_placed_annotation_spec,
@@ -264,9 +261,9 @@ class AnnotationPlacementDefaultsTests(unittest.TestCase):
             key: get_annotation_styles_by_tool()[key].line_width
             for key in ("dimension", "text", "highlight", "hotlink", "namedview")
         }
-        for key in before:
+        for key, line_width in before.items():
             style = set_annotation_style_for_tool(key, line_width=9.0)
-            self.assertEqual(style.line_width, before[key], key)
+            self.assertEqual(style.line_width, line_width, key)
         self.assertEqual(
             set_annotation_style_for_tool("rect", line_width=99.0).line_width, 16.0
         )

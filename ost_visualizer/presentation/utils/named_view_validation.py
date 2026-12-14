@@ -1,12 +1,14 @@
-from typing import Iterable, Optional, Tuple
+from collections.abc import Iterable
+
 from PySide6 import QtWidgets
-from .messagebox import show_warning
+
 from ..texts import (
     NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_SHOULD_HAVE_A_UNIQUE,
     NAMED_VIEW_VALIDATION_TITLE_NAMED_VIEW,
 )
+from .messagebox import show_warning
 
-NamedViewChoice = Tuple[str, str, str, str]
+NamedViewChoice = tuple[str, str, str, str]
 _DUPLICATE_NAMED_VIEW_MESSAGE = (
     NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_SHOULD_HAVE_A_UNIQUE
 )
@@ -19,7 +21,7 @@ def normalize_named_view_name(name: str) -> str:
 def named_view_name_exists(
     choices: Iterable[NamedViewChoice],
     name: str,
-    exclude_uid: Optional[str] = None,
+    exclude_uid: str | None = None,
 ) -> bool:
     normalized = normalize_named_view_name(name)
     if not normalized:

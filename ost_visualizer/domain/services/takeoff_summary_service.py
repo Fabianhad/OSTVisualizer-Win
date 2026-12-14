@@ -1,6 +1,7 @@
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Mapping
+
 from ..entities.condition import Condition
 from ..entities.page import Page
 from ..entities.takeoff import Takeoff
@@ -19,9 +20,9 @@ def summarize_takeoffs_by_page(
     takeoffs: Iterable[Takeoff],
     pages: Mapping[str, Page],
     conditions: Mapping[str, Condition],
-) -> List[PageTakeoffSummary]:
-    counts: Dict[str, int] = defaultdict(int)
-    visible_counts: Dict[str, int] = defaultdict(int)
+) -> list[PageTakeoffSummary]:
+    counts: dict[str, int] = defaultdict(int)
+    visible_counts: dict[str, int] = defaultdict(int)
     for takeoff in takeoffs:
         counts[takeoff.page_uid] += 1
         if is_takeoff_visible(takeoff, conditions):

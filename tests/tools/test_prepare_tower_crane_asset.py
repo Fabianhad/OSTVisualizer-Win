@@ -8,9 +8,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
-from tools import prepare_tower_crane_asset as prepare
-from tools import tower_crane_kit as kit
+
 from tests.helpers import skips
+from tools import prepare_tower_crane_asset as prepare, tower_crane_kit as kit
 
 
 def _metadata(data):
@@ -56,11 +56,12 @@ class KitBuildGuardTests(unittest.TestCase):
             absent = Path(folder) / "liebherr_tower_crane.source.glb"
             target = Path(folder) / "kit.glb"
             error = StringIO()
-            with mock.patch.object(profile, "SOURCE", absent):
-                with redirect_stdout(StringIO()), redirect_stderr(error):
-                    code = prepare.main(
-                        ["--model", "liebherr", "--target", str(target)]
-                    )
+            with (
+                mock.patch.object(profile, "SOURCE", absent),
+                redirect_stdout(StringIO()),
+                redirect_stderr(error),
+            ):
+                code = prepare.main(["--model", "liebherr", "--target", str(target)])
             self.assertEqual(code, 1)
             self.assertFalse(target.exists())
             message = error.getvalue()

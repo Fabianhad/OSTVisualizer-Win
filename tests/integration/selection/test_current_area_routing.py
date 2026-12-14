@@ -1,20 +1,15 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from ost_visualizer.presentation.controllers.menu_controller import MenuController
-from ost_visualizer.presentation.main_window import MainWindow
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
-from PySide6 import QtCore, QtWidgets
+
+from PySide6 import QtWidgets
+
 from tests.integration.selection.area_routing_support import (
     _Access as _area_routing_support__Access,
-    _DetachedWindow as _area_routing_support__DetachedWindow,
-    _Manager as _area_routing_support__Manager,
-    _PageSettings as _area_routing_support__PageSettings,
-    _PlanWidget as _area_routing_support__PlanWidget,
-    _Shell as _area_routing_support__Shell,
     _app as _area_routing_support__app,
     _controller as _area_routing_support__controller,
+    _DetachedWindow as _area_routing_support__DetachedWindow,
+    _Shell as _area_routing_support__Shell,
 )
 
 
@@ -33,10 +28,15 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         _area_routing_support__app().processEvents()
 
     def test_main_view_selection_uses_main_area(self):
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=self.shell.focus_child
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=self.shell
+        with (
+            patch.object(
+                QtWidgets.QApplication,
+                "focusWidget",
+                return_value=self.shell.focus_child,
+            ),
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=self.shell
+            ),
         ):
             _area_routing_support__controller(
                 self.shell
@@ -46,9 +46,10 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
 
     def test_menu_focus_resolves_owner_without_active_window_assumption(self):
         menu = QtWidgets.QMenu(self.shell)
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=menu
-        ), patch.object(QtWidgets.QApplication, "activeWindow", return_value=menu):
+        with (
+            patch.object(QtWidgets.QApplication, "focusWidget", return_value=menu),
+            patch.object(QtWidgets.QApplication, "activeWindow", return_value=menu),
+        ):
             _area_routing_support__controller(
                 self.shell
             )._select_objects_in_current_area()
@@ -58,12 +59,15 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
     def test_focus_is_sampled_once_during_command_dispatch(self):
         stale_window = QtWidgets.QWidget()
         stale_child = QtWidgets.QLineEdit(stale_window)
-        with patch.object(
-            QtWidgets.QApplication,
-            "focusWidget",
-            side_effect=[self.shell.focus_child, stale_child],
-        ) as focus_widget, patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=self.shell
+        with (
+            patch.object(
+                QtWidgets.QApplication,
+                "focusWidget",
+                side_effect=[self.shell.focus_child, stale_child],
+            ) as focus_widget,
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=self.shell
+            ),
         ):
             _area_routing_support__controller(
                 self.shell
@@ -73,13 +77,13 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         stale_window.close()
 
     def test_no_active_plan_surface_fails_safely(self):
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=None
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=None
-        ), patch(
-            "ost_visualizer.presentation.controllers.menu_controller.show_warning"
-        ) as warning:
+        with (
+            patch.object(QtWidgets.QApplication, "focusWidget", return_value=None),
+            patch.object(QtWidgets.QApplication, "activeWindow", return_value=None),
+            patch(
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+            ) as warning,
+        ):
             _area_routing_support__controller(
                 self.shell
             )._select_objects_in_current_area()
@@ -87,12 +91,15 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         self.assertEqual(self.shell.plan_view.selected_areas, [])
 
     def test_detached_child_focus_routes_selection_to_detached_surface(self):
-        with patch.object(
-            QtWidgets.QApplication,
-            "focusWidget",
-            return_value=self.detached.focus_child,
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=self.detached
+        with (
+            patch.object(
+                QtWidgets.QApplication,
+                "focusWidget",
+                return_value=self.detached.focus_child,
+            ),
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=self.detached
+            ),
         ):
             target = self.shell.resolve_current_area_selection_context()
             _area_routing_support__controller(
@@ -107,15 +114,19 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
     ):
         self.detached._is_closing = True
         controller = _area_routing_support__controller(self.shell)
-        with patch.object(
-            QtWidgets.QApplication,
-            "focusWidget",
-            return_value=self.detached.focus_child,
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=self.detached
-        ), patch(
-            "ost_visualizer.presentation.controllers.menu_controller.show_warning"
-        ) as warning:
+        with (
+            patch.object(
+                QtWidgets.QApplication,
+                "focusWidget",
+                return_value=self.detached.focus_child,
+            ),
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=self.detached
+            ),
+            patch(
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+            ) as warning,
+        ):
             controller._select_objects_in_current_area()
         self.assertEqual(self.detached.plan_view.selected_areas, [])
         warning.assert_called_once()
@@ -125,25 +136,33 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         stale_window = QtWidgets.QWidget()
         stale_child = QtWidgets.QLineEdit(stale_window)
         controller = _area_routing_support__controller(self.shell)
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=stale_child
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=self.shell
-        ), patch(
-            "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+        with (
+            patch.object(
+                QtWidgets.QApplication, "focusWidget", return_value=stale_child
+            ),
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=self.shell
+            ),
+            patch(
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+            ),
         ):
             controller._select_objects_in_current_area()
         self.assertEqual(self.shell.plan_view.selected_areas, [])
         stale_window.close()
 
     def _select_with_focus(self, controller, focus_widget, active_window):
-        with patch.object(
-            QtWidgets.QApplication, "focusWidget", return_value=focus_widget
-        ), patch.object(
-            QtWidgets.QApplication, "activeWindow", return_value=active_window
-        ), patch(
-            "ost_visualizer.presentation.controllers.menu_controller.show_warning"
-        ) as warning:
+        with (
+            patch.object(
+                QtWidgets.QApplication, "focusWidget", return_value=focus_widget
+            ),
+            patch.object(
+                QtWidgets.QApplication, "activeWindow", return_value=active_window
+            ),
+            patch(
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+            ) as warning,
+        ):
             controller._select_objects_in_current_area()
         return warning
 

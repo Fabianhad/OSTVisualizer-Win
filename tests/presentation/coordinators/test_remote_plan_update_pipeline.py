@@ -3,7 +3,9 @@ import threading
 import time
 import unittest
 import weakref
+
 from PySide6 import QtCore
+
 from ost_visualizer.presentation.coordinators.remote_plan_update_pipeline import (
     RemotePlanUpdatePipeline,
 )
@@ -497,14 +499,14 @@ class RemotePlanUpdatePipelineTests(unittest.TestCase):
 
 class RemotePlanUpdatePipelineOrderingAndOwnershipTests(unittest.TestCase):
     def pipeline(self, bridge, pool, **overrides):
-        options = dict(
-            callback_bridge=bridge,
-            thread_pool=pool,
-            prepare=lambda value: value,
-            apply=lambda _value: True,
-            is_current=lambda _request: True,
-            coalesce=lambda _previous, current: current,
-        )
+        options = {
+            "callback_bridge": bridge,
+            "thread_pool": pool,
+            "prepare": lambda value: value,
+            "apply": lambda _value: True,
+            "is_current": lambda _request: True,
+            "coalesce": lambda _previous, current: current,
+        }
         options.update(overrides)
         return RemotePlanUpdatePipeline(**options)
 
@@ -517,8 +519,9 @@ class RemotePlanUpdatePipelineOrderingAndOwnershipTests(unittest.TestCase):
         preparation_threads = []
         pipeline = RemotePlanUpdatePipeline(
             callback_bridge=bridge,
-            prepare=lambda value: preparation_threads.append(threading.get_ident())
-            or value,
+            prepare=lambda value: (
+                preparation_threads.append(threading.get_ident()) or value
+            ),
             apply=lambda _value: True,
             is_current=lambda _request: True,
             coalesce=lambda _previous, current: current,
@@ -544,8 +547,9 @@ class RemotePlanUpdatePipelineOrderingAndOwnershipTests(unittest.TestCase):
             pool,
             prepare=lambda value: prepared.append(value) or value,
             coalesce=lambda previous, current: previous + current,
-            can_coalesce=lambda previous, current: asked.append((previous, current))
-            or True,
+            can_coalesce=lambda previous, current: (
+                asked.append((previous, current)) or True
+            ),
         )
         for value in ("a", "b", "c", "d"):
             pipeline.submit(value, lambda _success: None)

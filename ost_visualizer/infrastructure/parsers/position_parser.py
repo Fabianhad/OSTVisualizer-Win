@@ -1,25 +1,23 @@
 from functools import lru_cache
-from typing import Tuple
+
 from ...domain.services.dimension_format_service import inches_to_display
 from ...domain.services.elevation import parse_elevation, reassemble_elevation
-from ...domain.services.elevation_text import (
-    _parse_imperial_elevation,
-    _parse_metric_elevation,
-    cm_to_inches,
-    elevation_text_inches,
-)
 from ...domain.services.elevation_text import (
     IMPERIAL_FEET_INCHES as _IMPERIAL_FEET_INCHES,
     IMPERIAL_FEET_ONLY as _IMPERIAL_FEET_ONLY,
     IMPERIAL_INCHES_ONLY as _IMPERIAL_INCHES_ONLY,
     METRIC_CM_ONLY as _METRIC_CM_ONLY,
-    METRIC_METERS_ONLY as _METRIC_METERS_ONLY,
     METRIC_M_PLUS_CM as _METRIC_M_PLUS_CM,
+    METRIC_METERS_ONLY as _METRIC_METERS_ONLY,
+    _parse_imperial_elevation,
+    _parse_metric_elevation,
+    cm_to_inches,
+    elevation_text_inches,
 )
 
 
 @lru_cache(maxsize=2048)
-def extract_z_value_from_name(name: str) -> Tuple[float, bool]:
+def extract_z_value_from_name(name: str) -> tuple[float, bool]:
     if not name or "@" not in name:
         return (0.0, False)
     parts = parse_elevation(name)

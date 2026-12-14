@@ -1,5 +1,6 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+
 from .annotation import BidAnnotation
 
 
@@ -20,7 +21,7 @@ class NamedView:
 
 def named_view_bbox(
     position: Sequence[float],
-) -> Optional[Tuple[float, float, float, float]]:
+) -> tuple[float, float, float, float] | None:
     count = len(position)
     pair_count = count // 2 if count % 2 == 0 else (count - 1) // 2
     if pair_count < 2:
@@ -33,7 +34,7 @@ def named_view_bbox(
 
 def named_view_position_from_bounds(
     left: float, top: float, right: float, bottom: float
-) -> List[float]:
+) -> list[float]:
     min_x, max_x = sorted((float(left), float(right)))
     min_y, max_y = sorted((float(top), float(bottom)))
     return [max_x, max_y, min_x, min_y, max_x, min_y, min_x, max_y, 0.0]
@@ -41,13 +42,13 @@ def named_view_position_from_bounds(
 
 def named_view_edit_position_from_bounds(
     left: float, top: float, right: float, bottom: float
-) -> List[float]:
+) -> list[float]:
     min_x, max_x = sorted((float(left), float(right)))
     min_y, max_y = sorted((float(top), float(bottom)))
     return [min_x, min_y, max_x, min_y, max_x, max_y, min_x, max_y]
 
 
-def named_view_edit_position(position: Sequence[float]) -> List[float]:
+def named_view_edit_position(position: Sequence[float]) -> list[float]:
     bbox = named_view_bbox(position)
     if bbox is None:
         return list(position)
@@ -55,7 +56,7 @@ def named_view_edit_position(position: Sequence[float]) -> List[float]:
     return named_view_edit_position_from_bounds(min_x, min_y, max_x, max_y)
 
 
-def normalize_named_view_position(position: Sequence[float]) -> List[float]:
+def normalize_named_view_position(position: Sequence[float]) -> list[float]:
     bbox = named_view_bbox(position)
     if bbox is None:
         return list(position)
@@ -65,7 +66,7 @@ def normalize_named_view_position(position: Sequence[float]) -> List[float]:
 
 def build_named_view_from_annotation(
     annotation: BidAnnotation,
-) -> Optional[NamedView]:
+) -> NamedView | None:
     if not annotation.is_namedview:
         return None
     bbox = named_view_bbox(annotation.position)

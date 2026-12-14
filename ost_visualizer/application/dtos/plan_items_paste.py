@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import replace
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_NAMED_VIEW,
@@ -21,7 +22,8 @@ def prepare_plan_items_paste_payload(
     }
     normalized_specs = []
     changed = False
-    for spec in payload.annotation_specs:
+    for source_spec in payload.annotation_specs:
+        spec = source_spec
         target_uid = spec.properties.get("BidPageViewUID")
         if (
             spec.annotation_type == ANNOTATION_TYPE_HOTLINK

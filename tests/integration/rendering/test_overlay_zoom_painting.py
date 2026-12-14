@@ -5,8 +5,8 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -61,7 +61,10 @@ def _write_pdf(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pts:g} "
             f"{height_pts:g}] /Resources << >> /Contents 4 0 R >>"
         ).encode(),
-        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content
+        b"<< /Length "
+        + str(len(content)).encode()
+        + b" >>\nstream\n"
+        + content
         + b"endstream",
     ]
     pdf = bytearray(b"%PDF-1.7\n")
@@ -235,9 +238,7 @@ class OverlayZoomPaintingTests(_PlanViewHarness):
         overlay_items = [item for item in view._overlay_items if isValid(item)]
         self.assertTrue(overlay_items)
         view.viewport().repaint()
-        self.assertFalse(
-            any(self.paints_on_view(view, item) for item in overlay_items)
-        )
+        self.assertFalse(any(self.paints_on_view(view, item) for item in overlay_items))
         bar = view.horizontalScrollBar()
         bar.setValue(bar.value() + 3 * view.viewport().width())
         self.assertIs(view._visible_frame_item, frame)
@@ -246,9 +247,7 @@ class OverlayZoomPaintingTests(_PlanViewHarness):
         self.assertTrue(all(item.isVisible() for item in overlay_items))
         self.settle(view)
         view.viewport().repaint()
-        self.assertFalse(
-            any(self.paints_on_view(view, item) for item in overlay_items)
-        )
+        self.assertFalse(any(self.paints_on_view(view, item) for item in overlay_items))
 
     def test_a_pan_partly_past_the_frame_paints_the_whole_page_picture(self):
         for show_mode in (_SHOW_OVERLAY, _SHOW_BOTH):
@@ -537,7 +536,7 @@ class AlignMagnifierCostTests(_PlanViewHarness):
                 captured = []
                 original = view._overlay_align_magnifier_source
 
-                def record(source, _original=original):
+                def record(source, _original=original, *, captured=captured):
                     image = _original(source)
                     captured.append(image.width() * image.height())
                     return image
@@ -569,6 +568,7 @@ class AlignMagnifierCostTests(_PlanViewHarness):
                 if image.pixel(x, y) != white:
                     return QtCore.QPoint(x, y)
         self.fail("no ink on screen")
+        return None
 
     def test_the_magnifier_shows_the_pixels_on_screen(self):
         view = self.aligning_view(_SHOW_OVERLAY, 100.0)
@@ -624,6 +624,7 @@ class OverlayEditPreviewSizeTests(_PlanViewHarness):
             if all(item is not None and isValid(item) for item in items):
                 return [_image_pixels(item) for item in items]
         self.fail("the preview did not load")
+        return None
 
     def test_the_alignment_preview_of_a_large_sheet_stays_within_budget(self):
         view = self.large_view(_SHOW_BOTH)
@@ -650,7 +651,9 @@ class SharpFrameAlignmentTests(_PlanViewHarness):
     TOLERANCE_DEVICE_PX = 0.05
 
     def overlay_page_size(self, view):
-        width, height = PageCache().get_page_size(view._current_page.overlay_image_path, 0)
+        width, height = PageCache().get_page_size(
+            view._current_page.overlay_image_path, 0
+        )
         if (view._active_page_raster_rotation() % 360) // 90 % 2:
             return height, width
         return width, height
@@ -700,7 +703,9 @@ class SharpFrameAlignmentTests(_PlanViewHarness):
         )
         for name, base_size, overlay_size, page_rotation in cases:
             _write_pdf(self.folder / "sheet.pdf", 1, *base_size)
-            _write_pdf(self.folder / "sheet_overlay.pdf", 2, *(overlay_size or base_size))
+            _write_pdf(
+                self.folder / "sheet_overlay.pdf", 2, *(overlay_size or base_size)
+            )
             view = self.view(
                 _SHOW_OVERLAY,
                 base="sheet.pdf",
@@ -771,19 +776,23 @@ class ScannedPageAlignmentStartTests(_PlanViewHarness):
                 self.settle(view)
                 render_threads = []
 
-                def recording(method):
-                    def record(cache, *args, **kwargs):
-                        render_threads.append(threading.current_thread())
+                def recording(method, *, render_threads=render_threads):
+                    def record(cache, *args, _render_threads=render_threads, **kwargs):
+                        _render_threads.append(threading.current_thread())
                         return method(cache, *args, **kwargs)
 
                     return record
 
-                with recorded_image_operations() as operations, mock.patch.object(
-                    PageCache, "get_page", recording(PageCache.get_page)
-                ), mock.patch.object(
-                    PageCache,
-                    "get_tinted_page",
-                    recording(PageCache.get_tinted_page),
+                with (
+                    recorded_image_operations() as operations,
+                    mock.patch.object(
+                        PageCache, "get_page", recording(PageCache.get_page)
+                    ),
+                    mock.patch.object(
+                        PageCache,
+                        "get_tinted_page",
+                        recording(PageCache.get_tinted_page),
+                    ),
                 ):
                     self.assertTrue(view.start_overlay_alignment())
                     self.wait_for_previews(view)

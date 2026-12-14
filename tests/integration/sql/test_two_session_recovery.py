@@ -19,8 +19,10 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
+    ReconciliationResult,
     ResourceRef,
     SynchronizationState,
 )
@@ -32,16 +34,16 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOAD_THE_DATABASE_TO_SHOW,
 )
 from tests.application.services.test_sql_collaboration_coordinator import (
-    _SecondPassBase,
     _committed_execution,
     _durable_result,
+    _SecondPassBase,
     _state_signal,
 )
 from tests.helpers.sql.collaboration import (
+    _queue_test_mutation,
     _Reconciliation,
     _RecoverableProjectionStore,
     _UiThreadDispatcher,
-    _queue_test_mutation,
 )
 from tests.helpers.sql.two_session_model import (
     TwoSessionModel,
@@ -52,7 +54,6 @@ from tests.helpers.sql.two_session_model import (
     run_sequence,
     terminal_violations,
 )
-from ost_visualizer.application.dtos.collaboration_dtos import ReconciliationResult
 
 COORDINATOR_LOGGER = "ost_visualizer.application.services.sql_collaboration_coordinator"
 # Minimal failing sequences of the seeded hunt: (client, action, choice, steps).
@@ -550,10 +551,11 @@ class RecoveryRetryDetailTests(_SecondPassBase):
         def broken(_result):
             raise RuntimeError("closed dialog")
 
+        import uuid as _uuid
+
         from ost_visualizer.application.dtos.collaboration_dtos import (
             QueuedMutationResult,
         )
-        import uuid as _uuid
 
         with self.assertLogs(COORDINATOR_LOGGER, level="ERROR") as logged:
             coordinator._complete_mutation_request(
@@ -669,6 +671,7 @@ class StatusBarReloadTests(unittest.TestCase):
     def test_reload_required_is_clickable_and_asks_for_a_reload(self):
         from PySide6 import QtCore, QtGui, QtTest, QtWidgets
         from shiboken6 import delete
+
         from ost_visualizer.presentation.components.status_panel import StatusPanel
 
         panel = StatusPanel()
@@ -734,8 +737,9 @@ class StatusBarReloadTests(unittest.TestCase):
             cancel_for_file=lambda database_id: calls.append(("cancel", database_id))
         )
         coordinator._sql_collaboration = SimpleNamespace(
-            request_reload=lambda database_id: calls.append(("reload", database_id))
-            or True
+            request_reload=lambda database_id: (
+                calls.append(("reload", database_id)) or True
+            )
         )
         coordinator._on_status_reload_requested()
         self.assertEqual(calls, [("cancel", "db-a"), ("reload", "db-a")])

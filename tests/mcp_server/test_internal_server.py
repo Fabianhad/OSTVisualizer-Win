@@ -7,8 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Union
 from unittest.mock import patch
+
 from ost_visualizer.mcp_server import internal_server
 from ost_visualizer.mcp_server.internal_server import OstMcpServer
 from ost_visualizer.mcp_server.output_artifacts import McpOutputFormatter
@@ -84,18 +85,14 @@ class McpInternalServerProtocolTests(unittest.TestCase):
             self.request(
                 "tools/call",
                 {"name": "missing_tool", "arguments": {}},
-            )[
-                "error"
-            ]["code"],
+            )["error"]["code"],
             -32601,
         )
         self.assertEqual(
             self.request(
                 "tools/call",
                 {"name": "list_databases", "arguments": []},
-            )[
-                "error"
-            ]["code"],
+            )["error"]["code"],
             -32602,
         )
         self.assertIsNone(
@@ -152,14 +149,14 @@ def type_error_inside() -> dict:
 
 
 def typed(
-    name: Optional[str] = None,
+    name: str | None = None,
     count: int = 1,
     ratio: float = 0.5,
     flag: bool = False,
-    options: dict = None,
-    items: list = None,
+    options: dict | None = None,
+    items: list | None = None,
     anything=None,
-    unknown: set = None,
+    unknown: set | None = None,
 ) -> dict:
     return {"name": name}
 
@@ -269,10 +266,10 @@ class OstMcpServerUnitTests(unittest.TestCase):
                 "count": {"type": "integer", "default": 1},
                 "ratio": {"type": "number", "default": 0.5},
                 "flag": {"type": "boolean", "default": False},
-                "options": {"type": "object", "default": None},
-                "items": {"type": "array", "default": None},
+                "options": {"type": "object", "nullable": True, "default": None},
+                "items": {"type": "array", "nullable": True, "default": None},
                 "anything": {"default": None},
-                "unknown": {"default": None},
+                "unknown": {"nullable": True, "default": None},
             },
         )
         self.assertNotIn("required", tools["typed"]["inputSchema"])
@@ -605,8 +602,9 @@ class OstMcpServerUnitTests(unittest.TestCase):
 
     def run_stdio(self, text):
         stdout = io.StringIO()
-        with patch.object(sys, "stdin", io.StringIO(text)), patch.object(
-            sys, "stdout", stdout
+        with (
+            patch.object(sys, "stdin", io.StringIO(text)),
+            patch.object(sys, "stdout", stdout),
         ):
             self.server.run_stdio()
         return stdout.getvalue()
@@ -620,14 +618,17 @@ class OstMcpServerUnitTests(unittest.TestCase):
                 super().flush()
 
         stdout = RecordingStdout()
-        with patch.object(
-            sys,
-            "stdin",
-            io.StringIO(
-                '{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
-                '{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n'
+        with (
+            patch.object(
+                sys,
+                "stdin",
+                io.StringIO(
+                    '{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+                    '{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n'
+                ),
             ),
-        ), patch.object(sys, "stdout", stdout):
+            patch.object(sys, "stdout", stdout),
+        ):
             self.server.run_stdio()
         self.assertEqual(RecordingStdout.flushes, 2)
 
@@ -665,7 +666,7 @@ class OstMcpServerUnitTests(unittest.TestCase):
 
     def test_stdio_loop_survives_bad_lines_and_keeps_serving(self):
         output = self.run_stdio(
-            "{not json}\n" "[1, 2]\n" '{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+            '{not json}\n[1, 2]\n{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
         )
         responses = [json.loads(line) for line in output.splitlines()]
         self.assertEqual(len(responses), 3)
@@ -679,9 +680,20 @@ class OstMcpServerUnitTests(unittest.TestCase):
 class OstMcpServerSchemaHelperTests(unittest.TestCase):
     def test_optional_and_union_annotations_become_nullable_schemas(self):
         schema = internal_server._schema_for_annotation
-        self.assertEqual(schema(Optional[int]), {"type": "integer", "nullable": True})
-        self.assertEqual(schema(Optional[bool]), {"type": "boolean", "nullable": True})
-        self.assertEqual(schema(Union[str, int]), {})
+
+        def typing_union(*members):
+            return Union.__getitem__(members)
+
+        self.assertEqual(
+            schema(typing_union(int, None)), {"type": "integer", "nullable": True}
+        )
+        self.assertEqual(
+            schema(typing_union(bool, None)), {"type": "boolean", "nullable": True}
+        )
+        self.assertEqual(schema(int | None), {"type": "integer", "nullable": True})
+        self.assertEqual(schema(None | str), {"type": "string", "nullable": True})
+        self.assertEqual(schema(str | int), {})
+        self.assertEqual(schema(typing_union(str, int)), {})
         self.assertEqual(schema(Any), {"type": "object"})
         self.assertEqual(schema(inspect.Parameter.empty), {})
 
@@ -708,9 +720,11 @@ class OstMcpServerValueContractTests(unittest.TestCase):
         self.assertEqual((handler.description, resource.description), ("", ""))
         self.assertEqual(resource.mime_type, "application/json")
         for target, field in ((handler, "name"), (resource, "name"), (inline, "text")):
-            with self.subTest(type=type(target).__name__):
-                with self.assertRaises(dataclasses.FrozenInstanceError):
-                    setattr(target, field, "changed")
+            with (
+                self.subTest(type=type(target).__name__),
+                self.assertRaises(dataclasses.FrozenInstanceError),
+            ):
+                setattr(target, field, "changed")
 
     def test_error_responses_are_complete_json_rpc_objects(self):
         self.assertEqual(

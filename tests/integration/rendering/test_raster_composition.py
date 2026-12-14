@@ -5,6 +5,10 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+
+from PySide6.QtCore import QMarginsF, QRectF, QSizeF
+from PySide6.QtGui import QColor, QImage, QPageSize, QPainter, QPdfWriter
+
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
@@ -13,15 +17,13 @@ from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer impor
 from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
     CompositeRenderer,
 )
+from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
 from ost_visualizer.presentation.visualization.utils.source_signature import (
     invalidate_source_files,
 )
-from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
 from tests.presentation.visualization.utils.image_op_spy import (
     recorded_image_operations,
 )
-from PySide6.QtCore import QMarginsF, QRectF, QSizeF
-from PySide6.QtGui import QColor, QImage, QPageSize, QPainter, QPdfWriter
 
 
 class RasterViewportCompositionTests(unittest.TestCase):
@@ -72,7 +74,7 @@ class RasterViewportCompositionTests(unittest.TestCase):
         x=0.0,
         width=100.0,
         cancelled=None,
-        rotation=0
+        rotation=0,
     ):
         return (renderer or self.first).render_composite_frame(
             page or self.page,
@@ -102,17 +104,20 @@ class RasterViewportCompositionTests(unittest.TestCase):
         self.assertGreater(frame.width() * frame.height(), 0)
 
     def test_matching_consumers_reuse_raster_composition_and_source_loads(self):
-        with patch.object(
-            CompositeRenderer,
-            "_draw_overlay_raster_frame",
-            autospec=True,
-            side_effect=CompositeRenderer._draw_overlay_raster_frame,
-        ) as compose, patch.object(
-            PageRenderer,
-            "_render_image",
-            autospec=True,
-            side_effect=PageRenderer._render_image,
-        ) as load:
+        with (
+            patch.object(
+                CompositeRenderer,
+                "_draw_overlay_raster_frame",
+                autospec=True,
+                side_effect=CompositeRenderer._draw_overlay_raster_frame,
+            ) as compose,
+            patch.object(
+                PageRenderer,
+                "_render_image",
+                autospec=True,
+                side_effect=PageRenderer._render_image,
+            ) as load,
+        ):
             first = self.render()
             self.assertIsNotNone(first)
             loads = load.call_count
@@ -185,32 +190,38 @@ class RasterViewportCompositionTests(unittest.TestCase):
                 draw = self.first._draw_overlay_raster_frame
                 wait = self.cache._in_flight_condition.wait
 
-                def blocked(*args):
+                def blocked(*args, draw=draw, entered=entered, release=release):
                     entered.set()
                     if not release.wait(2):
                         raise AssertionError("Raster composition was not released")
                     return draw(*args)
 
-                def observe_wait(*args, **kwargs):
-                    waiting.set()
-                    return wait(*args, **kwargs)
+                def observe_wait(*args, _wait=wait, _waiting=waiting, **kwargs):
+                    _waiting.set()
+                    return _wait(*args, **kwargs)
 
-                def first():
+                def first(*, cancelled=cancelled, results=results):
                     results["first"] = self.render(
                         self.first, cancelled=cancelled.is_set
                     )
 
-                def second():
+                def second(*, results=results):
                     results["second"] = self.render(self.second)
 
-                with patch.object(
-                    self.first, "_draw_overlay_raster_frame", side_effect=blocked
-                ), patch.object(
-                    self.second,
-                    "_draw_overlay_raster_frame",
-                    wraps=self.second._draw_overlay_raster_frame,
-                ) as other_draw, patch.object(
-                    self.cache._in_flight_condition, "wait", side_effect=observe_wait
+                with (
+                    patch.object(
+                        self.first, "_draw_overlay_raster_frame", side_effect=blocked
+                    ),
+                    patch.object(
+                        self.second,
+                        "_draw_overlay_raster_frame",
+                        wraps=self.second._draw_overlay_raster_frame,
+                    ) as other_draw,
+                    patch.object(
+                        self.cache._in_flight_condition,
+                        "wait",
+                        side_effect=observe_wait,
+                    ),
                 ):
                     threads = [
                         threading.Thread(target=first),
@@ -271,22 +282,26 @@ class RasterViewportCompositionTests(unittest.TestCase):
                 if suffix == "xyz":
                     Path(missing).write_bytes(Path(self.overlay_path).read_bytes())
                 page = replace(self.page, overlay_image_path=missing)
-                with patch.object(
-                    CompositeRenderer,
-                    "_composite_images",
-                    autospec=True,
-                    side_effect=CompositeRenderer._composite_images,
-                ) as compose, patch.object(
-                    PageRenderer,
-                    "_render_pdf",
-                    autospec=True,
-                    side_effect=PageRenderer._render_pdf,
-                ) as raster, patch.object(
-                    PageRenderer,
-                    "_render_image",
-                    autospec=True,
-                    side_effect=PageRenderer._render_image,
-                ) as decode:
+                with (
+                    patch.object(
+                        CompositeRenderer,
+                        "_composite_images",
+                        autospec=True,
+                        side_effect=CompositeRenderer._composite_images,
+                    ) as compose,
+                    patch.object(
+                        PageRenderer,
+                        "_render_pdf",
+                        autospec=True,
+                        side_effect=PageRenderer._render_pdf,
+                    ) as raster,
+                    patch.object(
+                        PageRenderer,
+                        "_render_image",
+                        autospec=True,
+                        side_effect=PageRenderer._render_image,
+                    ) as decode,
+                ):
                     first = self.first.render_composite(page, None, 1.0, 0)
                     second = self.second.render_composite(page, None, 1.0, 0)
                     self.assertIsNotNone(first)
@@ -301,24 +316,27 @@ class RasterViewportCompositionTests(unittest.TestCase):
                     self.assertNotEqual(first, recovered)
 
     def test_raster_metadata_fallback_reuses_decoded_overlay(self):
-        with patch.object(
-            self.cache, "get_page_size", return_value=(0, 0)
-        ), patch.object(
-            CompositeRenderer,
-            "_draw_overlay_raster_fallback",
-            autospec=True,
-            side_effect=CompositeRenderer._draw_overlay_raster_fallback,
-        ) as fallback, patch.object(
-            PageRenderer,
-            "_render_image",
-            autospec=True,
-            side_effect=PageRenderer._render_image,
-        ) as decode, patch.object(
-            PageRenderer,
-            "render_frame",
-            autospec=True,
-            side_effect=PageRenderer.render_frame,
-        ) as raster:
+        with (
+            patch.object(self.cache, "get_page_size", return_value=(0, 0)),
+            patch.object(
+                CompositeRenderer,
+                "_draw_overlay_raster_fallback",
+                autospec=True,
+                side_effect=CompositeRenderer._draw_overlay_raster_fallback,
+            ) as fallback,
+            patch.object(
+                PageRenderer,
+                "_render_image",
+                autospec=True,
+                side_effect=PageRenderer._render_image,
+            ) as decode,
+            patch.object(
+                PageRenderer,
+                "render_frame",
+                autospec=True,
+                side_effect=PageRenderer.render_frame,
+            ) as raster,
+        ):
             first = self.render()
             second = self.render(self.second)
             self.assertIsNotNone(first)

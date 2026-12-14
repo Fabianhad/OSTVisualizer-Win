@@ -1,14 +1,14 @@
-from typing import Dict, List, TypedDict
+from typing import TypedDict
 
 
 class SceneCameraConfig(TypedDict):
-    position: List[float]
-    target: List[float]
+    position: list[float]
+    target: list[float]
 
 
 class SceneBoundsConfig(TypedDict):
-    min: List[float]
-    max: List[float]
+    min: list[float]
+    max: list[float]
 
 
 class SceneDisplayModesConfig(TypedDict):
@@ -23,9 +23,9 @@ class SceneViewOptionsConfig(TypedDict):
 
 
 class SceneTowerCranePlacement(TypedDict):
-    position: List[float]
+    position: list[float]
     rotation_y: float
-    tint: List[float]
+    tint: list[float]
     takeoff_uid: str
     condition_uid: str
     layer_uid: str
@@ -37,30 +37,30 @@ class SceneTowerCranePlacement(TypedDict):
 
 class SceneTowerCraneLayout(TypedDict):
     kit: int
-    parts: List[str]
-    matrices: List[float]
+    parts: list[str]
+    matrices: list[float]
 
 
 class SceneTowerCraneKit(TypedDict):
     model: str
     model_base64: str
-    credit: Dict[str, str]
-    parts_without_edges: List[str]
+    credit: dict[str, str]
+    parts_without_edges: list[str]
 
 
 class SceneTowerCranes(TypedDict):
-    kits: List[SceneTowerCraneKit]
+    kits: list[SceneTowerCraneKit]
     units_per_metre: float
-    layouts: List[SceneTowerCraneLayout]
-    placements: List[SceneTowerCranePlacement]
+    layouts: list[SceneTowerCraneLayout]
+    placements: list[SceneTowerCranePlacement]
     render_bounds: SceneBoundsConfig
 
 
 class SceneGeometryEntry(TypedDict):
-    vertices: List[float]
-    normals: List[float]
-    indices: List[int]
-    color: List[float]
+    vertices: list[float]
+    normals: list[float]
+    indices: list[int]
+    color: list[float]
     opacity: float
     name: str
     visible: bool
@@ -149,7 +149,7 @@ class SceneTakeoff2DEntry(TypedDict):
     kind: str
     color: str
     opacity: float
-    rings: List[List[List[float]]]
+    rings: list[list[list[float]]]
     is_negative: bool
 
 
@@ -160,21 +160,21 @@ class SceneElevationCalloutEntry(TypedDict):
     layer_uid: str
     x: float
     y: float
-    lines: List[str]
+    lines: list[str]
     color: str
 
 
 class _OptionalSceneData(TypedDict, total=False):
-    layers: List[SceneLayerEntry]
-    conditions: List[SceneConditionEntry]
-    areas: List[SceneAreaEntry]
+    layers: list[SceneLayerEntry]
+    conditions: list[SceneConditionEntry]
+    areas: list[SceneAreaEntry]
     page_image_layer: ScenePageImageLayer
-    pages: List[ScenePageEntry]
+    pages: list[ScenePageEntry]
     active_page_uid: str
-    selected_page_uids: List[str]
-    pdf_documents: List[ScenePdfDocumentEntry]
-    takeoffs_2d: List[SceneTakeoff2DEntry]
-    elevation_callouts: List[SceneElevationCalloutEntry]
+    selected_page_uids: list[str]
+    pdf_documents: list[ScenePdfDocumentEntry]
+    takeoffs_2d: list[SceneTakeoff2DEntry]
+    elevation_callouts: list[SceneElevationCalloutEntry]
     display_modes: SceneDisplayModesConfig
     subtitle: str
     view_options: SceneViewOptionsConfig
@@ -183,6 +183,6 @@ class _OptionalSceneData(TypedDict, total=False):
 
 class SceneData(_OptionalSceneData):
     title: str
-    geometries: List[SceneGeometryEntry]
+    geometries: list[SceneGeometryEntry]
     camera: SceneCameraConfig
     bounds: SceneBoundsConfig

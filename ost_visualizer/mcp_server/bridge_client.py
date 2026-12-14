@@ -3,7 +3,7 @@ import json
 import logging
 import sys
 from ctypes import wintypes
-from typing import Optional
+
 from ..application.dtos.mcp_context_dtos import MCP_BRIDGE_SERVER_NAME
 
 _GENERIC_READ = 0x80000000
@@ -17,7 +17,7 @@ _INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 class McpBridgeClient:
     def __init__(
         self,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
         timeout_ms: int = 150,
         server_name: str = MCP_BRIDGE_SERVER_NAME,
     ):
@@ -26,7 +26,7 @@ class McpBridgeClient:
         self._server_name = server_name
         self.last_status = "bridge_unavailable"
 
-    def get_context(self) -> Optional[dict]:
+    def get_context(self) -> dict | None:
         self.last_status = "bridge_unavailable"
         if sys.platform != "win32":
             return None

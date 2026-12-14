@@ -1,11 +1,12 @@
-from typing import Any, Callable, Dict, List, Type
+from collections.abc import Callable
+from typing import Any
 
 
 class ServiceContainer:
     def __init__(self):
-        self._services: Dict[str, Any] = {}
-        self._factories: Dict[str, Callable] = {}
-        self._singletons: Dict[str, Any] = {}
+        self._services: dict[str, Any] = {}
+        self._factories: dict[str, Callable] = {}
+        self._singletons: dict[str, Any] = {}
 
     def register_instance(self, name: str, instance: Any):
         self._services[name] = instance
@@ -23,14 +24,13 @@ class ServiceContainer:
             return self._singletons[name]
         raise KeyError(f"Service '{name}' not found")
 
-    def get_by_interface(self, iface: Type) -> List[Any]:
-        results = []
-        for svc in self._services.values():
-            if isinstance(svc, iface):
-                results.append(svc)
-        for name, singleton in self._singletons.items():
-            if singleton is not None and isinstance(singleton, iface):
-                results.append(singleton)
+    def get_by_interface(self, iface: type) -> list[Any]:
+        results = [svc for svc in self._services.values() if isinstance(svc, iface)]
+        results.extend(
+            singleton
+            for singleton in self._singletons.values()
+            if singleton is not None and isinstance(singleton, iface)
+        )
         return results
 
     def clear(self) -> None:

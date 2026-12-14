@@ -2,21 +2,21 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.license_view_model_dto import LicenseViewModelDto
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.license_dialog import LicenseDialog
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
+from ost_visualizer.presentation.texts import (
+    LICENSE_DIALOG_BUTTON_ACTIVATE,
+    LICENSE_DIALOG_LABEL_EXPIRES_N_A,
+)
 from tests.presentation.utils.dialog_lifecycle_support import (
     FakeEventBus as _dialog_lifecycle_support_FakeEventBus,
     FakeIconProvider as _dialog_lifecycle_support_FakeIconProvider,
     FakeLicenseOrchestrator as _dialog_lifecycle_support_FakeLicenseOrchestrator,
     _app as _dialog_lifecycle_support__app,
-)
-from ost_visualizer.presentation.texts import (
-    LICENSE_DIALOG_BUTTON_ACTIVATE,
-    LICENSE_DIALOG_LABEL_EXPIRES_N_A,
 )
 
 

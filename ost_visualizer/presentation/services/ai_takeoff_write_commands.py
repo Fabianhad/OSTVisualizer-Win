@@ -1,4 +1,5 @@
-from typing import Callable, Dict, List
+from collections.abc import Callable
+
 from ...application.dtos.ai_takeoff_dtos import (
     COMMAND_APPLY_CHANGESET,
     COMMAND_DISCARD_CHANGESET,
@@ -63,9 +64,9 @@ class AiTakeoffWriteCommands:
         self._undo = undo
         self._top_view = top_view
         self._apply_requested = apply_requested
-        self._undoing: Dict[str, List[DeferredReply]] = {}
+        self._undoing: dict[str, list[DeferredReply]] = {}
 
-    def handlers(self) -> Dict[str, Callable[[dict], object]]:
+    def handlers(self) -> dict[str, Callable[[dict], object]]:
         return {
             COMMAND_PROPOSE_SCALE: self._propose_scale,
             COMMAND_FIND_REGIONS: self._find_regions,

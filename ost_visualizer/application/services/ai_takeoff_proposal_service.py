@@ -3,16 +3,18 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Optional
+
 from ...domain.entities.ai_changeset import (
-    ERROR_SQL_APPLY_UNAVAILABLE,
-    MAX_ABS_TOP_ELEVATION_IN,
-    MAX_SLAB_THICKNESS_IN,
     ASSUMPTION_SUBJECTS,
+    ERROR_SQL_APPLY_UNAVAILABLE,
     IMPACT_HIGH,
     KIND_ELEMENTS,
     KIND_SCALE,
+    MAX_ABS_TOP_ELEVATION_IN,
+    MAX_SLAB_THICKNESS_IN,
     STATUS_APPLIED,
     STATUS_APPLYING,
     STATUS_FAILED,
@@ -48,21 +50,19 @@ from ...domain.services.ai_linework import (
     KIND_THIN,
     KIND_WALL,
     SYMBOL_MAX_PTS,
-    SegmentGrid,
-    classify_linework,
     WIDTH_HEAVY_PENS_TOO_RARE,
     WIDTH_NO_CLEAR_PEN_STEP,
+    SegmentGrid,
+    classify_linework,
     point_segment_distance,
     symbol_groups,
     uncovered_runs,
     width_suggestion,
 )
-from ...domain.services.ai_polygon_simplify import SimplifiedSlab, simplify_slab
-from ...domain.services.ai_sheet_text import parse_dimension_in
 from ...domain.services.ai_planar_regions import (
+    MAX_REGION_SEGMENTS,
     PlanarRegion,
     PlanarRegionReport,
-    MAX_REGION_SEGMENTS,
     RegionGap,
     RegionSearchTimeout,
     RegionTooComplex,
@@ -72,6 +72,35 @@ from ...domain.services.ai_planar_regions import (
     opening_candidates,
     point_in_ring,
     ring_area,
+)
+from ...domain.services.ai_polygon_simplify import SimplifiedSlab, simplify_slab
+from ...domain.services.ai_sheet_text import parse_dimension_in
+from ...shared.texts import (
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_DASHED_OUTLINE_IGNORED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_HOLES_LEFT_OUT,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ON_PAGE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_THIS_REGION_WAS_NOT_CHECKED_FOR,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_A_DIMENSION_NEAR_THE_MEASURED_POINTS,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_FEW_LINES_ARE_DRAWN_HEAVIER_THAN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_NO_STROKE_WIDTH_STANDS_CLEARLY_ABOVE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_ONE_TRACED_HOLE_CROSSED_THE_OUTLINE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_SCALE_PROPOSED_BY_THE_AI_FROM,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SLAB_THICKNESS_WAS_NOT_GIVEN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
 )
 from ..dtos.ai_takeoff_dtos import (
     COORDINATE_SPACE_KEY,
@@ -91,33 +120,6 @@ from ..dtos.ai_takeoff_dtos import (
     ok_result,
 )
 from .ai_changeset_store import AiChangesetProposals
-from ...shared.texts import (
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_DASHED_OUTLINE_IGNORED,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_HOLES_LEFT_OUT,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ON_PAGE,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_THIS_REGION_WAS_NOT_CHECKED_FOR,
-    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_A_DIMENSION_NEAR_THE_MEASURED_POINTS,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_FEW_LINES_ARE_DRAWN_HEAVIER_THAN,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_NO_STROKE_WIDTH_STANDS_CLEARLY_ABOVE,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_ONE_TRACED_HOLE_CROSSED_THE_OUTLINE,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_SCALE_PROPOSED_BY_THE_AI_FROM,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SLAB_THICKNESS_WAS_NOT_GIVEN,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
-    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
-)
 
 ERROR_SCALE_UNSET = "scale_unset"
 ERROR_INVALID_GEOMETRY = "invalid_geometry"
@@ -189,7 +191,7 @@ APPROVAL_MESSAGE = (
 
 @dataclass(frozen=True)
 class RasterResult:
-    ring: Tuple[Tuple[float, float], ...]
+    ring: tuple[tuple[float, float], ...]
     leak: bool
     px_per_pt: float = 0.0
 
@@ -213,46 +215,46 @@ class _DimensionCheck:
 @dataclass(frozen=True)
 class _GapRecord:
     length_in: float
-    p1_pts: Optional[Tuple[float, float]]
-    p2_pts: Optional[Tuple[float, float]]
+    p1_pts: tuple[float, float] | None
+    p2_pts: tuple[float, float] | None
 
 
 @dataclass(frozen=True)
 class _RegionRecord:
     page_uid: str
-    polygon_ost: Tuple[float, ...]
-    holes_ost: Tuple[Tuple[float, ...], ...]
-    gaps: Tuple[_GapRecord, ...]
+    polygon_ost: tuple[float, ...]
+    holes_ost: tuple[tuple[float, ...], ...]
+    gaps: tuple[_GapRecord, ...]
     escaped: bool
     ost_per_page_point: float
-    open_gaps: Tuple[_GapRecord, ...] = ()
-    dashed_outline_sf: Optional[float] = None
-    width_note: Optional[str] = None
+    open_gaps: tuple[_GapRecord, ...] = ()
+    dashed_outline_sf: float | None = None
+    width_note: str | None = None
     leak_check_skipped: bool = False
 
 
 @dataclass(frozen=True)
 class _SeedChoice:
     report: PlanarRegionReport
-    region: Optional[PlanarRegion] = None
-    raster: Optional[object] = None
-    closures: Tuple[Tuple[float, float, float, float], ...] = ()
+    region: PlanarRegion | None = None
+    raster: object | None = None
+    closures: tuple[tuple[float, float, float, float], ...] = ()
     gap_pts: float = 0.0
-    sealed_in: Optional[float] = None
+    sealed_in: float | None = None
     closures_status: str = PASS_NOT_RUN
 
 
 @dataclass(frozen=True)
 class _RegionFilters:
     max_gap_in: float
-    min_width: Optional[float]
+    min_width: float | None
     exclude_dashed: bool
     exclude_thin_curves: bool
-    colors: Optional[Tuple[str, ...]]
+    colors: tuple[str, ...] | None
     min_area_sf: float
     symbol_max_pts: float
     min_width_source: str = MIN_WIDTH_NONE
-    boundary_kinds: Optional[Tuple[str, ...]] = None
+    boundary_kinds: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -282,7 +284,7 @@ def _number(value: Any, label: str) -> float:
     return number
 
 
-def _numbers(values: Any, label: str, count: Optional[int] = None) -> Tuple[float, ...]:
+def _numbers(values: Any, label: str, count: int | None = None) -> tuple[float, ...]:
     if not isinstance(values, list) or (count is not None and len(values) != count):
         expected = f"{count} numbers" if count is not None else "a list of numbers"
         raise AiTakeoffRequestError(ERROR_INVALID_ARGUMENT, f"{label} needs {expected}")
@@ -306,9 +308,9 @@ class AiTakeoffProposalService:
         self,
         read_service,
         proposals: AiChangesetProposals,
-        presets: Sequence[Tuple[float, float, str]],
-        raster_fill: Callable[..., Optional[object]],
-        level_uids: Callable[[], Set[str]] = lambda: set(),
+        presets: Sequence[tuple[float, float, str]],
+        raster_fill: Callable[..., object | None],
+        level_uids: Callable[[], set[str]] = lambda: set(),
         apply_blocked: Callable[[str], str] = lambda _database_id: "",
     ):
         self._read_service = read_service
@@ -319,7 +321,7 @@ class AiTakeoffProposalService:
         self._raster_fill = raster_fill
         self._level_uids = level_uids
         self._apply_blocked = apply_blocked
-        self._regions: "OrderedDict[str, _RegionRecord]" = OrderedDict()
+        self._regions: OrderedDict[str, _RegionRecord] = OrderedDict()
         self._region_counter = 0
         self._lock = threading.Lock()
 
@@ -448,8 +450,8 @@ class AiTakeoffProposalService:
     def _dimension_check(
         self,
         snapshot: PageSnapshot,
-        first: Tuple[float, float],
-        second: Tuple[float, float],
+        first: tuple[float, float],
+        second: tuple[float, float],
         chosen: float,
     ) -> Optional["_DimensionCheck"]:
         status, lines = self._read_service.page_text_lines(snapshot)
@@ -698,17 +700,17 @@ class AiTakeoffProposalService:
     def _seed_item(
         self,
         snapshot: PageSnapshot,
-        segments: List[Tuple[float, float, float, float]],
-        box: Tuple[float, float, float, float],
-        seed: Tuple[float, ...],
+        segments: list[tuple[float, float, float, float]],
+        box: tuple[float, float, float, float],
+        seed: tuple[float, ...],
         filters: _RegionFilters,
-        outline: Optional[PlanarRegion] = None,
-        closed: Optional[PlanarRegion] = None,
-        width_note: Optional[str] = None,
-        deadline: Optional[float] = None,
-    ) -> Tuple[Optional[dict], PlanarRegionReport, str, str]:
+        outline: PlanarRegion | None = None,
+        closed: PlanarRegion | None = None,
+        width_note: str | None = None,
+        deadline: float | None = None,
+    ) -> tuple[dict | None, PlanarRegionReport, str, str]:
         k = snapshot.ost_per_page_point
-        open_gaps: Tuple[RegionGap, ...] = ()
+        open_gaps: tuple[RegionGap, ...] = ()
         leak_guard = PASS_NOT_RUN
         if closed is not None:
             choice = _SeedChoice(PlanarRegionReport((closed,), ()), region=closed)
@@ -756,12 +758,12 @@ class AiTakeoffProposalService:
 
     def _seed_choice(
         self,
-        segments: List[Tuple[float, float, float, float]],
-        box: Tuple[float, float, float, float],
-        seed: Tuple[float, ...],
+        segments: list[tuple[float, float, float, float]],
+        box: tuple[float, float, float, float],
+        seed: tuple[float, ...],
         filters: _RegionFilters,
         k: float,
-        deadline: Optional[float] = None,
+        deadline: float | None = None,
     ) -> _SeedChoice:
         symbol_max = filters.symbol_max_pts
         plain = _planar(segments, 0.0, symbol_max, deadline=deadline)
@@ -870,12 +872,12 @@ class AiTakeoffProposalService:
             raise AiTakeoffRequestError(
                 ERROR_INVALID_ARGUMENT, "Give exactly one of polygon_ost or region_id"
             )
-        gaps: Tuple[_GapRecord, ...] = ()
-        warnings: Tuple[Tuple[str, str], ...] = ()
-        notes: Tuple[Tuple[str, str], ...] = ()
-        record: Optional[_RegionRecord] = None
-        polygon: Tuple[float, ...] = ()
-        holes: Tuple[Tuple[float, ...], ...] = ()
+        gaps: tuple[_GapRecord, ...] = ()
+        warnings: tuple[tuple[str, str], ...] = ()
+        notes: tuple[tuple[str, str], ...] = ()
+        record: _RegionRecord | None = None
+        polygon: tuple[float, ...] = ()
+        holes: tuple[tuple[float, ...], ...] = ()
         if region_id is not None:
             record = self._region(region_id, snapshot.uid)
             if not math.isclose(
@@ -967,20 +969,20 @@ class AiTakeoffProposalService:
         self,
         page_uid: str,
         base: str,
-        thickness: Optional[float],
-        top: Optional[float],
+        thickness: float | None,
+        top: float | None,
         existing: str,
         condition_key: str,
         conditions: tuple,
-        gaps: Tuple[_GapRecord, ...],
-        slab: Optional[SimplifiedSlab],
-        polygon: Tuple[float, ...],
-        holes: Tuple[Tuple[float, ...], ...],
+        gaps: tuple[_GapRecord, ...],
+        slab: SimplifiedSlab | None,
+        polygon: tuple[float, ...],
+        holes: tuple[tuple[float, ...], ...],
         summary: str,
         database_id: str,
         bid_uid: str,
-        warnings: Tuple[Tuple[str, str], ...] = (),
-        notes: Tuple[Tuple[str, str], ...] = (),
+        warnings: tuple[tuple[str, str], ...] = (),
+        notes: tuple[tuple[str, str], ...] = (),
     ) -> dict:
         assumptions = []
         if not existing:
@@ -1242,8 +1244,8 @@ class AiTakeoffProposalService:
         subject: str,
         value: str,
         reason: str,
-        length: Optional[float] = None,
-        impact: Optional[str] = None,
+        length: float | None = None,
+        impact: str | None = None,
     ) -> ChangesetAssumption:
         return ChangesetAssumption(
             uid=f"a{position + 1}",
@@ -1255,7 +1257,7 @@ class AiTakeoffProposalService:
             impact=impact or assumption_impact(subject, length),
         )
 
-    def _preset(self, preset: Any) -> Tuple[float, float]:
+    def _preset(self, preset: Any) -> tuple[float, float]:
         text = _text(preset, "preset", required=True).strip()
         for sf1, sf2, label in self._presets:
             if label == text:
@@ -1272,7 +1274,7 @@ class AiTakeoffProposalService:
             ERROR_INVALID_ARGUMENT, "Unknown preset; use a listed scale or sf1:sf2"
         )
 
-    def _closest_scale(self, measured: float) -> Tuple[float, float]:
+    def _closest_scale(self, measured: float) -> tuple[float, float]:
         best = None
         best_error = PRESET_MATCH_PCT
         for sf1, sf2, _label in self._presets:
@@ -1306,9 +1308,9 @@ class AiTakeoffProposalService:
         snapshot: PageSnapshot,
         region,
         k: float,
-        open_gaps: Tuple[RegionGap, ...] = (),
-        outline_sf: Optional[float] = None,
-        width_note: Optional[str] = None,
+        open_gaps: tuple[RegionGap, ...] = (),
+        outline_sf: float | None = None,
+        width_note: str | None = None,
         leak_check_skipped: bool = False,
     ) -> dict:
         polygon = tuple(value * k for point in region.outer for value in point)
@@ -1347,11 +1349,11 @@ class AiTakeoffProposalService:
         snapshot: PageSnapshot,
         raster,
         k: float,
-        gaps: Tuple[RegionGap, ...] = (),
-        sealed_in: Optional[float] = None,
-        open_gaps: Tuple[RegionGap, ...] = (),
-        outline_sf: Optional[float] = None,
-        width_note: Optional[str] = None,
+        gaps: tuple[RegionGap, ...] = (),
+        sealed_in: float | None = None,
+        open_gaps: tuple[RegionGap, ...] = (),
+        outline_sf: float | None = None,
+        width_note: str | None = None,
         leak_check_skipped: bool = False,
     ) -> dict:
         polygon = tuple(value * k for point in raster.ring for value in point)
@@ -1387,7 +1389,7 @@ class AiTakeoffProposalService:
         }
 
 
-def _gap_assumption_text(gap: _GapRecord) -> Tuple[str, str]:
+def _gap_assumption_text(gap: _GapRecord) -> tuple[str, str]:
     if gap.p1_pts is None or gap.p2_pts is None:
         return (
             AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN.format(length_in=gap.length_in),
@@ -1409,7 +1411,7 @@ def _gap_assumption_text(gap: _GapRecord) -> Tuple[str, str]:
 
 def _bounded_dashed_boundary(
     lines, kinds, wanted: bool, deadline: float
-) -> Tuple[DashedBoundary, str]:
+) -> tuple[DashedBoundary, str]:
     if not wanted:
         return DashedBoundary({}, ()), DASHED_ANALYSIS_NOT_RUN
     try:
@@ -1487,7 +1489,7 @@ def _planar(
     gap_pts: float,
     symbol_max: float,
     closures=(),
-    deadline: Optional[float] = None,
+    deadline: float | None = None,
 ) -> PlanarRegionReport:
     try:
         return find_planar_regions_report(
@@ -1507,8 +1509,8 @@ def _planar_within_cap(
     gap_pts: float,
     symbol_max: float,
     closures=(),
-    deadline: Optional[float] = None,
-) -> Optional[PlanarRegionReport]:
+    deadline: float | None = None,
+) -> PlanarRegionReport | None:
     try:
         return find_planar_regions_report(
             segments,
@@ -1522,13 +1524,13 @@ def _planar_within_cap(
         return None
 
 
-def _leak_risk(found: bool, check_skipped: bool) -> Optional[bool]:
+def _leak_risk(found: bool, check_skipped: bool) -> bool | None:
     if found:
         return True
     return None if check_skipped else False
 
 
-def _gap_records(gaps: Sequence[RegionGap], k: float) -> Tuple[_GapRecord, ...]:
+def _gap_records(gaps: Sequence[RegionGap], k: float) -> tuple[_GapRecord, ...]:
     return tuple(_GapRecord(gap.length * k, gap.p1, gap.p2) for gap in gaps)
 
 
@@ -1540,17 +1542,15 @@ def _gap_items(gaps: Sequence[RegionGap], k: float) -> list:
 
 
 def _smallest_containing(
-    regions: Sequence[PlanarRegion], seed: Tuple[float, ...]
-) -> Optional[PlanarRegion]:
+    regions: Sequence[PlanarRegion], seed: tuple[float, ...]
+) -> PlanarRegion | None:
     containing = [region for region in regions if point_in_ring(seed, region.outer)]
     if not containing:
         return None
     return min(containing, key=lambda region: abs(ring_area(region.outer)))
 
 
-def _optional_number(
-    value: Any, label: str, default: Optional[float]
-) -> Optional[float]:
+def _optional_number(value: Any, label: str, default: float | None) -> float | None:
     if value is None:
         return default
     number = _number(value, label)
@@ -1609,7 +1609,7 @@ def _region_filters(
     )
 
 
-def _colors(colors: Any) -> Optional[Tuple[str, ...]]:
+def _colors(colors: Any) -> tuple[str, ...] | None:
     if colors is None:
         return None
     if not isinstance(colors, list) or not all(
@@ -1621,7 +1621,7 @@ def _colors(colors: Any) -> Optional[Tuple[str, ...]]:
     return tuple(color.lower() for color in colors)
 
 
-def _region_page(cursor: Any, limit: Any) -> Tuple[int, int]:
+def _region_page(cursor: Any, limit: Any) -> tuple[int, int]:
     if cursor is not None and not isinstance(cursor, str):
         raise AiTakeoffRequestError(ERROR_INVALID_ARGUMENT, "cursor must be text")
     try:
@@ -1642,7 +1642,7 @@ def _region_page(cursor: Any, limit: Any) -> Tuple[int, int]:
     return offset, limit
 
 
-def _boundary_kinds(value: Any) -> Optional[Tuple[str, ...]]:
+def _boundary_kinds(value: Any) -> tuple[str, ...] | None:
     if value is None:
         return None
     if (
@@ -1683,9 +1683,9 @@ def _filter_linework(
     excluded = {"dashed": 0, "thin_curve": 0, "thin": 0, "color": 0, "symbol": 0}
     if boundary is not None:
         excluded["kind"] = 0
-    symbol_boxes: Dict[str, Tuple[float, float, float, float]] = {}
+    symbol_boxes: dict[str, tuple[float, float, float, float]] = {}
     kept = []
-    for index, (line, kind) in enumerate(zip(lines, kinds)):
+    for index, (line, kind) in enumerate(zip(lines, kinds, strict=False)):
         edge = KIND_DASHED if boundary is not None and index in dashed_pieces else kind
         if kind == KIND_SYMBOL:
             excluded["symbol"] += 1
@@ -1721,9 +1721,9 @@ def _filter_linework(
 def _dashed_outline(
     lines,
     boundary: DashedBoundary,
-    seed: Tuple[float, ...],
-    deadline: Optional[float] = None,
-) -> Optional[PlanarRegion]:
+    seed: tuple[float, ...],
+    deadline: float | None = None,
+) -> PlanarRegion | None:
     loops = []
     for segments in dashed_components(lines, boundary, deadline):
         xs = [value for segment in segments for value in (segment[0], segment[2])]
@@ -1746,7 +1746,7 @@ def _dashed_outline(
 
 
 def _colored(
-    lines, boundary: DashedBoundary, colors: Optional[Tuple[str, ...]]
+    lines, boundary: DashedBoundary, colors: tuple[str, ...] | None
 ) -> DashedBoundary:
     if colors is None:
         return boundary
@@ -1770,9 +1770,7 @@ def _colored(
     )
 
 
-def _ignored_outline_sf(
-    outline: Optional[PlanarRegion], ring, k: float
-) -> Optional[float]:
+def _ignored_outline_sf(outline: PlanarRegion | None, ring, k: float) -> float | None:
     if outline is None:
         return None
     outline_area = abs(ring_area(outline.outer))
@@ -1788,8 +1786,8 @@ def _open_gaps(
     ring,
     k: float,
     symbol_max: float,
-    deadline: Optional[float] = None,
-) -> Tuple[Tuple[RegionGap, ...], str]:
+    deadline: float | None = None,
+) -> tuple[tuple[RegionGap, ...], str]:
     reach = 2.0 * SNAP_TOLERANCE_PTS
     closed = choice.region.gaps if choice.region is not None else ()
     candidates = [
@@ -1833,7 +1831,7 @@ def _gap_key(gap: RegionGap) -> tuple:
     return tuple(sorted((gap.p1, gap.p2)))
 
 
-def _areas_beyond(regions, face: PlanarRegion) -> Dict[tuple, float]:
+def _areas_beyond(regions, face: PlanarRegion) -> dict[tuple, float]:
     others = [region for region in regions if region is not face]
     parent = list(range(len(others)))
 
@@ -1843,14 +1841,14 @@ def _areas_beyond(regions, face: PlanarRegion) -> Dict[tuple, float]:
             item = parent[item]
         return item
 
-    sharing: Dict[tuple, List[int]] = {}
+    sharing: dict[tuple, list[int]] = {}
     for position, region in enumerate(others):
         for gap in region.gaps:
             sharing.setdefault(_gap_key(gap), []).append(position)
     for members in sharing.values():
         for member in members[1:]:
             parent[find(member)] = find(members[0])
-    areas: Dict[int, float] = {}
+    areas: dict[int, float] = {}
     for position, region in enumerate(others):
         areas[find(position)] = areas.get(find(position), 0.0) + region.area
     return {
@@ -1867,19 +1865,19 @@ def _same_gap(gap: RegionGap, candidate, reach: float) -> bool:
     ) or (math.dist(gap.p1, second) <= reach and math.dist(gap.p2, first) <= reach)
 
 
-def _outline_item(outline_sf: Optional[float]) -> Optional[dict]:
+def _outline_item(outline_sf: float | None) -> dict | None:
     if outline_sf is None:
         return None
     return {"area_sf": round(outline_sf, 4)}
 
 
-def _region_notes(record: _RegionRecord) -> Tuple[Tuple[str, str], ...]:
+def _region_notes(record: _RegionRecord) -> tuple[tuple[str, str], ...]:
     if record.width_note is None:
         return ()
     return ((WIDTH_NOTE_VALUE, WIDTH_NOTE_REASONS[record.width_note]),)
 
 
-def _region_warnings(record: _RegionRecord) -> Tuple[Tuple[str, str], ...]:
+def _region_warnings(record: _RegionRecord) -> tuple[tuple[str, str], ...]:
     warnings = [
         (
             AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED.format(
@@ -1913,9 +1911,9 @@ def _sealed_openings(
     raster,
     segments,
     pen: float,
-    seed: Tuple[float, ...],
-    deadline: Optional[float] = None,
-) -> List[Tuple[float, float, float, float]]:
+    seed: tuple[float, ...],
+    deadline: float | None = None,
+) -> list[tuple[float, float, float, float]]:
     if raster.px_per_pt > 0.0:
         tolerance = max(
             OPENING_TOLERANCE_MIN_PTS, OPENING_TOLERANCE_PX / raster.px_per_pt

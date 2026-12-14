@@ -1,6 +1,7 @@
 """Explicit collaborators for the application mutation boundary (no UI imports)."""
 
 from contextlib import contextmanager
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
     MutationOutcomeStatus,

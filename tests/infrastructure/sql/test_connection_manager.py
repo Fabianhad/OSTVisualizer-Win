@@ -1,28 +1,11 @@
-from tests.helpers.sql.collaboration import (
-    SQL_SCHEMA_V1,
-    DatabaseCapabilityService,
-    DatabaseDescriptor,
-    DatabaseDescriptorRegistry,
-    DatabaseSessionRegistry,
-    SqlServerDatabaseLocation,
-    _CollaborationStore,
-    _coordinator,
-    _Dispatcher,
-    _EventBus,
-    _PermissionProbe,
-    _Reconciliation,
-    _RemoteReader,
-    _shutdown_coordinator,
-    _token_service,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionManager,
-    SqlConnectionRequest,
-)
-from unittest.mock import Mock, patch
-import unittest
 import os
-from unittest.mock import patch
+import secrets
+import unittest
+from typing import ClassVar
+from unittest.mock import Mock, patch
+
+import pyodbc
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
@@ -32,25 +15,28 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionLease,
     SqlConnectionManager,
     SqlConnectionRequest,
+    begin_snapshot_transaction,
 )
-from tests.helpers.sql.cleanup_support import (
-    _RawConnection as _cleanup_support__RawConnection,
-    _RawCursor as _cleanup_support__RawCursor,
-)
-import secrets
-import pyodbc
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,
 )
+from tests.helpers.sql.cleanup_support import (
+    _RawConnection as _cleanup_support__RawConnection,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    MAX_PARAMETERS,
+    Reply,
+    StrictSqlServer,
+    StrictSqlViolation,
+    applock_rules,
+    snapshot_transaction_rules,
+    sql_server_error,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
     SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    credential_target_for,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -86,13 +72,15 @@ class SqlConnectionTimeoutTests(unittest.TestCase):
         request = SqlConnectionRequest(
             SqlServerDatabaseLocation(server="localhost", database="TEST")
         )
-        with patch(
-            "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
-            side_effect=pyodbc.Error("28000", "Login failed for user (18456)"),
+        with (
+            patch(
+                "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
+                side_effect=pyodbc.Error("28000", "Login failed for user (18456)"),
+            ),
+            self.assertRaises(SqlInfrastructureError) as caught,
+            manager.connection(request),
         ):
-            with self.assertRaises(SqlInfrastructureError) as caught:
-                with manager.connection(request):
-                    self.fail("a failed connect must not yield a lease")
+            self.fail("a failed connect must not yield a lease")
         self.assertEqual(
             caught.exception.details.code, SqlErrorCode.AUTHENTICATION_FAILED
         )
@@ -122,14 +110,16 @@ class ConnectionManagerSqlCleanupTests(unittest.TestCase):
         request = SqlConnectionRequest(
             SqlServerDatabaseLocation(server="localhost", database="OSTV_TEST")
         )
-        with patch(
-            "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
-            return_value=raw_connection,
+        with (
+            patch(
+                "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
+                return_value=raw_connection,
+            ),
+            self.assertRaisesRegex(ValueError, "boom"),
+            manager.connection(request) as lease,
         ):
-            with self.assertRaisesRegex(ValueError, "boom"):
-                with manager.connection(request) as lease:
-                    lease.cursor()
-                    raise ValueError("boom")
+            lease.cursor()
+            raise ValueError("boom")
         self.assertEqual(raw_connection.close_count, 1)
         self.assertEqual(raw_connection.raw_cursor.close_count, 1)
 
@@ -167,9 +157,11 @@ class ConnectionManagerSqlCleanupTests(unittest.TestCase):
             side_effect=connect,
         ):
             for _ in range(50):
-                with manager.connection(request, autocommit=True) as lease:
-                    with lease.cursor():
-                        pass
+                with (
+                    manager.connection(request, autocommit=True) as lease,
+                    lease.cursor(),
+                ):
+                    pass
         self.assertEqual(len(connections), 50)
         self.assertEqual(autocommit_values, [True] * 50)
         self.assertTrue(all(conn.close_count == 1 for conn in connections))
@@ -244,20 +236,6 @@ class ConnectionManagerDatabaseDescriptorTests(unittest.TestCase):
         self.assertEqual(manager.driver, "ODBC Driver 18 for SQL Server")
 
 
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    MAX_PARAMETERS,
-    Reply,
-    StrictSqlServer,
-    StrictSqlViolation,
-    applock_rules,
-    snapshot_transaction_rules,
-    sql_server_error,
-)
-from ost_visualizer.infrastructure.sql.connection_manager import (  # noqa: E402
-    begin_snapshot_transaction,
-)
-
-
 def _strict_request(**location):
     return SqlConnectionRequest(
         SqlServerDatabaseLocation(server="localhost", database="TEST", **location)
@@ -296,9 +274,11 @@ class StrictSqlFakeContractTests(unittest.TestCase):
             ("fetchall", cursor.fetchall),
             ("rowcount", lambda: cursor.rowcount),
         ):
-            with self.subTest(use=label):
-                with self.assertRaisesRegex(pyodbc.ProgrammingError, "closed cursor"):
-                    use()
+            with (
+                self.subTest(use=label),
+                self.assertRaisesRegex(pyodbc.ProgrammingError, "closed cursor"),
+            ):
+                use()
         raw = server.connections[0]
         raw.close()
         with self.assertRaisesRegex(pyodbc.ProgrammingError, "closed connection"):
@@ -345,7 +325,7 @@ class StrictSqlFakeContractTests(unittest.TestCase):
         cursor.execute("DELETE FROM [BidTakeoffs] WHERE [UID] IN (?, ?)", [1, 2])
 
     def test_nocount_is_session_scoped_and_rowcount_reflects_the_last_statement(self):
-        server, lease = self._open()
+        _server, lease = self._open()
         cursor = lease.cursor()
         cursor.execute("DML")
         self.assertEqual(cursor.rowcount, 3)
@@ -362,7 +342,7 @@ class StrictSqlFakeContractTests(unittest.TestCase):
     def test_result_sets_are_consumed_in_order_and_unfetched_rows_block_the_connection(
         self,
     ):
-        server, lease = self._open()
+        _server, lease = self._open()
         cursor = lease.cursor()
         with self.assertRaisesRegex(pyodbc.ProgrammingError, "No results"):
             cursor.fetchone()
@@ -485,23 +465,24 @@ class StrictSqlFakeContractTests(unittest.TestCase):
             "@LockMode=N'Exclusive', @LockOwner=N'Transaction', "
             "@LockTimeout=10000; SELECT @result"
         )
-        with server.patched():
-            with manager.connection(_strict_request()) as first:
-                with first.cursor() as cursor:
+        with server.patched(), manager.connection(_strict_request()) as first:
+            with first.cursor() as cursor:
+                cursor.execute(statement, "OSTV:takeoff:1")
+                self.assertEqual(cursor.fetchone(), (0,))
+            with (
+                manager.connection(_strict_request()) as second,
+                second.cursor() as cursor,
+            ):
+                cursor.execute(statement, "OSTV:takeoff:1")
+                # timeout (-1): never granted while the first transaction lives
+                self.assertEqual(cursor.fetchone(), (-1,))
+            first.commit()
+            with manager.connection(_strict_request()) as third:
+                with third.cursor() as cursor:
                     cursor.execute(statement, "OSTV:takeoff:1")
                     self.assertEqual(cursor.fetchone(), (0,))
-                with manager.connection(_strict_request()) as second:
-                    with second.cursor() as cursor:
-                        cursor.execute(statement, "OSTV:takeoff:1")
-                        # timeout (-1): never granted while the first transaction lives
-                        self.assertEqual(cursor.fetchone(), (-1,))
-                first.commit()
-                with manager.connection(_strict_request()) as third:
-                    with third.cursor() as cursor:
-                        cursor.execute(statement, "OSTV:takeoff:1")
-                        self.assertEqual(cursor.fetchone(), (0,))
-                    third.rollback()
-                    self.assertEqual(server.applocks.holders("OSTV:takeoff:1"), [])
+                third.rollback()
+                self.assertEqual(server.applocks.holders("OSTV:takeoff:1"), [])
         self.assertEqual(
             [(number, code) for number, _res, _mode, code in server.applocks.log],
             [(1, 0), (2, -1), (3, 0)],
@@ -563,10 +544,12 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
         server = self._server()
         manager = server.manager()
         server.fail("cursor_close", RuntimeError("cursor close exploded"))
-        with server.patched():
-            with self.assertRaisesRegex(RuntimeError, "cursor close exploded"):
-                with manager.connection(_strict_request()) as lease:
-                    lease.cursor()
+        with (
+            server.patched(),
+            self.assertRaisesRegex(RuntimeError, "cursor close exploded"),
+            manager.connection(_strict_request()) as lease,
+        ):
+            lease.cursor()
         raw = server.connections[0]
         self.assertTrue(raw.closed, "the physical connection must never leak")
 
@@ -599,11 +582,13 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
                     raise error
 
                 server.on("FAIL", fail)
-                with server.patched():
-                    with self.assertRaises(SqlInfrastructureError) as caught:
-                        with manager.connection(_strict_request()) as lease:
-                            with lease.cursor() as cursor:
-                                cursor.execute("FAIL")
+                with (
+                    server.patched(),
+                    self.assertRaises(SqlInfrastructureError) as caught,
+                    manager.connection(_strict_request()) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute("FAIL")
                 self.assertEqual(caught.exception.details.code, code)
                 self.assertIsNone(caught.exception.__cause__)
                 server.assert_everything_closed()
@@ -624,10 +609,12 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
             username="u",
         )
         request = SqlConnectionRequest(location, password=secret)
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as caught:
-                with manager.connection(request):
-                    self.fail("no lease may be yielded")
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as caught,
+            manager.connection(request),
+        ):
+            self.fail("no lease may be yielded")
         self.assertEqual(server.connections, [])
         self.assertIn(secret, server.connect_calls[0]["connection_string"])
         error = caught.exception
@@ -642,12 +629,11 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
     ):
         server = self._server()
         manager = server.manager()
-        with server.patched():
-            with manager.connection(_strict_request()) as lease:
-                begin_snapshot_transaction(lease)
-                with lease.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-                lease.commit()
+        with server.patched(), manager.connection(_strict_request()) as lease:
+            begin_snapshot_transaction(lease)
+            with lease.cursor() as cursor:
+                cursor.execute("SELECT 1")
+            lease.commit()
         self.assertEqual(
             server.event_kinds(1),
             [
@@ -718,7 +704,7 @@ class ConnectionManagerStrictLifecycleTests(unittest.TestCase):
 class ConnectionManagerBookkeepingTests(unittest.TestCase):
     """Survivors of the second-pass mutation sweep over connection_manager.py."""
 
-    MANAGER_DRIVERS = ["ODBC Driver 18 for SQL Server"]
+    MANAGER_DRIVERS: ClassVar[list] = ["ODBC Driver 18 for SQL Server"]
 
     def _string(self, **kwargs):
         location = kwargs.pop("location", None) or SqlServerDatabaseLocation(
@@ -837,13 +823,15 @@ class ConnectionManagerBookkeepingTests(unittest.TestCase):
 
         raw = _TimeoutRejectingConnection()
         manager = SqlConnectionManager(drivers=self.MANAGER_DRIVERS)
-        with patch(
-            "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
-            return_value=raw,
+        with (
+            patch(
+                "ost_visualizer.infrastructure.sql.connection_manager.pyodbc.connect",
+                return_value=raw,
+            ),
+            self.assertRaisesRegex(ValueError, "unsupported command timeout"),
+            manager.connection(_strict_request()),
         ):
-            with self.assertRaisesRegex(ValueError, "unsupported command timeout"):
-                with manager.connection(_strict_request()):
-                    self.fail("no lease may be yielded")
+            self.fail("no lease may be yielded")
         self.assertEqual(raw.close_count, 1)
 
 
@@ -984,17 +972,19 @@ class ConnectionManagerTransactionConflictPinTests(unittest.TestCase):
                 server = StrictSqlServer()
                 calls = []
 
-                def fail(_call, error=error):
+                def fail(_call, error=error, *, calls=calls):
                     calls.append("DML")
                     raise error
 
                 server.on("UPDATE DML", fail)
                 manager = server.manager()
-                with server.patched():
-                    with self.assertRaises(SqlInfrastructureError) as raised:
-                        with manager.connection(_strict_request()) as lease:
-                            with lease.cursor() as cursor:
-                                cursor.execute("UPDATE DML")
+                with (
+                    server.patched(),
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                    manager.connection(_strict_request()) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute("UPDATE DML")
                 self._assert_classified_retryable(raised)
                 self.assertEqual(calls, ["DML"])
                 self.assertEqual(len(server.connect_calls), 1)
@@ -1013,10 +1003,12 @@ class ConnectionManagerTransactionConflictPinTests(unittest.TestCase):
                     server = StrictSqlServer()
                     server.fail("commit", error, committed=committed)
                     manager = server.manager()
-                    with server.patched():
-                        with self.assertRaises(SqlInfrastructureError) as raised:
-                            with manager.connection(_strict_request()) as lease:
-                                lease.commit()
+                    with (
+                        server.patched(),
+                        self.assertRaises(SqlInfrastructureError) as raised,
+                        manager.connection(_strict_request()) as lease,
+                    ):
+                        lease.commit()
                     self._assert_classified_retryable(raised)
                     self.assertEqual(len(server.connect_calls), 1)
                     raw = server.connections[0]
@@ -1030,10 +1022,12 @@ class ConnectionManagerTransactionConflictPinTests(unittest.TestCase):
                 server = StrictSqlServer()
                 server.connect_error = error
                 manager = server.manager()
-                with server.patched():
-                    with self.assertRaises(SqlInfrastructureError) as raised:
-                        with manager.connection(_strict_request()):
-                            self.fail("no lease may be yielded")
+                with (
+                    server.patched(),
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                    manager.connection(_strict_request()),
+                ):
+                    self.fail("no lease may be yielded")
                 self._assert_classified_retryable(raised)
                 self.assertEqual(len(server.connect_calls), 1)
                 self.assertEqual(server.connections, [])

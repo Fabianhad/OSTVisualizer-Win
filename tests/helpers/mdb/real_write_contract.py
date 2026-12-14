@@ -7,6 +7,7 @@ report or a wrong operation label becomes observable.
 """
 
 import sqlite3
+
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,

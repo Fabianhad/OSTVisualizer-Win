@@ -1,5 +1,6 @@
 import unittest
 from copy import deepcopy
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
     ResolvedAnnotationCaptionDto,
@@ -15,8 +16,8 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import UOM_EACH, UOM_SQUARE_FEET
 from tests.application.services.caption_support import (
-    _RecordingUomService as _caption_support__RecordingUomService,
     _area_fixture as _caption_support__area_fixture,
+    _RecordingUomService as _caption_support__RecordingUomService,
 )
 
 

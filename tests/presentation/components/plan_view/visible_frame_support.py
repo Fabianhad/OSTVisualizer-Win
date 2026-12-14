@@ -2,9 +2,10 @@ import math
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ImageBackgroundItem,
@@ -15,7 +16,6 @@ from ost_visualizer.presentation.components.plan_view.components.page_loader imp
     VISUAL_KIND_PAGE,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 class FakeVisibleFrameRenderingService:
@@ -216,7 +216,7 @@ def _visible_frame_context(kind="base"):
     }
 
 
-def _first_blue_column(image: QtGui.QImage) -> Optional[int]:
+def _first_blue_column(image: QtGui.QImage) -> int | None:
     for x in range(image.width()):
         blue_pixels = 0
         for y in range(image.height()):

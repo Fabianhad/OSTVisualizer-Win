@@ -3,12 +3,13 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.dialogs.set_scale_dialog import (
     ScaleSettings,
     SetScaleDialog,
 )
-from PySide6 import QtWidgets
-from shiboken6 import delete
 from ost_visualizer.presentation.texts import (
     SET_SCALE_DIALOG_MESSAGE_FAILED_TO_SAVE_PAGE_SCALE,
     SET_SCALE_DIALOG_MESSAGE_THE_SECOND_CUSTOM_SCALE_VALUE_IS_NOT,
@@ -38,9 +39,9 @@ class SetScaleDialogAsyncLifecycleTests(unittest.TestCase):
             1.0,
             48.0,
             lambda _settings: self.fail("SQL must not use the synchronous save"),
-            save_async_fn=lambda settings, completed: saved_settings.append(settings)
-            or callbacks.append(completed)
-            or True,
+            save_async_fn=lambda settings, completed: (
+                saved_settings.append(settings) or callbacks.append(completed) or True
+            ),
         )
         try:
             dialog._custom_radio.setChecked(True)
@@ -80,8 +81,9 @@ class SetScaleDialogAsyncLifecycleTests(unittest.TestCase):
             1.0,
             48.0,
             lambda _settings: self.fail("SQL must not use the synchronous save"),
-            save_async_fn=lambda _settings, completed: callbacks.append(completed)
-            or True,
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            ),
         )
         dialog._custom_radio.setChecked(True)
         dialog._custom_factor2_edit.setText("96")

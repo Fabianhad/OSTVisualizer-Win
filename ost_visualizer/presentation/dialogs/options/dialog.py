@@ -1,8 +1,12 @@
 from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, Optional
+
 from PySide6 import QtGui, QtWidgets
+
 from ....domain.entities.annotation_caption import ANNOTATION_CAPTION_ORDER
 from ....domain.entities.config import Config
 from ...config import OPTIONS_WINDOW_WIDTH
@@ -37,10 +41,10 @@ class OptionsDialog(QtWidgets.QDialog):
         self,
         config: Config,
         parent=None,
-        apply_callback: Optional[Callable[[Config], object]] = None,
-        reset_callback: Optional[Callable[[], Config]] = None,
-        mcp_helper_path: Optional[Path] = None,
-        mcp_takeoff_helper_path: Optional[Path] = None,
+        apply_callback: Callable[[Config], object] | None = None,
+        reset_callback: Callable[[], Config] | None = None,
+        mcp_helper_path: Path | None = None,
+        mcp_takeoff_helper_path: Path | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle(OPTIONS_DIALOG_TITLE)
@@ -49,14 +53,14 @@ class OptionsDialog(QtWidgets.QDialog):
         self._config = replace(config)
         self._apply_callback = apply_callback
         self._reset_callback = reset_callback
-        self._apply_button: Optional[QtWidgets.QPushButton] = None
-        self._reset_all_button: Optional[QtWidgets.QPushButton] = None
-        self._tabs: Optional[QtWidgets.QTabWidget] = None
-        self._options_tab: Optional[OptionsTab] = None
-        self._takeoff_toolbar_tab: Optional[TakeoffToolbarTab] = None
-        self._fonts_colors_tab: Optional[FontsColorsTab] = None
-        self._export_tab: Optional[ExportTab] = None
-        self._mcp_setup_tab: Optional[McpSetupTab] = None
+        self._apply_button: QtWidgets.QPushButton | None = None
+        self._reset_all_button: QtWidgets.QPushButton | None = None
+        self._tabs: QtWidgets.QTabWidget | None = None
+        self._options_tab: OptionsTab | None = None
+        self._takeoff_toolbar_tab: TakeoffToolbarTab | None = None
+        self._fonts_colors_tab: FontsColorsTab | None = None
+        self._export_tab: ExportTab | None = None
+        self._mcp_setup_tab: McpSetupTab | None = None
         self._mcp_helper_path = Path(mcp_helper_path) if mcp_helper_path else None
         self._mcp_takeoff_helper_path = (
             Path(mcp_takeoff_helper_path) if mcp_takeoff_helper_path else None
@@ -647,10 +651,8 @@ class OptionsDialog(QtWidgets.QDialog):
             return
         self._cleaned_up = True
         if self._tabs is not None:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._tabs.currentChanged.disconnect(self._on_tab_changed)
-            except (TypeError, RuntimeError):
-                pass
         if self._mcp_setup_tab is not None:
             self._mcp_setup_tab.cleanup()
         self._apply_callback = None

@@ -1,12 +1,14 @@
 from __future__ import annotations
-from typing import Iterable, List, Optional, Tuple
+
+from collections.abc import Iterable
+
 from ..entities.annotation import ANNOTATION_TYPE_TEXT, annotation_rotation_index
 
-PageScale = Tuple[float, float]
+PageScale = tuple[float, float]
 SCALE_EPSILON = 1e-9
 
 
-def page_scale_ratio(scale: Optional[PageScale]) -> float:
+def page_scale_ratio(scale: PageScale | None) -> float:
     if scale is None:
         return 1.0
     sf1, sf2 = scale
@@ -21,7 +23,7 @@ def page_scale_ratio(scale: Optional[PageScale]) -> float:
 
 
 def position_rescale_factor_between_page_scales(
-    source_scale: Optional[PageScale], target_scale: Optional[PageScale]
+    source_scale: PageScale | None, target_scale: PageScale | None
 ) -> float:
     source_ratio = page_scale_ratio(source_scale)
     target_ratio = page_scale_ratio(target_scale)
@@ -30,8 +32,8 @@ def position_rescale_factor_between_page_scales(
     return target_ratio / source_ratio
 
 
-def rescale_position_values(position: Iterable[object], factor: float) -> List[object]:
-    scaled: List[object] = []
+def rescale_position_values(position: Iterable[object], factor: float) -> list[object]:
+    scaled: list[object] = []
     for value in position:
         try:
             scaled.append(float(value) * factor)
@@ -42,9 +44,9 @@ def rescale_position_values(position: Iterable[object], factor: float) -> List[o
 
 def rescale_position_between_page_scales(
     position: Iterable[object],
-    source_scale: Optional[PageScale],
-    target_scale: Optional[PageScale],
-) -> List[object]:
+    source_scale: PageScale | None,
+    target_scale: PageScale | None,
+) -> list[object]:
     factor = position_rescale_factor_between_page_scales(source_scale, target_scale)
     if abs(factor - 1.0) <= SCALE_EPSILON:
         return list(position)
@@ -54,9 +56,9 @@ def rescale_position_between_page_scales(
 def rescale_annotation_position_between_page_scales(
     annotation_type: str,
     position: Iterable[float],
-    source_scale: Optional[PageScale],
-    target_scale: Optional[PageScale],
-) -> List[object]:
+    source_scale: PageScale | None,
+    target_scale: PageScale | None,
+) -> list[object]:
     original = list(position)
     scaled = rescale_position_between_page_scales(original, source_scale, target_scale)
     index = annotation_rotation_index(annotation_type, original)

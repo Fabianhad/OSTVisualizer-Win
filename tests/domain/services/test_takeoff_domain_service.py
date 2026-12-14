@@ -1,18 +1,17 @@
 import unittest
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.takeoff_domain_service import (
     common_reassign_geometry_type,
     condition_reassign_geometry_type,
+    is_takeoff_relevant_for_area_usage,
     takeoffs_can_reassign_to_condition,
 )
 from ost_visualizer.domain.services.uom_service import (
     CALC_AREA,
     CALC_COUNT,
     UOM_SQUARE_INCHES,
-)
-from ost_visualizer.domain.services.takeoff_domain_service import (
-    is_takeoff_relevant_for_area_usage,
 )
 
 
@@ -231,7 +230,7 @@ class TakeoffRenderablePositionTests(unittest.TestCase):
             (Condition.TYPE_AREA, 6),
         ):
             condition = _cond("c", condition_type)
-            for length in range(0, 9):
+            for length in range(9):
                 with self.subTest(type=condition_type, length=length):
                     takeoff = _tk("t", position=[0.0] * length)
                     self.assertIs(

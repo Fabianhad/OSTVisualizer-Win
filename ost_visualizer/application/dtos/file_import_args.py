@@ -1,7 +1,9 @@
 from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List
+
 from ...shared.texts import (
     FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST,
     FILE_IMPORT_ARGS_MESSAGE_UNSUPPORTED_FILE_TYPE_ONLY_OST_AND,
@@ -28,8 +30,8 @@ class RejectedProjectFileArg:
 
 @dataclass(frozen=True)
 class ProjectFileArgs:
-    files: List[ParsedProjectFileArg] = field(default_factory=list)
-    rejected: List[RejectedProjectFileArg] = field(default_factory=list)
+    files: list[ParsedProjectFileArg] = field(default_factory=list)
+    rejected: list[RejectedProjectFileArg] = field(default_factory=list)
 
     @property
     def has_file_args(self) -> bool:
@@ -37,8 +39,8 @@ class ProjectFileArgs:
 
 
 def parse_project_file_args(argv: Iterable[str]) -> ProjectFileArgs:
-    files: List[ParsedProjectFileArg] = []
-    rejected: List[RejectedProjectFileArg] = []
+    files: list[ParsedProjectFileArg] = []
+    rejected: list[RejectedProjectFileArg] = []
     for raw_arg in list(argv):
         if raw_arg.startswith("-"):
             continue

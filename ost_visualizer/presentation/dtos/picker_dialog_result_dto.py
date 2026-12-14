@@ -1,10 +1,10 @@
 from dataclasses import dataclass, field
-from typing import Generic, List, Optional, TypeVar
+from typing import Generic, TypeVar
 
 T = TypeVar("T")
 
 
 @dataclass
 class PickerDialogResult(Generic[T]):
-    selected_uid: Optional[str] = None
-    items: List[T] = field(default_factory=list)
+    selected_uid: str | None = None
+    items: list[T] = field(default_factory=list)

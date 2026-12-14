@@ -4,10 +4,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from tests.paths import REPO_ROOT
+
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 class PdfRendererNativeValidationTests(unittest.TestCase):

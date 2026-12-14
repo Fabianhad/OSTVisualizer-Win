@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import List, Optional, Tuple
+
 from ....domain.entities.database_descriptor import DatabaseBackend
 from ....domain.entities.file_state import FileEntry
 from ....domain.repositories.i_file_state_repository import IFileStateRepository
@@ -10,12 +10,12 @@ class CleanupDeletedFilesUseCase:
     def __init__(
         self,
         file_state_repository: IFileStateRepository,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.file_state_repository = file_state_repository
         self.logger = logger or logging.getLogger(__name__)
 
-    def execute(self, file_entries: List[FileEntry]) -> Tuple[List[FileEntry], int]:
+    def execute(self, file_entries: list[FileEntry]) -> tuple[list[FileEntry], int]:
         original_count = len(file_entries)
         cleaned_entries = [entry for entry in file_entries if _entry_exists(entry)]
         removed_count = original_count - len(cleaned_entries)

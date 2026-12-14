@@ -1,6 +1,12 @@
 from __future__ import annotations
+
 from ...application.dtos.collaboration_resource_catalog import (
     COLLABORATION_RESOURCE_CATALOG_CHECKSUM,
+)
+from ...shared.texts import (
+    CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CANONICAL_COLLABORATION,
+    CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CONFIGURED_USER,
+    CLIENT_PERMISSIONS_MESSAGE_THIS_SQL_DATABASE_IS_NOT_WRITABLE,
 )
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
@@ -8,11 +14,6 @@ from .schema_definition import (
     SQL_CHANGE_TRACKING_RETENTION_DAYS,
     SQL_SCHEMA_V1,
     schema_record_is_canonical,
-)
-from ...shared.texts import (
-    CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CANONICAL_COLLABORATION,
-    CLIENT_PERMISSIONS_MESSAGE_SQL_EDITING_REQUIRES_THE_CONFIGURED_USER,
-    CLIENT_PERMISSIONS_MESSAGE_THIS_SQL_DATABASE_IS_NOT_WRITABLE,
 )
 
 SQL_CLIENT_DATABASE_ROLES = ("db_datareader", "db_datawriter")
@@ -199,8 +200,10 @@ def require_sql_client_editability(
 
 def apply_sql_client_permissions(cursor, database_user: str = "") -> None:
     permission_statements = [
-        "SET @statement=N'ALTER USER ' + QUOTENAME(@database_user) + "
-        "N' WITH DEFAULT_SCHEMA=[dbo]'; EXEC sys.sp_executesql @statement;",
+        (
+            "SET @statement=N'ALTER USER ' + QUOTENAME(@database_user) + "
+            "N' WITH DEFAULT_SCHEMA=[dbo]'; EXEC sys.sp_executesql @statement;"
+        ),
         *(
             f"IF IS_ROLEMEMBER(N'{role}', @database_user) <> 1 "
             f"BEGIN SET @statement=N'ALTER ROLE [{role}] ADD MEMBER ' + "
@@ -218,12 +221,16 @@ def apply_sql_client_permissions(cursor, database_user: str = "") -> None:
             "EXEC sys.sp_executesql @statement;"
             for table in SQL_CLIENT_PROTECTED_OSTV_TABLES
         ),
-        "SET @statement=N'DENY UPDATE, DELETE ON "
-        f"[ostv].[{SQL_CLIENT_TRANSACTION_MARKER_TABLE}] TO ' + "
-        "QUOTENAME(@database_user); EXEC sys.sp_executesql @statement;",
-        "SET @statement=N'GRANT VIEW CHANGE TRACKING ON OBJECT::"
-        f"[ostv].[{SQL_CLIENT_TRANSACTION_MARKER_TABLE}] TO ' + "
-        "QUOTENAME(@database_user); EXEC sys.sp_executesql @statement;",
+        (
+            "SET @statement=N'DENY UPDATE, DELETE ON "
+            f"[ostv].[{SQL_CLIENT_TRANSACTION_MARKER_TABLE}] TO ' + "
+            "QUOTENAME(@database_user); EXEC sys.sp_executesql @statement;"
+        ),
+        (
+            "SET @statement=N'GRANT VIEW CHANGE TRACKING ON OBJECT::"
+            f"[ostv].[{SQL_CLIENT_TRANSACTION_MARKER_TABLE}] TO ' + "
+            "QUOTENAME(@database_user); EXEC sys.sp_executesql @statement;"
+        ),
     ]
     cursor.execute(
         "DECLARE @database_user sysname=NULLIF(LTRIM(RTRIM(?)), N''); "

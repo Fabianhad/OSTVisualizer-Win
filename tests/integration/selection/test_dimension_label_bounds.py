@@ -1,8 +1,12 @@
 import os
 import unittest
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsTextItem,
+)
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
@@ -10,21 +14,12 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
 )
-from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
-    SelectionManagerMixin,
-)
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
 )
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-)
 from tests.integration.annotations.dimension_support import (
-    _SelectionHarness as _dimension_support__SelectionHarness,
     _page_info as _dimension_support__page_info,
+    _SelectionHarness as _dimension_support__SelectionHarness,
 )
 
 

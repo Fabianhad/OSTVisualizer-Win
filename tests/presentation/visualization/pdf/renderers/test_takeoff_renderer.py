@@ -4,25 +4,23 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities import pattern as pattern_values
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
-    TakeoffRenderer,
-)
 from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainterPath
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsTextItem,
+)
+
+from ost_visualizer.domain.entities import pattern as pattern_values, shape as shapes
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
+    TakeoffRenderer,
 )
 
 INACTIVE = Config.DEFAULT_INACTIVE_OBJECT_COLOR
@@ -632,16 +630,16 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
 
     def test_area_grid_lines_follow_grid_sizes_and_condition_gap(self):
         def grid_lines(**overrides):
-            fields = dict(
-                uid="c1",
-                condition_type=Condition.TYPE_AREA,
-                color_fill=0,
-                pattern=0,
-                spacing=0.0,
-                grid=True,
-                grid_size1=3.0,
-                grid_size2=3.0,
-            )
+            fields = {
+                "uid": "c1",
+                "condition_type": Condition.TYPE_AREA,
+                "color_fill": 0,
+                "pattern": 0,
+                "spacing": 0.0,
+                "grid": True,
+                "grid_size1": 3.0,
+                "grid_size2": 3.0,
+            }
             fields.update(overrides)
             condition = Condition(**fields)
             takeoff = Takeoff(
@@ -684,10 +682,22 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
     def test_grid_spacing_falls_back_to_condition_spacing_without_gap_inflation(self):
         renderer = TakeoffRenderer(FakeCoordinateSystem(), FakeColorService())
         cases = (
-            (dict(grid_size1=3.0, grid_size2=5.0, gap=0.0, spacing=9.0), (3.0, 5.0)),
-            (dict(grid_size1=3.0, grid_size2=5.0, gap=1.0, spacing=9.0), (4.0, 6.0)),
-            (dict(grid_size1=0.0, grid_size2=5.0, gap=1.0, spacing=9.0), (9.0, 6.0)),
-            (dict(grid_size1=-2.0, grid_size2=0.0, gap=2.0, spacing=0.0), (4.0, 4.0)),
+            (
+                {"grid_size1": 3.0, "grid_size2": 5.0, "gap": 0.0, "spacing": 9.0},
+                (3.0, 5.0),
+            ),
+            (
+                {"grid_size1": 3.0, "grid_size2": 5.0, "gap": 1.0, "spacing": 9.0},
+                (4.0, 6.0),
+            ),
+            (
+                {"grid_size1": 0.0, "grid_size2": 5.0, "gap": 1.0, "spacing": 9.0},
+                (9.0, 6.0),
+            ),
+            (
+                {"grid_size1": -2.0, "grid_size2": 0.0, "gap": 2.0, "spacing": 0.0},
+                (4.0, 4.0),
+            ),
         )
         for fields, expected in cases:
             with self.subTest(**fields):
@@ -952,15 +962,23 @@ def _elements(item):
 
 
 def _line_condition(**kwargs):
-    fields = dict(
-        uid="c1", condition_type=Condition.TYPE_LINEAR, color_fill=0, pattern=1
-    )
+    fields = {
+        "uid": "c1",
+        "condition_type": Condition.TYPE_LINEAR,
+        "color_fill": 0,
+        "pattern": 1,
+    }
     fields.update(kwargs)
     return Condition(**fields)
 
 
 def _area_condition(**kwargs):
-    fields = dict(uid="c1", condition_type=Condition.TYPE_AREA, color_fill=0, pattern=1)
+    fields = {
+        "uid": "c1",
+        "condition_type": Condition.TYPE_AREA,
+        "color_fill": 0,
+        "pattern": 1,
+    }
     fields.update(kwargs)
     return Condition(**fields)
 
@@ -1158,11 +1176,26 @@ class GridSpacingTests(_AppCase):
     def test_spacing_boundaries(self):
         renderer = self.renderer()
         cases = (
-            (dict(grid_size1=1.0, grid_size2=0.5, gap=0.0, spacing=9.0), (1.0, 0.5)),
-            (dict(grid_size1=1.0, grid_size2=0.5, gap=1.0, spacing=9.0), (2.0, 1.5)),
-            (dict(grid_size1=0.0, grid_size2=0.0, gap=1.0, spacing=0.5), (0.5, 0.5)),
-            (dict(grid_size1=0.0, grid_size2=0.0, gap=0.0, spacing=-1.0), (4.0, 4.0)),
-            (dict(grid_size1=2.0, grid_size2=0.0, gap=0.0, spacing=0.0), (2.0, 4.0)),
+            (
+                {"grid_size1": 1.0, "grid_size2": 0.5, "gap": 0.0, "spacing": 9.0},
+                (1.0, 0.5),
+            ),
+            (
+                {"grid_size1": 1.0, "grid_size2": 0.5, "gap": 1.0, "spacing": 9.0},
+                (2.0, 1.5),
+            ),
+            (
+                {"grid_size1": 0.0, "grid_size2": 0.0, "gap": 1.0, "spacing": 0.5},
+                (0.5, 0.5),
+            ),
+            (
+                {"grid_size1": 0.0, "grid_size2": 0.0, "gap": 0.0, "spacing": -1.0},
+                (4.0, 4.0),
+            ),
+            (
+                {"grid_size1": 2.0, "grid_size2": 0.0, "gap": 0.0, "spacing": 0.0},
+                (2.0, 4.0),
+            ),
         )
         for fields, expected in cases:
             with self.subTest(**fields):
@@ -1342,7 +1375,7 @@ class LabelTextAndPlacementTests(_AppCase):
             condition_uid="c1",
             position=[100.0, 200.0, 140.0, 200.0, 140.0, 210.0, 100.0, 210.0],
         )
-        (path_item, label) = self.items(takeoff, condition)
+        (_path_item, label) = self.items(takeoff, condition)
         centre = label.mapToScene(label.boundingRect().center())
         self.assertAlmostEqual(centre.x(), 120.0, places=6)
         self.assertAlmostEqual(centre.y(), 205.0, places=6)

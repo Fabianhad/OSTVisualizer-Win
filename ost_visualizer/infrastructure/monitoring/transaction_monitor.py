@@ -1,10 +1,10 @@
 import logging
 import threading
 import time
+from collections.abc import Callable
 from enum import Enum, auto
-from typing import Callable, Optional
+
 from ...application.interfaces.i_message_notifier import IMessageNotifier
-from . import ost_winevent
 from ...shared.texts import (
     TRANSACTION_MONITOR_LABEL_REALTIME_MONITORING_ACTIVE,
     TRANSACTION_MONITOR_LABEL_REALTIME_MONITORING_STOPPED,
@@ -14,6 +14,7 @@ from ...shared.texts import (
     TRANSACTION_MONITOR_MESSAGE_REALTIME_MONITORING_IS_ENABLED,
     TRANSACTION_MONITOR_MESSAGE_REALTIME_MONITORING_IS_NOT_AVAILABLE_BECAUSE,
 )
+from . import ost_winevent
 
 logger = logging.getLogger(__name__)
 WAIT_ABANDONED_0 = ost_winevent.WAIT_ABANDONED
@@ -32,12 +33,12 @@ class TransactionMonitor:
     STATUS_EVENT_NAME = "Global\\OSTRealtimeStatus"
     DEBOUNCE_SECONDS = 0.5
 
-    def __init__(self, message_notifier: Optional[IMessageNotifier] = None):
-        self._event: Optional[ost_winevent.WinEvent] = None
-        self._status_event: Optional[ost_winevent.WinEvent] = None
-        self._monitor_thread: Optional[threading.Thread] = None
+    def __init__(self, message_notifier: IMessageNotifier | None = None):
+        self._event: ost_winevent.WinEvent | None = None
+        self._status_event: ost_winevent.WinEvent | None = None
+        self._monitor_thread: threading.Thread | None = None
         self._stop_flag = threading.Event()
-        self._callback: Optional[Callable[[], None]] = None
+        self._callback: Callable[[], None] | None = None
         self._is_monitoring = False
         self._pending_callback = False
         self._last_signal_time = 0.0
@@ -46,7 +47,7 @@ class TransactionMonitor:
         self._status_online = False
         self._status_published = False
         self._notifier = message_notifier
-        self._ost_status_callback: Optional[Callable[[bool], None]] = None
+        self._ost_status_callback: Callable[[bool], None] | None = None
 
     def _connect_to_events(self) -> bool:
         try:
@@ -66,7 +67,7 @@ class TransactionMonitor:
             self._handle_connection_failed()
             return False
 
-    def _open_status_event(self) -> Optional[ost_winevent.WinEvent]:
+    def _open_status_event(self) -> ost_winevent.WinEvent | None:
         evt = ost_winevent.WinEvent()
         if evt.open(self.STATUS_EVENT_NAME):
             return evt

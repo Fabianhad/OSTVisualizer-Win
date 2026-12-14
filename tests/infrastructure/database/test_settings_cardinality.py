@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.infrastructure.database.settings_cardinality import (
     BidNumberAllocationUnavailableError,
     GlobalSettingsCardinalityError,

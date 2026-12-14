@@ -1,6 +1,7 @@
 import datetime
 import decimal
 import unittest
+
 from ost_visualizer.infrastructure.parsers.ost_serializer import (
     serialize_row,
     serialize_value,
@@ -33,7 +34,7 @@ class OstSerializerRelationshipTests(unittest.TestCase):
     def test_row_serialization_selects_text_encoding_per_table_and_column(self):
         description = [("Name", bytes), ("Notes", bytes)]
         latin1_name = b"caf\xe9"
-        utf8_notes = "café".encode("utf-8")
+        utf8_notes = "café".encode()
         annotation_row = serialize_row(
             (latin1_name, utf8_notes), description, table="BidTexts"
         )
@@ -64,6 +65,8 @@ class AnnotationTableNameEncodingTests(unittest.TestCase):
                     {"Name": "caf\u00e9"},
                 )
         for table in ("BidComments", "BidHighlights", ""):
-            with self.subTest(table=table):
-                with self.assertRaises(UnicodeDecodeError):
-                    serialize_row((b"caf\xe9",), description, table=table)
+            with (
+                self.subTest(table=table),
+                self.assertRaises(UnicodeDecodeError),
+            ):
+                serialize_row((b"caf\xe9",), description, table=table)

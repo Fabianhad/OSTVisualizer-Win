@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
+
 from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
@@ -52,6 +54,7 @@ class InspectSqlSchemaScriptTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 timeout=120,
+                check=False,
             )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("--sql-auth", completed.stdout)
@@ -62,7 +65,7 @@ class InspectSqlSchemaScriptTests(unittest.TestCase):
 class FakeInspector:
     """Stands in for SqlSchemaInspector; records the request, opens no connection."""
 
-    calls = []
+    calls: ClassVar[list] = []
     inventory = None
     error = None
 
@@ -116,7 +119,7 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_windows_authentication_builds_the_canonical_location(self):
-        code, out, err = self.run_tool(["--server", "srv", "--database", "db"])
+        code, _out, err = self.run_tool(["--server", "srv", "--database", "db"])
         self.assertEqual((code, err), (0, ""))
         ((location, password),) = FakeInspector.calls
         self.assertEqual(
@@ -160,7 +163,7 @@ class InspectSqlSchemaMainTests(unittest.TestCase):
         code, out, err = self.run_tool(base, {"OSTV_SQL_PASSWORD": PASSWORD})
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "--username is required with --sql-auth.\n")
-        code, out, err = self.run_tool(base + ["--username", "reader"])
+        code, out, err = self.run_tool([*base, "--username", "reader"])
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "OSTV_SQL_PASSWORD is required with --sql-auth.\n")
         self.assertEqual(FakeInspector.calls, [])

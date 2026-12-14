@@ -54,7 +54,7 @@ _NOFOLLOW = re.compile(r"--nofollow-import-to=([^'\"\s]+)")
 _NOINCLUDE_PLUGINS = re.compile(r"--noinclude-qt-plugins=([^'\"\s]+)")
 _NOINCLUDE_PLATFORM_DLL = re.compile(r"--noinclude-dlls=[^'\"\s]*qt-plugins/platforms/")
 _DESKTOP_BLOCK = re.compile(
-    r"^\$(CommonNofollowArgs|DesktopTrimArgs) = @\((.*?)^\)", re.M | re.S
+    r"^\$(CommonNofollowArgs|DesktopTrimArgs) = @\((.*?)^\)", re.MULTILINE | re.DOTALL
 )
 
 
@@ -108,8 +108,8 @@ def collect_imports(files, root=REPO_ROOT):
 
 def read_requirements(path):
     declared = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0]
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0]
         match = _REQUIREMENT_NAME.match(line)
         if match:
             declared.append(match.group(1))
@@ -178,22 +178,22 @@ def check(root=REPO_ROOT):
             findings.append(
                 f"{REQUIREMENTS}: '{name}' is declared but production code never imports it"
             )
-    for name in sorted(BUILD_ONLY_REQUIREMENTS):
-        if name.lower() not in declared_keys:
-            findings.append(
-                f"BUILD_ONLY_REQUIREMENTS: '{name}' is not in {REQUIREMENTS}"
-            )
+    findings.extend(
+        f"BUILD_ONLY_REQUIREMENTS: '{name}' is not in {REQUIREMENTS}"
+        for name in sorted(BUILD_ONLY_REQUIREMENTS)
+        if name.lower() not in declared_keys
+    )
     imported_qt = {
         module.split(".")[1] for module in imports if module.startswith("PySide6.")
     }
-    for module in sorted(imported_qt - QT_MODULES):
-        findings.append(
-            f"{imports['PySide6.' + module]}: PySide6.{module} is imported but not listed in QT_MODULES"
-        )
-    for module in sorted(QT_MODULES - imported_qt):
-        findings.append(
-            f"QT_MODULES: PySide6.{module} is listed but production code never imports it"
-        )
+    findings.extend(
+        f"{imports['PySide6.' + module]}: PySide6.{module} is imported but not listed in QT_MODULES"
+        for module in sorted(imported_qt - QT_MODULES)
+    )
+    findings.extend(
+        f"QT_MODULES: PySide6.{module} is listed but production code never imports it"
+        for module in sorted(QT_MODULES - imported_qt)
+    )
     nofollow, dropped_plugins, drops_platforms = read_build_arguments(
         [root / path for path in BUILD_SCRIPTS]
     )
@@ -205,17 +205,17 @@ def check(root=REPO_ROOT):
                 f"{where}: '{module}' is imported but {nofollow[excluded]} excludes '{excluded}' with --nofollow-import-to"
             )
     if "tls" in dropped_plugins:
-        for name in sorted(names):
-            if name.startswith(TLS_CLASS_PREFIXES):
-                findings.append(
-                    f"production code uses '{name}', but a build script drops the Qt tls plugins"
-                )
+        findings.extend(
+            f"production code uses '{name}', but a build script drops the Qt tls plugins"
+            for name in sorted(names)
+            if name.startswith(TLS_CLASS_PREFIXES)
+        )
     if drops_platforms:
-        for selector in PLATFORM_SELECTORS:
-            if selector in strings:
-                findings.append(
-                    f"production code contains '{selector}', but a build script drops Qt platform plugins"
-                )
+        findings.extend(
+            f"production code contains '{selector}', but a build script drops Qt platform plugins"
+            for selector in PLATFORM_SELECTORS
+            if selector in strings
+        )
     return findings
 
 

@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
 PAGE_WIDTH = 612.0
@@ -43,29 +44,37 @@ def s101_content() -> str:
     radius = door_right - door_left
     arc = _K * radius
     commands = [
-        "q 0.6 g "
-        f"{door_right} {outer[1]} m {outer[2]} {outer[1]} l {outer[2]} {outer[3]} l "
-        f"{outer[0]} {outer[3]} l {outer[0]} {outer[1]} l {door_left} {outer[1]} l "
-        f"{door_left} {bottom} l {left} {bottom} l {left} {top} l {right} {top} l "
-        f"{right} {bottom} l {door_right} {bottom} l h f Q",
+        (
+            "q 0.6 g "
+            f"{door_right} {outer[1]} m {outer[2]} {outer[1]} l {outer[2]} {outer[3]} l "
+            f"{outer[0]} {outer[3]} l {outer[0]} {outer[1]} l {door_left} {outer[1]} l "
+            f"{door_left} {bottom} l {left} {bottom} l {left} {top} l {right} {top} l "
+            f"{right} {bottom} l {door_right} {bottom} l h f Q"
+        ),
         "2 w 0 G",
         f"{outer[0]} {outer[1]} m {door_left} {outer[1]} l S",
-        f"{door_right} {outer[1]} m {outer[2]} {outer[1]} l {outer[2]} {outer[3]} l "
-        f"{outer[0]} {outer[3]} l {outer[0]} {outer[1]} l S",
+        (
+            f"{door_right} {outer[1]} m {outer[2]} {outer[1]} l {outer[2]} {outer[3]} l "
+            f"{outer[0]} {outer[3]} l {outer[0]} {outer[1]} l S"
+        ),
         f"{left} {bottom} m {door_left} {bottom} l S",
-        f"{door_right} {bottom} m {right} {bottom} l {right} {top} l {left} {top} l "
-        f"{left} {bottom} l S",
+        (
+            f"{door_right} {bottom} m {right} {bottom} l {right} {top} l {left} {top} l "
+            f"{left} {bottom} l S"
+        ),
         f"{door_left} {outer[1]} m {door_left} {bottom} l S",
         f"{door_right} {outer[1]} m {door_right} {bottom} l S",
         "0.25 w",
         f"{door_left} {bottom} m {door_left} {bottom + radius} l S",
-        f"{door_left} {bottom + radius} m {door_left + arc} {bottom + radius} "
-        f"{door_right} {bottom + arc} {door_right} {bottom} c S",
+        (
+            f"{door_left} {bottom + radius} m {door_left + arc} {bottom + radius} "
+            f"{door_right} {bottom + arc} {door_right} {bottom} c S"
+        ),
         f"{outer[0]} {outer[1] - 24} m {outer[2]} {outer[1] - 24} l S",
         f"{outer[0]} {outer[1] - 28} m {outer[0]} {outer[1] - 20} l S",
         f"{outer[2]} {outer[1] - 28} m {outer[2]} {outer[1] - 20} l S",
         "0.7 w [6 3] 0 d",
-        f"120 470 m 360 470 l S",
+        "120 470 m 360 470 l S",
         "[] 0 d",
     ]
     commands += [f"280 {y} m 280 {y + 6} l S" for y in range(380, 570, 10)]

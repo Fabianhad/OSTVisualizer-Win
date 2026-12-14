@@ -1,4 +1,5 @@
-from typing import Any, Dict, List, Optional, Protocol, Tuple, Union
+from typing import Any, Protocol
+
 from ...domain.dtos.page_render_info_dto import PageRenderInfo
 from ...domain.entities.condition import Condition
 from ...domain.entities.config import Config
@@ -8,10 +9,10 @@ from ...domain.entities.takeoff import Takeoff
 class MeshData:
     def __init__(
         self,
-        vertices: List[Tuple[float, float, float]],
-        faces: List[Tuple[int, int, int]],
-        edges: List[Tuple[int, int]] = None,
-        metadata: Dict[str, Any] = None,
+        vertices: list[tuple[float, float, float]],
+        faces: list[tuple[int, int, int]],
+        edges: list[tuple[int, int]] | None = None,
+        metadata: dict[str, Any] | None = None,
     ):
         self.vertices = vertices
         self.faces = faces
@@ -25,16 +26,16 @@ class MeshData:
 class IMeshGenerator(Protocol):
     def generate_meshes(
         self,
-        bid_conditions: Dict[str, Condition],
-        bid_takeoffs: List[Takeoff],
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        bid_conditions: dict[str, Condition],
+        bid_takeoffs: list[Takeoff],
+        page_area_selections: dict[str, str | None] | None = None,
         display_mode: str = Config.DISPLAY_MODE_SOLID,
         grayscale_enabled: bool = True,
         *,
         inactive_object_color: str,
-        page_infos: Optional[Dict[str, PageRenderInfo]] = None,
-    ) -> Tuple[
-        List[MeshData],
-        Dict[str, Union[str, Dict[str, object]]],
-        Tuple[float, float, float, float, float, float],
+        page_infos: dict[str, PageRenderInfo] | None = None,
+    ) -> tuple[
+        list[MeshData],
+        dict[str, str | dict[str, object]],
+        tuple[float, float, float, float, float, float],
     ]: ...

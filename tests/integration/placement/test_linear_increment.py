@@ -3,6 +3,14 @@ import unittest
 from itertools import product
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QTransform
+from PySide6.QtWidgets import QApplication
+
+import tests.integration.persistence.test_plan_property_ownership as storage_fixtures
+import tests.presentation.components.plan_view.components.snap_support as fixtures
+import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.services.coordinate_transformation_service import (
@@ -25,12 +33,6 @@ from ost_visualizer.presentation.components.plan_view.components.zoom_handler im
     ZoomHandlerMixin,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QTransform
-from PySide6.QtWidgets import QApplication
-import tests.integration.persistence.test_plan_property_ownership as storage_fixtures
-import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
-import tests.presentation.components.plan_view.components.snap_support as fixtures
 
 
 class LinearPlacementHarness(fixtures.PreviewHarness):
@@ -137,7 +139,7 @@ class LinearPlacementIncrementTests(unittest.TestCase):
                     *(coordinate * increment for coordinate in direction)
                 )
                 projected = harness.cs.transform_vertices_to_2d(committed)
-                for actual, expected in zip(preview, projected):
+                for actual, expected in zip(preview, projected, strict=False):
                     self.assertAlmostEqual(actual, expected, places=10)
                 length = math.hypot(
                     committed[2] - committed[0], committed[3] - committed[1]
@@ -233,10 +235,13 @@ class LinearPlacementIncrementTests(unittest.TestCase):
             Qt.KeyboardModifier.NoModifier,
             Qt.KeyboardModifier.ShiftModifier,
         ):
-            with self.subTest(modifier=modifier), patch.object(
-                placement_mode.QGuiApplication,
-                "keyboardModifiers",
-                return_value=modifier,
+            with (
+                self.subTest(modifier=modifier),
+                patch.object(
+                    placement_mode.QGuiApplication,
+                    "keyboardModifiers",
+                    return_value=modifier,
+                ),
             ):
                 harness = LinearPlacementHarness(ratio=96.0)
                 preview, committed = harness.preview_and_release(19.0, 7.0)
@@ -259,10 +264,13 @@ class LinearPlacementIncrementTests(unittest.TestCase):
                 ((17.0, 12.0), 21.0),
                 ((17.0, 11.0), 20.0),
             ):
-                with self.subTest(modifier=modifier, direction=direction), patch.object(
-                    placement_mode.QGuiApplication,
-                    "keyboardModifiers",
-                    return_value=modifier,
+                with (
+                    self.subTest(modifier=modifier, direction=direction),
+                    patch.object(
+                        placement_mode.QGuiApplication,
+                        "keyboardModifiers",
+                        return_value=modifier,
+                    ),
                 ):
                     harness = LinearPlacementHarness(ratio=96.0)
                     _preview, committed = harness.preview_and_release(*direction)
@@ -293,7 +301,7 @@ class LinearPlacementIncrementTests(unittest.TestCase):
         # The start is (3, 4); the endpoint snap wins over the 1 inch grid, so the
         # 11.82 inch chord is kept (it is not a whole number of increments).
         self.assertEqual(len(committed), 4)
-        for actual, expected in zip(committed, (3.0, 4.0, 12.37, 11.21)):
+        for actual, expected in zip(committed, (3.0, 4.0, 12.37, 11.21), strict=False):
             self.assertAlmostEqual(actual, expected, places=9)
         self.assertEqual(preview, harness.cs.transform_vertices_to_2d(committed))
 

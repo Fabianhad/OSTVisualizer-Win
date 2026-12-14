@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.presentation.visualization.assets import (
     tower_crane_models as models,
 )
@@ -102,7 +103,9 @@ class TowerCraneModelRegistryTests(unittest.TestCase):
 
     def test_about_still_opens_when_a_kit_has_a_broken_credit(self):
         from unittest.mock import Mock
+
         from PySide6 import QtWidgets
+
         from ost_visualizer.application.interfaces.i_window_icon_provider import (
             IWindowIconProvider,
         )

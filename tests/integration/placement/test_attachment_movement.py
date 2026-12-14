@@ -1,12 +1,14 @@
 import unittest
 from types import SimpleNamespace
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import Takeoff
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QGraphicsRectItem
+
 import tests.integration.placement.test_annotation_keyboard as keyboard_fixtures
 import tests.presentation.components.plan_view.components.test_input_handler as fixtures
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
 
 
 class AttachmentMovementTests(unittest.TestCase):
@@ -68,7 +70,9 @@ class AttachmentMovementTests(unittest.TestCase):
                 attachment.position = [9.0, 5.0]
                 scroll = fixture.scroll_position(view)
                 changes = []
-                view.positions_flushed.connect(lambda *args: changes.append(args))
+                view.positions_flushed.connect(
+                    lambda *args, changes=changes: changes.append(args)
+                )
                 QTest.keyClick(view, Qt.Key.Key_Right)
                 self.assertEqual(attachment.position, [9.0, 5.0])
                 self.assertEqual(fixture.scroll_position(view), scroll)

@@ -1,32 +1,10 @@
 import os
-import re
-import sqlite3
-import tempfile
-import unittest
-import zlib
-from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.annotation_caption_dto import (
-    AnnotationCaptionSettingsDto,
-)
-from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-    InsertAnnotationSpec,
-)
-from ost_visualizer.application.services.annotation_caption_resolver import (
-    AnnotationCaptionResolver,
-)
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.domain.entities.annotation_caption import AnnotationCaptionId
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.layer import Layer
-from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
-from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )
@@ -36,35 +14,8 @@ from ost_visualizer.infrastructure.mdb.components.annotation_reader import (
 from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     AccessBulkWriteMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.serialization import (
-    encode_position,
-    parse_position_storage,
-    serialize_position_for_table,
-)
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-)
 from ost_visualizer.presentation.components.plan_view.components.selection_manager import (
     SelectionManagerMixin,
-)
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
-    AnnotationItemRenderer,
-)
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    CLOUD_SCALLOP_SIZE_SCALE,
-    calculate_annotation_geometry,
-    calculate_cloud_scallop_radius,
-    calculate_highlight_quad_path,
-    create_cloud_path_points,
-    format_dimension_distance,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
 )
 
 

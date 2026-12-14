@@ -1,7 +1,13 @@
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
 from ...config.license_config import LICENSE_OFFLINE_GRACE_HOURS
+from ...shared.texts import (
+    LICENSE_AGGREGATE_LOG_CANONICAL_HWID_VALIDATION_FAILED_CLEARING_INVALID,
+    LICENSE_AGGREGATE_MESSAGE_THE_HARDWARE_IDENTITY_PROVIDER_RETURNED_AN,
+    LICENSE_AGGREGATE_MESSAGE_THE_MACHINE_HWID_DOES_NOT_MATCH,
+)
 from ..entities.license import License, LicenseValidationResult
 from ..repositories.i_license_repository import ILicenseRepository
 from ..repositories.i_license_signature_verifier import ILicenseSignatureVerifier
@@ -10,11 +16,6 @@ from ..services.hardware_identity import (
     HardwareIdentityError,
     is_canonical_hwid,
 )
-from ...shared.texts import (
-    LICENSE_AGGREGATE_LOG_CANONICAL_HWID_VALIDATION_FAILED_CLEARING_INVALID,
-    LICENSE_AGGREGATE_MESSAGE_THE_HARDWARE_IDENTITY_PROVIDER_RETURNED_AN,
-    LICENSE_AGGREGATE_MESSAGE_THE_MACHINE_HWID_DOES_NOT_MATCH,
-)
 
 
 class LicenseAggregate:
@@ -22,9 +23,9 @@ class LicenseAggregate:
         self,
         repository: ILicenseRepository,
         hwid_provider: Callable[[], str],
-        signature_verifier: Optional[ILicenseSignatureVerifier] = None,
+        signature_verifier: ILicenseSignatureVerifier | None = None,
         offline_grace_hours: int = LICENSE_OFFLINE_GRACE_HOURS,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.repository = repository
@@ -63,7 +64,7 @@ class LicenseAggregate:
         self,
         license_key: str,
         expiry_date: datetime,
-        signature: Optional[str],
+        signature: str | None,
         hwid: str,
         hwid_version: str,
         signed_expiry_date: str,
@@ -77,7 +78,7 @@ class LicenseAggregate:
             signature=signature,
             hwid=hwid,
             hwid_version=hwid_version,
-            last_validated=datetime.now(timezone.utc),
+            last_validated=datetime.now(UTC),
             signed_expiry_date=signed_expiry_date,
         )
         try:
@@ -95,23 +96,23 @@ class LicenseAggregate:
             raise
 
     @property
-    def license_key(self) -> Optional[str]:
+    def license_key(self) -> str | None:
         return self._license.license_key
 
     @property
-    def expiry_date(self) -> Optional[datetime]:
+    def expiry_date(self) -> datetime | None:
         return self._license.expiry_date
 
     @property
-    def signature(self) -> Optional[str]:
+    def signature(self) -> str | None:
         return self._license.signature
 
     @property
-    def hwid(self) -> Optional[str]:
+    def hwid(self) -> str | None:
         return self._license.hwid
 
     @property
-    def hwid_version(self) -> Optional[str]:
+    def hwid_version(self) -> str | None:
         return self._license.hwid_version
 
     def ensure_hwid(self) -> str:
@@ -135,13 +136,13 @@ class LicenseAggregate:
         return canonical_hwid
 
     @property
-    def last_validated(self) -> Optional[datetime]:
+    def last_validated(self) -> datetime | None:
         return self._license.last_validated
 
     def has_license(self) -> bool:
         return bool(self._license.license_key)
 
-    def is_expired(self, reference_time: Optional[datetime] = None) -> bool:
+    def is_expired(self, reference_time: datetime | None = None) -> bool:
         return self._license.is_expired(reference_time)
 
     def validate(self) -> LicenseValidationResult:
@@ -176,7 +177,7 @@ class LicenseAggregate:
         last_validated = self._normalize_datetime(self._license.last_validated)
         if last_validated is None:
             return False
-        age = datetime.now(timezone.utc) - last_validated
+        age = datetime.now(UTC) - last_validated
         return timedelta(0) <= age <= timedelta(hours=self.offline_grace_hours)
 
     def has_valid_cached_signature(self) -> bool:
@@ -193,7 +194,7 @@ class LicenseAggregate:
         license_key: str,
         expiry_date: str,
         hwid: str,
-        signature: Optional[str],
+        signature: str | None,
     ) -> bool:
         if not is_canonical_hwid(hwid):
             return False
@@ -266,9 +267,9 @@ class LicenseAggregate:
         )
 
     @staticmethod
-    def _normalize_datetime(value: datetime) -> Optional[datetime]:
+    def _normalize_datetime(value: datetime) -> datetime | None:
         if not value:
             return None
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)

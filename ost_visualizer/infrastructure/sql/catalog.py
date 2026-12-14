@@ -1,26 +1,26 @@
 from __future__ import annotations
-from typing import List, Optional
+
 from ...application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
 )
 from ...domain.entities.database_descriptor import SqlServerDatabaseLocation
-from .connection_manager import SqlConnectionManager, SqlConnectionRequest
-from .schema_definition import SQL_SCHEMA_V1
-from .schema_inspector import SqlSchemaInspector
-from .schema_validator import SqlSchemaValidator
 from ...shared.texts import (
     CATALOG_MESSAGE_DATABASE_IS_NOT_AVAILABLE_TO_THIS,
     CATALOG_MESSAGE_THE_CURRENT_LOGIN_DOES_NOT_HAVE,
     CATALOG_MESSAGE_THE_SELECTED_DATABASE_IS_NO_LONGER,
     CATALOG_MESSAGE_THIS_DATABASE_COULD_NOT_BE_INSPECTED,
 )
+from .connection_manager import SqlConnectionManager, SqlConnectionRequest
+from .schema_definition import SQL_SCHEMA_V1
+from .schema_inspector import SqlSchemaInspector
+from .schema_validator import SqlSchemaValidator
 
 
 class SqlDatabaseCatalog:
     def __init__(
         self,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ):
         self._connections = connection_manager or SqlConnectionManager()
         self._inspector = SqlSchemaInspector(self._connections)
@@ -28,21 +28,23 @@ class SqlDatabaseCatalog:
 
     def list_databases(
         self, location: SqlServerDatabaseLocation, password: str = ""
-    ) -> List[SqlDatabaseCatalogEntry]:
+    ) -> list[SqlDatabaseCatalogEntry]:
         request = SqlConnectionRequest(
             location=location,
             password=password,
             database_override="master",
             read_only=True,
         )
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT [name], [state_desc], HAS_DBACCESS([name]) "
-                    "FROM sys.databases WHERE database_id > 4 ORDER BY [name]"
-                )
-                databases = [tuple(row) for row in cursor.fetchall()]
-        result: List[SqlDatabaseCatalogEntry] = []
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT [name], [state_desc], HAS_DBACCESS([name]) "
+                "FROM sys.databases WHERE database_id > 4 ORDER BY [name]"
+            )
+            databases = [tuple(row) for row in cursor.fetchall()]
+        result: list[SqlDatabaseCatalogEntry] = []
         for name, state, access in databases:
             try:
                 result.append(
@@ -76,14 +78,16 @@ class SqlDatabaseCatalog:
             database_override="master",
             read_only=True,
         )
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT [name], [state_desc], HAS_DBACCESS([name]) "
-                    "FROM sys.databases WHERE database_id > 4 AND [name]=?",
-                    database_name,
-                )
-                row = cursor.fetchone()
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT [name], [state_desc], HAS_DBACCESS([name]) "
+                "FROM sys.databases WHERE database_id > 4 AND [name]=?",
+                database_name,
+            )
+            row = cursor.fetchone()
         if row is None:
             raise DatabaseCatalogError(
                 CATALOG_MESSAGE_THE_SELECTED_DATABASE_IS_NO_LONGER
@@ -144,10 +148,12 @@ class SqlDatabaseCatalog:
             database_override=database_name,
             read_only=True,
         )
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT HAS_PERMS_BY_NAME(N'dbo.Bids', N'OBJECT', N'SELECT')"
-                )
-                row = cursor.fetchone()
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT HAS_PERMS_BY_NAME(N'dbo.Bids', N'OBJECT', N'SELECT')"
+            )
+            row = cursor.fetchone()
         return bool(row is not None and row[0])

@@ -1,15 +1,20 @@
 from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, List, Optional, Tuple, Union
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ...application.events.app_events import AppEvents
 from ...domain.entities.bid import Bid
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.loaded_file import LoadedFile
 from ...domain.entities.project import Project
+from ...shared.texts import CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
 from ..actions.action_ids import (
     ACTION_COPY,
     ACTION_DELETE,
@@ -26,11 +31,6 @@ from ..managers.icon_manager import IconId, IconManager
 from ..managers.shortcut_manager import ShortcutManager
 from ..managers.shortcut_registry import KEY_FIND_PROJECT
 from ..managers.ui_access_manager import Feature
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.dialog import exec_transient_menu
-from .project_filter import BidFilterFields
-from .project_filter_bar import ProjectFilterBar
-from ...shared.texts import CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED
 from ..texts import (
     PROJECT_TREE_VIEW_ACTION_COLLAPSE_ALL,
     PROJECT_TREE_VIEW_ACTION_COPY,
@@ -75,8 +75,12 @@ from ..texts import (
     PROJECT_TREE_VIEW_STATUS_SHOWN_OF_ONE_PROJECT,
     PROJECT_TREE_VIEW_STATUS_SHOWN_OF_TOTAL_PROJECTS,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.qt_lifecycle import exec_transient_menu
+from .project_filter import BidFilterFields
+from .project_filter_bar import ProjectFilterBar
 
-SortValue = Union[int, float, datetime, str, None]
+SortValue = int | float | datetime | str | None
 _DELETED_PROJECT_UID = "1"
 _BID_COLUMN_COUNT = 11
 _RIGHT_ALIGNED_BID_COLS = frozenset({0, 6, 7})
@@ -86,7 +90,7 @@ _BID_FILTER_ROLE = QtCore.Qt.ItemDataRole.UserRole + 3
 _FILTER_BAR_MARGINS = (6, 4, 6, 4)
 
 
-def _same_file_path(left: Optional[str], right: Optional[str]) -> bool:
+def _same_file_path(left: str | None, right: str | None) -> bool:
     return bool(left and right and normalize_path(left) == normalize_path(right))
 
 
@@ -95,17 +99,17 @@ class ProjectTreeContext:
     item: QtWidgets.QTreeWidgetItem
     kind: str
     uid: str
-    file_path: Optional[str]
-    project_uid: Optional[str]
-    bid_ref: Optional[BidRef]
-    bid_status_uid: Optional[str]
-    paste_target: Optional[Tuple[str, Optional[str]]]
-    selected_bid_refs: List[BidRef]
-    selected_project_uids: List[str]
-    copy_refs: List[BidRef]
-    selected_deleted_refs: List[BidRef]
-    empty_deleted_refs: List[BidRef]
-    delete_selection_state: Optional[dict]
+    file_path: str | None
+    project_uid: str | None
+    bid_ref: BidRef | None
+    bid_status_uid: str | None
+    paste_target: tuple[str, str | None] | None
+    selected_bid_refs: list[BidRef]
+    selected_project_uids: list[str]
+    copy_refs: list[BidRef]
+    selected_deleted_refs: list[BidRef]
+    empty_deleted_refs: list[BidRef]
+    delete_selection_state: dict | None
 
 
 class _BidTreeWidget(QtWidgets.QTreeWidget):
@@ -114,12 +118,12 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._project_view = parent
-        self._drag_items: List[QtWidgets.QTreeWidgetItem] = []
-        self._drag_file_path: Optional[str] = None
-        self.on_move_bids: Optional[Callable] = None
-        self.on_can_move_bids: Optional[Callable] = None
+        self._drag_items: list[QtWidgets.QTreeWidgetItem] = []
+        self._drag_file_path: str | None = None
+        self.on_move_bids: Callable | None = None
+        self.on_can_move_bids: Callable | None = None
         self._ui_access_manager = None
-        self._context_menu_press_pos: Optional[QtCore.QPoint] = None
+        self._context_menu_press_pos: QtCore.QPoint | None = None
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
@@ -147,7 +151,7 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
         event.accept()
 
     @staticmethod
-    def _shortcut_action_key(event: QtGui.QKeyEvent) -> Optional[str]:
+    def _shortcut_action_key(event: QtGui.QKeyEvent) -> str | None:
         sequence = QtGui.QKeySequence(event.keyCombination())
         for action_key in (ACTION_COPY, ACTION_PASTE):
             if sequence == ShortcutManager.sequence(action_key):
@@ -213,9 +217,9 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
                 QtCore.QItemSelectionModel.SelectionFlag.NoUpdate,
             )
 
-    def _eligible_drag_items(self) -> List[QtWidgets.QTreeWidgetItem]:
-        out: List[QtWidgets.QTreeWidgetItem] = []
-        seen_file: Optional[str] = None
+    def _eligible_drag_items(self) -> list[QtWidgets.QTreeWidgetItem]:
+        out: list[QtWidgets.QTreeWidgetItem] = []
+        seen_file: str | None = None
         for item in self.selectedItems():
             data = item.data(0, self._ITEM_ROLE)
             if not data or data[0] != "bid":
@@ -285,8 +289,8 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
         self.on_move_bids(refs, target_project_uid)
 
     def _drag_bid_refs(
-        self, items: Optional[List[QtWidgets.QTreeWidgetItem]] = None
-    ) -> List[BidRef]:
+        self, items: list[QtWidgets.QTreeWidgetItem] | None = None
+    ) -> list[BidRef]:
         refs = []
         for item in items if items is not None else self._drag_items:
             if not isValid(item):
@@ -298,7 +302,7 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
         return refs
 
     def _source_move_allowed(
-        self, items: Optional[List[QtWidgets.QTreeWidgetItem]] = None
+        self, items: list[QtWidgets.QTreeWidgetItem] | None = None
     ) -> bool:
         refs = self._drag_bid_refs(items)
         return bool(
@@ -308,7 +312,7 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
         )
 
     def _move_bids_allowed(
-        self, target: Optional[QtWidgets.QTreeWidgetItem] = None
+        self, target: QtWidgets.QTreeWidgetItem | None = None
     ) -> bool:
         refs = self._drag_bid_refs()
         if not refs or not self._source_move_allowed():
@@ -321,7 +325,7 @@ class _BidTreeWidget(QtWidgets.QTreeWidget):
             self.on_can_move_bids and self.on_can_move_bids(refs, target_project_uid)
         )
 
-    def _is_valid_target(self, target: Optional[QtWidgets.QTreeWidgetItem]) -> bool:
+    def _is_valid_target(self, target: QtWidgets.QTreeWidgetItem | None) -> bool:
         if target is None or not self._drag_items:
             return False
         for src in self._drag_items:
@@ -370,81 +374,76 @@ class ProjectView(QtWidgets.QWidget):
         self,
         parent,
         event_bus,
-        on_bid_selection: Optional[Callable[[Optional[BidRef]], None]] = None,
-        on_bid_activated: Optional[Callable[[BidRef], None]] = None,
-        on_multi_selection: Optional[
-            Callable[[List[BidRef], List[str], Optional[str]], None]
-        ] = None,
+        on_bid_selection: Callable[[BidRef | None], None] | None = None,
+        on_bid_activated: Callable[[BidRef], None] | None = None,
+        on_multi_selection: Callable[[list[BidRef], list[str], str | None], None]
+        | None = None,
     ):
         super().__init__(parent)
         self.event_bus = event_bus
         self.on_bid_selection = on_bid_selection
         self.on_bid_activated = on_bid_activated
         self.on_multi_selection = on_multi_selection
-        self.on_restore_bid: Optional[Callable[[List[BidRef]], None]] = None
-        self.on_copy_bids: Optional[Callable[[List[BidRef]], None]] = None
-        self.on_paste_bids: Optional[Callable[[str, Optional[str]], None]] = None
-        self.on_can_paste_bids: Optional[Callable[[str, Optional[str]], bool]] = None
-        self.on_duplicate_bid: Optional[Callable[[BidRef], None]] = None
-        self.on_can_duplicate_bid: Optional[Callable[[BidRef], bool]] = None
-        self.on_close_database: Optional[Callable[[str], None]] = None
-        self.on_can_close_database: Optional[Callable[[str], bool]] = None
-        self.on_delete_bids: Optional[
-            Callable[[List[BidRef], Optional[dict]], None]
-        ] = None
-        self.on_can_delete_bids: Optional[Callable[[List[BidRef]], bool]] = None
-        self.on_delete_projects: Optional[Callable[[str, List[str]], None]] = None
-        self.on_can_delete_projects: Optional[Callable[[str, List[str]], bool]] = None
-        self.on_import_project_file: Optional[
-            Callable[[str, str, Optional[str]], None]
-        ] = None
-        self.on_can_import_project_file: Optional[
-            Callable[[str, str, Optional[str]], bool]
-        ] = None
-        self.on_create_bid: Optional[Callable[[str, Optional[str]], None]] = None
-        self.on_can_create_bid: Optional[Callable[[str, Optional[str]], bool]] = None
-        self.on_create_project: Optional[Callable[[str], None]] = None
-        self.on_can_create_project: Optional[Callable[[str], bool]] = None
-        self.on_is_active_bid_context: Optional[Callable[[BidRef], bool]] = None
-        self.on_empty_deleted_bids: Optional[Callable[[List[BidRef]], None]] = None
-        self.on_rename_project: Optional[Callable] = None
-        self.on_menu_command: Optional[Callable[[str], None]] = None
-        self.on_menu_command_enabled: Optional[Callable[[str], bool]] = None
-        self.on_export_formats: Optional[Callable[[], List[str]]] = None
-        self.on_get_job_statuses: Optional[Callable[[str], list]] = None
-        self.on_update_bid_job_status: Optional[Callable[[BidRef, str], None]] = None
-        self.on_can_update_bid_job_status: Optional[Callable[[BidRef], bool]] = None
-        self.on_renumber_conditions: Optional[Callable[[], None]] = None
-        self.on_can_renumber_conditions: Optional[Callable[[], bool]] = None
-        self.on_project_view_options_changed: Optional[Callable[[], None]] = None
-        self._pending_rename_uid: Optional[str] = None
-        self._pending_rename_file_path: Optional[str] = None
-        self._pending_rename_item: Optional[QtWidgets.QTreeWidgetItem] = None
-        self._rename_item: Optional[Tuple] = None
+        self.on_restore_bid: Callable[[list[BidRef]], None] | None = None
+        self.on_copy_bids: Callable[[list[BidRef]], None] | None = None
+        self.on_paste_bids: Callable[[str, str | None], None] | None = None
+        self.on_can_paste_bids: Callable[[str, str | None], bool] | None = None
+        self.on_duplicate_bid: Callable[[BidRef], None] | None = None
+        self.on_can_duplicate_bid: Callable[[BidRef], bool] | None = None
+        self.on_close_database: Callable[[str], None] | None = None
+        self.on_can_close_database: Callable[[str], bool] | None = None
+        self.on_delete_bids: Callable[[list[BidRef], dict | None], None] | None = None
+        self.on_can_delete_bids: Callable[[list[BidRef]], bool] | None = None
+        self.on_delete_projects: Callable[[str, list[str]], None] | None = None
+        self.on_can_delete_projects: Callable[[str, list[str]], bool] | None = None
+        self.on_import_project_file: Callable[[str, str, str | None], None] | None = (
+            None
+        )
+        self.on_can_import_project_file: (
+            Callable[[str, str, str | None], bool] | None
+        ) = None
+        self.on_create_bid: Callable[[str, str | None], None] | None = None
+        self.on_can_create_bid: Callable[[str, str | None], bool] | None = None
+        self.on_create_project: Callable[[str], None] | None = None
+        self.on_can_create_project: Callable[[str], bool] | None = None
+        self.on_is_active_bid_context: Callable[[BidRef], bool] | None = None
+        self.on_empty_deleted_bids: Callable[[list[BidRef]], None] | None = None
+        self.on_rename_project: Callable | None = None
+        self.on_menu_command: Callable[[str], None] | None = None
+        self.on_menu_command_enabled: Callable[[str], bool] | None = None
+        self.on_export_formats: Callable[[], list[str]] | None = None
+        self.on_get_job_statuses: Callable[[str], list] | None = None
+        self.on_update_bid_job_status: Callable[[BidRef, str], None] | None = None
+        self.on_can_update_bid_job_status: Callable[[BidRef], bool] | None = None
+        self.on_renumber_conditions: Callable[[], None] | None = None
+        self.on_can_renumber_conditions: Callable[[], bool] | None = None
+        self.on_project_view_options_changed: Callable[[], None] | None = None
+        self._pending_rename_uid: str | None = None
+        self._pending_rename_file_path: str | None = None
+        self._pending_rename_item: QtWidgets.QTreeWidgetItem | None = None
+        self._rename_item: tuple | None = None
         self._rename_editor_connected = False
-        self._loaded_files: List[LoadedFile] = []
-        self.current_bid_ref: Optional[BidRef] = None
+        self._loaded_files: list[LoadedFile] = []
+        self.current_bid_ref: BidRef | None = None
         self.expanded_nodes: set[str] = set()
         self._has_saved_expanded_nodes = False
         self._group_by_job_status = False
-        self._selected_node_state: Optional[dict] = None
+        self._selected_node_state: dict | None = None
         self._tree_revision = 0
         self._filter_was_active = False
         self._build_ui()
         self._connect_signals()
 
-    def set_on_move_bids(self, callback: Optional[Callable]) -> None:
+    def set_on_move_bids(self, callback: Callable | None) -> None:
         self.top_tree.on_move_bids = callback
 
-    def set_on_can_move_bids(self, callback: Optional[Callable]) -> None:
+    def set_on_can_move_bids(self, callback: Callable | None) -> None:
         self.top_tree.on_can_move_bids = callback
 
     def set_ui_access_manager(self, access_manager) -> None:
         self.top_tree.set_ui_access_manager(access_manager)
 
-    def schedule_rename(
-        self, project_uid: str, file_path: Optional[str] = None
-    ) -> None:
+    def schedule_rename(self, project_uid: str, file_path: str | None = None) -> None:
         self._pending_rename_uid = project_uid
         self._pending_rename_file_path = file_path
         self._pending_rename_item, _ = self._find_project_item(project_uid, file_path)
@@ -534,7 +533,7 @@ class ProjectView(QtWidgets.QWidget):
         )
         self.top_tree.customContextMenuRequested.connect(self._on_context_menu)
 
-    def build_complete_structure(self, loaded_files: List[LoadedFile]) -> None:
+    def build_complete_structure(self, loaded_files: list[LoadedFile]) -> None:
         top_item = self.top_tree.itemAt(1, 1)
         top_key = self._get_node_key(top_item) if top_item is not None else ""
         selection_snapshot = self.get_selected_node_state() or self._selected_node_state
@@ -575,7 +574,7 @@ class ProjectView(QtWidgets.QWidget):
         if self._pending_rename_uid:
             self._start_pending_rename()
 
-    def _build_multi_file_structure(self, loaded_files: List[LoadedFile]) -> None:
+    def _build_multi_file_structure(self, loaded_files: list[LoadedFile]) -> None:
         for loaded_file in loaded_files:
             file_root = QtWidgets.QTreeWidgetItem(
                 [loaded_file.display_name, "", "", "", "", "", "", "", "", "", ""]
@@ -621,7 +620,7 @@ class ProjectView(QtWidgets.QWidget):
             return self._display_status(status)
 
         def status_item_for(
-            status: str, status_uid: Optional[str]
+            status: str, status_uid: str | None
         ) -> QtWidgets.QTreeWidgetItem:
             label = status_label(status)
             identity = (
@@ -646,7 +645,7 @@ class ProjectView(QtWidgets.QWidget):
             return item
 
         for project in loaded_file.projects:
-            bids_by_status: dict[tuple[str, Optional[str]], List[Bid]] = {}
+            bids_by_status: dict[tuple[str, str | None], list[Bid]] = {}
             for bid in project.bids:
                 status_identity = str(bid.status_uid) if bid.status_uid else None
                 bids_by_status.setdefault(
@@ -711,7 +710,7 @@ class ProjectView(QtWidgets.QWidget):
         self,
         parent_item: QtWidgets.QTreeWidgetItem,
         bid: Bid,
-        file_path: Optional[str] = None,
+        file_path: str | None = None,
         is_orphan: bool = False,
     ):
         bid_item = SortableTreeWidgetItem(self._build_bid_columns(bid, is_orphan))
@@ -734,7 +733,7 @@ class ProjectView(QtWidgets.QWidget):
         self._apply_item_icon(bid_item, IconId.PROJECT_TREE_BID)
         parent_item.addChild(bid_item)
 
-    def _build_bid_columns(self, bid: Bid, is_orphan: bool) -> List[str]:
+    def _build_bid_columns(self, bid: Bid, is_orphan: bool) -> list[str]:
         bid_no_display = str(bid.bid_no) if bid.bid_no else ""
         if is_orphan and bid_no_display:
             bid_no_display += " "
@@ -773,7 +772,7 @@ class ProjectView(QtWidgets.QWidget):
         )
 
     def _apply_bid_sort_values(self, item: SortableTreeWidgetItem, bid: Bid) -> None:
-        def lc(value: Optional[str]) -> str:
+        def lc(value: str | None) -> str:
             return value.lower() if value else ""
 
         name = bid.name or PROJECT_TREE_VIEW_ITEM_BID.format(uid=bid.uid)
@@ -804,8 +803,8 @@ class ProjectView(QtWidgets.QWidget):
         IconManager.apply_to_item(item, 0, icon_id)
 
     def _refresh_filter_choices(self) -> None:
-        estimators: List[str] = []
-        statuses: List[str] = []
+        estimators: list[str] = []
+        statuses: list[str] = []
         for loaded_file in self._loaded_files:
             bids = [bid for project in loaded_file.projects for bid in project.bids]
             bids.extend(loaded_file.orphan_bids)
@@ -917,8 +916,8 @@ class ProjectView(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def _find_project_item(
-        self, uid: str, file_path: Optional[str] = None
-    ) -> Tuple[Optional[QtWidgets.QTreeWidgetItem], Optional[str]]:
+        self, uid: str, file_path: str | None = None
+    ) -> tuple[QtWidgets.QTreeWidgetItem | None, str | None]:
         def walk(item: QtWidgets.QTreeWidgetItem):
             kind, child_uid, child_file_path = self._get_item_info(item)
             if (
@@ -940,7 +939,7 @@ class ProjectView(QtWidgets.QWidget):
                 return found_item, found_path
         return None, None
 
-    def _find_file_item(self, file_path: str) -> Optional[QtWidgets.QTreeWidgetItem]:
+    def _find_file_item(self, file_path: str) -> QtWidgets.QTreeWidgetItem | None:
         for i in range(self.top_tree.topLevelItemCount()):
             item = self.top_tree.topLevelItem(i)
             kind, uid, item_file_path = self._get_item_info(item)
@@ -970,7 +969,7 @@ class ProjectView(QtWidgets.QWidget):
         self,
         item: QtWidgets.QTreeWidgetItem,
         uid: str,
-        file_path: Optional[str],
+        file_path: str | None,
     ) -> None:
         if not self._project_write_allowed(file_path, uid):
             return
@@ -997,12 +996,10 @@ class ProjectView(QtWidgets.QWidget):
         if not self._rename_editor_connected:
             return
         self._rename_editor_connected = False
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.itemDelegate().closeEditor.disconnect(
                 self._on_rename_editor_closed
             )
-        except (TypeError, RuntimeError):
-            pass
 
     def _cancel_active_rename(self) -> None:
         self._rename_item = None
@@ -1034,13 +1031,13 @@ class ProjectView(QtWidgets.QWidget):
         item: QtWidgets.QTreeWidgetItem,
         kind: str,
         uid: str,
-        file_path: Optional[str] = None,
+        file_path: str | None = None,
     ):
         item.setData(0, self._ITEM_ROLE, (kind, uid, file_path))
 
     def _get_item_info(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    ) -> tuple[str | None, str | None, str | None]:
         data = item.data(0, self._ITEM_ROLE)
         if not data:
             return None, None, None
@@ -1095,19 +1092,19 @@ class ProjectView(QtWidgets.QWidget):
         finally:
             self.top_tree.blockSignals(signals_were_blocked)
 
-    def get_expanded_node_keys(self) -> List[str]:
+    def get_expanded_node_keys(self) -> list[str]:
         return sorted(self.expanded_nodes)
 
-    def set_expanded_node_keys(self, keys: Optional[List[str]]) -> None:
+    def set_expanded_node_keys(self, keys: list[str] | None) -> None:
         self._has_saved_expanded_nodes = keys is not None
         self.expanded_nodes = set(keys or [])
         self._restore_expanded_nodes()
 
-    def get_selected_node_state(self) -> Optional[dict]:
+    def get_selected_node_state(self) -> dict | None:
         item = self._current_selected_item()
         return self._selection_state_for_item(item) if item else None
 
-    def get_delete_replacement_selection_state(self) -> Optional[dict]:
+    def get_delete_replacement_selection_state(self) -> dict | None:
         selected_bid_items = []
         selected_bid_keys = set()
         for item in self.top_tree.selectedItems():
@@ -1123,8 +1120,8 @@ class ProjectView(QtWidgets.QWidget):
         parent = current_item.parent()
         if parent is None:
             return self._nearest_selectable_parent_state(current_item)
-        sibling_bid_items: List[QtWidgets.QTreeWidgetItem] = []
-        selected_sibling_indexes: List[int] = []
+        sibling_bid_items: list[QtWidgets.QTreeWidgetItem] = []
+        selected_sibling_indexes: list[int] = []
         for index in range(parent.childCount()):
             sibling = parent.child(index)
             kind, uid, file_path = self._get_item_info(sibling)
@@ -1140,18 +1137,26 @@ class ProjectView(QtWidgets.QWidget):
         for index in range(selected_sibling_indexes[-1] + 1, len(sibling_bid_items)):
             candidate = sibling_bid_items[index]
             kind, uid, file_path = self._get_item_info(candidate)
-            if kind == "bid" and uid and file_path:
-                if (normalize_path(file_path), uid) not in selected_bid_keys:
-                    return self._selection_state_for_item(candidate)
+            if (
+                kind == "bid"
+                and uid
+                and file_path
+                and (normalize_path(file_path), uid) not in selected_bid_keys
+            ):
+                return self._selection_state_for_item(candidate)
         for index in range(selected_sibling_indexes[0] - 1, -1, -1):
             candidate = sibling_bid_items[index]
             kind, uid, file_path = self._get_item_info(candidate)
-            if kind == "bid" and uid and file_path:
-                if (normalize_path(file_path), uid) not in selected_bid_keys:
-                    return self._selection_state_for_item(candidate)
+            if (
+                kind == "bid"
+                and uid
+                and file_path
+                and (normalize_path(file_path), uid) not in selected_bid_keys
+            ):
+                return self._selection_state_for_item(candidate)
         return self._nearest_selectable_parent_state(parent)
 
-    def set_selected_node_state(self, state: Optional[dict]) -> None:
+    def set_selected_node_state(self, state: dict | None) -> None:
         self._selected_node_state = self._normalize_selected_node_state(state)
         self._restore_selected_node_state()
 
@@ -1193,11 +1198,11 @@ class ProjectView(QtWidgets.QWidget):
 
     def _collect_multi_selection(
         self,
-    ) -> Tuple[List[BidRef], List[str], Optional[str]]:
-        bid_refs: List[BidRef] = []
-        project_uids: List[str] = []
+    ) -> tuple[list[BidRef], list[str], str | None]:
+        bid_refs: list[BidRef] = []
+        project_uids: list[str] = []
         project_uid_keys: set[str] = set()
-        project_file_key: Optional[str] = None
+        project_file_key: str | None = None
         projects_span_files = False
         for item in self.top_tree.selectedItems():
             kind, uid, file_path = self._get_item_info(item)
@@ -1270,7 +1275,7 @@ class ProjectView(QtWidgets.QWidget):
         if self.on_multi_selection:
             self.on_multi_selection(bid_refs, project_uids, project_file_path)
 
-    def _current_selected_item(self) -> Optional[QtWidgets.QTreeWidgetItem]:
+    def _current_selected_item(self) -> QtWidgets.QTreeWidgetItem | None:
         items = self.top_tree.selectedItems()
         if not items:
             return None
@@ -1280,8 +1285,8 @@ class ProjectView(QtWidgets.QWidget):
         return items[0]
 
     def _selection_state_for_item(
-        self, item: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> Optional[dict]:
+        self, item: QtWidgets.QTreeWidgetItem | None
+    ) -> dict | None:
         if item is None:
             return None
         kind, uid, file_path = self._get_item_info(item)
@@ -1309,8 +1314,8 @@ class ProjectView(QtWidgets.QWidget):
         return None
 
     def _nearest_selectable_parent_state(
-        self, item: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> Optional[dict]:
+        self, item: QtWidgets.QTreeWidgetItem | None
+    ) -> dict | None:
         parent = item
         while parent is not None:
             state = self._selection_state_for_item(parent)
@@ -1319,7 +1324,7 @@ class ProjectView(QtWidgets.QWidget):
             parent = parent.parent()
         return None
 
-    def _normalize_selected_node_state(self, state: Optional[dict]) -> Optional[dict]:
+    def _normalize_selected_node_state(self, state: dict | None) -> dict | None:
         if not isinstance(state, dict):
             return None
         kind = str(state.get("kind") or "")
@@ -1353,7 +1358,7 @@ class ProjectView(QtWidgets.QWidget):
 
     def _find_item_for_selected_node_state(
         self, state: dict
-    ) -> Optional[QtWidgets.QTreeWidgetItem]:
+    ) -> QtWidgets.QTreeWidgetItem | None:
         kind = state.get("kind")
         file_path = state.get("file_path")
         if kind == "database" and file_path:
@@ -1437,7 +1442,7 @@ class ProjectView(QtWidgets.QWidget):
 
     def _context_for_item(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> Optional[ProjectTreeContext]:
+    ) -> ProjectTreeContext | None:
         kind, uid, file_path = self._get_item_info(item)
         if kind not in ("file_root", "project", "bid"):
             return None
@@ -1535,8 +1540,8 @@ class ProjectView(QtWidgets.QWidget):
         empty_action.setEnabled(self._can_empty_deleted_bids(context))
         empty_action.triggered.connect(
             self._guard_context_callback(
-                lambda _checked=False, refs=context.empty_deleted_refs: self._empty_deleted_bids(
-                    refs
+                lambda _checked=False, refs=context.empty_deleted_refs: (
+                    self._empty_deleted_bids(refs)
                 )
             )
         )
@@ -1712,8 +1717,8 @@ class ProjectView(QtWidgets.QWidget):
             )
             restore_action.triggered.connect(
                 self._guard_context_callback(
-                    lambda _checked=False, refs=context.selected_deleted_refs: self._restore_bids(
-                        refs
+                    lambda _checked=False, refs=context.selected_deleted_refs: (
+                        self._restore_bids(refs)
                     )
                 )
             )
@@ -1739,9 +1744,9 @@ class ProjectView(QtWidgets.QWidget):
             group.addAction(action)
             action.triggered.connect(
                 self._guard_context_callback(
-                    lambda _checked=False, bid_ref=context.bid_ref, uid=str(
-                        status.uid
-                    ): self._change_bid_job_status(bid_ref, uid)
+                    lambda _checked=False, bid_ref=context.bid_ref, uid=str(status.uid): (
+                        self._change_bid_job_status(bid_ref, uid)
+                    )
                 )
             )
         status_menu.setEnabled(context.kind == "bid" and bool(statuses))
@@ -1751,7 +1756,7 @@ class ProjectView(QtWidgets.QWidget):
         menu: QtWidgets.QMenu,
         label: str,
         command_key: str,
-        enabled: Optional[bool] = None,
+        enabled: bool | None = None,
     ) -> QtGui.QAction:
         return ContextMenuManager.add_command_action(
             menu,
@@ -1799,18 +1804,18 @@ class ProjectView(QtWidgets.QWidget):
             return False
         return bool(self.on_menu_command_enabled(command_key))
 
-    def _export_formats(self) -> List[str]:
+    def _export_formats(self) -> list[str]:
         if not self.on_export_formats:
             return []
         return list(self.on_export_formats())
 
-    def _job_statuses(self, file_path: Optional[str]) -> list:
+    def _job_statuses(self, file_path: str | None) -> list:
         if not file_path or not self.on_get_job_statuses:
             return []
         return list(self.on_get_job_statuses(file_path))
 
     def _change_bid_job_status(
-        self, bid_ref: Optional[BidRef], job_status_uid: str
+        self, bid_ref: BidRef | None, job_status_uid: str
     ) -> None:
         if (
             bid_ref
@@ -2005,7 +2010,7 @@ class ProjectView(QtWidgets.QWidget):
             and access_manager.can_delete_bids(context.empty_deleted_refs)
         )
 
-    def _empty_deleted_bids(self, refs: List[BidRef]) -> None:
+    def _empty_deleted_bids(self, refs: list[BidRef]) -> None:
         if (
             refs
             and self.top_tree._ui_access_manager
@@ -2014,7 +2019,7 @@ class ProjectView(QtWidgets.QWidget):
         ):
             self.on_empty_deleted_bids(refs)
 
-    def _restore_bids(self, refs: List[BidRef]) -> None:
+    def _restore_bids(self, refs: list[BidRef]) -> None:
         if (
             refs
             and self.top_tree._ui_access_manager
@@ -2023,9 +2028,7 @@ class ProjectView(QtWidgets.QWidget):
         ):
             self.on_restore_bid(refs)
 
-    def _project_write_allowed(
-        self, file_path: Optional[str], project_uid: str
-    ) -> bool:
+    def _project_write_allowed(self, file_path: str | None, project_uid: str) -> bool:
         access_manager = self.top_tree._ui_access_manager
         return bool(
             file_path
@@ -2033,8 +2036,8 @@ class ProjectView(QtWidgets.QWidget):
             and access_manager.can_edit_project(file_path, project_uid)
         )
 
-    def _selected_deleted_bid_refs(self) -> List[BidRef]:
-        refs: List[BidRef] = []
+    def _selected_deleted_bid_refs(self) -> list[BidRef]:
+        refs: list[BidRef] = []
         for item in self.top_tree.selectedItems():
             kind, uid, file_path = self._get_item_info(item)
             if kind != "bid" or not uid or not file_path:
@@ -2049,7 +2052,7 @@ class ProjectView(QtWidgets.QWidget):
 
     def _deleted_bid_refs_for_context(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> List[BidRef]:
+    ) -> list[BidRef]:
         kind, uid, file_path = self._get_item_info(item)
         if not file_path:
             return []
@@ -2059,8 +2062,8 @@ class ProjectView(QtWidgets.QWidget):
             return self._deleted_bid_refs_under(item, file_path)
         return []
 
-    def _deleted_bid_refs_for_file(self, file_path: str) -> List[BidRef]:
-        refs: List[BidRef] = []
+    def _deleted_bid_refs_for_file(self, file_path: str) -> list[BidRef]:
+        refs: list[BidRef] = []
 
         def collect(item: QtWidgets.QTreeWidgetItem) -> None:
             kind, uid, item_file_path = self._get_item_info(item)
@@ -2076,8 +2079,8 @@ class ProjectView(QtWidgets.QWidget):
 
     def _deleted_bid_refs_under(
         self, item: QtWidgets.QTreeWidgetItem, file_path: str
-    ) -> List[BidRef]:
-        refs: List[BidRef] = []
+    ) -> list[BidRef]:
+        refs: list[BidRef] = []
         for index in range(item.childCount()):
             child = item.child(index)
             kind, uid, child_file_path = self._get_item_info(child)
@@ -2085,9 +2088,9 @@ class ProjectView(QtWidgets.QWidget):
                 refs.append(BidRef(file_path=file_path, bid_uid=uid))
         return refs
 
-    def _selected_copy_bid_refs(self) -> List[BidRef]:
-        refs: List[BidRef] = []
-        file_path_seen: Optional[str] = None
+    def _selected_copy_bid_refs(self) -> list[BidRef]:
+        refs: list[BidRef] = []
+        file_path_seen: str | None = None
         for item in self.top_tree.selectedItems():
             kind, uid, file_path = self._get_item_info(item)
             if kind != "bid" or not uid or not file_path:
@@ -2109,7 +2112,7 @@ class ProjectView(QtWidgets.QWidget):
 
     def _copy_bid_refs_for_context(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> List[BidRef]:
+    ) -> list[BidRef]:
         if item.isSelected():
             return self._selected_copy_bid_refs()
         refs = self._single_copy_bid_ref_for_item(item)
@@ -2122,7 +2125,7 @@ class ProjectView(QtWidgets.QWidget):
 
     def _single_copy_bid_ref_for_item(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> List[BidRef]:
+    ) -> list[BidRef]:
         kind, uid, file_path = self._get_item_info(item)
         if kind != "bid" or not uid or not file_path:
             return []
@@ -2138,7 +2141,7 @@ class ProjectView(QtWidgets.QWidget):
             return
         self._copy_bid_refs(self._selected_copy_bid_refs())
 
-    def _copy_bid_refs(self, refs: List[BidRef]) -> None:
+    def _copy_bid_refs(self, refs: list[BidRef]) -> None:
         if refs and self.on_copy_bids:
             self.on_copy_bids(refs)
 
@@ -2151,21 +2154,21 @@ class ProjectView(QtWidgets.QWidget):
     def _text_editor_has_focus(self) -> bool:
         return isinstance(QtWidgets.QApplication.focusWidget(), QtWidgets.QLineEdit)
 
-    def _paste_to_target(self, target: Optional[Tuple[str, Optional[str]]]) -> None:
+    def _paste_to_target(self, target: tuple[str, str | None] | None) -> None:
         if not self._can_paste_to_target(target) or not self.on_paste_bids:
             return
         file_path, target_project_uid = target
         self.on_paste_bids(file_path, target_project_uid)
 
-    def _can_paste_to_target(self, target: Optional[Tuple[str, Optional[str]]]) -> bool:
+    def _can_paste_to_target(self, target: tuple[str, str | None] | None) -> bool:
         if target is None or not self.on_can_paste_bids:
             return False
         file_path, target_project_uid = target
         return bool(self.on_can_paste_bids(file_path, target_project_uid))
 
     def _paste_target_for_item(
-        self, item: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> Optional[Tuple[str, Optional[str]]]:
+        self, item: QtWidgets.QTreeWidgetItem | None
+    ) -> tuple[str, str | None] | None:
         if item is None:
             return None
         kind, uid, file_path = self._get_item_info(item)
@@ -2207,7 +2210,7 @@ class ProjectView(QtWidgets.QWidget):
         self.current_bid_ref = None
         self._selected_node_state = None
 
-    def _find_bid_item(self, bid_ref: BidRef) -> Optional[QtWidgets.QTreeWidgetItem]:
+    def _find_bid_item(self, bid_ref: BidRef) -> QtWidgets.QTreeWidgetItem | None:
         def walk(item: QtWidgets.QTreeWidgetItem):
             kind, uid, file_path = self._get_item_info(item)
             if (
@@ -2238,8 +2241,8 @@ class ProjectView(QtWidgets.QWidget):
         self,
         bid_ref: BidRef,
         *,
-        page_count: Optional[int] = None,
-        condition_count: Optional[int] = None,
+        page_count: int | None = None,
+        condition_count: int | None = None,
     ) -> None:
         if page_count is None and condition_count is None:
             return
@@ -2268,7 +2271,7 @@ class ProjectView(QtWidgets.QWidget):
             item.set_sort_value(7, int(condition_count))
 
     def restore_project_selection(
-        self, project_uid: str, file_path: Optional[str] = None
+        self, project_uid: str, file_path: str | None = None
     ) -> None:
         item, _ = self._find_project_item(project_uid, file_path)
         if item:
@@ -2305,26 +2308,16 @@ class ProjectView(QtWidgets.QWidget):
         self._has_saved_expanded_nodes = False
 
     def cleanup(self) -> None:
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.itemSelectionChanged.disconnect()
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.itemExpanded.disconnect()
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.itemCollapsed.disconnect()
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.itemDoubleClicked.disconnect()
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self.top_tree.customContextMenuRequested.disconnect()
-        except (TypeError, RuntimeError):
-            pass
         self._clear_tree_items()
         self.on_bid_selection = None
         self.on_bid_activated = None

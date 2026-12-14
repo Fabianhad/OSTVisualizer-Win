@@ -1,12 +1,13 @@
 import json
 import os
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.interfaces.i_database_catalog import IDatabaseCatalog
 from ost_visualizer.application.interfaces.i_sql_database_creator import (
     ISqlDatabaseCreator,
@@ -14,11 +15,7 @@ from ost_visualizer.application.interfaces.i_sql_database_creator import (
     SqlDatabaseRuntimeCredentials,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
     SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
 )
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
@@ -27,13 +24,7 @@ from ost_visualizer.infrastructure.sql.database_creator import SqlDatabaseCreato
 from ost_visualizer.infrastructure.sql.descriptor_connection import (
     SqlDescriptorConnectionFactory,
 )
-from ost_visualizer.infrastructure.sql.errors import (
-    SqlErrorCode,
-    SqlErrorDetails,
-    SqlInfrastructureError,
-)
 from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialog,
     SqlConnectionDialogResult,
 )
 from ost_visualizer.presentation.dialogs.sql_database_dialog import (
@@ -44,16 +35,14 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
 from ost_visualizer.presentation.handlers.file_operation_handler import (
     FileOperationHandler,
 )
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import with_workspace_state
 from tests.helpers.sql.creation_handoff_support import (
     _CREATOR as _creation_handoff_support__CREATOR,
-    _Connections as _creation_handoff_support__Connections,
     _GUID as _creation_handoff_support__GUID,
-    _Lease as _creation_handoff_support__Lease,
     _RUNTIME as _creation_handoff_support__RUNTIME,
+    _Connections as _creation_handoff_support__Connections,
     _error as _creation_handoff_support__error,
 )
+from tests.helpers.workspace_state import with_workspace_state
 
 
 class _RecordingCredentialStore:
@@ -295,20 +284,22 @@ class CreationIdentityCreationDialogIdentityTests(unittest.TestCase):
                     )
 
                 # The handler owns this dialog's cleanup for this test.
-                def execute_dialog():
+                def execute_dialog(*, dialog=dialog):
                     dialog._accept_if_valid()
                     return dialog.result()
 
-                handler, state, registry, credentials, starts, factory = self._handler(
+                handler, state, _registry, credentials, starts, factory = self._handler(
                     creator
                 )
-                with patch(
-                    "ost_visualizer.presentation.handlers.file_operation_handler.SqlDatabasePropertiesDialog",
-                    return_value=dialog,
-                ) as properties_factory, patch.object(
-                    dialog, "exec", side_effect=execute_dialog
-                ), patch(
-                    "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+                with (
+                    patch(
+                        "ost_visualizer.presentation.handlers.file_operation_handler.SqlDatabasePropertiesDialog",
+                        return_value=dialog,
+                    ) as properties_factory,
+                    patch.object(dialog, "exec", side_effect=execute_dialog),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.sql_database_dialog.show_warning"
+                    ),
                 ):
                     self.assertEqual(handler.create_sql_database(), not fail)
                 self.assertNotIn("connection", properties_factory.call_args.kwargs)

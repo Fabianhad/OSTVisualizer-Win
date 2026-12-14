@@ -1,64 +1,28 @@
-import logging
 import re
 import sqlite3
 import unittest
-from contextlib import contextmanager
+from typing import ClassVar
+
 import pyodbc
+
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
+from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from tests.helpers.mdb.operations import (
-    _RecordingConnection,
-    _RecordingCursor,
     _RecordingSchema,
     _RecordingTakeoffOps,
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
     _SqliteDuplicateOps,
     _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
 )
-from tests.integration.mdb.text_style_support import (
-    _FakeConnection as _text_style_support__FakeConnection,
-    _FakeCursor as _text_style_support__FakeCursor,
-    _TakeoffTextStyleWriter as _text_style_support__TakeoffTextStyleWriter,
-)
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers.mdb.real_write_contract import (
     ListParamConnection,
     ListParamCursor,
     RealContractOps,
     contract_db,
 )
-from tests.helpers.mdb.operations import _SqliteDuplicateOps
+from tests.integration.mdb.text_style_support import (
+    _TakeoffTextStyleWriter as _text_style_support__TakeoffTextStyleWriter,
+)
 
 
 class _SchemaCheckedTakeoffOps(_SqliteDuplicateOps):
@@ -318,7 +282,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
         conn.execute("CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER)")
         conn.execute("CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)")
         conn.execute(
-            "CREATE TABLE BidDimensions " "(UID INTEGER, BidTakeoffFromUID INTEGER)"
+            "CREATE TABLE BidDimensions (UID INTEGER, BidTakeoffFromUID INTEGER)"
         )
         conn.execute("INSERT INTO BidConditions VALUES (5, 1)")
         conn.execute("INSERT INTO BidPages VALUES (3, 1)")
@@ -756,7 +720,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
         query, params = ops.executions[0]
         self.assertEqual(
             query,
-            "UPDATE [BidTakeoffs] SET [BidAreaUID]=? " "WHERE [UID] IN (?,?,?)",
+            "UPDATE [BidTakeoffs] SET [BidAreaUID]=? WHERE [UID] IN (?,?,?)",
         )
         self.assertEqual(params, (7, 1, 2, 3))
 
@@ -776,7 +740,7 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
             True,
         )
         self.assertIs(all(len(params) <= 51 for _query, params in ops.executions), True)
-        self.assertEqual(ops.executions[0][1], tuple([7] + list(range(1, 51))))
+        self.assertEqual(ops.executions[0][1], (7, *list(range(1, 51))))
         self.assertEqual(
             [len(params) - 1 for _query, params in ops.executions],
             [50, 50, 50, 50, 50, 50, 1],
@@ -852,8 +816,10 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Access resource limit while saving takeoffs area for 3 takeoffs "
-                "with chunk size 50; retrying row-by-row in a fresh transaction."
+                (
+                    "Access resource limit while saving takeoffs area for 3 takeoffs "
+                    "with chunk size 50; retrying row-by-row in a fresh transaction."
+                )
             ],
         )
         self.assertEqual(ops.connection_count, 2)
@@ -896,9 +862,11 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
             [
                 (
                     "WARNING",
-                    "Access resource limit while saving takeoffs area for 2 "
-                    "takeoffs with chunk size 50; retrying row-by-row in a fresh "
-                    "transaction.",
+                    (
+                        "Access resource limit while saving takeoffs area for 2 "
+                        "takeoffs with chunk size 50; retrying row-by-row in a fresh "
+                        "transaction."
+                    ),
                 ),
                 ("ERROR", "Failed to save takeoffs area row-by-row in bid.mdb"),
             ],
@@ -1029,18 +997,24 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
                     (None, 4, 5),
                 ),
                 (
-                    "UPDATE [BidTakeoffs] SET [TypGroupTakeoffUID]=? "
-                    "WHERE [TypGroupTakeoffUID] IN (?,?)",
+                    (
+                        "UPDATE [BidTakeoffs] SET [TypGroupTakeoffUID]=? "
+                        "WHERE [TypGroupTakeoffUID] IN (?,?)"
+                    ),
                     (None, 4, 5),
                 ),
                 (
-                    "UPDATE [BidTakeoffs] SET [TypPageTakeoffUID]=? "
-                    "WHERE [TypPageTakeoffUID] IN (?,?)",
+                    (
+                        "UPDATE [BidTakeoffs] SET [TypPageTakeoffUID]=? "
+                        "WHERE [TypPageTakeoffUID] IN (?,?)"
+                    ),
                     (None, 4, 5),
                 ),
                 (
-                    "UPDATE [BidTakeoffs] SET [TypGroupMarkerUID]=? "
-                    "WHERE [TypGroupMarkerUID] IN (?,?)",
+                    (
+                        "UPDATE [BidTakeoffs] SET [TypGroupMarkerUID]=? "
+                        "WHERE [TypGroupMarkerUID] IN (?,?)"
+                    ),
                     (None, 4, 5),
                 ),
                 ("DELETE FROM [BidTakeoffs] WHERE [UID] IN (?,?)", (4, 5)),
@@ -1055,8 +1029,10 @@ class TakeoffOperationsPersistenceTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Access resource limit while deleting 2 takeoffs with chunk size "
-                "50; retrying row-by-row in a fresh transaction."
+                (
+                    "Access resource limit while deleting 2 takeoffs with chunk size "
+                    "50; retrying row-by-row in a fresh transaction."
+                )
             ],
         )
         self.assertEqual(ops.connection_count, 2)
@@ -1521,7 +1497,7 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
             self.rows(conn, "UID, ParentUID"), [(8, 0), (9, 0), (10, 0), (11, 0)]
         )
 
-    _EXTRAS = {
+    _EXTRAS: ClassVar[dict] = {
         # Typed and undeclared columns come first: skipping them must not stop the scan.
         "UID": 999,
         "NotAColumn": 1,
@@ -2248,8 +2224,10 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Access resource limit while saving takeoffs area for 130 takeoffs "
-                "with chunk size 50; retrying row-by-row in a fresh transaction."
+                (
+                    "Access resource limit while saving takeoffs area for 130 takeoffs "
+                    "with chunk size 50; retrying row-by-row in a fresh transaction."
+                )
             ],
         )
         self.assertEqual(ops.events, ["rollback", "commit"])
@@ -2281,9 +2259,11 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
             [
                 (
                     "WARNING",
-                    "Access resource limit while saving takeoffs area for 130 "
-                    "takeoffs with chunk size 50; retrying row-by-row in a fresh "
-                    "transaction.",
+                    (
+                        "Access resource limit while saving takeoffs area for 130 "
+                        "takeoffs with chunk size 50; retrying row-by-row in a fresh "
+                        "transaction."
+                    ),
                 ),
                 ("ERROR", "Failed to save takeoffs area row-by-row in x.mdb"),
             ],
@@ -2321,8 +2301,10 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Access resource limit while deleting 130 takeoffs with chunk size "
-                "50; retrying row-by-row in a fresh transaction."
+                (
+                    "Access resource limit while deleting 130 takeoffs with chunk size "
+                    "50; retrying row-by-row in a fresh transaction."
+                )
             ],
         )
         self.assertEqual(ops.events, ["rollback", "commit"])
@@ -2358,7 +2340,9 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
                 lambda index: (
                     _hy001()
                     if index == 4
-                    else RuntimeError("again") if index == 20 else None
+                    else RuntimeError("again")
+                    if index == 20
+                    else None
                 ),
                 2,
             ),

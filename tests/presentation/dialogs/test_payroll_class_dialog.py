@@ -1,28 +1,22 @@
+import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
-from ost_visualizer.domain.entities.employee import Employee, PayClass
+from ost_visualizer.domain.entities.employee import PayClass
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
-from PySide6 import QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import make_workspace_state_model
-import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
-    PayrollClassListDialog as MasterPayrollClassListDialog,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterPayrollClassListDialog as _master_data_support_MasterPayrollClassListDialog,

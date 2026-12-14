@@ -1,10 +1,14 @@
 import os
 import unittest
 from dataclasses import replace
-from pathlib import Path
-from types import MethodType, SimpleNamespace
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
+import tests.integration.surfaces.test_presentation as cross_surface
+import tests.presentation.coordinators.test_remote_plan_update_pipeline as remote_tests
+import tests.presentation.coordinators.test_toolbar_state_coordinator as state_tests
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
@@ -18,14 +22,9 @@ from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PAGE_SELECTOR_ITEM,
     PAGE_SETTINGS_ITEM,
-    PLAN_ANNOTATION_TOOL_SPECS,
     TAKEOFF_TOOLBAR_ITEMS,
     ZOOM_SELECTOR_ITEM,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-import tests.integration.surfaces.test_presentation as cross_surface
-import tests.presentation.coordinators.test_remote_plan_update_pipeline as remote_tests
-import tests.presentation.coordinators.test_toolbar_state_coordinator as state_tests
 from tests.presentation.components.toolbar_visibility_support import (
     register_test_fonts as _toolbar_visibility_support_register_test_fonts,
 )

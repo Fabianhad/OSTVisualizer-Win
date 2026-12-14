@@ -1,15 +1,17 @@
 """Application write orchestration; deterministic ports, no live database or Qt UI."""
 
 import datetime
+import inspect
 import json
 import logging
 import unittest
 import uuid
-from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from typing import ClassVar
+from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
@@ -22,7 +24,6 @@ from ost_visualizer.application.dtos.ai_changeset_write_dtos import (
     AiTakeoffWrite,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
@@ -32,6 +33,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
+    MutationRejectionReason as _B2MutationRejectionReason,
     PlanItemsPastePayload,
     PlanPropertyPayload,
     ProjectImportPayload,
@@ -55,6 +57,9 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.application.dtos.page_write_errors import (
+    PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
+)
 from ost_visualizer.application.dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
@@ -64,13 +69,16 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
+from ost_visualizer.application.services.active_bid_write_guard import (
+    ActiveBidWriteGuard,
+)
+from ost_visualizer.application.services.base_write_service import (
+    DatabaseMutationWriteService as _B1DatabaseMutationWriteService,
+)
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
     DeleteValidationResult,
     ProjectWriteService,
-)
-from ost_visualizer.application.services.active_bid_write_guard import (
-    ActiveBidWriteGuard,
 )
 from ost_visualizer.application.use_cases.project.save_page_scale_use_case import (
     SavePageScaleUseCase,
@@ -86,24 +94,11 @@ from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from tests.application.services.write_access_support import (
-    _CapabilityService as _access__CapabilityService,
-    _ConcurrencyTokens as _access__ConcurrencyTokens,
-    _EventBus as _access__EventBus,
-    _MutationExecutor as _access__MutationExecutor,
-    _SessionRegistry as _access__SessionRegistry,
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlInfrastructureError as _B1SqlInfrastructureError,
 )
-from tests.application.services.write_permission_support import (
-    _DatabaseCapability as _permissions__DatabaseCapability,
-    _EventBus as _permissions__EventBus,
-    _ProjectData as _permissions__ProjectData,
-    _SequenceUseCase as _permissions__SequenceUseCase,
-    _UseCase as _permissions__UseCase,
-    _write_service as _permissions__write_service,
-)
-from tests.helpers.annotation_geometry import ANNOTATION_POSITIONS
-from ost_visualizer.application.dtos.page_write_errors import (
-    PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
+from ost_visualizer.infrastructure.sql.writer import (
+    SqlProjectWriter as _B1SqlProjectWriter,
 )
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
@@ -129,6 +124,26 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
 )
+from tests.application.services.write_access_support import (
+    _CapabilityService as _access__CapabilityService,
+    _ConcurrencyTokens as _access__ConcurrencyTokens,
+    _EventBus as _access__EventBus,
+    _MutationExecutor as _access__MutationExecutor,
+    _SessionRegistry as _access__SessionRegistry,
+)
+from tests.application.services.write_permission_support import (
+    _DatabaseCapability as _permissions__DatabaseCapability,
+    _EventBus as _permissions__EventBus,
+    _ProjectData as _permissions__ProjectData,
+    _SequenceUseCase as _permissions__SequenceUseCase,
+    _UseCase as _permissions__UseCase,
+    _write_service as _permissions__write_service,
+)
+from tests.helpers.annotation_geometry import ANNOTATION_POSITIONS
+from tests.helpers.sql.strict_sql_fakes import (
+    BidLockState as _B1BidLockState,
+)
+from tests.paths import REPO_ROOT as _B1_REPO_ROOT
 
 
 class _SequenceUseCase:
@@ -193,7 +208,10 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 value=["501", "502"],
             )
         )
-        callback = lambda _result: None
+
+        def callback(_result):
+            return None
+
         specs = [
             InsertTakeoffSpec(
                 condition_uid="10",
@@ -544,10 +562,12 @@ class ProjectWriteDeferredBoundaryTests(unittest.TestCase):
         service._connection_manager = SimpleNamespace(is_write_blocked=lambda: False)
         service._bid_write_guard = SimpleNamespace(
             is_active_locked_bid_write_blocked=lambda db_path, bid_uid=None: (
-                db_path,
-                bid_uid,
+                (
+                    db_path,
+                    bid_uid,
+                )
+                == ("a.mdb", None)
             )
-            == ("a.mdb", None)
         )
         self.assertTrue(service.is_expected_deferred_write_blocked("a.mdb"))
         self.assertFalse(service.is_expected_deferred_write_blocked("other.mdb"))
@@ -745,15 +765,17 @@ class ProjectWriteQueueContractTests(unittest.TestCase):
             uses_sql_collaboration_mutations=lambda _database_id: True,
         )
         for setting_kind in ("bid_selected_page", "view_state"):
-            with self.subTest(setting_kind=setting_kind):
-                with self.assertRaisesRegex(ValueError, "must not enter the SQL queue"):
-                    ProjectWriteService.queue_page_setting_if_sql(
-                        service,
-                        "database",
-                        "107",
-                        setting_kind,
-                        [],
-                    )
+            with (
+                self.subTest(setting_kind=setting_kind),
+                self.assertRaisesRegex(ValueError, "must not enter the SQL queue"),
+            ):
+                ProjectWriteService.queue_page_setting_if_sql(
+                    service,
+                    "database",
+                    "107",
+                    setting_kind,
+                    [],
+                )
 
 
 class PageScaleProjectionTests(unittest.TestCase):
@@ -1477,8 +1499,8 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = _permissions__ProjectData()
         service, *_ = _permissions__write_service(project_data)
         reload_calls = []
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         service._save_employees = _permissions__UseCase({"new_0": "employee-new"})
         changes = {
@@ -1512,8 +1534,8 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = _permissions__ProjectData()
         service, *_ = _permissions__write_service(project_data)
         reload_calls = []
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         service._save_condition_types = _permissions__UseCase(
             {"new_condition_type": "type-new"}
@@ -1600,7 +1622,7 @@ class BidLockPermissionTests(unittest.TestCase):
             get_bid_condition_folders=lambda: {
                 "folder-1": BidConditionFolder(uid="folder-1", name="Folder")
             },
-            get_bid_conditions=lambda: {},
+            get_bid_conditions=dict,
             get_current_bid_ref=project_data.get_current_bid_ref,
             get_bid=project_data.get_bid,
             get_all_takeoffs=project_data.get_all_takeoffs,
@@ -1733,8 +1755,8 @@ class BidLockPermissionTests(unittest.TestCase):
         delete_layer = _permissions__SequenceUseCase([True, False, True])
         reload_calls = []
         service._delete_layer = delete_layer
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         result = service.delete_layers(
             project_data.bid_ref.file_path, ["layer-1", "layer-2", "layer-3"]
@@ -1753,8 +1775,8 @@ class BidLockPermissionTests(unittest.TestCase):
         delete_layer = _permissions__SequenceUseCase([True, True])
         reload_calls = []
         service._delete_layer = delete_layer
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         result = service.delete_layers(
             project_data.bid_ref.file_path, ["layer-1", "layer-2"]
@@ -1779,8 +1801,8 @@ class BidLockPermissionTests(unittest.TestCase):
 
         reload_calls = []
         service._delete_layer = _DefaultDelete([True, False])
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         result = service.delete_default_layers(
             project_data.bid_ref.file_path, ["40", "41"]
@@ -1878,8 +1900,8 @@ class BidLockPermissionTests(unittest.TestCase):
         project_data = _permissions__ProjectData()
         service, *_ = _permissions__write_service(project_data)
         reload_calls = []
-        service._reload_database = (
-            lambda file_path: reload_calls.append(file_path) or True
+        service._reload_database = lambda file_path: (
+            reload_calls.append(file_path) or True
         )
         service._save_bid_areas = _permissions__UseCase({"new_0": "area-2"})
         changes = BidAreaChangeset(
@@ -1923,7 +1945,7 @@ class LayerWriteResultKeepsTheCommittedWriteTests(unittest.TestCase):
             for reload_success in (True, False):
                 with self.subTest(method=method, reload_success=reload_success):
                     project_data = _permissions__ProjectData()
-                    project_data.get_bid_layer_snapshot = lambda: []
+                    project_data.get_bid_layer_snapshot = list
                     service, *_ = _permissions__write_service(
                         project_data, reload_success=reload_success
                     )
@@ -1947,7 +1969,7 @@ class LayerWriteResultKeepsTheCommittedWriteTests(unittest.TestCase):
         ):
             with self.subTest(method=method):
                 project_data = _permissions__ProjectData()
-                project_data.get_bid_layer_snapshot = lambda: []
+                project_data.get_bid_layer_snapshot = list
                 service, *_ = _permissions__write_service(project_data)
                 setattr(service, use_case, _permissions__UseCase(False))
                 result = getattr(service, method)(project_data.bid_ref.file_path, *args)
@@ -2047,8 +2069,8 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             SimpleNamespace(is_current_bid_locked=lambda: False)
         )
         service.reload_calls = []
-        service.reload_and_notify = (
-            lambda database_id: service.reload_calls.append(database_id) or True
+        service.reload_and_notify = lambda database_id: (
+            service.reload_calls.append(database_id) or True
         )
         service.mutation_calls = []
 
@@ -2230,12 +2252,13 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                             zip(
                                 ("parent-a", "parent-b", "hole-b", "hole-a"),
                                 parents + holes,
+                                strict=False,
                             )
                         ),
                     )
 
     def test_mdb_and_sql_restore_backout_with_existing_external_parent(self):
-        parent, hole = self._mixed_paste_payload().takeoff_specs
+        _parent, hole = self._mixed_paste_payload().takeoff_specs
         payload = PlanItemsPastePayload(
             source_bid_uid="7",
             destination_bid_uid="7",
@@ -2587,7 +2610,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 SimpleNamespace(uid="annotation-1", annotation_type="rect")
             ],
             get_project_bid_uids=lambda _database_id, _project_uids: [],
-            get_bid_conditions=lambda: {},
+            get_bid_conditions=dict,
         )
         service._create_project = _SequenceUseCase("project-new")
         service._create_bid = _SequenceUseCase("8")
@@ -3653,8 +3676,8 @@ class PlanPropertyHistoryIdentityTests(unittest.TestCase):
                 service = MdbSqlBehaviorParityTests._local_composite_service()
                 service._event_bus = _permissions__EventBus()
                 queued = []
-                service._queue_project_write = (
-                    lambda *args, **_kwargs: queued.append(args) or 1
+                service._queue_project_write = lambda *args, _queued=queued, **_kwargs: (
+                    _queued.append(args) or 1
                 )
                 completed = []
                 changes = BidAreaChangeset([], [], ["2"])
@@ -3695,8 +3718,9 @@ class PlanPropertyHistoryIdentityTests(unittest.TestCase):
         )
         persisted = []
         service._save_bid_areas = SimpleNamespace(
-            execute=lambda _db, _bid, changes: persisted.append(changes)
-            or {"draft": "4"}
+            execute=lambda _db, _bid, changes: (
+                persisted.append(changes) or {"draft": "4"}
+            )
         )
         service.queue_bid_areas_save("database", "7", submitted, lambda _result: None)
         self.assertEqual(persisted, [])
@@ -4137,25 +4161,32 @@ class _Harness:
         if authoritative is None:
             return ["authoritative none"]
         return [
-            f"created={authoritative.created_resource_ids!r}"
-            f" maps={authoritative.created_uid_maps!r}",
+            (
+                f"created={authoritative.created_resource_ids!r}"
+                f" maps={authoritative.created_uid_maps!r}"
+            ),
             "updated "
             + ",".join(self.resource_text(r) for r in authoritative.updated_resources)
             + " deleted "
             + ",".join(self.resource_text(r) for r in authoritative.deleted_resources),
-            f"pages={authoritative.affected_page_uids!r}"
-            f" conditions={authoritative.affected_condition_uids!r}"
-            f" families={authoritative.affected_families!r}",
+            (
+                f"pages={authoritative.affected_page_uids!r}"
+                f" conditions={authoritative.affected_condition_uids!r}"
+                f" families={authoritative.affected_families!r}"
+            ),
         ]
 
     def local_report(self, result):
         """Everything a local (immediate) command did, as one comparable text."""
         if isinstance(result, MutationExecutionResult):
             lines = [
-                f"result outcome={result.outcome_status.value}"
-                f" created={result.created_resource_ids!r} message={result.message!r}"
-                f" commit_attempted={result.commit_attempted}"
-            ] + self.authoritative_lines(result.authoritative_result)
+                (
+                    f"result outcome={result.outcome_status.value}"
+                    f" created={result.created_resource_ids!r} message={result.message!r}"
+                    f" commit_attempted={result.commit_attempted}"
+                ),
+                *self.authoritative_lines(result.authoritative_result),
+            ]
         else:
             lines = [f"result={result!r}"]
         lines += [
@@ -4185,8 +4216,10 @@ class _Harness:
         """The queued request, then (after running its work) everything the work did."""
         request, execute, _callback = self.provider.requests[-1]
         text = [
-            f"request {request.mutation_type.value} surface={request.owning_surface}"
-            f" bid={request.bid_uid} page={request.page_uid!r}",
+            (
+                f"request {request.mutation_type.value} surface={request.owning_surface}"
+                f" bid={request.bid_uid} page={request.page_uid!r}"
+            ),
             "resources " + ",".join(self.resource_text(r) for r in request.resources),
             "dependencies "
             + ",".join(self.resource_text(r) for r in request.dependency_resources),
@@ -5248,7 +5281,10 @@ def _plan_local_rows(d=_Harness.DATABASE):
 def _plan_queue_rows(d=_Harness.DATABASE):
     """(label, scripted use-case results, submit(service, callback), harness setup)."""
     pin = ResourceRef("condition", "10", 7)
-    guard = lambda harness: setattr(harness.tokens, "guard", True)
+
+    def guard(harness):
+        return setattr(harness.tokens, "guard", True)
+
     return (
         (
             "placement",
@@ -5439,7 +5475,11 @@ def _plan_queue_rows(d=_Harness.DATABASE):
             "page overlay_placement",
             {},
             lambda s, cb: s.queue_page_settings(
-                d, "7", "overlay_placement", [["20", [1, 2, 3, 4], 0.25, True, 0.01]], cb
+                d,
+                "7",
+                "overlay_placement",
+                [["20", [1, 2, 3, 4], 0.25, True, 0.01]],
+                cb,
             ),
             None,
         ),
@@ -8012,8 +8052,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7,bid:8@8'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_bids|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids|locked": (
         "True | "
@@ -8044,8 +8083,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_bids without refresh|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids without refresh|locked": (
         "True | "
@@ -8073,33 +8111,32 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_bids empty|failure": ("no use case is reached"),
     "delete_bids empty|denied": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|locked": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|conflict": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|unknown": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|reload_failed": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|other_database": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_bids empty|equivalent_path": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|failure": (
         "False | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,projects_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|locked": (
         "True | "
@@ -8162,8 +8199,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['project:3@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "rename_project|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "rename_project|locked": (
         "True | "
@@ -8194,12 +8230,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "move_bids|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids|conflict": (
         "False | "
@@ -8226,12 +8260,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|conflict": (
         "False | "
@@ -8386,12 +8418,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions|conflict": (
         "False | "
@@ -8450,12 +8480,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['condition_folder:f1@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "rename_condition_folder|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "rename_condition_folder|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "rename_condition_folder|conflict": (
         "False | "
@@ -8514,7 +8542,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:8@8'] records=0 values=[{}] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid|locked": (
         "{'c1': 'c9', 'c2': 'c10'} | "
@@ -8545,12 +8573,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions|conflict": (
         "False | "
@@ -8577,12 +8603,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "set_takeoff_curve|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoff_curve|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoff_curve|conflict": (
         "False | "
@@ -8609,12 +8633,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions|conflict": (
         "False | "
@@ -8641,12 +8663,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations|conflict": (
         "False | "
@@ -8673,12 +8693,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties|conflict": (
         "False | "
@@ -8705,12 +8723,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area|conflict": (
         "False | "
@@ -8737,12 +8753,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative|conflict": (
         "False | "
@@ -8769,12 +8783,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:31@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs|conflict": (
         "False | "
@@ -8801,12 +8813,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_scale|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scale|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scale|conflict": (
         "False | "
@@ -8833,12 +8843,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_name|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_name|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_name|conflict": (
         "False | "
@@ -8865,12 +8873,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=2 requests=['page:20@7,page:21@7'] records=0 values=[(False, False)] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales|conflict": (
         "False | "
@@ -8897,12 +8903,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode|conflict": (
         "False | "
@@ -8929,12 +8933,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode without refresh|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode without refresh|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_show_mode without refresh|conflict": (
         "False | "
@@ -8961,12 +8963,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|conflict": (
         "False | "
@@ -9121,12 +9121,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_invert|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_invert|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_invert|conflict": (
         "False | "
@@ -9153,12 +9151,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_bitonal|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_bitonal|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_bitonal|conflict": (
         "False | "
@@ -9185,12 +9181,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7,page:21@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|conflict": (
         "False | "
@@ -9217,12 +9211,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_area|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_area|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_area|conflict": (
         "False | "
@@ -9249,12 +9241,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layer:40@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_layer_show|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_layer_show|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_layer_show|conflict": (
         "False | "
@@ -9345,12 +9335,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layer:40@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_layer|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layer|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layer|conflict": (
         "False | "
@@ -9441,12 +9429,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layers_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show|conflict": (
         "False | "
@@ -9473,8 +9459,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_all_default_layers_show|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_default_layers_show|locked": (
         "True | "
@@ -9505,12 +9490,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layers_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "swap_layer_sequence|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "swap_layer_sequence|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "swap_layer_sequence|conflict": (
         "False | "
@@ -9537,8 +9520,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "swap_default_layer_sequence|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "swap_default_layer_sequence|locked": (
         "True | "
@@ -9569,12 +9551,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layer:40@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_layer_name|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_layer_name|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_layer_name|conflict": (
         "False | "
@@ -9601,8 +9581,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_name|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_name|locked": (
         "True | "
@@ -9633,8 +9612,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['default_layers_collection:database@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_show|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_default_layer_show|locked": (
         "True | "
@@ -9661,68 +9639,62 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['default_layers_collection:database@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_view_state|failure": (
-        "False | "
-        "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|denied": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|conflict": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|unknown": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|reload_failed": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|other_database": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_view_state|equivalent_path": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|failure": (
-        "False | "
-        "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|denied": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|conflict": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|unknown": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|reload_failed": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|other_database": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|equivalent_path": (
-        "True | " "calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_cover_sheet|failure": (
         "False | "
         "calls=1 requests=['cover_sheet:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_cover_sheet|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_cover_sheet|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_cover_sheet|conflict": (
         "False | "
@@ -9749,12 +9721,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7,page:21@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_pages|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages|conflict": (
         "False | "
@@ -9781,8 +9751,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_bid_job_status|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_bid_job_status|locked": (
         "True | "
@@ -9813,7 +9782,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['job_statuses_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|locked": (
         "{'n': '5'} | "
@@ -9876,7 +9845,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['pay_classes_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes|locked": (
         "{'n': '7'} | "
@@ -9904,32 +9873,32 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_job_statuses unchanged|failure": ("no use case is reached"),
     "save_job_statuses unchanged|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|locked": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|conflict": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|unknown": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|reload_failed": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|other_database": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|equivalent_path": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_project|failure": (
         "None | "
         "calls=1 requests=['projects_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_project|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_project|locked": (
         "'9' | "
@@ -9960,7 +9929,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['project_bids:3@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "create_bid|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_bid|locked": (
         "'13' | "
@@ -9991,7 +9960,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid|locked": (
         "'12' | "
@@ -10022,10 +9991,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layers_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "insert_layer|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_layer|locked": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_layer|conflict": (
         "None | "
@@ -10052,10 +10021,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions|denied": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions|locked": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions|conflict": (
         "[] | "
@@ -10082,10 +10051,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoffs_collection:7@7'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs|denied": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs|locked": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs|conflict": (
         "[] | "
@@ -10173,99 +10142,98 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "insert_takeoffs empty|failure": ("no use case is reached"),
     "insert_takeoffs empty|denied": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|locked": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|conflict": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|unknown": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|reload_failed": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|other_database": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "insert_takeoffs empty|equivalent_path": (
-        "[] | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "[] | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|failure": ("no use case is reached"),
     "delete_projects empty|denied": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|locked": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|conflict": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|unknown": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|reload_failed": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|other_database": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|equivalent_path": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|failure": ("no use case is reached"),
     "move_bids empty|denied": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|locked": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|conflict": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|unknown": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|reload_failed": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|other_database": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|equivalent_path": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|failure": ("no use case is reached"),
     "delete_conditions empty|denied": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|locked": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|conflict": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|unknown": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|reload_failed": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|other_database": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions empty|equivalent_path": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions without bid|failure": (
         "False | "
         "calls=1 requests=['conditions_collection:unknown@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions without bid|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions without bid|locked": (
         "True | "
@@ -10293,315 +10261,245 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "renumber_conditions empty|failure": ("no use case is reached"),
     "renumber_conditions empty|denied": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|locked": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|conflict": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|unknown": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|reload_failed": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|other_database": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "renumber_conditions empty|equivalent_path": (
-        "True | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|failure": ("no use case is reached"),
     "save_takeoff_positions empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_positions empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|failure": ("no use case is reached"),
     "save_takeoff_rotations empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_rotations empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|failure": ("no use case is reached"),
     "save_takeoff_text_properties empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoff_text_properties empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|failure": ("no use case is reached"),
     "save_takeoffs_area empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_area empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|failure": ("no use case is reached"),
     "set_takeoffs_negative empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "set_takeoffs_negative empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|failure": ("no use case is reached"),
     "delete_takeoffs empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_takeoffs empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|failure": ("no use case is reached"),
     "save_takeoffs_condition empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|failure": ("no use case is reached"),
     "save_page_scales empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_scales empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|failure": ("no use case is reached"),
     "save_page_image_adjustments empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|failure": ("no use case is reached"),
     "delete_pages empty|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|conflict": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|unknown": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|reload_failed": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|equivalent_path": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_layers empty|failure": ("no use case is reached"),
     "delete_layers empty|denied": (
@@ -10666,12 +10564,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['layers_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show without layer uids|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show without layer uids|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "update_all_layers_show without layer uids|conflict": (
         "False | "
@@ -10794,12 +10690,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_condition_folders|conflict": (
         "False | "
@@ -10980,7 +10874,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['condition_types_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_condition_types|locked": (
         "{'n': '11'} | "
@@ -11171,10 +11065,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['areas_collection:7@7'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas|denied": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas|locked": (
-        "None | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_areas|conflict": (
         "None | "
@@ -11262,8 +11156,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['employees_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_employees|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_employees|locked": (
         "True | "
@@ -11291,37 +11184,35 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_pay_classes unchanged|failure": ("no use case is reached"),
     "save_pay_classes unchanged|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|locked": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|conflict": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|unknown": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|reload_failed": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|other_database": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|equivalent_path": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|failure": (
         "False | "
         "calls=1 requests=['takeoff:30@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|conflict": (
         "False | "
@@ -11336,8 +11227,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7'] records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "save_takeoffs_condition|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|equivalent_path": (
         "True | "
@@ -11348,12 +11238,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:32@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition without refresh|denied": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition without refresh|locked": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition without refresh|conflict": (
         "False | "
@@ -11368,8 +11256,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['takeoff:30@7,takeoff:32@7'] records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition without refresh|other_database": (
-        "False | "
-        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition without refresh|equivalent_path": (
         "True | "
@@ -11380,10 +11267,10 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:7@7'] records=0 values=[{}] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid into the active bid|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid into the active bid|locked": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid into the active bid|conflict": (
         "{} | "
@@ -11410,7 +11297,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:8@8'] records=0 values=[{}] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid without refresh|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid without refresh|locked": (
         "{'c1': 'c9'} | "
@@ -11441,7 +11328,7 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['conditions_collection:8@8'] records=0 values=[{}] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid empty map|denied": (
-        "{} | " "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "duplicate_conditions_to_bid empty map|locked": (
         "{} | "
@@ -13507,7 +13394,7 @@ class ProjectWriteImportContractTests(unittest.TestCase):
                     "database",
                     "9",
                     _import_payload(),
-                    lambda _r: value,
+                    lambda _r, *, value=value: value,
                     lambda _r: None,
                 )
                 _request, execute, _callback = harness.provider.requests[0]
@@ -13574,8 +13461,9 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
             "save_annotation_text_properties",
             "save_annotation_styles",
         ):
-            with self.subTest(missing=name), self.assertRaisesRegex(
-                ValueError, "annotation write use cases"
+            with (
+                self.subTest(missing=name),
+                self.assertRaisesRegex(ValueError, "annotation write use cases"),
             ):
                 ProjectWriteService(**{**arguments, name: None})
         ProjectWriteService(**arguments)
@@ -13659,7 +13547,9 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                     ["10", "", "10"],
                     fields,
                     operations,
-                    on_projected=lambda: projected.append("projected"),
+                    on_projected=lambda *, projected=projected: projected.append(
+                        "projected"
+                    ),
                 )
                 self.assertIs(result, True)
                 self.assertEqual(reads, [(database, "7")] if in_place else [])
@@ -13714,7 +13604,9 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                 if setup.get("swap_owner"):
                     reader = harness.service._condition_family_reader
 
-                    def read_then_replace_owner(database_id, bid_uid):
+                    def read_then_replace_owner(
+                        database_id, bid_uid, *, harness=harness, reader=reader
+                    ):
                         harness.data.bid = SimpleNamespace(uid="7")
                         return reader(database_id, bid_uid)
 
@@ -13730,7 +13622,9 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                         ["10"],
                         ["name"],
                         [ChangeOperation.UPDATE],
-                        on_projected=lambda: projected.append("projected"),
+                        on_projected=lambda *, projected=projected: projected.append(
+                            "projected"
+                        ),
                     ),
                     True,
                 )
@@ -13745,7 +13639,7 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
     def test_condition_family_refresh_failures_return_false_without_events(self):
         database = _Harness.DATABASE
         # reader raising: logged with its traceback, no reload, no event, no callback
-        harness, reads, _replacements = self._condition_family_harness(
+        harness, _reads, _replacements = self._condition_family_harness(
             reader=lambda _d, _b: (_ for _ in ()).throw(OSError("read failed"))
         )
         projected = []
@@ -13782,7 +13676,7 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                         ["10"],
                         fields,
                         operations,
-                        on_projected=lambda: projected.append(1),
+                        on_projected=lambda *, projected=projected: projected.append(1),
                     ),
                     False,
                 )
@@ -13847,10 +13741,10 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
             harness.data.bid_ref = BidRef(database, "9")
 
         def condition_missing(harness):
-            harness.data.get_bid_conditions = lambda: {}
+            harness.data.get_bid_conditions = dict
 
         def folder_missing(harness):
-            harness.data.get_bid_condition_folders = lambda: {}
+            harness.data.get_bid_condition_folders = dict
 
         def bid_missing_after_reload(harness):
             harness.service._reload_database = lambda path: (
@@ -14327,7 +14221,7 @@ class ActiveBidGuardCompositePlanCommandTests(unittest.TestCase):
     unchanged, decisions H3 and P2 later made them refuse a locked active Bid at queue
     time (see LayerAreaLockedBidParityTests and PageSettingPlanLockedBidParityTests)."""
 
-    LEGACY_EQUIVALENTS = {
+    LEGACY_EQUIVALENTS: ClassVar[dict] = {
         "delete_local": "delete_takeoffs",
         "geometry_local": "save_takeoff_positions",
         "paste_local": "insert_takeoffs_result without refresh",
@@ -14532,14 +14426,11 @@ class ConditionFolderLockedBidParityTests(unittest.TestCase):
                 (True, None),
                 (False, COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED),
                 lambda s, d, b, cb: s.queue_conditions_update(
-                    d,
-                    b,
-                    ["c1"],
-                    {"folder_uid": "f1", "cdn_type_uid": "3"},
-                    cb,
+                    d, b, ["c1"], {"folder_uid": "f1", "cdn_type_uid": "3"}, cb
                 ),
             ),
-        ) + self._condition_operations()
+            *self._condition_operations(),
+        )
 
     # Decision G3: the same table for every other Condition command. Each Access twin
     # consults the guard unconditionally (whatever the Condition, folder or fields), so
@@ -15139,8 +15030,10 @@ class LayerAreaLockedBidParityTests(unittest.TestCase):
                 self.assertEqual(
                     logs.output,
                     [
-                        "WARNING:test.project_write_harness:Queued page setting "
-                        f"{kind} for {resource_uid} blocked: the active bid is locked"
+                        (
+                            "WARNING:test.project_write_harness:Queued page setting "
+                            f"{kind} for {resource_uid} blocked: the active bid is locked"
+                        )
                     ],
                 )
             with self.subTest(kind=kind, locked=False):
@@ -15190,16 +15083,16 @@ class ProjectTreeCommandsLockedBidGuardTests(unittest.TestCase):
             "delete_projects of the active Bid's project": lambda: (
                 service.delete_projects(database, ["3"])
             ),
-            "delete_projects of another project": lambda: (
-                service.delete_projects(database, ["4"])
+            "delete_projects of another project": lambda: service.delete_projects(
+                database, ["4"]
             ),
             "create_project": lambda: service.create_project(database, "New"),
             "rename_project": lambda: service.rename_project(database, "3", "New"),
-            "move_bids of the active Bid": lambda: (
-                service.move_bids(database, ["7"], "4", "3")
+            "move_bids of the active Bid": lambda: service.move_bids(
+                database, ["7"], "4", "3"
             ),
-            "move_bids of another Bid": lambda: (
-                service.move_bids(database, ["8"], "4", "3")
+            "move_bids of another Bid": lambda: service.move_bids(
+                database, ["8"], "4", "3"
             ),
             "duplicate_bid": lambda: service.duplicate_bid(database, "7"),
             "create_bid": lambda: service.create_bid(database, "3", {"name": "n"}),
@@ -15207,7 +15100,7 @@ class ProjectTreeCommandsLockedBidGuardTests(unittest.TestCase):
 
     # Access commands the guard rejects on a locked active Bid; every other row reaches
     # its use case exactly as when unlocked.
-    _ACCESS_REJECTED = {
+    _ACCESS_REJECTED: ClassVar[set] = {
         "delete_projects of the active Bid's project",
         "move_bids of the active Bid",
     }
@@ -15227,7 +15120,7 @@ class ProjectTreeCommandsLockedBidGuardTests(unittest.TestCase):
                         self.assertEqual(len(harness.calls), 1)
 
     # Decision Q1 (changes the P4 pin): SQL now refuses the same two commands as Access.
-    _SQL_REJECTED = {"queue_bids_move", "queue_projects_delete"}
+    _SQL_REJECTED: ClassVar[set] = {"queue_bids_move", "queue_projects_delete"}
 
     def test_sql_tree_commands_gate_only_move_and_project_delete_on_a_locked_active_bid(
         self,
@@ -15287,7 +15180,7 @@ class ProjectTreeActiveBidMoveParityTests(unittest.TestCase):
     DATABASE = _Harness.DATABASE
     # situation -> (lock the active Bid?, database of the active Bid, Bid uid used by
     # the move/trash/restore commands, project uid used by delete_projects)
-    _SITUATIONS = {
+    _SITUATIONS: ClassVar[dict] = {
         "target is the locked active Bid": (True, "C:/jobs/test.mdb", "7", "3"),
         "unlocked control": (False, "C:/jobs/test.mdb", "7", "3"),
         "locked Bid in another database": (True, "C:/jobs/other.mdb", "7", "3"),
@@ -15298,7 +15191,7 @@ class ProjectTreeActiveBidMoveParityTests(unittest.TestCase):
             "4",
         ),
     }
-    _REFUSED = {"target is the locked active Bid"}
+    _REFUSED: ClassVar[set] = {"target is the locked active Bid"}
 
     def _harness(self, *, sql, locked, active_database):
         harness = _Harness(sql=sql)
@@ -15592,7 +15485,9 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
     def _plan_operations(self):
         row = self._row
         committed, rejected = "committed", "rejected"
-        guard = lambda harness: setattr(harness.tokens, "guard", True)
+
+        def guard(harness):
+            return setattr(harness.tokens, "guard", True)
 
         def properties(kind, updates):
             return row(
@@ -15882,8 +15777,10 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
                 self.assertEqual(
                     logs.output,
                     [
-                        "WARNING:test.project_write_harness:Queued page setting "
-                        f"{kind} for 20 blocked: the active bid is locked"
+                        (
+                            "WARNING:test.project_write_harness:Queued page setting "
+                            f"{kind} for 20 blocked: the active bid is locked"
+                        )
                     ],
                 )
             with self.subTest(kind=kind, locked=False):
@@ -15928,7 +15825,7 @@ class CoverSheetPagesDeleteLockedBidParityTests(unittest.TestCase):
     whole request when any of them is the locked active Bid."""
 
     OTHER = _ALTERNATE_DATABASES["other_database"]
-    COVER_UPDATES = {
+    COVER_UPDATES: ClassVar[dict] = {
         "job_name": "N",
         "deleted_page_uids": ["20"],
         "pages": [{"uid": "21", "name": "P"}, {"uid": None, "name": "New"}],
@@ -16128,7 +16025,7 @@ class CoverSheetPagesDeleteLockedBidParityTests(unittest.TestCase):
                 harness.data.locked = kwargs.get("locked", True)
                 lookups = []
                 harness.data.find_owning_bid_uid_for_page = (
-                    lambda *args: lookups.append(args)
+                    lambda *args, lookups=lookups: lookups.append(args)
                 )
                 harness.service.queue_pages_delete(
                     kwargs.get("database", _Harness.DATABASE),
@@ -16169,30 +16066,10 @@ class CoverSheetPagesDeleteLockedBidParityTests(unittest.TestCase):
             self._assert_sql_queued_and_committed(harness, outcome, callbacks)
 
     def test_an_empty_pages_request_is_still_a_value_error_on_a_locked_bid(self):
-        harness, outcome, callbacks = self._delete({}, "7", ["", ""])
+        harness, outcome, _callbacks = self._delete({}, "7", ["", ""])
         self.assertIsInstance(outcome, ValueError)
         self.assertNotIsInstance(outcome, ActiveBidLockedError)
         self.assertEqual(harness.provider.requests, [])
-
-
-import inspect  # noqa: E402
-from pathlib import Path  # noqa: E402
-from ost_visualizer.application.dtos.collaboration_dtos import (  # noqa: E402
-    MutationRejectionReason as _B2MutationRejectionReason,
-)
-from ost_visualizer.application.services.base_write_service import (  # noqa: E402
-    DatabaseMutationWriteService as _B1DatabaseMutationWriteService,
-)
-from ost_visualizer.infrastructure.sql.errors import (  # noqa: E402
-    SqlInfrastructureError as _B1SqlInfrastructureError,
-)
-from ost_visualizer.infrastructure.sql.writer import (  # noqa: E402
-    SqlProjectWriter as _B1SqlProjectWriter,
-)
-from tests.helpers.sql.strict_sql_fakes import (
-    BidLockState as _B1BidLockState,
-)  # noqa: E402
-from tests.paths import REPO_ROOT as _B1_REPO_ROOT  # noqa: E402
 
 
 def _bid_lock_queue_rows():
@@ -17295,13 +17172,13 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
 
     @staticmethod
     def _spec(parent_uid=None, **overrides):
-        values = dict(
-            condition_uid="10",
-            page_uid="20",
-            area_uid="0",
-            position=[0.0, 0.0],
-            parent_uid=parent_uid,
-        )
+        values = {
+            "condition_uid": "10",
+            "page_uid": "20",
+            "area_uid": "0",
+            "position": [0.0, 0.0],
+            "parent_uid": parent_uid,
+        }
         values.update(overrides)
         return InsertTakeoffSpec(**values)
 
@@ -17684,7 +17561,10 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
             (
                 "overlay_placement",
                 "save_page_overlay_placement",
-                [["20", [1, 2, 3, 4], 0.1, False, 0.0], ["21", [1, 2, 3, 4], 0.1, False, 0.0]],
+                [
+                    ["20", [1, 2, 3, 4], 0.1, False, 0.0],
+                    ["21", [1, 2, 3, 4], 0.1, False, 0.0],
+                ],
             ),
             ("invert", "save_page_invert", [["20", 1], ["21", 0]]),
             ("bitonal", "save_page_bitonal", [["20", 1], ["21", 0]]),
@@ -17772,11 +17652,11 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
             ("more sources than specs", ("a", "b"), (None,)),
             ("duplicate sources", ("a", "a"), (None, None)),
         ):
-            with self.subTest(case=label):
-                with self.assertRaisesRegex(
-                    ValueError, "one unique source UID per takeoff"
-                ):
-                    self._hierarchy(sources, parents)
+            with (
+                self.subTest(case=label),
+                self.assertRaisesRegex(ValueError, "one unique source UID per takeoff"),
+            ):
+                self._hierarchy(sources, parents)
         mapping, batches = self._hierarchy(("a", "b"), (None, None))
         self.assertEqual(
             (mapping, batches), ({"a": "n1_0", "b": "n1_1"}, [[None, None]])
@@ -18059,7 +17939,7 @@ class ProjectWriteQueuedSaveSweepTests(unittest.TestCase):
         self.assertEqual(
             baseline,
             {
-                **{resource: b"\x01" * 8 for resource in guarded},
+                **dict.fromkeys(guarded, b"\x01" * 8),
                 ResourceRef("conditions_collection", "7", 7): b"\x02" * 8,
             },
         )
@@ -18540,18 +18420,18 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
 
     @staticmethod
     def write_plan(**overrides):
-        options = dict(
-            folder_name="AI folder",
-            existing_folder_uid=None,
-            conditions=(("k1", CreateConditionSpec(name="Slab")),),
-            takeoffs=(
+        options = {
+            "folder_name": "AI folder",
+            "existing_folder_uid": None,
+            "conditions": (("k1", CreateConditionSpec(name="Slab")),),
+            "takeoffs": (
                 AiTakeoffWrite(
                     "k1", "20", (0.0, 0.0, 1.0, 1.0), holes=((0.2, 0.2, 0.4, 0.4),)
                 ),
                 AiTakeoffWrite("11", "21", (2.0, 2.0, 3.0, 3.0), area_uid="5"),
             ),
-            existing_condition_uids=("11",),
-        )
+            "existing_condition_uids": ("11",),
+        }
         options.update(overrides)
         return AiChangesetWritePlan(**options)
 
@@ -18575,7 +18455,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
     def records(self, harness):
         return harness.record_lines()
 
-    # -- apply (local)
+    # -- apply, local
     def test_a_local_apply_writes_every_object_and_records_each_change(self):
         harness = _Harness(self.results(), sql=False)
         commit = harness.service.execute_ai_changeset_local(
@@ -18849,7 +18729,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
         commit = harness.service.execute_ai_changeset_local(self.DB, "7", plan)
         self.assertEqual(commit.result.takeoff_uids, ("100", "101"))
 
-    # -- locks, outcomes and routing (local)
+    # -- locks, outcomes and routing, local
     def test_a_locked_active_bid_blocks_every_local_ai_command_before_any_write(self):
         undo = AiChangesetUndoPlan(("100",), ("91",), "90")
         scale = AiScaleUndoPlan("20", 2.0, 3.0, (("30", (1.0, 2.0, 3.0, 4.0)),))
@@ -18896,27 +18776,27 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
         cases = (
             (
                 "bid lock",
-                dict(
-                    status=MutationOutcomeStatus.REJECTED,
-                    rejection_reason=MutationRejectionReason.BID_LOCKED,
-                ),
+                {
+                    "status": MutationOutcomeStatus.REJECTED,
+                    "rejection_reason": MutationRejectionReason.BID_LOCKED,
+                },
                 AiChangesetCommit(False, None, "The bid is locked.", True, False),
             ),
             (
                 "plain rejection",
-                dict(status=MutationOutcomeStatus.REJECTED),
+                {"status": MutationOutcomeStatus.REJECTED},
                 AiChangesetCommit(
                     False, None, "The database rejected the change.", False, False
                 ),
             ),
             (
                 "conflict",
-                dict(status=MutationOutcomeStatus.CONFLICT, conflict=conflict),
+                {"status": MutationOutcomeStatus.CONFLICT, "conflict": conflict},
                 AiChangesetCommit(False, None, conflict.reason, False, True),
             ),
             (
                 "unknown commit",
-                dict(status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN),
+                {"status": MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN},
                 AiChangesetCommit(
                     False, None, "The database rejected the change.", False, False
                 ),
@@ -18952,7 +18832,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
                     command(harness.service)
                 self.assertEqual((harness.calls, harness.executor.requests), ([], []))
 
-    # -- undo (local)
+    # -- undo, local
     def test_a_local_undo_removes_takeoffs_conditions_and_folder_in_order(self):
         harness = _Harness({}, sql=False)
         plan = AiChangesetUndoPlan(("100", "101"), ("91",), "90")
@@ -19065,7 +18945,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
                 )
                 self.assertEqual(harness.reloads, [])
 
-    # -- scale undo (local)
+    # -- scale undo, local
     def test_a_local_scale_undo_restores_the_scale_and_positions(self):
         harness = _Harness({}, sql=False)
         plan = AiScaleUndoPlan(
@@ -19108,7 +18988,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
             ["page:20@7", "takeoff:30@7", "takeoff:31@7"],
         )
         self.assertEqual(harness.reloads, [self.DB])
-        (event, payload) = harness.events.published[0]
+        (_event, payload) = harness.events.published[0]
         self.assertEqual(payload["page_scale_uids"], ("20",))
 
     def test_a_scale_undo_without_positions_does_not_write_positions(self):
@@ -19143,7 +19023,7 @@ class ProjectWriteAiChangesetContractTests(unittest.TestCase):
                 self.assertEqual([call[0] for call in harness.calls], calls)
                 self.assertEqual(harness.reloads, [])
 
-    # -- queued (SQL)
+    # -- queued, SQL
     def test_a_queued_apply_submits_the_plan_and_projects_the_authoritative_result(
         self,
     ):

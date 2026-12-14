@@ -1,4 +1,3 @@
-from typing import List, Optional, Tuple
 from ...domain.entities.file_state import normalize_path
 from ..dtos.collaboration_dtos import (
     ChangeOperation,
@@ -41,7 +40,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         reload_database=None,
         event_bus=None,
         logger=None,
-        bid_write_guard: Optional[ActiveBidWriteGuard] = None,
+        bid_write_guard: ActiveBidWriteGuard | None = None,
         project_data_service=None,
     ) -> None:
         if bid_write_guard is None:
@@ -71,7 +70,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         self._delete_annotations = delete_annotations
         self._project_data = project_data_service
 
-    def _bid_uid(self, db_path: str) -> Optional[int]:
+    def _bid_uid(self, db_path: str) -> int | None:
         bid_ref = self._project_data.get_current_bid_ref()
         if bid_ref is None or normalize_path(bid_ref.file_path) != normalize_path(
             db_path
@@ -112,7 +111,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
     def save_annotation_positions(
         self,
         db_path: str,
-        positions: List[Tuple[str, str, List[float]]],
+        positions: list[tuple[str, str, list[float]]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -129,7 +128,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
     def save_annotation_text_properties(
         self,
         db_path: str,
-        updates: List[Tuple[str, str, dict]],
+        updates: list[tuple[str, str, dict]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -146,7 +145,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
     def save_annotation_styles(
         self,
         db_path: str,
-        updates: List[Tuple[str, str, dict]],
+        updates: list[tuple[str, str, dict]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -164,10 +163,10 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         bid_uid: str,
-        specs: List[InsertAnnotationSpec],
-        ref_remap: Optional[PasteRefRemap] = None,
+        specs: list[InsertAnnotationSpec],
+        ref_remap: PasteRefRemap | None = None,
         publish_database_refreshed_after_write: bool = True,
-    ) -> List[str]:
+    ) -> list[str]:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return []
         collection = ResourceRef("annotations_collection", bid_uid, int(bid_uid))
@@ -176,7 +175,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
             new_uids = self._insert_annotations.execute(
                 db_path, bid_uid, specs, ref_remap=ref_remap
             )
-            for spec, new_uid in zip(specs, new_uids):
+            for spec, new_uid in zip(specs, new_uids, strict=False):
                 recorder.record(
                     ResourceRef(
                         "annotation",
@@ -197,7 +196,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
     def delete_annotations(
         self,
         db_path: str,
-        annotations: List[Tuple[str, str]],
+        annotations: list[tuple[str, str]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):

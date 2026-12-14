@@ -1,8 +1,9 @@
-from ..dtos.plan_items_paste import prepare_plan_items_paste_payload
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
+from typing import TYPE_CHECKING
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_NAMED_VIEW,
@@ -17,6 +18,91 @@ from ...domain.services.elevation import parse_elevation
 from ...domain.services.takeoff_domain_service import (
     expand_takeoff_uids_with_descendants,
     takeoffs_can_reassign_to_condition,
+)
+from ...shared.texts import (
+    PROJECT_WRITE_SERVICE_LOG_COULD_NOT_READ_THE_STORED_CONDITION,
+    PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE,
+    PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED,
+    PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
+    PROJECT_WRITE_SERVICE_MESSAGE_AN_AI_CONDITION_COULD_NOT_BE,
+    PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION,
+    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI,
+    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
+    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_2,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITIONS_COULD_NOT_BE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFF_INSERTION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFFS_COULD_NOT_BE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_POSITION_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_RETURNED_AN,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_CREATION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_DUPLICATION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_JOB_STATUS_UPDATE_WAS,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_MOVE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_WAS,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_DUPLICATE_RETURNED_AN_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_INSERTION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_RENAME_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_INSERTION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_REORDER_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_RETURNED_AN,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_COULD_NOT_BE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_COVER_SHEET_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_DELETION,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_PASTE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_CHANGE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_GEOMETRY_UPDATE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PAGE_SETTING,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROJECT_UPDATE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROPERTY_UPDATE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_CREATION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DELETION_COMMITTED_BUT_THE_LOCAL,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DUPLICATED_BID_ASSIGNMENT_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DUPLICATED_CONDITION_TARGET_UPDATE_WAS,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_GEOMETRY_UPDATE_COMMITTED_BUT_THE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_INSERTION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_RENAME_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_REORDER_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_RETURNED_AN,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_COMMITTED_BUT_THE_LOCAL,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_CONTAINS_A_TAKEOFF_PARENT,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_DID_NOT_CREATE_EVERY,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_REQUIRES_ONE_UNIQUE_SOURCE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_ANNOTATION,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_AUTHORITATIVE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_NAMED,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_TAKEOFF,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PLAN_PROPERTY_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PREVIOUS_PAGE_SCALE_COULD_NOT,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PREVIOUS_TAKEOFF_POSITIONS_COULD_NOT,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_CREATION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_RENAME_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_UPDATE_COMMITTED_BUT_THE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_DELETION_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_INSERTION_RETURNED_AN_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE,
 )
 from ..dtos.active_bid_locked_error import ActiveBidLockedError
 from ..dtos.ai_changeset_write_dtos import (
@@ -65,14 +151,15 @@ from ..dtos.create_condition_spec_dto import (
     InvalidConditionSpecError,
 )
 from ..dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ..dtos.page_write_errors import PAGE_DELETE_WOULD_LEAVE_NO_PAGE
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
+from ..dtos.plan_items_paste import prepare_plan_items_paste_payload
 from ..dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
 from ..dtos.write_reload_result import WriteReloadResult
-from ..dtos.page_write_errors import PAGE_DELETE_WOULD_LEAVE_NO_PAGE
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import IDatabaseMutationExecutor
 from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
@@ -132,11 +219,11 @@ from ..use_cases.project.save_page_name_use_case import SavePageNameUseCase
 from ..use_cases.project.save_page_overlay_image_use_case import (
     SavePageOverlayImageUseCase,
 )
-from ..use_cases.project.save_page_overlay_rect_use_case import (
-    SavePageOverlayRectUseCase,
-)
 from ..use_cases.project.save_page_overlay_placement_use_case import (
     SavePageOverlayPlacementUseCase,
+)
+from ..use_cases.project.save_page_overlay_rect_use_case import (
+    SavePageOverlayRectUseCase,
 )
 from ..use_cases.project.save_page_scale_use_case import SavePageScaleUseCase
 from ..use_cases.project.save_page_show_mode_use_case import SavePageShowModeUseCase
@@ -172,91 +259,6 @@ from .active_bid_write_guard import ActiveBidWriteGuard
 from .base_write_service import DatabaseMutationWriteService
 from .database_capability_service import DatabaseCapabilityService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
-from ...shared.texts import (
-    PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_COULD_NOT_BE,
-    PROJECT_WRITE_SERVICE_LOG_COULD_NOT_READ_THE_STORED_CONDITION,
-    PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE,
-    PROJECT_WRITE_SERVICE_MESSAGE_AN_AI_CONDITION_COULD_NOT_BE,
-    PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED,
-    PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
-    PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDI,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_DUPLICATING_AND,
-    PROJECT_WRITE_SERVICE_MESSAGE_REFRESH_THE_BID_BEFORE_EDITING_TAKEOFF,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITIONS_COULD_NOT_BE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_2,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFFS_COULD_NOT_BE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFF_INSERTION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_POSITION_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_RETURNED_AN,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_CREATION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_DUPLICATION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_JOB_STATUS_UPDATE_WAS,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_MOVE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_WAS,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_DUPLICATE_RETURNED_AN_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_INSERTION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_FOLDER_RENAME_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_INSERTION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_REORDER_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_RETURNED_AN,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_COVER_SHEET_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_DELETION,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_PASTE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_CHANGE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_GEOMETRY_UPDATE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PAGE_SETTING,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROJECT_UPDATE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROPERTY_UPDATE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_CREATION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DEFAULT_LAYER_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DELETION_COMMITTED_BUT_THE_LOCAL,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DUPLICATED_BID_ASSIGNMENT_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_DUPLICATED_CONDITION_TARGET_UPDATE_WAS,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_GEOMETRY_UPDATE_COMMITTED_BUT_THE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_INSERTION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_RENAME_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_REORDER_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_RETURNED_AN,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_COMMITTED_BUT_THE_LOCAL,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_CONTAINS_A_TAKEOFF_PARENT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_DID_NOT_CREATE_EVERY,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_REQUIRES_ONE_UNIQUE_SOURCE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_ANNOTATION,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_AUTHORITATIVE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_NAMED,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_TAKEOFF,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PLAN_PROPERTY_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PREVIOUS_PAGE_SCALE_COULD_NOT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PREVIOUS_TAKEOFF_POSITIONS_COULD_NOT,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_CREATION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_RENAME_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_UPDATE_COMMITTED_BUT_THE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_DELETION_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_INSERTION_RETURNED_AN_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE,
-    PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE,
-)
 
 if TYPE_CHECKING:
     from .sql_collaboration_coordinator import SqlCollaborationCoordinator
@@ -264,9 +266,9 @@ if TYPE_CHECKING:
 
 @dataclass
 class BatchWriteResult:
-    requested_uids: List[str] = field(default_factory=list)
-    succeeded_uids: List[str] = field(default_factory=list)
-    failed_uids: List[str] = field(default_factory=list)
+    requested_uids: list[str] = field(default_factory=list)
+    succeeded_uids: list[str] = field(default_factory=list)
+    failed_uids: list[str] = field(default_factory=list)
     reload_success: bool = True
 
     @property
@@ -293,9 +295,9 @@ class _BatchMemberRefused(Exception):
 
 @dataclass
 class DeleteValidationResult:
-    requested_uids: List[str] = field(default_factory=list)
-    blocked_uids: List[str] = field(default_factory=list)
-    failure_reason: Optional[str] = None
+    requested_uids: list[str] = field(default_factory=list)
+    blocked_uids: list[str] = field(default_factory=list)
+    failure_reason: str | None = None
 
 
 class ProjectWriteService(DatabaseMutationWriteService):
@@ -364,13 +366,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
         condition_family_reader: Callable[
             [str, str], tuple[dict[str, Condition], dict[str, BidConditionFolder]]
         ],
-        connection_manager: Optional[IMdbConnectionManager] = None,
+        connection_manager: IMdbConnectionManager | None = None,
         reload_database=None,
         event_bus=None,
         logger=None,
-        bid_write_guard: Optional[ActiveBidWriteGuard] = None,
+        bid_write_guard: ActiveBidWriteGuard | None = None,
         project_data_service=None,
-        condition_type_uids_in_use_provider: Optional[Callable[[str], set]] = None,
+        condition_type_uids_in_use_provider: Callable[[str], set] | None = None,
     ) -> None:
         if bid_write_guard is None:
             raise ValueError("ProjectWriteService requires bid_write_guard")
@@ -471,7 +473,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             self._connection_manager and self._connection_manager.is_write_blocked()
         )
 
-    def _active_bid_uid_for(self, db_path: str) -> Optional[int]:
+    def _active_bid_uid_for(self, db_path: str) -> int | None:
         bid_ref = self._project_data.get_current_bid_ref()
         if bid_ref is None or normalize_path(db_path) != normalize_path(
             bid_ref.file_path
@@ -516,7 +518,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def is_expected_deferred_write_blocked(
-        self, db_path: str, bid_uid: Optional[str] = None
+        self, db_path: str, bid_uid: str | None = None
     ) -> bool:
         if not self._database_capability_service.is_editable(db_path):
             return True
@@ -541,7 +543,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def delete_bids(
         self,
         db_path: str,
-        bid_uids: List[str],
+        bid_uids: list[str],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if not bid_uids:
@@ -559,7 +561,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path, success, publish_database_refreshed_after_write
         )
 
-    def delete_projects(self, db_path: str, project_uids: List[str]) -> bool:
+    def delete_projects(self, db_path: str, project_uids: list[str]) -> bool:
         if not project_uids:
             return True
         if self._bid_write_guard.blocks_active_locked_bid_project_delete(
@@ -603,7 +605,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
         return self._reload_after_success(db_path, success)
 
-    def create_project(self, db_path: str, name: str) -> Optional[str]:
+    def create_project(self, db_path: str, name: str) -> str | None:
         result = self.create_project_result(db_path, name)
         return str(result.value) if result.success and result.value else None
 
@@ -647,9 +649,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def move_bids(
         self,
         db_path: str,
-        bid_uids: List[str],
-        target_project_uid: Optional[str],
-        orig_project_uid: Optional[str] = None,
+        bid_uids: list[str],
+        target_project_uid: str | None,
+        orig_project_uid: str | None = None,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if not bid_uids:
@@ -685,7 +687,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def duplicate_bid(
         self, db_path: str, bid_uid: str, reload: bool = True
-    ) -> Optional[str]:
+    ) -> str | None:
         result = self.duplicate_bid_result(db_path, bid_uid, reload=reload)
         return str(result.value) if result.success and result.value else None
 
@@ -723,13 +725,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def create_bid(
-        self, db_path: str, project_uid: Optional[str], updates: dict
-    ) -> Optional[str]:
+        self, db_path: str, project_uid: str | None, updates: dict
+    ) -> str | None:
         result = self.create_bid_result(db_path, project_uid, updates)
         return str(result.value) if result.success and result.value else None
 
     def create_bid_result(
-        self, db_path: str, project_uid: Optional[str], updates: dict
+        self, db_path: str, project_uid: str | None, updates: dict
     ) -> WriteReloadResult:
         collection = ResourceRef("project_bids", project_uid or "orphan")
 
@@ -757,7 +759,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def delete_conditions(
-        self, db_path: str, bid_uid: str, condition_uids: List[str]
+        self, db_path: str, bid_uid: str, condition_uids: list[str]
     ) -> bool:
         if not condition_uids:
             return True
@@ -882,7 +884,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         db_path: str,
         bid_uid: str,
         name: str,
-        parent_uid: Optional[str] = None,
+        parent_uid: str | None = None,
     ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return WriteReloadResult(None, write_success=False, reload_success=False)
@@ -962,7 +964,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def validate_condition_folder_delete(
-        self, db_path: str, bid_uid: str, folder_uids: List[str]
+        self, db_path: str, bid_uid: str, folder_uids: list[str]
     ) -> DeleteValidationResult:
         requested = [str(uid) for uid in (folder_uids or [])]
         in_use = set(self._condition_folder_uids_in_use(requested))
@@ -981,7 +983,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def delete_condition_folders_result(
-        self, db_path: str, bid_uid: str, folder_uids: List[str]
+        self, db_path: str, bid_uid: str, folder_uids: list[str]
     ) -> WriteReloadResult:
         if not folder_uids:
             return WriteReloadResult([], write_success=True, reload_success=True)
@@ -1044,7 +1046,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             blocked_uids=validation.blocked_uids,
         )
 
-    def delete_condition_folders(self, db_path: str, folder_uids: List[str]) -> bool:
+    def delete_condition_folders(self, db_path: str, folder_uids: list[str]) -> bool:
         bid_ref = self._project_data.get_current_bid_ref()
         bid_uid = bid_ref.bid_uid if bid_ref else ""
         result = self.delete_condition_folders_result(db_path, bid_uid, folder_uids)
@@ -1065,8 +1067,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return None
 
     def _condition_folder_uids_in_use(
-        self, folder_uids: List[str], conditions=None, folders=None
-    ) -> List[str]:
+        self, folder_uids: list[str], conditions=None, folders=None
+    ) -> list[str]:
         if folders is None:
             folders = self._project_data.get_bid_condition_folders()
         if conditions is None:
@@ -1100,7 +1102,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         bid_uid: str,
         condition_uids: list,
         *,
-        reassign_takeoffs: Optional[ConditionTakeoffReassignment] = None,
+        reassign_takeoffs: ConditionTakeoffReassignment | None = None,
     ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return WriteReloadResult([], write_success=False, reload_success=False)
@@ -1165,7 +1167,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         bid_uid: str,
         source_uids: tuple[str, ...],
-        assignment: Optional[ConditionTakeoffReassignment],
+        assignment: ConditionTakeoffReassignment | None,
     ) -> tuple[tuple[ResourceRef, ...], tuple[ResourceRef, ...]]:
         if assignment is None:
             return (), ()
@@ -1192,8 +1194,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         source_uids: tuple[str, ...],
         recorder,
         *,
-        target_changes: Optional[dict] = None,
-        reassign_takeoffs: Optional[ConditionTakeoffReassignment] = None,
+        target_changes: dict | None = None,
+        reassign_takeoffs: ConditionTakeoffReassignment | None = None,
         takeoff_ownership: tuple[PlanTakeoffOwnership, ...] = (),
     ) -> tuple[str, ...]:
         takeoff_resources, _dependencies = (
@@ -1315,7 +1317,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         change_operations: list[ChangeOperation],
         *,
         invalidates_undo: bool = False,
-        on_projected: Optional[Callable[[], None]] = None,
+        on_projected: Callable[[], None] | None = None,
     ) -> bool:
         operations = set(change_operations)
         family_only = bool(operations) and operations <= {
@@ -1413,7 +1415,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def _condition_update_changed_fields(
         self,
-        condition_uids: List[str],
+        condition_uids: list[str],
         changes: dict,
     ) -> tuple[str, ...]:
         fields = {str(field) for field in changes}
@@ -1487,14 +1489,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return result
 
     def renumber_conditions(
-        self, db_path: str, bid_uid: str, ordered_condition_uids: List[str]
+        self, db_path: str, bid_uid: str, ordered_condition_uids: list[str]
     ) -> bool:
         return self.renumber_conditions_result(
             db_path, bid_uid, ordered_condition_uids
         ).success
 
     def renumber_conditions_result(
-        self, db_path: str, bid_uid: str, ordered_condition_uids: List[str]
+        self, db_path: str, bid_uid: str, ordered_condition_uids: list[str]
     ) -> WriteReloadResult:
         if not ordered_condition_uids:
             return WriteReloadResult(True, write_success=True, reload_success=True)
@@ -1538,7 +1540,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         takeoff_uid: str,
-        position: List[float],
+        position: list[float],
         curve: int,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
@@ -1563,7 +1565,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_takeoff_positions(
         self,
         db_path: str,
-        positions: List[Tuple[str, List[float]]],
+        positions: list[tuple[str, list[float]]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -1586,7 +1588,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_takeoff_rotations(
         self,
         db_path: str,
-        rotations: List[Tuple[str, float]],
+        rotations: list[tuple[str, float]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -1609,7 +1611,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_takeoff_text_properties(
         self,
         db_path: str,
-        updates: List[Tuple[str, dict]],
+        updates: list[tuple[str, dict]],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -1632,7 +1634,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_takeoffs_area(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         area_uid: str,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
@@ -1647,7 +1649,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_takeoffs_condition(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         condition_uid: str,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
@@ -1677,7 +1679,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def _can_reassign_takeoffs_condition(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         condition_uid: str,
     ) -> bool:
         bid_ref = self._project_data.get_current_bid_ref()
@@ -1717,7 +1719,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         use_case,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         target_uid: str,
         publish_database_refreshed_after_write: bool,
     ) -> bool:
@@ -1741,7 +1743,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def set_takeoffs_negative(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         is_negative: bool,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
@@ -1768,11 +1770,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         bid_uid: str,
-        takeoff_specs: List[InsertTakeoffSpec],
+        takeoff_specs: list[InsertTakeoffSpec],
         publish_database_refreshed_after_write: bool = True,
         *,
         consistency_resources: tuple[ResourceRef, ...] = (),
-    ) -> List[str]:
+    ) -> list[str]:
         result = self.insert_takeoffs_result(
             db_path,
             bid_uid,
@@ -1786,7 +1788,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         bid_uid: str,
-        takeoff_specs: List[InsertTakeoffSpec],
+        takeoff_specs: list[InsertTakeoffSpec],
         publish_database_refreshed_after_write: bool = True,
         *,
         consistency_resources: tuple[ResourceRef, ...] = (),
@@ -1826,13 +1828,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         bid_uid: str,
-        takeoff_specs: List[InsertTakeoffSpec],
+        takeoff_specs: list[InsertTakeoffSpec],
         *,
         consistency_resources: tuple[ResourceRef, ...] = (),
         publish_conflict_event: bool = True,
         operation_id: str = "",
         request_hash: str = "",
-    ) -> DatabaseMutationResult[List[str]]:
+    ) -> DatabaseMutationResult[list[str]]:
         operation_id = operation_id or str(uuid.uuid4())
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return DatabaseMutationResult(
@@ -1907,7 +1909,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        takeoff_specs: List[InsertTakeoffSpec],
+        takeoff_specs: list[InsertTakeoffSpec],
         operation_id: str,
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
@@ -1921,8 +1923,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 {
                     ResourceRef("page", str(spec.page_uid), bid_value)
                     for spec in takeoff_specs
-                }
-                .union(
+                }.union(
                     {
                         ResourceRef("condition", str(spec.condition_uid), bid_value)
                         for spec in takeoff_specs
@@ -2033,8 +2034,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        takeoff_uids: List[str],
-        annotations: List[Tuple[str, str]],
+        takeoff_uids: list[str],
+        annotations: list[tuple[str, str]],
         callback: Callable[[QueuedMutationResult], None],
         *,
         page_uids: tuple[str, ...] = (),
@@ -2056,7 +2057,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
         *,
         page_uids: tuple[str, ...] = (),
@@ -2077,8 +2078,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        takeoff_uids: List[str],
-        annotations: List[Tuple[str, str]],
+        takeoff_uids: list[str],
+        annotations: list[tuple[str, str]],
         callback: Callable[[QueuedMutationResult], None],
         *,
         page_uids: tuple[str, ...] = (),
@@ -2144,14 +2145,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     payload.takeoff_uids,
                     payload.annotations,
                 )
-                if payload.annotations:
-                    if not self._delete_annotations.execute(
-                        database_id,
-                        list(payload.annotations),
-                    ):
-                        raise RuntimeError(
-                            PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_DELETION_WAS_INCOMPLETE
-                        )
+                if payload.annotations and not self._delete_annotations.execute(
+                    database_id,
+                    list(payload.annotations),
+                ):
+                    raise RuntimeError(
+                        PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_DELETION_WAS_INCOMPLETE
+                    )
                 if payload.takeoff_uids and not self._delete_takeoffs.execute(
                     database_id,
                     list(payload.takeoff_uids),
@@ -2226,8 +2226,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        takeoff_uids: List[str],
-        annotations: List[Tuple[str, str]],
+        takeoff_uids: list[str],
+        annotations: list[tuple[str, str]],
         *,
         page_uids: tuple[str, ...] = (),
         dependency_resources: tuple[ResourceRef, ...] = (),
@@ -2364,9 +2364,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
         database_id: str,
         bid_uid: str,
         *,
-        takeoff_positions: List[Tuple[str, List[float]]] = (),
-        takeoff_rotations: List[Tuple[str, float]] = (),
-        annotation_positions: List[Tuple[str, str, List[float]]] = (),
+        takeoff_positions: list[tuple[str, list[float]]] = (),
+        takeoff_rotations: list[tuple[str, float]] = (),
+        annotation_positions: list[tuple[str, str, list[float]]] = (),
         page_uids: tuple[str, ...] = (),
         dependency_resources: tuple[ResourceRef, ...] = (),
         publish_database_refreshed_after_write: bool = True,
@@ -2573,13 +2573,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
         bid_uid: str,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        takeoff_positions: List[Tuple[str, List[float]]] = (),
-        takeoff_rotations: List[Tuple[str, float]] = (),
-        annotation_positions: List[Tuple[str, str, List[float]]] = (),
+        takeoff_positions: list[tuple[str, list[float]]] = (),
+        takeoff_rotations: list[tuple[str, float]] = (),
+        annotation_positions: list[tuple[str, str, list[float]]] = (),
         page_uids: tuple[str, ...] = (),
         dependency_resources: tuple[ResourceRef, ...] = (),
         owning_surface: str = "main-plan",
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
@@ -2684,8 +2684,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     raise RuntimeError(
                         PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE
                     )
-                if payload.annotation_positions:
-                    if not self._save_annotation_positions.execute(
+                if (
+                    payload.annotation_positions
+                    and not self._save_annotation_positions.execute(
                         database_id,
                         [
                             (uid, annotation_type, list(position))
@@ -2693,10 +2694,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
                                 payload.annotation_positions
                             )
                         ],
-                    ):
-                        raise RuntimeError(
-                            PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_POSITION_UPDATE_WAS_INCOMPLETE
-                        )
+                    )
+                ):
+                    raise RuntimeError(
+                        PROJECT_WRITE_SERVICE_MESSAGE_THE_ANNOTATION_POSITION_UPDATE_WAS_INCOMPLETE
+                    )
                 position_resources = {
                     ResourceRef("takeoff", uid, bid_value)
                     for uid, _position in payload.takeoff_positions
@@ -2853,7 +2855,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     (
                         ResourceRef(
                             "annotation",
-                            f"{str(update[1])}/{str(update[0])}",
+                            f"{update[1]!s}/{update[0]!s}",
                             bid_value,
                         )
                         if is_annotation
@@ -3075,7 +3077,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     {
                         ResourceRef(
                             "annotation",
-                            f"{str(update[1])}/{str(update[0])}",
+                            f"{update[1]!s}/{update[0]!s}",
                             bid_value,
                         )
                         for update in updates
@@ -3274,7 +3276,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_TAKEOFF
                 )
             takeoff_map.update(
-                (source_uids[i], str(uid)) for i, uid in zip(batch, uids)
+                (source_uids[i], str(uid)) for i, uid in zip(batch, uids, strict=False)
             )
         return takeoff_map
 
@@ -3341,7 +3343,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             *(
                 ResourceRef("takeoff", str(spec.parent_uid), bid_value)
                 for source_uid, spec in zip(
-                    payload.takeoff_source_uids, payload.takeoff_specs
+                    payload.takeoff_source_uids, payload.takeoff_specs, strict=False
                 )
                 if str(spec.parent_uid or "0") not in {"", "0", "None"}
                 and (
@@ -3430,7 +3432,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         raise RuntimeError(
                             PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_NAMED
                         )
-                    for index, uid in zip(named_indexes, named_uids):
+                    for index, uid in zip(named_indexes, named_uids, strict=False):
                         source_uid = payload.annotation_source_uids[index]
                         annotation_map[source_uid] = str(uid)
                         ref_remap.namedview_uids[
@@ -3456,7 +3458,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     annotation_map.update(
                         {
                             payload.annotation_source_uids[index]: str(uid)
-                            for index, uid in zip(other_indexes, other_uids)
+                            for index, uid in zip(
+                                other_indexes, other_uids, strict=False
+                            )
                         }
                     )
                 for new_uid in condition_map.values():
@@ -3474,6 +3478,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     for source_uid, spec in zip(
                         payload.annotation_source_uids,
                         payload.annotation_specs,
+                        strict=False,
                     )
                 }
                 for source_uid, new_uid in annotation_map.items():
@@ -3511,7 +3516,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             takeoff_map = value.get("takeoff_uids", {})
             annotation_map = value.get("annotation_uids", {})
             condition_map = value.get("condition_uids", {})
-            created_ids = tuple((*takeoff_map.values(), *annotation_map.values()))
+            created_ids = (*takeoff_map.values(), *annotation_map.values())
             return MutationExecutionResult(
                 outcome_status=mutation.outcome_status,
                 created_resource_ids=created_ids,
@@ -3699,7 +3704,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     raise RuntimeError(
                         PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_RETURNED_AN_INCOMPLETE_NAMED
                     )
-                for index, uid in zip(named_indexes, named_uids):
+                for index, uid in zip(named_indexes, named_uids, strict=False):
                     source_uid = payload.annotation_source_uids[index]
                     annotation_map[source_uid] = str(uid)
                     ref_remap.namedview_uids[
@@ -3722,7 +3727,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 annotation_map.update(
                     {
                         payload.annotation_source_uids[index]: str(uid)
-                        for index, uid in zip(other_indexes, other_uids)
+                        for index, uid in zip(other_indexes, other_uids, strict=False)
                     }
                 )
             for new_uid in condition_map.values():
@@ -3740,6 +3745,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 for source_uid, spec in zip(
                     payload.annotation_source_uids,
                     payload.annotation_specs,
+                    strict=False,
                 )
             }
             for source_uid, new_uid in annotation_map.items():
@@ -3787,7 +3793,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         takeoff_map = value.get("takeoff_uids", {})
         annotation_map = value.get("annotation_uids", {})
         condition_map = value.get("condition_uids", {})
-        created_ids = tuple((*takeoff_map.values(), *annotation_map.values()))
+        created_ids = (*takeoff_map.values(), *annotation_map.values())
         authoritative = (
             AuthoritativeMutationResult(
                 created_resource_ids=created_ids,
@@ -4085,7 +4091,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     parent_uid=parent_uid,
                 )
                 for item, spec, parent_uid in zip(
-                    plan.takeoffs, primary_specs, primary_uids
+                    plan.takeoffs, primary_specs, primary_uids, strict=False
                 )
                 for hole in item.holes
             ]
@@ -4118,8 +4124,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return work
 
     def _insert_ai_takeoffs(
-        self, database_id: str, bid_uid: str, specs: List[InsertTakeoffSpec]
-    ) -> List[str]:
+        self, database_id: str, bid_uid: str, specs: list[InsertTakeoffSpec]
+    ) -> list[str]:
         if not specs:
             return []
         new_uids = [
@@ -4214,7 +4220,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         callback: Callable[[QueuedMutationResult], None],
         *,
         owning_surface: str = "main-plan",
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         bid_value = int(bid_uid)
@@ -4442,7 +4448,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def _queue_project_write(
         self,
         database_id: str,
-        bid_uid: Optional[str],
+        bid_uid: str | None,
         payload: object,
         resources: tuple[ResourceRef, ...],
         callback: Callable[[QueuedMutationResult], None],
@@ -4455,7 +4461,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         owning_surface: str = "desktop",
         block_bid_child_locks: bool = False,
         block_bid_active_editors: bool = False,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
         mutation_type: CollaborationMutationType = (
             CollaborationMutationType.PROJECT_WRITE
         ),
@@ -4531,7 +4537,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_project_import(
         self,
         database_id: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         payload: ProjectImportPayload,
         import_work,
         callback: Callable[[QueuedMutationResult], None],
@@ -4581,7 +4587,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         ),
                     )
                 )
-            by_name = {name: values for name, values in mappings}
+            by_name = dict(mappings)
             created_ids = tuple(
                 target
                 for name, values in mappings
@@ -4666,11 +4672,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_bid_create(
         self,
         database_id: str,
-        project_uid: Optional[str],
+        project_uid: str | None,
         updates: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         updates = deepcopy(updates)
         collection = ResourceRef("project_bids", project_uid or "orphan")
@@ -4772,11 +4778,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_bids_move(
         self,
         database_id: str,
-        bid_uids: List[str],
-        target_project_uid: Optional[str],
+        bid_uids: list[str],
+        target_project_uid: str | None,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        original_project_uid: Optional[str] = None,
+        original_project_uid: str | None = None,
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
         if not valid_uids:
@@ -4835,8 +4841,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_bids_duplicate(
         self,
         database_id: str,
-        bid_uids: List[str],
-        target_project_uid: Optional[str],
+        bid_uids: list[str],
+        target_project_uid: str | None,
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
@@ -4890,7 +4896,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 created_uid_maps=(
                     (
                         "bids",
-                        tuple(zip(valid_uids, tuple(str(uid) for uid in values))),
+                        tuple(
+                            zip(
+                                valid_uids,
+                                tuple(str(uid) for uid in values),
+                                strict=False,
+                            )
+                        ),
                     ),
                 ),
                 affected_families=("hierarchy",),
@@ -4903,7 +4915,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_bids_delete(
         self,
         database_id: str,
-        bid_uids: List[str],
+        bid_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(bid_uids)
@@ -4945,7 +4957,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_projects_delete(
         self,
         database_id: str,
-        project_uids: List[str],
+        project_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(project_uids)
@@ -4954,7 +4966,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         if self._bid_write_guard.blocks_active_locked_bid_project_delete(
             database_id, valid_uids
         ):
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
         project_resources = tuple(ResourceRef("project", uid) for uid in valid_uids)
         bid_resources = tuple(
             ResourceRef("bid", uid, int(uid))
@@ -5007,7 +5019,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         job_status_uid: str,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         bid_value = int(bid_uid)
         resource = ResourceRef("bid", bid_uid, bid_value)
@@ -5052,7 +5064,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         changes = replace(
@@ -5147,7 +5159,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         updates: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
         updates = deepcopy(updates)
@@ -5250,7 +5262,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         values = deepcopy(changes or {})
         new_items = list(values.get("new") or ())
@@ -5348,7 +5360,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         after_sequence: int,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         collection = ResourceRef("default_layers_collection", "database")
         payload = ProjectWritePayload.from_values(
@@ -5386,10 +5398,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def queue_default_layers_delete(
         self,
         database_id: str,
-        layer_uids: List[str],
+        layer_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         valid_uids = self._unique_nonempty_uids(layer_uids)
         if not valid_uids:
@@ -5433,7 +5445,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         values: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         if operation not in {"rename", "show", "show_all", "reorder"}:
             raise ValueError("Unsupported default-layer update")
@@ -5490,7 +5502,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         return self._queue_master_data_save(
             database_id,
@@ -5508,7 +5520,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         return self._queue_master_data_save(
             database_id,
@@ -5526,7 +5538,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         changes: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         return self._queue_master_data_save(
             database_id,
@@ -5547,7 +5559,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         save_use_case,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         values = deepcopy(changes or {})
         new_items = list(values.get("new") or ())
@@ -5677,7 +5689,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        page_uids: List[str],
+        page_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
         *,
         owning_surface: str = "main-plan",
@@ -5805,7 +5817,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        condition_uids: List[str],
+        condition_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(condition_uids)
@@ -5851,11 +5863,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        condition_uids: List[str],
+        condition_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
         *,
-        target_changes: Optional[dict] = None,
-        reassign_takeoffs: Optional[ConditionTakeoffReassignment] = None,
+        target_changes: dict | None = None,
+        reassign_takeoffs: ConditionTakeoffReassignment | None = None,
     ) -> int:
         source_uids = self._unique_nonempty_uids(condition_uids)
         if not source_uids:
@@ -5939,7 +5951,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             lambda values: AuthoritativeMutationResult(
                 created_resource_ids=tuple(values),
                 created_uid_maps=(
-                    ("conditions", tuple(zip(source_uids, tuple(values)))),
+                    (
+                        "conditions",
+                        tuple(zip(source_uids, tuple(values), strict=False)),
+                    ),
                 ),
                 updated_resources=takeoff_resources,
                 affected_page_uids=(
@@ -5964,11 +5979,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        condition_uids: List[str],
+        condition_uids: list[str],
         changes: dict,
         callback: Callable[[QueuedMutationResult], None],
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> int:
         changes = deepcopy(changes)
         valid_uids = self._unique_nonempty_uids(condition_uids)
@@ -6042,7 +6057,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        ordered_condition_uids: List[str],
+        ordered_condition_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         ordered_uids = self._unique_nonempty_uids(ordered_condition_uids)
@@ -6092,10 +6107,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def _require_unlocked_active_bid(self, database_id: str, bid_uid: str) -> None:
         if self._bid_write_guard.blocks_active_locked_bid_write(database_id, bid_uid):
-            raise ActiveBidLockedError()
+            raise ActiveBidLockedError
 
     def _require_unlocked_page_owners(
-        self, database_id: str, bid_uid: str, page_uids: List[str]
+        self, database_id: str, bid_uid: str, page_uids: list[str]
     ) -> None:
         if self._bid_write_guard.active_locked_bid_ref_for(database_id) is None:
             return
@@ -6114,7 +6129,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         database_id: str,
         bid_uid: str,
         name: str,
-        parent_uid: Optional[str],
+        parent_uid: str | None,
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         self._require_unlocked_active_bid(database_id, bid_uid)
@@ -6201,7 +6216,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        folder_uids: List[str],
+        folder_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(folder_uids)
@@ -6310,7 +6325,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         database_id: str,
         bid_uid: str,
-        layer_uids: List[str],
+        layer_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
     ) -> int:
         valid_uids = self._unique_nonempty_uids(layer_uids)
@@ -6400,7 +6415,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         database_id: str,
         bid_uid: str,
         show: bool,
-        layer_uids: List[str],
+        layer_uids: list[str],
         callback: Callable[[QueuedMutationResult], None],
         *,
         owning_surface: str = "main-plan",
@@ -6495,8 +6510,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
         values: list,
         *,
         owning_surface: str = "main-plan",
-        callback: Optional[Callable[[QueuedMutationResult], None]] = None,
-    ) -> Optional[bool]:
+        callback: Callable[[QueuedMutationResult], None] | None = None,
+    ) -> bool | None:
         if not self.uses_sql_collaboration_mutations(database_id):
             return None
         if setting_kind in {"bid_selected_page", "view_state"}:
@@ -6559,7 +6574,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def delete_takeoffs(
         self,
         db_path: str,
-        takeoff_uids: List[str],
+        takeoff_uids: list[str],
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -6650,7 +6665,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return True
 
     def save_page_scales(
-        self, db_path: str, page_uids: List[str], sf1: float, sf2: float
+        self, db_path: str, page_uids: list[str], sf1: float, sf2: float
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
             return False
@@ -6755,7 +6770,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         page_uid: str,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         publish_database_refreshed_after_write: bool = True,
     ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
@@ -6787,7 +6802,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self,
         db_path: str,
         page_uid: str,
-        overlay_rect: Tuple[float, float, float, float],
+        overlay_rect: tuple[float, float, float, float],
         overlay_rotation: float,
         overlay_resized: bool,
         deskew_rotation: float,
@@ -6850,7 +6865,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_page_image_adjustments(
         self,
         db_path: str,
-        page_uids: List[str],
+        page_uids: list[str],
         rotation: int,
         flip_x: bool,
         flip_y: bool,
@@ -6929,7 +6944,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def insert_layer(
         self, db_path: str, bid_uid: str, name: str, after_sequence: int
-    ) -> Optional[str]:
+    ) -> str | None:
         result = self.insert_layer_result(db_path, bid_uid, name, after_sequence)
         return str(result.value) if result.success and result.value else None
 
@@ -7018,7 +7033,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             None, write_success=True, reload_success=self.reload_and_notify(db_path)
         )
 
-    def delete_layers(self, db_path: str, layer_uids: List[str]) -> BatchWriteResult:
+    def delete_layers(self, db_path: str, layer_uids: list[str]) -> BatchWriteResult:
         unique_uids = self._unique_nonempty_uids(layer_uids)
         result = BatchWriteResult(requested_uids=list(unique_uids))
         if not unique_uids:
@@ -7032,7 +7047,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         def delete_all(recorder):
             for uid in unique_uids:
                 if not self._delete_layer.execute(db_path, uid):
-                    raise _BatchMemberRefused()
+                    raise _BatchMemberRefused
                 recorder.record(
                     ResourceRef("layer", uid, bid_uid),
                     ChangeOperation.DELETE,
@@ -7064,7 +7079,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return result
 
     def delete_default_layers(
-        self, db_path: str, layer_uids: List[str]
+        self, db_path: str, layer_uids: list[str]
     ) -> BatchWriteResult:
         unique_uids = self._unique_nonempty_uids(layer_uids)
         result = BatchWriteResult(requested_uids=list(unique_uids))
@@ -7079,7 +7094,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         def delete_all(recorder):
             for uid in unique_uids:
                 if not self._delete_layer.execute_default(db_path, uid):
-                    raise _BatchMemberRefused()
+                    raise _BatchMemberRefused
             recorder.record(collection, ChangeOperation.UPDATE)
             return True
 
@@ -7092,7 +7107,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         db_path: str,
         bid_uid: str,
         show: bool,
-        layer_uids: Optional[List[str]] = None,
+        layer_uids: list[str] | None = None,
         publish_database_refreshed_after_write: bool = True,
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
@@ -7230,7 +7245,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return self._reload_after_success(db_path, success)
 
     @staticmethod
-    def _unique_nonempty_uids(uids: List[str]) -> List[str]:
+    def _unique_nonempty_uids(uids: list[str]) -> list[str]:
         unique_uids = []
         seen = set()
         for uid in uids:
@@ -7274,11 +7289,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
         return self._reload_after_success(db_path, success)
 
-    def delete_pages(self, db_path: str, page_uids: List[str]) -> bool:
+    def delete_pages(self, db_path: str, page_uids: list[str]) -> bool:
         return bool(self.delete_pages_result(db_path, page_uids))
 
     def delete_pages_result(
-        self, db_path: str, page_uids: List[str]
+        self, db_path: str, page_uids: list[str]
     ) -> WriteReloadResult:
         valid_page_uids = self._unique_nonempty_uids(page_uids)
         if not valid_page_uids:
@@ -7313,7 +7328,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def update_bid_job_status(
-        self, db_path: str, bid_uid: str, job_status_uid: Optional[str]
+        self, db_path: str, bid_uid: str, job_status_uid: str | None
     ) -> bool:
         success = self._execute_boolean_resource_mutation(
             db_path,
@@ -7326,7 +7341,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
         return self._reload_after_success(db_path, success)
 
-    def save_job_statuses(self, db_path: str, changes: dict) -> Optional[dict]:
+    def save_job_statuses(self, db_path: str, changes: dict) -> dict | None:
         changes_to_write = changes or {}
         if not any(
             changes_to_write.get(key) for key in ("new", "updated", "deleted_uids")
@@ -7390,7 +7405,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             reload_success=reload_success,
         )
 
-    def save_pay_classes(self, db_path: str, changes: dict) -> Optional[dict]:
+    def save_pay_classes(self, db_path: str, changes: dict) -> dict | None:
         changes_to_write = changes or {}
         if not any(
             changes_to_write.get(key) for key in ("new", "updated", "deleted_uids")
@@ -7412,12 +7427,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return None
         return dict(uid_map)
 
-    def save_condition_types(self, db_path: str, changes: dict) -> Optional[dict]:
+    def save_condition_types(self, db_path: str, changes: dict) -> dict | None:
         result = self.save_condition_types_result(db_path, changes)
         return result.value if result.success else None
 
     def validate_condition_types_delete(
-        self, db_path: str, condition_type_uids: List[str]
+        self, db_path: str, condition_type_uids: list[str]
     ) -> DeleteValidationResult:
         requested = [str(uid) for uid in (condition_type_uids or [])]
         if not requested:
@@ -7437,7 +7452,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
     def delete_condition_types_result(
-        self, db_path: str, condition_type_uids: List[str]
+        self, db_path: str, condition_type_uids: list[str]
     ) -> WriteReloadResult:
         return self.save_condition_types_result(
             db_path,
@@ -7518,7 +7533,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             blocked_uids=validation.blocked_uids,
         )
 
-    def _condition_type_uids_in_use(self, db_path: str) -> Optional[set[str]]:
+    def _condition_type_uids_in_use(self, db_path: str) -> set[str] | None:
         if self._condition_type_uids_in_use_provider is None:
             self.logger.warning(
                 "Cannot validate condition type usage without a provider"
@@ -7537,7 +7552,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
             return None
 
-    def save_bid_areas(self, db_path: str, bid_uid: str, changes) -> Optional[dict]:
+    def save_bid_areas(self, db_path: str, bid_uid: str, changes) -> dict | None:
         result = self.save_bid_areas_result(db_path, bid_uid, changes)
         return result.value if result.success else None
 

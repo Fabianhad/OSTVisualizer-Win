@@ -1,9 +1,11 @@
+import contextlib
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
@@ -26,18 +28,6 @@ from ..config import (
     OPEN_FILE_WIDTH,
     RELAXED_MARGINS,
     RELAXED_SPACING,
-)
-from ..utils.condition_tree_style import apply_tree_indentation
-from ..utils.messagebox import confirm, show_info, show_warning
-from ..utils.persistent_header import PersistentHeaderController
-from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.windows import PersistentDialogWindowState
-from .select_database_type_dialog import SelectDatabaseTypeDialog
-from .sql_connection_dialog import SqlConnectionDialog
-from .sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
-    SqlDatabasePropertiesResult,
 )
 from ..texts import (
     OPEN_FILES_DIALOG_BUTTON_CLOSE,
@@ -68,6 +58,18 @@ from ..texts import (
     OPEN_FILES_DIALOG_TITLE_SELECT_DATABASE_FILE,
     OPEN_FILES_DIALOG_TITLE_SQL_SERVER,
 )
+from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.messagebox import confirm, show_info, show_warning
+from ..utils.persistent_header import PersistentHeaderController
+from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.windows import PersistentDialogWindowState
+from .select_database_type_dialog import SelectDatabaseTypeDialog
+from .sql_connection_dialog import SqlConnectionDialog
+from .sql_database_dialog import (
+    SqlDatabasePropertiesDialog,
+    SqlDatabasePropertiesMode,
+    SqlDatabasePropertiesResult,
+)
 
 logger = logging.getLogger(__name__)
 _DIALOG_WINDOW_STATE_KEY = "open_files"
@@ -80,12 +82,12 @@ class OpenFilesDialog(QtWidgets.QDialog):
         self,
         icon_provider: IWindowIconProvider,
         parent,
-        file_entries: List[FileEntry],
+        file_entries: list[FileEntry],
         working_directory_service,
         workspace_state_model,
-        sql_catalog: Optional[IDatabaseCatalog] = None,
-        credential_store: Optional[ICredentialStore] = None,
-        sql_database_creator: Optional[ISqlDatabaseCreator] = None,
+        sql_catalog: IDatabaseCatalog | None = None,
+        credential_store: ICredentialStore | None = None,
+        sql_database_creator: ISqlDatabaseCreator | None = None,
         schema_change_allowed_fn=None,
         maintenance_allowed_fn=None,
     ):
@@ -214,7 +216,7 @@ class OpenFilesDialog(QtWidgets.QDialog):
         if isValid(self) and not self._maintenance_cleaned_up:
             self._update_remove_button_state()
 
-    def maintenance_target(self) -> Optional[FileEntry]:
+    def maintenance_target(self) -> FileEntry | None:
         if self.table is None or not self.table.selectedItems():
             return None
         index = self._selected_entry_index()
@@ -333,8 +335,7 @@ class OpenFilesDialog(QtWidgets.QDialog):
             size_kb = size_bytes / 1024
             if size_kb.is_integer():
                 return OPEN_FILES_DIALOG_ITEM_KB.format(size_kb=int(size_kb))
-            else:
-                return OPEN_FILES_DIALOG_ITEM_KB_2.format(size_kb=size_kb)
+            return OPEN_FILES_DIALOG_ITEM_KB_2.format(size_kb=size_kb)
         except OSError as exc:
             logger.warning("Error getting file size for %s: %s", file_path, exc)
             return "N/A"
@@ -559,14 +560,10 @@ class OpenFilesDialog(QtWidgets.QDialog):
         self._rollback_credential_changes()
         table = self.table
         if table is not None:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 table.itemSelectionChanged.disconnect()
-            except (TypeError, RuntimeError):
-                pass
-            try:
+            with contextlib.suppress(RuntimeError):
                 table.clear()
-            except RuntimeError:
-                pass
         for button in (
             self.close_button,
             self.find_button,
@@ -575,10 +572,8 @@ class OpenFilesDialog(QtWidgets.QDialog):
         ):
             if button is None:
                 continue
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 button.clicked.disconnect()
-            except (TypeError, RuntimeError):
-                pass
         if self.file_entries:
             self.file_entries.clear()
         self.close_button = None
@@ -605,7 +600,7 @@ class OpenFilesDialog(QtWidgets.QDialog):
         event.accept()
         self.accept()
 
-    def get_file_entries(self) -> List[FileEntry]:
+    def get_file_entries(self) -> list[FileEntry]:
         return [e.with_checked(e.is_checked) for e in self.file_entries]
 
     def _is_in_working_dir(self, file_path: str) -> bool:

@@ -8,15 +8,16 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
+
+import tests.helpers.mdb.schema_support as access
+from tests.helpers import skips
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
-from tools import ai_takeoff_corpus as corpus
-from tools import ai_takeoff_corpus_worker as worker
+from tools import ai_takeoff_corpus as corpus, ai_takeoff_corpus_worker as worker
 from tools.ai_takeoff_corpus import RUN_COLUMNS, TextRun
-import tests.helpers.mdb.schema_support as access
-from tests.helpers import skips
 
 TITLE = (
     "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
@@ -193,10 +194,10 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertTrue(worker.wall_filter_failure(False, 0.2, 0))
 
     def test_plan_pages_are_spread_across_the_set(self):
-        self.assertEqual(worker.spread(list(range(5)), 12), [0, 1, 2, 3, 4])
-        self.assertEqual(worker.spread(list(range(100)), 4), [0, 33, 66, 99])
-        self.assertEqual(worker.spread([7, 9, 11], 1), [7])
-        self.assertEqual(worker.spread([], 3), [])
+        self.assertEqual(corpus.spread(list(range(5)), 12), [0, 1, 2, 3, 4])
+        self.assertEqual(corpus.spread(list(range(100)), 4), [0, 33, 66, 99])
+        self.assertEqual(corpus.spread([7, 9, 11], 1), [7])
+        self.assertEqual(corpus.spread([], 3), [])
 
     def test_drawing_text_leaves_out_the_title_block(self):
         from tools.ai_takeoff_corpus import TextRun
@@ -610,6 +611,7 @@ class WorkerProcessTests(unittest.TestCase):
             text=True,
             timeout=300,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            check=False,
         )
         if completed.returncode != 0:
             raise RuntimeError(completed.stderr[-2000:])
@@ -629,6 +631,7 @@ class WorkerProcessTests(unittest.TestCase):
             text=True,
             timeout=300,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
 
@@ -731,11 +734,13 @@ class WorkerProcessTests(unittest.TestCase):
         self.call("prepare", str(pdf), str(self.work), str(self.work / "plan.json"))
         self.assertNotEqual(stale.read_bytes()[:18], b"stale scratch file")
         self.assertEqual(len(list(self.work.glob("*.mdb"))), 1)
-        with mock.patch.object(
-            access.DatabaseCreator, "create_database", return_value=False
+        with (
+            mock.patch.object(
+                access.DatabaseCreator, "create_database", return_value=False
+            ),
+            self.assertRaisesRegex(RuntimeError, "not created"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "not created"):
-                worker.prepare(pdf, self.work / "other", self.work / "other.json")
+            worker.prepare(pdf, self.work / "other", self.work / "other.json")
 
     def test_wall_width_variants_and_callouts_are_measured(self):
         from tools.ai_takeoff_corpus import RUN_COLUMNS
@@ -756,12 +761,12 @@ class WorkerProcessTests(unittest.TestCase):
                 self.assertFalse(row[f"{prefix}_wall_failure"])
                 self.assertIn(row[f"{prefix}_open_gaps"], (0, 1, 2))
                 self.assertIsInstance(row[f"{prefix}_dashed_outline"], bool)
-                self.assertLess(row[f"{prefix}_seconds"], worker.PROXY_TIMEOUT_S)
+                self.assertLess(row[f"{prefix}_seconds"], corpus.PROXY_TIMEOUT_S)
         self.assertEqual(row["zero_min_width"], 0.0)
         self.assertEqual(row["heavy_min_width"], row["heaviest_long_width"])
         self.assertEqual(
             row["drawing_text_runs"],
-            len("OFFICE 101".split()) + len(fx.INJECTED.split()),
+            len(["OFFICE", "101"]) + len(fx.INJECTED.split()),
         )
         self.assertFalse(row["callouts_as_lines"])
         self.assertEqual(row["proposal_status"], "ok")
@@ -939,14 +944,16 @@ class WorkerProcessTests(unittest.TestCase):
             created.append(directory)
             return directory
 
-        with mock.patch.object(worker.tempfile, "TemporaryDirectory", tracked):
-            with mock.patch.object(
+        with (
+            mock.patch.object(worker.tempfile, "TemporaryDirectory", tracked),
+            mock.patch.object(
                 PageCache, "clear", autospec=True, side_effect=PageCache.clear
-            ) as cleared:
-                worker.measure_page(prepared, uid, [])
-                self.assertEqual(cleared.call_count, 1)
-                worker.sheets(prepared, self.work / "sheets.json")
-                self.assertEqual(cleared.call_count, 2)
+            ) as cleared,
+        ):
+            worker.measure_page(prepared, uid, [])
+            self.assertEqual(cleared.call_count, 1)
+            worker.sheets(prepared, self.work / "sheets.json")
+            self.assertEqual(cleared.call_count, 2)
         self.assertEqual(len(created), 2)
         self.assertFalse(any(Path(directory.name).exists() for directory in created))
 
@@ -1238,10 +1245,13 @@ class WorkerSupportTests(unittest.TestCase):
                 "ost_visualizer.domain.entities.page.build_pages_from_bid_data", build
             ),
         )
-        with tempfile.TemporaryDirectory() as sidecars, patches[0], patches[1], patches[
-            2
-        ]:
-            service, pages = worker._scratch_read_service(prepared, sidecars, object())
+        with (
+            tempfile.TemporaryDirectory() as sidecars,
+            patches[0],
+            patches[1],
+            patches[2],
+        ):
+            _service, pages = worker._scratch_read_service(prepared, sidecars, object())
             self.assertEqual([page.uid for page in pages], ["p"])
             self.assertEqual(built, [({"p": record}, [])])
             self.assertEqual(events, ["reader", ("x.mdb", "bid-1"), "close"])
@@ -1290,6 +1300,7 @@ class WorkerSupportTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                check=False,
             )
             last = [line for line in done.stderr.splitlines() if line.strip()][-1]
             self.assertEqual(done.returncode, 1)
@@ -1318,7 +1329,7 @@ class WorkerSupportTests(unittest.TestCase):
         offsets = [0, 4] + [8 + index * word for index in range(len(names) - 2)]
         self.assertEqual(
             [(name, getattr(worker._Counters, name).offset) for name in names],
-            list(zip(names, offsets)),
+            list(zip(names, offsets, strict=False)),
         )
         self.assertEqual(worker.ctypes.sizeof(worker._Counters), 8 + 8 * word)
 
@@ -1351,14 +1362,17 @@ class WorkerSupportTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-c",
-                    "import os, tools.ai_takeoff_corpus_worker; "
-                    "print(os.environ['QT_QPA_PLATFORM'])",
+                    (
+                        "import os, tools.ai_takeoff_corpus_worker; "
+                        "print(os.environ['QT_QPA_PLATFORM'])"
+                    ),
                 ],
                 cwd=REPO_ROOT,
                 env=environment,
                 capture_output=True,
                 text=True,
                 timeout=120,
+                check=False,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
             return done.stdout.strip()
@@ -1385,7 +1399,7 @@ class MeasurementBoundaryTests(unittest.TestCase):
     """One prepared bid with a page per boundary; measure_page runs in process."""
 
     LONG_TITLE = "FOUNDATION PLAN " + "X" * 64
-    PAGES = [
+    PAGES: ClassVar[list] = [
         _synthetic_lines(499) + TITLE,
         _synthetic_lines(500) + TITLE,
         _synthetic_lines(500) + _synthetic_texts(9) + TITLE,
@@ -1428,6 +1442,7 @@ class MeasurementBoundaryTests(unittest.TestCase):
             text=True,
             timeout=300,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+            check=False,
         )
         if completed.returncode != 0:
             raise RuntimeError(completed.stderr[-2000:])

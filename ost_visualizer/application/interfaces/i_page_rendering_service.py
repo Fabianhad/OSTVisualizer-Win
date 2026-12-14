@@ -1,4 +1,6 @@
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol
+
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.page import Page
 from ..dtos.render_result_dto import RenderResult

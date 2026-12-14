@@ -5,27 +5,29 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from types import SimpleNamespace
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
-from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.database_maintenance_service import (
     DatabaseMaintenanceService,
 )
-from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
-from ost_visualizer.infrastructure.mdb.database_maintenance import (
-    MdbDatabaseMaintenance,
-)
-from types import SimpleNamespace
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.database.maintenance_router import (
     DatabaseMaintenanceRouter,
 )
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.database_maintenance import (
+    MdbDatabaseMaintenance,
+)
 from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from shiboken6 import delete
 
 
 class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
@@ -48,22 +50,26 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                 source.write_bytes(b"original database contents")
                 engine = Mock()
 
-                def compact(_source, destination):
+                def compact(_source, destination, *, failure=failure):
                     Path(destination).write_bytes(b"compacted")
                     if failure == "compact":
                         raise RuntimeError("engine failure")
 
                 engine.CompactDatabase.side_effect = compact
                 counts = [{"Data": 2}, {"Data": 1 if failure == "validation" else 2}]
-                with patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                    return_value=engine,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                    side_effect=counts,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                    side_effect=OSError("replacement failed"),
+                with (
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                        return_value=engine,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                        side_effect=counts,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                        side_effect=OSError("replacement failed"),
+                    ),
                 ):
                     # compact() touches neither the file-loading service nor the
                     # event bus; plain namespaces fail loudly if that changes.
@@ -82,9 +88,10 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
         self,
     ):
         for scenario in ("original_moved_away", "original_still_present"):
-            with self.subTest(
-                scenario=scenario
-            ), tempfile.TemporaryDirectory() as folder:
+            with (
+                self.subTest(scenario=scenario),
+                tempfile.TemporaryDirectory() as folder,
+            ):
                 source = Path(folder) / "test.mdb"
                 source.write_bytes(b"original database contents")
                 engine = Mock()
@@ -92,7 +99,7 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                     dst
                 ).write_bytes(b"compacted")
 
-                def partial_replace(src, _dst, backup):
+                def partial_replace(src, _dst, backup, *, scenario=scenario):
                     # The file system moved (or copied) the original to the
                     # backup name and then failed before installing the result.
                     if scenario == "original_moved_away":
@@ -101,15 +108,19 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                         Path(backup).write_bytes(Path(src).read_bytes())
                     raise OSError("replacement interrupted")
 
-                with patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                    return_value=engine,
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                    return_value={"Data": 1},
-                ), patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                    partial_replace,
+                with (
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                        return_value=engine,
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                        return_value={"Data": 1},
+                    ),
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                        partial_replace,
+                    ),
                 ):
                     result = DatabaseMaintenanceService(
                         MdbDatabaseMaintenance(MdbConnectionManager()),
@@ -150,12 +161,15 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
                 source.write_bytes(b"newer external contents")
 
             engine.CompactDatabase.side_effect = compact
-            with patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                return_value=engine,
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                return_value={"Data": 1},
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                    return_value=engine,
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                    return_value={"Data": 1},
+                ),
             ):
                 result = DatabaseMaintenanceService(
                     MdbDatabaseMaintenance(MdbConnectionManager()),
@@ -165,8 +179,7 @@ class DatabaseMaintenanceFailureWorkflowTests(unittest.TestCase):
             self.assertFalse(result.success)
             self.assertEqual(
                 result.message,
-                "The source database changed during maintenance; "
-                "it was not replaced.",
+                "The source database changed during maintenance; it was not replaced.",
             )
             self.assertEqual(source.read_bytes(), b"newer external contents")
             self.assertEqual(list(Path(folder).iterdir()), [source])
@@ -223,15 +236,19 @@ class MaintenanceCapturedOwnerWorkflowTests(unittest.TestCase):
                 os.rename(src, backup)
                 os.rename(dst, src)
 
-            with patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                return_value=engine,
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                return_value={"Data": 1},
-            ), patch(
-                "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
-                replace,
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                    return_value=engine,
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                    return_value={"Data": 1},
+                ),
+                patch(
+                    "ost_visualizer.infrastructure.mdb.database_maintenance._replace_file",
+                    replace,
+                ),
             ):
                 for operation in range(2):
                     finalized = f"committed writer {operation}".encode()
@@ -239,7 +256,7 @@ class MaintenanceCapturedOwnerWorkflowTests(unittest.TestCase):
                     manager._write_conns[os.path.normcase(str(source))] = writer
                     target = service.capture_target(str(source))
                     progress = ProgressDialog(
-                        str(source), lambda: service.prepare(target)
+                        str(source), lambda *, target=target: service.prepare(target)
                     )
                     try:
                         progress.exec()
@@ -275,8 +292,12 @@ class MaintenanceCapturedOwnerWorkflowTests(unittest.TestCase):
                     loaded_files=[SimpleNamespace(file_path=str(source))]
                 )
                 files = SimpleNamespace(
-                    data_service=SimpleNamespace(get_hierarchy=lambda: hierarchy),
-                    reload_database=lambda locator: reloads.append(locator),
+                    data_service=SimpleNamespace(
+                        get_hierarchy=lambda *, hierarchy=hierarchy: hierarchy
+                    ),
+                    reload_database=lambda locator, *, reloads=reloads: reloads.append(
+                        locator
+                    ),
                 )
                 service = DatabaseMaintenanceService(backend, files, SimpleNamespace())
                 target = service.capture_target(str(source))
@@ -298,12 +319,15 @@ class MaintenanceCapturedOwnerWorkflowTests(unittest.TestCase):
                 engine.CompactDatabase.side_effect = lambda _src, dst: Path(
                     dst
                 ).write_bytes(b"compacted")
-                with patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
-                    return_value=engine,
-                ) as dispatch, patch(
-                    "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
-                    return_value={"Data": 1},
+                with (
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance.win32com.client.Dispatch",
+                        return_value=engine,
+                    ) as dispatch,
+                    patch(
+                        "ost_visualizer.infrastructure.mdb.database_maintenance._table_counts",
+                        return_value={"Data": 1},
+                    ),
                 ):
                     if change == "none":
                         # Positive control: an unchanged target does start the

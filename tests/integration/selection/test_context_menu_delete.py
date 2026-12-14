@@ -8,6 +8,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QPointF, Qt
+
+import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
@@ -38,7 +40,6 @@ from tests.integration.ai_takeoff.access_app_support import (
     run_in_access_child,
     temporary_home,
 )
-import tests.helpers.mdb.schema_support as access
 
 ANNOTATION_TABLES = ("BidALines", "BidAnnotationPolygons")
 
@@ -67,7 +68,7 @@ def _seed(path: Path) -> dict:
                 ],
             },
         )
-        page = str(sorted(access.MdbReader(connections).get_bid_data(db, bid)[3])[0])
+        page = str(min(access.MdbReader(connections).get_bid_data(db, bid)[3]))
 
         def condition(name, condition_type, **extra):
             return writer.insert_condition(
@@ -240,8 +241,8 @@ class ContextMenuDeleteKeepsSelectionTests(unittest.TestCase):
                 plan_view=plan,
                 opengl_viewer=None,
             )
-            window._handle_inline_text_shortcut = (
-                lambda key: MainWindow._handle_inline_text_shortcut(window, key)
+            window._handle_inline_text_shortcut = lambda key: (
+                MainWindow._handle_inline_text_shortcut(window, key)
             )
             MainWindow._delete_selected(window)
 
@@ -325,11 +326,11 @@ class ContextMenuDeleteKeepsSelectionTests(unittest.TestCase):
             ("polygon annotation vertex", "polygon", "vertex"),
         )
         for label, owner, kind in cases:
-            with self.subTest(
-                label
-            ), temporary_home() as home, tempfile.TemporaryDirectory(
-                ignore_cleanup_errors=True
-            ) as folder:
+            with (
+                self.subTest(label),
+                temporary_home() as home,
+                tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder,
+            ):
                 db_path = Path(folder) / "context_delete.mdb"
                 ids = _seed(db_path)
                 self.assertEqual(len(_rows(db_path)["takeoffs"]), 5)

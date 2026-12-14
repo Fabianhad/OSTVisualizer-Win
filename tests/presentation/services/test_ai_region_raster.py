@@ -6,6 +6,8 @@ import threading
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.services.ai_planar_regions import point_in_ring, ring_area
 from ost_visualizer.presentation.services.ai_region_raster import (
     RASTER_MAX_SIDE_PX,
@@ -19,7 +21,6 @@ from ost_visualizer.presentation.services.ai_region_raster import (
     raster_fill_region,
 )
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
-from PySide6 import QtWidgets
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,
@@ -116,7 +117,7 @@ class RasterFillTests(unittest.TestCase):
         self.assertEqual((region.width_px, region.height_px), (1200, 966))
         self.assertEqual(len(region.ring), 4)
         for (x, y), (ex, ey) in zip(
-            region.ring, ((100, 100), (460, 100), (460, 370), (100, 370))
+            region.ring, ((100, 100), (460, 100), (460, 370), (100, 370)), strict=False
         ):
             self.assertAlmostEqual(x, ex, delta=0.2)
             self.assertAlmostEqual(y, ey, delta=0.2)
@@ -131,7 +132,7 @@ class RasterFillTests(unittest.TestCase):
                 region = raster_fill_region(rooms, (50, 50, 170, 110), seed, 1.0)
                 self.assertFalse(region.leak)
                 self.assertEqual(len(region.ring), 4)
-                for point, corner in zip(region.ring, expected):
+                for point, corner in zip(region.ring, expected, strict=False):
                     self.assertAlmostEqual(point[0], corner[0], delta=0.05)
                     self.assertAlmostEqual(point[1], corner[1], delta=0.05)
 
@@ -397,7 +398,7 @@ class OuterBoundaryTests(unittest.TestCase):
                 self.assertEqual(len(boundary), 4 * size)
                 self.assertEqual(boundary[0], (0.0, 0.0))
                 self.assertEqual(
-                    {point for point in boundary},
+                    set(boundary),
                     {
                         (float(x), float(y))
                         for x in range(size + 1)
@@ -473,7 +474,7 @@ class SimplifyTests(unittest.TestCase):
 class OffsetRingTests(unittest.TestCase):
     def _assert_points(self, actual, expected):
         self.assertEqual(len(actual), len(expected))
-        for point, target in zip(actual, expected):
+        for point, target in zip(actual, expected, strict=False):
             self.assertAlmostEqual(point[0], target[0], places=9)
             self.assertAlmostEqual(point[1], target[1], places=9)
 

@@ -1,11 +1,13 @@
 import logging
 import math
 import weakref
-from typing import Any, Optional
+from typing import Any
+
 from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QPixmap, QTransform
 from PySide6.QtWidgets import QGraphicsPixmapItem
 from shiboken6 import isValid
+
 from .....application.dtos.render_result_dto import RenderResult
 from .....application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
@@ -25,13 +27,13 @@ from ....scene.plan_view_z_order import (
     PAGE_VISIBLE_FRAME_Z,
     overlay_visual_z,
 )
+from ....texts import (
+    PAGE_LOADER_LOG_OVERLAY_RENDER_HAS_NO_VALID_CALIBRATED,
+)
 from ....utils.image_show_mode import SHOW_BOTH, SHOW_OVERLAY
 from ....visualization.pdf.page_cache import PageCache
 from ....visualization.pdf.render_priority import RenderPriority
 from .graphics_items import CoverablePixmapItem, ImageBackgroundItem, TileGraphicsItem
-from ....texts import (
-    PAGE_LOADER_LOG_OVERLAY_RENDER_HAS_NO_VALID_CALIBRATED,
-)
 
 logger = logging.getLogger(__name__)
 _FRAME_SCALE_LOG_STEP = 0.125
@@ -122,7 +124,7 @@ class PageLoaderMixin:
         scale: float,
         invert: bool,
         bitonal: bool,
-        tint_rgb: Optional[tuple[int, int, int]] = None,
+        tint_rgb: tuple[int, int, int] | None = None,
     ):
         request_id = self._rendering_service.render_page_async(
             file_path=file_path,
@@ -158,7 +160,7 @@ class PageLoaderMixin:
 
     def _resolve_pending_render(
         self, result: RenderResult, render_type: str
-    ) -> Optional[dict]:
+    ) -> dict | None:
         if result.request_id in self._current_render_requests:
             self._current_render_requests.remove(result.request_id)
         else:
@@ -241,8 +243,8 @@ class PageLoaderMixin:
     def _cache_aware_base_raster_scale(
         self,
         desired_scale: float,
-        pdf_width_pts: Optional[float] = None,
-        pdf_height_pts: Optional[float] = None,
+        pdf_width_pts: float | None = None,
+        pdf_height_pts: float | None = None,
     ) -> float:
         width_pts, height_pts = self._rendered_pdf_page_dimensions(
             pdf_width_pts=pdf_width_pts,
@@ -265,7 +267,7 @@ class PageLoaderMixin:
         return round(min(max_scale, quantized), RENDER_SCALE_DECIMAL_PLACES)
 
     def _target_base_raster_scale(
-        self, default_scale: float, view_m11: Optional[float] = None
+        self, default_scale: float, view_m11: float | None = None
     ) -> float:
         if self._disable_high_resolution_images:
             return self._cache_aware_base_raster_scale(INTERACTIVE_PDF_RENDER_SCALE)
@@ -287,8 +289,8 @@ class PageLoaderMixin:
 
     def _rendered_pdf_page_dimensions(
         self,
-        pdf_width_pts: Optional[float] = None,
-        pdf_height_pts: Optional[float] = None,
+        pdf_width_pts: float | None = None,
+        pdf_height_pts: float | None = None,
     ) -> tuple[float, float]:
         width = float(self._pdf_width_pts if pdf_width_pts is None else pdf_width_pts)
         height = float(
@@ -390,10 +392,13 @@ class PageLoaderMixin:
     def _ensure_page_canvas(self, width: float, height: float) -> None:
         if width <= 0.0 or height <= 0.0:
             return
-        if self._white_canvas_item is not None and isValid(self._white_canvas_item):
-            if self._white_canvas_item.scene() is self._scene:
-                self._white_canvas_item.setRect(0.0, 0.0, width, height)
-                return
+        if (
+            self._white_canvas_item is not None
+            and isValid(self._white_canvas_item)
+            and self._white_canvas_item.scene() is self._scene
+        ):
+            self._white_canvas_item.setRect(0.0, 0.0, width, height)
+            return
         self._white_canvas_item = self._scene_builder.create_white_canvas(
             self._scene,
             width,
@@ -436,7 +441,6 @@ class PageLoaderMixin:
 
     def _apply_page_result(self, data: dict, result: RenderResult) -> None:
         self._clear_missing_page_file_status()
-        view_scale = data["view_scale"]
         self._clear_overlay_items()
         scene_width, scene_height = self._logical_page_scene_dimensions(data, result)
         self._ensure_page_canvas(scene_width, scene_height)
@@ -541,7 +545,7 @@ class PageLoaderMixin:
         overlay_width: float,
         overlay_height: float,
         view_scale: float,
-    ) -> Optional[QTransform]:
+    ) -> QTransform | None:
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect_canvas(
             page.effective_width_pts * view_scale,
             page.effective_height_pts * view_scale,
@@ -602,7 +606,7 @@ class PageLoaderMixin:
             self._white_canvas_item.setVisible(self._current_page is not None)
         self._sync_overlay_move_hidden_normal_visuals()
 
-    def _low_res_layer_covered_by_frame(self) -> Optional[str]:
+    def _low_res_layer_covered_by_frame(self) -> str | None:
         item = self._visible_frame_item
         if item is None or not isValid(item) or not item.isVisible():
             return None
@@ -759,7 +763,7 @@ class PageLoaderMixin:
             "visible_rect": self._visible_frame_rect_tuple(context, "visible"),
         }
 
-    def _visible_frame_metadata_covers(self, metadata: Optional[dict], context: dict):
+    def _visible_frame_metadata_covers(self, metadata: dict | None, context: dict):
         if not metadata:
             return False
         if metadata.get("identity") != context["identity"]:
@@ -806,7 +810,7 @@ class PageLoaderMixin:
             float(max(1.0, frame_scene_h)),
         )
 
-    def _build_visible_frame_context(self, frame_scale: float) -> Optional[dict]:
+    def _build_visible_frame_context(self, frame_scale: float) -> dict | None:
         page = self._current_page
         viewport = self.viewport()
         if (
@@ -941,11 +945,8 @@ class PageLoaderMixin:
         }
 
     def _request_visible_frame(self, context: dict) -> None:
-        if (
-            self._visible_frame_item is not None
-            and self._visible_frame_metadata_covers(
-                self._visible_frame_metadata, context
-            )
+        if self._visible_frame_item is not None and self._visible_frame_metadata_covers(
+            self._visible_frame_metadata, context
         ):
             if (
                 self._visible_frame_request_id is not None
@@ -1043,7 +1044,7 @@ class PageLoaderMixin:
         load_token: str,
         render_identity,
         generation_id: int,
-        loading_token: Optional[str] = None,
+        loading_token: str | None = None,
     ) -> None:
         if self._visible_frame_request_id != result.request_id:
             return

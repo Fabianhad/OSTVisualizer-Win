@@ -1,10 +1,17 @@
+import contextlib
 import logging
-from typing import Mapping, Optional, Sequence, cast
+from collections.abc import Mapping, Sequence
+from typing import cast
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ...application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 from ...domain.entities.identity_refs import BidRef
+from ...shared.texts import (
+    EXPORT_SERVICE_TITLE_3D_VIEW,
+)
 from ..actions.action_ids import (
     ACTION_REDO,
     ACTION_RESET_VIEW,
@@ -30,6 +37,9 @@ from ..config import (
     VIEWER_ZOOM_LEVELS,
     VIEWER_ZOOM_POPUP_HIDDEN_DELAY_MS,
 )
+from ..managers.icon_manager import IconId, IconManager
+from ..managers.shortcut_manager import ShortcutManager
+from ..modes.cursor import CURSOR_MODE_DEFAULT, CURSOR_MODE_PAN, CURSOR_MODE_ZOOM
 from ..texts import (
     ACTION_ORBIT_LABEL,
     ACTION_ORBIT_TOOLTIP,
@@ -43,12 +53,6 @@ from ..texts import (
     ACTION_ZOOM_OUT_LABEL,
     ACTION_ZOOM_OUT_TOOLTIP,
     ACTION_ZOOM_TOOLTIP,
-)
-from ..managers.icon_manager import IconId, IconManager
-from ..managers.shortcut_manager import ShortcutManager
-from ..modes.cursor import CURSOR_MODE_DEFAULT, CURSOR_MODE_PAN, CURSOR_MODE_ZOOM
-from ...shared.texts import (
-    EXPORT_SERVICE_TITLE_3D_VIEW,
 )
 
 _RESIZE_DEBOUNCE_MS = 100
@@ -76,7 +80,7 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         curved_check_fn=None,
         selected_context_state_fn=None,
         context_menu_conditions_fn=None,
-        parent: Optional[QtWidgets.QWidget] = None,
+        parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
         self._is_closing = False
@@ -84,8 +88,8 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         self._initial_show_maximized = True
         self.icon_provider = icon_provider
         self._color_service = color_service
-        self.viewer: Optional[OpenGLViewer] = None
-        self._zoom_combo: Optional[QtWidgets.QComboBox] = None
+        self.viewer: OpenGLViewer | None = None
+        self._zoom_combo: QtWidgets.QComboBox | None = None
         self._context_menu_command_trigger = None
         self._context_menu_action_state = None
         self.setWindowTitle(EXPORT_SERVICE_TITLE_3D_VIEW)
@@ -343,13 +347,13 @@ class MeshViewWindow(QtWidgets.QMainWindow):
         *,
         scene_identity: MeshSceneIdentity,
         page_floor_elevations: Mapping[str, float],
-        condition_uids: Optional[Sequence[str]] = None,
-        takeoff_uids: Optional[Sequence[str]] = None,
+        condition_uids: Sequence[str] | None = None,
+        takeoff_uids: Sequence[str] | None = None,
         tower_cranes: Sequence[TowerCranePlacement] = (),
     ) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).apply_mesh_data(
+        cast("OpenGLViewer", self.viewer).apply_mesh_data(
             vertices_list,
             normals_list,
             indices_list,
@@ -364,27 +368,27 @@ class MeshViewWindow(QtWidgets.QMainWindow):
     def begin_scene_load(self, bid_ref: BidRef) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).begin_scene_load(bid_ref)
+        cast("OpenGLViewer", self.viewer).begin_scene_load(bid_ref)
 
     def prepare_scene_refresh(self, bid_ref: BidRef, page_uids: Sequence[str]) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).prepare_scene_refresh(bid_ref, page_uids)
+        cast("OpenGLViewer", self.viewer).prepare_scene_refresh(bid_ref, page_uids)
 
     def apply_scene_failure(self, scene_identity: MeshSceneIdentity) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).apply_scene_failure(scene_identity)
+        cast("OpenGLViewer", self.viewer).apply_scene_failure(scene_identity)
 
     def discard_saved_camera_states(
         self,
         *,
-        bid_ref: Optional[BidRef] = None,
-        file_path: Optional[str] = None,
+        bid_ref: BidRef | None = None,
+        file_path: str | None = None,
     ) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).discard_saved_camera_states(
+        cast("OpenGLViewer", self.viewer).discard_saved_camera_states(
             bid_ref=bid_ref,
             file_path=file_path,
         )
@@ -484,7 +488,7 @@ class MeshViewWindow(QtWidgets.QMainWindow):
     def _on_resize_settled(self) -> None:
         if self._is_closing:
             return
-        cast(OpenGLViewer, self.viewer).refresh_viewport()
+        cast("OpenGLViewer", self.viewer).refresh_viewport()
 
     def cleanup(self) -> None:
         if self._is_closing:
@@ -504,10 +508,8 @@ class MeshViewWindow(QtWidgets.QMainWindow):
                 resize_timer.stop()
             except Exception:
                 logger.exception("Failed to stop the mesh-window resize timer")
-            try:
+            with contextlib.suppress(RuntimeError, TypeError):
                 resize_timer.timeout.disconnect(self._on_resize_settled)
-            except (RuntimeError, TypeError):
-                pass
             try:
                 resize_timer.deleteLater()
             except Exception:

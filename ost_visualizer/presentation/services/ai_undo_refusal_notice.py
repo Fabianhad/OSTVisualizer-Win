@@ -1,7 +1,9 @@
 import logging
-from typing import Callable, Optional
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.ai_takeoff_dtos import UntrustedText
 from ..texts import (
     AI_UNDO_REFUSAL_NOTICE_BUTTON_DISCARD_ENTRY,
@@ -24,12 +26,12 @@ DISCARD_FAILED_TEXT = AI_UNDO_REFUSAL_NOTICE_MESSAGE_THE_ENTRY_COULD_NOT_BE_DISC
 class AiUndoRefusalNotice(QtCore.QObject):
     def __init__(
         self,
-        parent_widget: Callable[[], Optional[QtWidgets.QWidget]] = lambda: None,
-        parent: Optional[QtCore.QObject] = None,
+        parent_widget: Callable[[], QtWidgets.QWidget | None] = lambda: None,
+        parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
         self._parent_widget = parent_widget
-        self._box: Optional[QtWidgets.QMessageBox] = None
+        self._box: QtWidgets.QMessageBox | None = None
         self.last_result = ""
 
     def show(

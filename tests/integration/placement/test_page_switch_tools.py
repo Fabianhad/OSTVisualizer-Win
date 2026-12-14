@@ -4,16 +4,15 @@ import uuid
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
+from PySide6 import QtCore, QtTest, QtWidgets
+
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_DIMENSION,
     ANNOTATION_TYPE_HOTLINK,
     ANNOTATION_TYPE_TEXT,
 )
-from ost_visualizer.presentation.utils.plan_tool_registry import (
-    PLAN_ANNOTATION_TOOL_SPECS,
-)
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_PAN,
@@ -21,7 +20,9 @@ from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_SELECT,
     CURSOR_MODE_ZOOM,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
+from ost_visualizer.presentation.utils.plan_tool_registry import (
+    PLAN_ANNOTATION_TOOL_SPECS,
+)
 from tests.integration.ai_takeoff import test_m1b_golden_end_to_end as m1b
 from tests.integration.ai_takeoff.access_app_support import (
     run_in_access_child,

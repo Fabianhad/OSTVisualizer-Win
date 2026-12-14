@@ -3,9 +3,23 @@ import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsPixmapItem,
+    QGraphicsRectItem,
+)
+from shiboken6 import delete
+
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCALE
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ImageBackgroundItem,
     TileGraphicsItem,
@@ -16,29 +30,6 @@ from ost_visualizer.presentation.components.plan_view.components.page_loader imp
     VISUAL_KIND_PAGE,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from ost_visualizer.presentation.scene.plan_view_z_order import PAPER_HIGHLIGHT_Z
-from ost_visualizer.presentation.visualization.pdf.render_priority import (
-    RenderPriority,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.presentation.components.plan_view.visible_frame_support import (
-    FakeVisibleFrameRenderingService as _preferences_support_FakeVisibleFrameRenderingService,
-    _visible_frame_context as _preferences_support__visible_frame_context,
-    _visible_frame_lifecycle_view as _preferences_support__visible_frame_lifecycle_view,
-    _visible_frame_result_image as _preferences_support__visible_frame_result_image,
-)
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-)
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
-    ClippedTextGraphicsItem,
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     FOREGROUND_OVERLAY_Z,
     PAGE_IMAGE_Z,
@@ -48,58 +39,11 @@ from ost_visualizer.presentation.scene.plan_view_z_order import (
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
-    SHOW_ORIGINAL,
     SHOW_OVERLAY,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QFont,
-    QImage,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
+from ost_visualizer.presentation.visualization.pdf.render_priority import (
+    RenderPriority,
 )
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
-from shiboken6 import delete
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeCoordinateSystem,
-    FakeDebouncer,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakePageItem,
-    FakePageSizeProvider,
-    FakeRenderingService,
-    FakeScene,
-    FakeScrollBar,
-    FakeSignal,
-    FakeSizedViewport,
-    FakeTakeoffRenderer,
-    FakeTransform,
-    FakeViewport,
-    RecordingPathTakeoffRenderer,
-)
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete, isValid
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -108,29 +52,16 @@ from tests.presentation.components.plan_view.overlay_support import (
     FakeRenderingService,
     FakeTakeoffRenderer,
 )
-from PySide6.QtWidgets import QApplication
-from PySide6 import QtCore
-from PySide6.QtGui import QAction, QBrush, QColor, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import (
-    QApplication,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsRectItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
-    QMenu,
+from tests.presentation.components.plan_view.visible_frame_support import (
+    _visible_frame_context as _preferences_support__visible_frame_context,
+    _visible_frame_lifecycle_view as _preferences_support__visible_frame_lifecycle_view,
+    _visible_frame_result_image as _preferences_support__visible_frame_result_image,
+)
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtGui import QImage
-from tests.presentation.components.plan_view.overlay_support import (
-    FakeAnnotationRenderer,
-    FakeColorService,
-    FakeLinearGeometry,
-    FakeLoadCoordinator,
-    FakeRenderingService,
-    RecordingPathTakeoffRenderer,
-)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1095,8 +1026,8 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._clear_tiles = lambda: calls.append("clear")
         view._cancel_optional_base_correction = lambda: calls.append("cancel")
         view._advance_render_generation = lambda: 5
-        view._request_optional_overlay_base_correction = (
-            lambda scale, generation: calls.append(("overlay_base", scale, generation))
+        view._request_optional_overlay_base_correction = lambda scale, generation: (
+            calls.append(("overlay_base", scale, generation))
         )
         view._update_tile_coverage(4.0)
         self.assertEqual(
@@ -1131,8 +1062,8 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._clear_tiles = lambda: calls.append("clear")
         view._cancel_optional_base_correction = lambda: calls.append("cancel")
         view._advance_render_generation = lambda: 5
-        view._request_optional_overlay_base_correction = (
-            lambda scale, generation: calls.append(("overlay_base", scale, generation))
+        view._request_optional_overlay_base_correction = lambda scale, generation: (
+            calls.append(("overlay_base", scale, generation))
         )
         view._update_tile_coverage(4.0)
         self.assertEqual(calls, ["clear", "cancel"])
@@ -1151,8 +1082,8 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         geometry_ready = []
         statuses = []
         view._mark_load_geometry_ready = lambda: geometry_ready.append(True)
-        view._show_missing_page_file_status = lambda message, tooltip: (
-            statuses.append((message, tooltip))
+        view._show_missing_page_file_status = lambda message, tooltip: statuses.append(
+            (message, tooltip)
         )
         with self.assertLogs(
             "ost_visualizer.presentation.components.plan_view.components.page_loader",
@@ -1178,8 +1109,10 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             [
                 (
                     "Page image/PDF was not found or could not be loaded: a.pdf.",
-                    "Page image/PDF was not found or could not be loaded: a.pdf."
-                    "\nC:/plans/a.pdf",
+                    (
+                        "Page image/PDF was not found or could not be loaded: a.pdf."
+                        "\nC:/plans/a.pdf"
+                    ),
                 )
             ],
         )

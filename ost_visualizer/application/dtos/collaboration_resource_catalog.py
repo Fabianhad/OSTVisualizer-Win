@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import hashlib
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Collection, Iterable, Mapping, Optional
 
 
 class CollaborationResourceType(str, Enum):
@@ -59,7 +60,7 @@ class CollaborationResourceDefinition:
     entity_uid_column: str = "UID"
     entity_bid_column: str = ""
     seed_filter: str = ""
-    coalesce_type: Optional[CollaborationResourceType] = None
+    coalesce_type: CollaborationResourceType | None = None
     reconciliation_supported: bool = True
 
 

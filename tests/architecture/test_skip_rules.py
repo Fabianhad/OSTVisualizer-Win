@@ -3,6 +3,7 @@
 import ast
 import unittest
 import warnings
+
 from tests.helpers import skips
 from tests.paths import TESTS_ROOT
 
@@ -34,9 +35,11 @@ def skip_rule_findings(source, label="<source>"):
     for node in ast.walk(_parse(source)):
         line = f"{label}:{getattr(node, 'lineno', 0)}"
         if isinstance(node, ast.ImportFrom) and node.module == "unittest":
-            for alias in node.names:
-                if alias.name in _RAW_SKIP_NAMES:
-                    findings.append(f"{line}: imports unittest.{alias.name}")
+            findings.extend(
+                f"{line}: imports unittest.{alias.name}"
+                for alias in node.names
+                if alias.name in _RAW_SKIP_NAMES
+            )
         if isinstance(node, ast.Attribute) and node.attr in _RAW_SKIP_NAMES:
             owner = node.value
             if isinstance(owner, ast.Name) and owner.id in {"unittest", "pytest"}:
@@ -73,9 +76,12 @@ def _is_raised_or_called(source, attribute):
     for node in ast.walk(_parse(source)):
         if isinstance(node, ast.Call) and _same(node.func, attribute):
             return True
-        if isinstance(node, ast.Raise) and node.exc is not None:
-            if _same(node.exc, attribute):
-                return True
+        if (
+            isinstance(node, ast.Raise)
+            and node.exc is not None
+            and _same(node.exc, attribute)
+        ):
+            return True
     return False
 
 
@@ -94,7 +100,10 @@ class SkipRuleTests(unittest.TestCase):
             if path == _HELPER:
                 continue
             source = path.read_text(encoding="utf-8")
-            if "skip" not in source.casefold() and "expectedfailure" not in source.casefold():
+            if (
+                "skip" not in source.casefold()
+                and "expectedfailure" not in source.casefold()
+            ):
                 continue
             label = path.relative_to(TESTS_ROOT).as_posix()
             findings.extend(skip_rule_findings(source, label))

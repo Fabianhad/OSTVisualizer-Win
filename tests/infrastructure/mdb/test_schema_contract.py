@@ -1,5 +1,6 @@
 import json
 import unittest
+
 from ost_visualizer.infrastructure.mdb import schema_contract
 from tests.paths import FIXTURES_ROOT
 
@@ -57,9 +58,11 @@ class SchemaContractCompatibilityTests(unittest.TestCase):
         self.assertEqual(schema_contract.singular("BidLayers"), "BidLayer")
         self.assertEqual(
             schema_contract.RAW_BID_TABLES,
-            schema_contract.BID_SECTIONS
-            + ["BidPages"]
-            + schema_contract.BID_TAIL_SECTIONS,
+            [
+                *schema_contract.BID_SECTIONS,
+                "BidPages",
+                *schema_contract.BID_TAIL_SECTIONS,
+            ],
         )
         self.assertEqual(
             schema_contract.RAW_GLOBAL_TABLES,
@@ -83,7 +86,7 @@ class SchemaContractCompatibilityTests(unittest.TestCase):
         self.assertEqual(schema_contract.GLOBAL_SECTIONS, _EXPECTED_GLOBAL_SECTIONS)
         self.assertEqual(
             schema_contract.RAW_BID_TABLES,
-            _EXPECTED_BID_SECTIONS + ["BidPages", "BidNamedViews", "BidHotLinks"],
+            [*_EXPECTED_BID_SECTIONS, "BidPages", "BidNamedViews", "BidHotLinks"],
         )
         self.assertEqual(schema_contract.RAW_GLOBAL_TABLES, _EXPECTED_GLOBAL_SECTIONS)
         for name in (

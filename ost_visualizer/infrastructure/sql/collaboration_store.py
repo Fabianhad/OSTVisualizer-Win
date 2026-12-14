@@ -1,8 +1,12 @@
 from __future__ import annotations
+
+import contextlib
 import json
 import uuid
-from typing import Callable, Optional
+from collections.abc import Callable
+
 import pyodbc
+
 from ...application.dtos.collaboration_dtos import (
     COLLABORATION_LOCK_SECONDS,
     COLLABORATION_STALE_SECONDS,
@@ -27,16 +31,10 @@ from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
-from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
-from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
-from .descriptor_connection import SqlDescriptorConnectionFactory
-from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
-from .remote_change_reader import SqlRemoteChangeReader
-from .schema_lock import acquire_operation_transaction_lock
 from ...shared.texts import (
-    COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_CONTAINS_DUPLICATE,
     COLLABORATION_STORE_MESSAGE_A_COMMITTED_SQL_TRANSACTION_MARKER_HAS,
+    COLLABORATION_STORE_MESSAGE_ANOTHER_SESSION_IS_CHANGING_THE_SAME,
     COLLABORATION_STORE_MESSAGE_SQL_CHANGE_FEED_METADATA_IS_MISSING,
     COLLABORATION_STORE_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE,
     COLLABORATION_STORE_MESSAGE_SQL_COLLABORATION_METADATA_IS_MISSING_DUPLICATED,
@@ -52,6 +50,12 @@ from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_THE_SQL_DATABASE_WAS_REPLACED_SINCE,
     WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
 )
+from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
+from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
+from .descriptor_connection import SqlDescriptorConnectionFactory
+from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
+from .remote_change_reader import SqlRemoteChangeReader
+from .schema_lock import acquire_operation_transaction_lock
 
 _MAX_CHANGE_BATCH = 500
 
@@ -66,7 +70,7 @@ class SqlCollaborationStore(ICollaborationStore):
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
         remote_reader: SqlRemoteChangeReader,
-        connection_manager: Optional[SqlConnectionManager] = None,
+        connection_manager: SqlConnectionManager | None = None,
     ) -> None:
         self._requests = SqlDescriptorConnectionFactory(
             descriptor_registry, credential_store
@@ -83,8 +87,8 @@ class SqlCollaborationStore(ICollaborationStore):
         machine_name: str,
         application_version: str,
         *,
-        stop_requested: Optional[Callable[[], bool]] = None,
-    ) -> Optional[DatabaseSession]:
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> DatabaseSession | None:
         request = self._requests.request(database_id, read_only=False)
         if stop_requested is not None and stop_requested():
             return None
@@ -152,8 +156,8 @@ class SqlCollaborationStore(ICollaborationStore):
         database_id: str,
         session_id: str,
         acknowledged_version: int,
-        bid_uid: Optional[int],
-        page_uid: Optional[int],
+        bid_uid: int | None,
+        page_uid: int | None,
         mode: PresenceMode,
     ) -> DatabaseSession:
         request = self._requests.request(database_id, read_only=False)
@@ -243,23 +247,25 @@ class SqlCollaborationStore(ICollaborationStore):
         self, database_id: str, bid_uid: int, excluding_session_id: str
     ) -> tuple[PresenceSnapshot, ...]:
         request = self._requests.request(database_id, read_only=True)
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT p.[SessionId], s.[DisplayName], "
-                    "s.[ApplicationVersion], p.[BidUID], p.[CurrentPageUID], "
-                    "p.[ActivityMode] "
-                    "FROM [ostv].[Presence] p JOIN [ostv].[Sessions] s "
-                    "ON s.[SessionId]=p.[SessionId] "
-                    "WHERE p.[BidUID]=? AND p.[SessionId]<>? AND "
-                    "s.[DisconnectedAt] IS NULL AND s.[LastHeartbeatAt] >= "
-                    "DATEADD(second, ?, SYSUTCDATETIME()) "
-                    "ORDER BY s.[DisplayName], p.[SessionId]",
-                    bid_uid,
-                    excluding_session_id,
-                    -COLLABORATION_STALE_SECONDS,
-                )
-                rows = cursor.fetchall()
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT p.[SessionId], s.[DisplayName], "
+                "s.[ApplicationVersion], p.[BidUID], p.[CurrentPageUID], "
+                "p.[ActivityMode] "
+                "FROM [ostv].[Presence] p JOIN [ostv].[Sessions] s "
+                "ON s.[SessionId]=p.[SessionId] "
+                "WHERE p.[BidUID]=? AND p.[SessionId]<>? AND "
+                "s.[DisconnectedAt] IS NULL AND s.[LastHeartbeatAt] >= "
+                "DATEADD(second, ?, SYSUTCDATETIME()) "
+                "ORDER BY s.[DisplayName], p.[SessionId]",
+                bid_uid,
+                excluding_session_id,
+                -COLLABORATION_STALE_SECONDS,
+            )
+            rows = cursor.fetchall()
         return tuple(
             PresenceSnapshot(
                 database_id=database_id,
@@ -277,22 +283,24 @@ class SqlCollaborationStore(ICollaborationStore):
         self,
         database_id: str,
         excluding_session_id: str,
-        bid_uid: Optional[int] = None,
+        bid_uid: int | None = None,
     ) -> tuple[ResourceLock, ...]:
         request = self._requests.request(database_id, read_only=True)
-        with self._connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT l.[ResourceType], l.[ResourceId], l.[BidUID], "
-                    "l.[LockToken] FROM [ostv].[Locks] l WHERE "
-                    "l.[OwnerSessionId]<>? AND l.[ExpiresAt] > "
-                    "SYSUTCDATETIME() AND (? IS NULL OR l.[BidUID]=?) "
-                    "ORDER BY l.[ResourceType], l.[ResourceId]",
-                    excluding_session_id,
-                    bid_uid,
-                    bid_uid,
-                )
-                rows = cursor.fetchall()
+        with (
+            self._connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT l.[ResourceType], l.[ResourceId], l.[BidUID], "
+                "l.[LockToken] FROM [ostv].[Locks] l WHERE "
+                "l.[OwnerSessionId]<>? AND l.[ExpiresAt] > "
+                "SYSUTCDATETIME() AND (? IS NULL OR l.[BidUID]=?) "
+                "ORDER BY l.[ResourceType], l.[ResourceId]",
+                excluding_session_id,
+                bid_uid,
+                bid_uid,
+            )
+            rows = cursor.fetchall()
         return tuple(
             ResourceLock(
                 database_id=database_id,
@@ -442,8 +450,6 @@ class SqlCollaborationStore(ICollaborationStore):
                             COLLABORATION_STORE_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_RECONNECT
                         )
                     if status == -3:
-                        ordinal = int(rows[0][1])
-                        resource = resources[ordinal]
                         raise SqlInfrastructureError(
                             SqlErrorDetails(
                                 SqlErrorCode.LOCKED,
@@ -875,7 +881,5 @@ def _database_identity_error(message: str) -> SqlInfrastructureError:
 
 
 def _rollback(lease) -> None:
-    try:
+    with contextlib.suppress(pyodbc.Error):
         lease.rollback()
-    except pyodbc.Error:
-        pass

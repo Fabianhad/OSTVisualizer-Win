@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import contextlib
 import io
 import json
@@ -9,13 +10,15 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import call, patch
+
 from sql_server.python.ostv_sql_admin import common, host_state
+from tests.helpers import skips
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
     _environment_text as _environment_support__environment_text,
     windows_safe_replace,
 )
-from tests.helpers import skips
 
 KEY_A = "A" * 43 + "="
 KEY_B = "B" * 43 + "="
@@ -33,16 +36,16 @@ def _values(state_root: Path, **overrides: str) -> dict[str, str]:
 
 
 def _secret(**overrides) -> common.ConnectionSecret:
-    values = dict(
-        server="sql.example.internal",
-        port=11433,
-        database="OSTVisualizer",
-        username="OSTV_CLIENT",
-        password="client-test-password",
-        encrypt=True,
-        trust_server_certificate=False,
-        ownership_marker="marker",
-    )
+    values = {
+        "server": "sql.example.internal",
+        "port": 11433,
+        "database": "OSTVisualizer",
+        "username": "OSTV_CLIENT",
+        "password": "client-test-password",
+        "encrypt": True,
+        "trust_server_certificate": False,
+        "ownership_marker": "marker",
+    }
     values.update(overrides)
     return common.ConnectionSecret(**values)
 
@@ -105,11 +108,9 @@ class SqlAdminHostStateTests(unittest.TestCase):
                 with (
                     patch.object(host_state, "load_environment", return_value=values),
                     patch.object(host_state, "write_secret", side_effect=fail_second),
+                    self.assertRaisesRegex(OSError, "second endpoint write failed"),
                 ):
-                    with self.assertRaisesRegex(
-                        OSError, "second endpoint write failed"
-                    ):
-                        host_state.sync_credential_endpoint()
+                    host_state.sync_credential_endpoint()
                 for role, secret in original.items():
                     self.assertEqual(
                         common.read_secret(credentials / f"{role}.json"), secret
@@ -163,11 +164,11 @@ class SqlAdminHostStateTests(unittest.TestCase):
                 patch.object(
                     host_state, "atomic_write_private", side_effect=fail_second
                 ),
+                self.assertRaisesRegex(OSError, "second write failed"),
             ):
-                with self.assertRaisesRegex(OSError, "second write failed"):
-                    host_state.create_wireguard_peer(
-                        "client-one", "10.250.240.2", private_key, public_key
-                    )
+                host_state.create_wireguard_peer(
+                    "client-one", "10.250.240.2", private_key, public_key
+                )
             self.assertFalse((state_root / "wireguard/peers/client-one.json").exists())
             self.assertFalse(
                 (state_root / "temporary/wireguard-client-one.conf").exists()
@@ -200,9 +201,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                 "getaddrinfo",
                 return_value=[(2, 1, 6, "", ("9.9.9.9", 0))],
             ),
+            self.assertRaisesRegex(RuntimeError, "does not resolve exclusively"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "does not resolve exclusively"):
-                host_state.verify_public_dns()
+            host_state.verify_public_dns()
 
     def test_public_dns_with_extra_or_no_addresses_is_refused(self):
         values = self.environment_values()
@@ -212,13 +213,13 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             patch.object(host_state.socket, "getaddrinfo", return_value=duplicated),
         ):
             self.assertEqual(host_state.verify_public_dns()["address"], "8.8.8.8")
-        extra = duplicated + [(2, 1, 6, "", ("1.2.3.4", 0))]
+        extra = [*duplicated, (2, 1, 6, "", ("1.2.3.4", 0))]
         with (
             patch.object(host_state, "load_environment", return_value=values),
             patch.object(host_state.socket, "getaddrinfo", return_value=extra),
+            self.assertRaisesRegex(RuntimeError, "does not resolve exclusively"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "does not resolve exclusively"):
-                host_state.verify_public_dns()
+            host_state.verify_public_dns()
         with (
             patch.object(host_state, "load_environment", return_value=values),
             patch.object(
@@ -226,9 +227,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                 "getaddrinfo",
                 side_effect=host_state.socket.gaierror("no such host"),
             ),
+            self.assertRaisesRegex(RuntimeError, "name does not resolve"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "name does not resolve"):
-                host_state.verify_public_dns()
+            host_state.verify_public_dns()
 
     def reset_fixture(self):
         secret = _secret(database="master", username="sa", password=PASSWORD)
@@ -306,9 +307,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             patch.object(host_state, "load_environment", return_value=values),
             patch.object(host_state, "read_secret") as read,
             patch.object(host_state, "_run_command", return_value=foreign) as run,
+            self.assertRaisesRegex(RuntimeError, "ownership labels do not match"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "ownership labels do not match"):
-                host_state.reset_sa_password()
+            host_state.reset_sa_password()
         read.assert_not_called()
         self.assertEqual(run.call_count, 1)
         bootstrap_cases = {
@@ -329,11 +330,11 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                     patch.object(
                         host_state, "_run_command", return_value=labels
                     ) as run,
-                ):
-                    with self.assertRaisesRegex(
+                    self.assertRaisesRegex(
                         RuntimeError, "bootstrap credential is invalid"
-                    ):
-                        host_state.reset_sa_password()
+                    ),
+                ):
+                    host_state.reset_sa_password()
                 self.assertEqual(run.call_count, 1)
         other_marker = _secret(
             database="OSTVisualizer", ownership_marker="different", password=PASSWORD
@@ -342,11 +343,9 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             patch.object(host_state, "load_environment", return_value=values),
             patch.object(host_state, "read_secret", side_effect=(secret, other_marker)),
             patch.object(host_state, "_run_command", return_value=labels) as run,
+            self.assertRaisesRegex(RuntimeError, "ownership marker does not match"),
         ):
-            with self.assertRaisesRegex(
-                RuntimeError, "ownership marker does not match"
-            ):
-                host_state.reset_sa_password()
+            host_state.reset_sa_password()
         self.assertEqual(run.call_count, 1)
 
     def test_container_identity_requires_matching_deployment_labels(self):
@@ -374,15 +373,17 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             "list": "[]",
             "empty": "{}",
         }.items():
-            with self.subTest(label):
-                with patch.object(host_state, "_run_command", return_value=output):
-                    with self.assertRaisesRegex(
-                        RuntimeError, "ownership labels do not match"
-                    ):
-                        host_state.require_container_identity(values)
-        with patch.object(host_state, "_run_command", return_value="{not json"):
-            with self.assertRaisesRegex(RuntimeError, "invalid ownership label"):
+            with (
+                self.subTest(label),
+                patch.object(host_state, "_run_command", return_value=output),
+                self.assertRaisesRegex(RuntimeError, "ownership labels do not match"),
+            ):
                 host_state.require_container_identity(values)
+        with (
+            patch.object(host_state, "_run_command", return_value="{not json"),
+            self.assertRaisesRegex(RuntimeError, "invalid ownership label"),
+        ):
+            host_state.require_container_identity(values)
 
     def test_run_command_redacts_secrets_from_failures_and_strips_output(self):
         completed = subprocess.CompletedProcess(
@@ -397,14 +398,15 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["check"], False)
         self.assertEqual(run.call_args.kwargs["env"], {"A": "1"})
         self.assertIs(run.call_args.kwargs["text"], True)
-        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
-        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+        self.assertIs(run.call_args.kwargs["capture_output"], True)
         failed = subprocess.CompletedProcess(
             ("docker",), 1, stdout="", stderr=f"denied for {PASSWORD}\n"
         )
-        with patch.object(host_state.subprocess, "run", return_value=failed):
-            with self.assertRaises(RuntimeError) as raised:
-                host_state._run_command(("docker", "ps"), secrets=(PASSWORD,))
+        with (
+            patch.object(host_state.subprocess, "run", return_value=failed),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            host_state._run_command(("docker", "ps"), secrets=(PASSWORD,))
         self.assertIn("without changing the requested target", str(raised.exception))
         self.assertIn("denied for <redacted>", str(raised.exception))
         self.assertNotIn(PASSWORD, str(raised.exception))
@@ -447,11 +449,11 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
             patch.object(host_state, "require_private_file") as private_file,
         ):
             for label, name, address, message in cases:
-                with self.subTest(label):
-                    with self.assertRaisesRegex(RuntimeError, message):
-                        host_state.create_wireguard_peer(
-                            name, address, key_path, key_path
-                        )
+                with (
+                    self.subTest(label),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    host_state.create_wireguard_peer(name, address, key_path, key_path)
             private_file.assert_not_called()
 
     def test_main_prints_json_results_and_reports_host_state_errors(self):
@@ -465,27 +467,33 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                 self.assertEqual(host_state.main(["verify-public-dns"]), 0)
             self.assertEqual(out.getvalue(), '{"address": "a", "status": "b"}\n')
         for error in (RuntimeError("bad state"), OSError("disk gone")):
-            with self.subTest(type(error).__name__):
-                with patch.object(host_state, "verify_public_dns", side_effect=error):
-                    out, err = io.StringIO(), io.StringIO()
-                    with (
-                        contextlib.redirect_stdout(out),
-                        contextlib.redirect_stderr(err),
-                    ):
-                        self.assertEqual(host_state.main(["verify-public-dns"]), 1)
-                    self.assertEqual(out.getvalue(), "")
-                    self.assertEqual(err.getvalue(), f"Host-state error: {error}\n")
-        with patch.object(
-            host_state, "create_wireguard_peer", return_value={"ok": 1}
-        ) as create:
-            with contextlib.redirect_stdout(io.StringIO()):
-                host_state.main(
-                    ["create-wireguard-peer", "n", "10.0.0.2", "a.key", "b.key"]
-                )
+            with (
+                self.subTest(type(error).__name__),
+                patch.object(host_state, "verify_public_dns", side_effect=error),
+            ):
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    self.assertEqual(host_state.main(["verify-public-dns"]), 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(err.getvalue(), f"Host-state error: {error}\n")
+        with (
+            patch.object(
+                host_state, "create_wireguard_peer", return_value={"ok": 1}
+            ) as create,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            host_state.main(
+                ["create-wireguard-peer", "n", "10.0.0.2", "a.key", "b.key"]
+            )
         create.assert_called_once_with("n", "10.0.0.2", Path("a.key"), Path("b.key"))
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as raised:
-                host_state.main(["format-disk"])
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            host_state.main(["format-disk"])
         self.assertEqual(raised.exception.code, 2)
 
 
@@ -716,14 +724,16 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
                 raise OSError("second write failed")
             original_write(path, content)
 
-        with patch.object(host_state, "atomic_write_private", side_effect=fail_second):
-            with self.assertRaisesRegex(OSError, "second write failed"):
-                host_state.create_wireguard_peer(
-                    "client-one",
-                    "10.250.240.2",
-                    self.state_root / "temporary/private.key",
-                    self.state_root / "temporary/public.key",
-                )
+        with (
+            patch.object(host_state, "atomic_write_private", side_effect=fail_second),
+            self.assertRaisesRegex(OSError, "second write failed"),
+        ):
+            host_state.create_wireguard_peer(
+                "client-one",
+                "10.250.240.2",
+                self.state_root / "temporary/private.key",
+                self.state_root / "temporary/public.key",
+            )
         self.assertEqual(calls, ["client-one.json", "wireguard-client-one.conf"])
         self.assertFalse((self.state_root / "wireguard/peers/client-one.json").exists())
         self.assertFalse(
@@ -734,18 +744,20 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
         self.write_key("temporary/private.key", KEY_A)
         self.write_key("temporary/public.key", KEY_B)
         self.write_key("wireguard/server/public.key", KEY_C)
-        with patch.object(
-            host_state,
-            "atomic_write_private",
-            side_effect=OSError("first write failed"),
+        with (
+            patch.object(
+                host_state,
+                "atomic_write_private",
+                side_effect=OSError("first write failed"),
+            ),
+            self.assertRaisesRegex(OSError, "first write failed"),
         ):
-            with self.assertRaisesRegex(OSError, "first write failed"):
-                host_state.create_wireguard_peer(
-                    "client-one",
-                    "10.250.240.2",
-                    self.state_root / "temporary/private.key",
-                    self.state_root / "temporary/public.key",
-                )
+            host_state.create_wireguard_peer(
+                "client-one",
+                "10.250.240.2",
+                self.state_root / "temporary/private.key",
+                self.state_root / "temporary/public.key",
+            )
         self.assertEqual(list((self.state_root / "wireguard/peers").iterdir()), [])
 
     def seed_credentials(self, **client_overrides):
@@ -792,14 +804,16 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
                 raise OSError("second endpoint write failed")
             common.write_secret(path, secret)
 
-        with patch.object(host_state, "write_secret", side_effect=fail_second):
-            with self.assertRaisesRegex(OSError, "second endpoint write failed"):
-                host_state.sync_credential_endpoint()
+        with (
+            patch.object(host_state, "write_secret", side_effect=fail_second),
+            self.assertRaisesRegex(OSError, "second endpoint write failed"),
+        ):
+            host_state.sync_credential_endpoint()
         self.assertEqual(common.read_secret(directory / "admin.json"), admin)
         self.assertEqual(common.read_secret(directory / "client.json"), client)
 
     def test_credential_endpoint_sync_reports_failed_rollbacks_together(self):
-        directory, admin, client = self.seed_credentials()
+        _directory, _admin, _client = self.seed_credentials()
         writes = []
 
         def always_fail_after_first(path, secret):
@@ -809,11 +823,13 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
                 return
             raise OSError(f"write {len(writes)} failed")
 
-        with patch.object(
-            host_state, "write_secret", side_effect=always_fail_after_first
+        with (
+            patch.object(
+                host_state, "write_secret", side_effect=always_fail_after_first
+            ),
+            self.assertRaises(ExceptionGroup) as raised,
         ):
-            with self.assertRaises(ExceptionGroup) as raised:
-                host_state.sync_credential_endpoint()
+            host_state.sync_credential_endpoint()
         messages = [str(error) for error in raised.exception.exceptions]
         self.assertEqual(messages, ["write 2 failed", "write 3 failed"])
 
@@ -929,16 +945,18 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             if len(calls) == 1:
                 raise OSError("restricting the record failed")
 
-        with patch.object(
-            host_state, "atomic_write_private", side_effect=write_then_fail
+        with (
+            patch.object(
+                host_state, "atomic_write_private", side_effect=write_then_fail
+            ),
+            self.assertRaisesRegex(OSError, "restricting the record failed"),
         ):
-            with self.assertRaisesRegex(OSError, "restricting the record failed"):
-                host_state.create_wireguard_peer(
-                    "client-one",
-                    "10.250.240.2",
-                    self.state_root / "temporary/private.key",
-                    self.state_root / "temporary/public.key",
-                )
+            host_state.create_wireguard_peer(
+                "client-one",
+                "10.250.240.2",
+                self.state_root / "temporary/private.key",
+                self.state_root / "temporary/public.key",
+            )
         self.assertEqual(calls, ["client-one.json"])
         self.assertEqual(list((self.state_root / "wireguard/peers").iterdir()), [])
         self.assertFalse(
@@ -1124,51 +1142,59 @@ class SqlAdminPublicKeyFileTests(unittest.TestCase):
 
     def test_both_allowed_modes_return_the_key(self):
         for mode in (0o600, 0o644):
-            with self.subTest(mode=oct(mode)):
-                with self.scripted(stat.S_IFREG | mode):
-                    self.assertEqual(
-                        host_state._read_public_wireguard_key(self.key), KEY_C
-                    )
+            with (
+                self.subTest(mode=oct(mode)),
+                self.scripted(stat.S_IFREG | mode),
+            ):
+                self.assertEqual(host_state._read_public_wireguard_key(self.key), KEY_C)
 
     def test_every_other_mode_is_refused(self):
         for mode in (0o400, 0o640, 0o660, 0o666, 0o700, 0o755, 0o000):
-            with self.subTest(mode=oct(mode)):
-                with self.scripted(stat.S_IFREG | mode):
-                    with self.assertRaisesRegex(
-                        RuntimeError, "server public key permissions are invalid"
-                    ):
-                        host_state._read_public_wireguard_key(self.key)
-        with self.scripted(stat.S_IFDIR | 0o644):
-            with self.assertRaisesRegex(RuntimeError, "permissions are invalid"):
+            with (
+                self.subTest(mode=oct(mode)),
+                self.scripted(stat.S_IFREG | mode),
+                self.assertRaisesRegex(
+                    RuntimeError, "server public key permissions are invalid"
+                ),
+            ):
                 host_state._read_public_wireguard_key(self.key)
+        with (
+            self.scripted(stat.S_IFDIR | 0o644),
+            self.assertRaisesRegex(RuntimeError, "permissions are invalid"),
+        ):
+            host_state._read_public_wireguard_key(self.key)
 
     def test_a_key_not_owned_by_root_is_refused(self):
         for uid in (1, 1000):
-            with self.subTest(uid=uid):
-                with self.scripted(stat.S_IFREG | 0o644, uid):
-                    with self.assertRaisesRegex(
-                        RuntimeError, "server public key must be owned by root"
-                    ):
-                        host_state._read_public_wireguard_key(self.key)
+            with (
+                self.subTest(uid=uid),
+                self.scripted(stat.S_IFREG | 0o644, uid),
+                self.assertRaisesRegex(
+                    RuntimeError, "server public key must be owned by root"
+                ),
+            ):
+                host_state._read_public_wireguard_key(self.key)
 
     def test_a_symbolic_link_is_refused_before_it_is_examined(self):
         with (
             patch.object(Path, "is_symlink", return_value=True),
             patch.object(Path, "stat") as examine,
+            self.assertRaisesRegex(RuntimeError, "must not be a symbolic link"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "must not be a symbolic link"):
-                host_state._read_public_wireguard_key(self.key)
+            host_state._read_public_wireguard_key(self.key)
         examine.assert_not_called()
 
     def test_a_malformed_key_is_refused_even_when_the_file_is_private(self):
         self.key.write_text("not-a-key\n", encoding="ascii")
-        with self.scripted(stat.S_IFREG | 0o600):
-            with self.assertRaisesRegex(RuntimeError, "Invalid WireGuard key file"):
-                host_state._read_public_wireguard_key(self.key)
+        with (
+            self.scripted(stat.S_IFREG | 0o600),
+            self.assertRaisesRegex(RuntimeError, "Invalid WireGuard key file"),
+        ):
+            host_state._read_public_wireguard_key(self.key)
 
 
 class SqlAdminHostStateCommandTests(unittest.TestCase):
-    COMMANDS = {
+    COMMANDS: ClassVar[dict] = {
         "verify-public-dns": "verify_public_dns",
         "sync-credential-endpoint": "sync_credential_endpoint",
         "sync-bootstrap-password": "sync_bootstrap_password",
@@ -1200,7 +1226,9 @@ class SqlAdminHostStateCommandTests(unittest.TestCase):
                 self.assertEqual(json.loads(out.getvalue()), {"status": command})
 
     def test_a_command_is_required(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as raised:
-                host_state.main([])
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            host_state.main([])
         self.assertEqual(raised.exception.code, 2)

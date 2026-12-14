@@ -1,105 +1,48 @@
-from tests.helpers.mdb.operations import (
-    _ParameterLimitedSqliteConnectionWrapper,
-    _ParameterLimitedSqliteCursorWrapper,
-    _ParameterLimitedSqliteOps,
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-import unittest
-import sqlite3
 import logging
 import os
+import sqlite3
+import unittest
 from types import SimpleNamespace
+
 import pyodbc
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.presentation.dialogs.cover_sheet.path_support import (
-    _FailingPositionScaleOps as _path_support__FailingPositionScaleOps,
-    _FakeConnection as _path_support__FakeConnection,
-    _FakeCursor as _path_support__FakeCursor,
-    _FakeLogger as _path_support__FakeLogger,
-    _FakeSchema as _path_support__FakeSchema,
-    _OverlayRectConnection as _path_support__OverlayRectConnection,
-    _OverlayRectCursor as _path_support__OverlayRectCursor,
-    _OverlayScaleOps as _path_support__OverlayScaleOps,
-    _OverlayScaleSchema as _path_support__OverlayScaleSchema,
-    _PageOverlayOps as _path_support__PageOverlayOps,
-    _PageScaleOps as _path_support__PageScaleOps,
-    _ScaleConnection as _path_support__ScaleConnection,
-    _ScaleCursor as _path_support__ScaleCursor,
-)
-from collections import namedtuple
-from contextlib import contextmanager
-from tests.helpers.mdb.real_write_contract import (
-    ListParamConnection,
-    RealContractOps,
-    contract_db,
-)
+
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     IncoherentBidOwnedScopeError,
     MalformedBidOwnedUidError,
     MissingBidOwnedUidError,
 )
-from ost_visualizer.infrastructure.mdb.components.import_operations import (
-    ImportOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    UnsupportedMdbSchemaError,
-)
-from tests.helpers.mdb.import_export_support import (
-    _Rows as _import_export_support__Rows,
-    _SqliteConnection as _import_export_support__SqliteConnection,
-    _SqliteCursor as _import_export_support__SqliteCursor,
-    _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
-    _SqliteSchema as _import_export_support__SqliteSchema,
-    _create_import_schema as _import_export_support__create_import_schema,
-    _named_row as _import_export_support__named_row,
-)
 from ost_visualizer.infrastructure.mdb.components.serialization import (
-    TEXT_POSITION_TABLES,
     encode_position,
     parse_position_storage,
     serialize_position_for_table,
 )
+from ost_visualizer.shared.texts import (
+    PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+)
+from tests.helpers.mdb.import_export_support import (
+    _create_import_schema as _import_export_support__create_import_schema,
+    _SqliteMdbWriter as _import_export_support__SqliteMdbWriter,
+)
+from tests.helpers.mdb.operations import (
+    _ParameterLimitedSqliteOps,
+    _SqliteDuplicateOps,
+    _SqliteMdbOps,
+)
+from tests.helpers.mdb.real_write_contract import (
+    ListParamConnection,
+    RealContractOps,
+    contract_db,
+)
 from tests.infrastructure.mdb.components.scale_position_support import (
     _Cursor as _scale_position_support__Cursor,
-    _Logger as _scale_position_support__Logger,
     _PageOps as _scale_position_support__PageOps,
     _Schema as _scale_position_support__Schema,
 )
-from ost_visualizer.shared.texts import (
-    PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+from tests.presentation.dialogs.cover_sheet.path_support import (
+    _FailingPositionScaleOps as _path_support__FailingPositionScaleOps,
+    _OverlayScaleOps as _path_support__OverlayScaleOps,
+    _PageOverlayOps as _path_support__PageOverlayOps,
+    _PageScaleOps as _path_support__PageScaleOps,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -626,7 +569,7 @@ class PageOperationsGuardTests(unittest.TestCase):
         ):
             with self.subTest(save=label):
                 ops, connection = self.ops(script)
-                record = self.failure_of(lambda: call(ops))
+                record = self.failure_of(lambda *, call=call, ops=ops: call(ops))
                 self.assertIn("duplicate", str(record.exc_info[1]).lower())
                 self.assertEqual(
                     connection.execute(
@@ -699,7 +642,9 @@ class PageOperationsGuardTests(unittest.TestCase):
         rect, x, y = connection.execute(
             "SELECT OverlayRect, OverlayOffsetX, OverlayOffsetY FROM BidPages"
         ).fetchone()
-        for found, expected in zip(parse_overlay_rect_storage(rect), (0.25,) * 4):
+        for found, expected in zip(
+            parse_overlay_rect_storage(rect), (0.25,) * 4, strict=False
+        ):
             self.assertAlmostEqual(found, expected)
         self.assertEqual((x, y), (0.25, 0.25))
 
@@ -1085,7 +1030,7 @@ class PageScalePositionSerializationTests(unittest.TestCase):
             [element.tag for element in after.iter()],
             [element.tag for element in before.iter()],
         )
-        for old, new in zip(before.iter(), after.iter()):
+        for old, new in zip(before.iter(), after.iter(), strict=False):
             self.assertEqual(set(new.attrib), set(old.attrib))
             for key, value in old.attrib.items():
                 if key in ("dX", "dY"):
@@ -1230,8 +1175,10 @@ class PageScalePositionSerializationTests(unittest.TestCase):
                 self.assertEqual(
                     ops.logger.warnings,
                     [
-                        f"Skipping page-scale rescale for {table} UID 7 "
-                        "because Position is not numeric"
+                        (
+                            f"Skipping page-scale rescale for {table} UID 7 "
+                            "because Position is not numeric"
+                        )
                     ],
                 )
                 self.assertEqual(cursor.rows[0].Position, payload)
@@ -1248,8 +1195,10 @@ class PageScalePositionSerializationTests(unittest.TestCase):
         self.assertEqual(
             ops.logger.warnings,
             [
-                "Skipping page-scale rescale for BidTexts UID 8 "
-                "because Position is not numeric"
+                (
+                    "Skipping page-scale rescale for BidTexts UID 8 "
+                    "because Position is not numeric"
+                )
             ],
         )
 
@@ -1554,11 +1503,13 @@ class PageOperationsRealContractTests(unittest.TestCase):
             lambda: ops.save_page_area("x.mdb", "99", "10"),
         )
         for index, call in enumerate(calls):
-            with self.subTest(call=index):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(call=index),
+                self.assertRaisesRegex(
                     MissingBidOwnedUidError, "BidPages has no row for UID 99"
-                ):
-                    call()
+                ),
+            ):
+                call()
 
     def test_page_saves_reject_malformed_page_uids_before_touching_rows(self):
         conn = self.database()
@@ -1633,7 +1584,15 @@ class PageOperationsRealContractTests(unittest.TestCase):
                 "OverlayResized, DeskewRotationOverlay",
             ),
             [
-                (20, "10.000000,20.000000,3000.000000,2000.000000", 10.0, 20.0, 0.0175, -1, 0.004),
+                (
+                    20,
+                    "10.000000,20.000000,3000.000000,2000.000000",
+                    10.0,
+                    20.0,
+                    0.0175,
+                    -1,
+                    0.004,
+                ),
                 (21, "", 0.0, 0.0, 0.0, 0, 0.0),
                 (30, "", 0.0, 0.0, 0.0, 0, 0.0),
             ],
@@ -2049,6 +2008,7 @@ class PageScaleChangeContentTests(unittest.TestCase):
 
     def test_rescale_threshold_is_exclusive_at_the_epsilon_itself(self):
         from unittest import mock
+
         from ost_visualizer.infrastructure.mdb.components import page_operations
 
         # Ratios are 12/0.125 = 96 and 18/0.125 = 144, so the factor is exactly 1.5.

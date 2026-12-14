@@ -1,6 +1,7 @@
 import math
 import ntpath
-from typing import Optional, Sequence
+from collections.abc import Sequence
+
 from ....domain.entities.overlay import (
     InitialOverlayPlacement,
     initial_overlay_placement,
@@ -34,7 +35,7 @@ def _validated_overlay_rect(
 
 
 def parse_overlay_rect_storage(
-    stored_rect: Optional[str],
+    stored_rect: str | None,
 ) -> tuple[float, float, float, float]:
     if stored_rect is None:
         return EMPTY_OVERLAY_RECT

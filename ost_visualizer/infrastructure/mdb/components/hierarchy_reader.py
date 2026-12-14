@@ -1,5 +1,7 @@
 from pathlib import Path
-from typing import Dict, List, Tuple
+
+import pyodbc
+
 from ....domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyFileEntry,
@@ -32,8 +34,8 @@ class HierarchyReaderMixin:
         schema.require_column("BidConditions", "UID")
         schema.require_column("BidConditions", "BidUID")
         with connection.cursor() as cursor:
-            bid_projects: Dict[str, HierarchyProjectInfo] = {}
-            orphan_bids: List[HierarchyBidInfo] = []
+            bid_projects: dict[str, HierarchyProjectInfo] = {}
+            orphan_bids: list[HierarchyBidInfo] = []
             project_description = schema.optional_column(
                 "BidProjects", "Description", "NULL"
             )
@@ -154,9 +156,9 @@ class HierarchyReaderMixin:
         connection: "pyodbc.Connection",
         bid_uid: str,
         schema: IDatabaseSchemaInspector,
-    ) -> Tuple[Dict[str, HierarchyFolderInfo], List[HierarchyPageInfo]]:
+    ) -> tuple[dict[str, HierarchyFolderInfo], list[HierarchyPageInfo]]:
         with connection.cursor() as cursor:
-            pages_without_folder: List[HierarchyPageInfo] = []
+            pages_without_folder: list[HierarchyPageInfo] = []
             folder_rows = []
             if not schema.optional_table_missing("BidPageFolders"):
                 schema.require_column("BidPageFolders", "UID")
@@ -181,8 +183,8 @@ class HierarchyReaderMixin:
             require_valid_unique_bid_owned_uids(
                 (row[0] for row in folder_rows), "BidPageFolders"
             )
-            all_folders: Dict[str, HierarchyFolderInfo] = {}
-            root_folders: Dict[str, HierarchyFolderInfo] = {}
+            all_folders: dict[str, HierarchyFolderInfo] = {}
+            root_folders: dict[str, HierarchyFolderInfo] = {}
             for folder_uid, folder_name, description, parent_uid in folder_rows:
                 folder_uid_str = str(folder_uid)
                 folder_data = HierarchyFolderInfo(
@@ -269,14 +271,14 @@ class HierarchyReaderMixin:
             folders = remove_empty_folders(root_folders)
             return folders, pages_without_folder
 
-    def _load_status_map(self, connection: "pyodbc.Connection") -> Dict[str, str]:
+    def _load_status_map(self, connection: "pyodbc.Connection") -> dict[str, str]:
         schema = self._schema(connection)
         if schema.optional_table_missing("JobStatuses"):
             return {}
         schema.require_column("JobStatuses", "UID")
         schema.require_column("JobStatuses", "Name")
         with connection.cursor() as cursor:
-            status_map: Dict[str, str] = {}
+            status_map: dict[str, str] = {}
             cursor.execute("SELECT [UID], [Name] FROM [JobStatuses]")
             rows = cursor.fetchall()
             require_unique_master_data_uids((row.UID for row in rows), "JobStatuses")
@@ -284,7 +286,7 @@ class HierarchyReaderMixin:
                 status_map[str(row.UID)] = decode_value(row.Name)
             return status_map
 
-    def _load_employee_map(self, connection: "pyodbc.Connection") -> Dict[str, str]:
+    def _load_employee_map(self, connection: "pyodbc.Connection") -> dict[str, str]:
         schema = self._schema(connection)
         if schema.optional_table_missing("Employees"):
             return {}
@@ -292,7 +294,7 @@ class HierarchyReaderMixin:
         first_name = schema.optional_column("Employees", "FirstName", "NULL")
         last_name = schema.optional_column("Employees", "LastName", "NULL")
         with connection.cursor() as cursor:
-            employee_map: Dict[str, str] = {}
+            employee_map: dict[str, str] = {}
             cursor.execute(f"SELECT [UID], {first_name}, {last_name} FROM [Employees]")
             rows = cursor.fetchall()
             require_unique_master_data_uids((row.UID for row in rows), "Employees")

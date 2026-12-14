@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import contextlib
 import io
 import json
@@ -8,7 +9,9 @@ import unittest
 import uuid
 from datetime import date, datetime, time
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
+
 from sql_server.python.ostv_sql_admin import admin, common
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
@@ -35,16 +38,16 @@ def _config(root: Path) -> common.DeploymentConfig:
 
 
 def _secret(**overrides) -> common.ConnectionSecret:
-    values = dict(
-        server="sql.example.internal",
-        port=11433,
-        database="OSTVisualizer",
-        username="OSTV_PROVISIONER",
-        password=PASSWORD,
-        encrypt=True,
-        trust_server_certificate=False,
-        ownership_marker="marker",
-    )
+    values = {
+        "server": "sql.example.internal",
+        "port": 11433,
+        "database": "OSTVisualizer",
+        "username": "OSTV_PROVISIONER",
+        "password": PASSWORD,
+        "encrypt": True,
+        "trust_server_certificate": False,
+        "ownership_marker": "marker",
+    }
     values.update(overrides)
     return common.ConnectionSecret(**values)
 
@@ -207,9 +210,11 @@ class SqlAdminHelperTests(unittest.TestCase):
             "alter any login": ({"elevated": [0, 0, 0, 1]}, "forbidden elevated"),
         }
         for label, (changes, message) in rejected.items():
-            with self.subTest(label):
-                with self.assertRaisesRegex(RuntimeError, message):
-                    admin._validate_permission_inventory({**canonical, **changes})
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                admin._validate_permission_inventory({**canonical, **changes})
 
     def test_restore_sources_must_be_bak_files_inside_the_owned_backup_directory(self):
         backups = self.root / "backups"
@@ -241,11 +246,13 @@ class SqlAdminHelperTests(unittest.TestCase):
             "backup root itself": backups,
         }
         for label, path in refused.items():
-            with self.subTest(label):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(
                     RuntimeError, "outside the owned backup directory"
-                ):
-                    admin._resolve_backup_path(self.config, path)
+                ),
+            ):
+                admin._resolve_backup_path(self.config, path)
 
     def test_error_text_hides_every_readable_stored_password(self):
         secrets_directory = self.root / "secrets" / "container"
@@ -684,7 +691,7 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
         )
 
     def test_a_foreign_server_marker_stops_the_bootstrap_before_any_login_change(self):
-        result, error, connections, _admin_secret, bootstrap_path = self.bootstrap(
+        _result, error, connections, _admin_secret, bootstrap_path = self.bootstrap(
             server_marker=str(uuid.uuid4())
         )
         self.assertRegex(str(error), "server ownership marker does not match")
@@ -776,7 +783,7 @@ class SqlAdminMainTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, '{\n  "a": [\n    2\n  ],\n  "b": 1\n}\n')
 
-    COMMANDS = {
+    COMMANDS: ClassVar[dict] = {
         "create-secrets": ("create_secrets", (), ()),
         "create-recovery-bootstrap": ("create_recovery_bootstrap", (), ()),
         "bootstrap-admin": ("bootstrap_admin", (), ()),
@@ -799,7 +806,7 @@ class SqlAdminMainTests(unittest.TestCase):
     def test_every_command_runs_exactly_its_own_operation_with_the_configuration(self):
         config = object()
         names = [entry[0] for entry in self.COMMANDS.values()]
-        for command, (name, extra, expected) in self.COMMANDS.items():
+        for command, (name, extra, _expected) in self.COMMANDS.items():
             with self.subTest(command=command):
                 patches = {
                     other: {"side_effect": AssertionError(other)}
@@ -834,7 +841,7 @@ class SqlAdminMainTests(unittest.TestCase):
             json.loads(out),
             {"status": "backup-complete", "path": str(Path("backups/x.bak"))},
         )
-        with patch.object(admin, "restore_verify", return_value={"ok": 1}) as restore:
+        with patch.object(admin, "restore_verify", return_value={"ok": 1}):
             self.run_main(
                 ["restore-verify", "a.bak"], load_config={"return_value": config}
             )
@@ -896,7 +903,9 @@ class SqlAdminMainTests(unittest.TestCase):
     def test_unknown_or_missing_commands_are_rejected_by_the_parser(self):
         for argv in ([], ["drop-everything"], ["restore-verify"]):
             with self.subTest(argv=argv):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    with self.assertRaises(SystemExit) as raised:
-                        admin.main(argv)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    admin.main(argv)
                 self.assertEqual(raised.exception.code, 2)

@@ -1,5 +1,6 @@
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
+
 from .....application.interfaces.i_color_service import IColorService
 
 
@@ -11,19 +12,18 @@ class FBXMeshWriter:
     def write_fbx_file(
         self,
         output_path: str,
-        meshes_with_materials: List[Dict[str, Any]],
-        materials_info: Dict,
+        meshes_with_materials: list[dict[str, Any]],
+        materials_info: dict,
         display_mode: str,
     ):
         material_ids = {}
-        for key in materials_info.keys():
+        for key in materials_info:
             material_ids[key] = self._get_next_id()
         geometry_models = []
         for mesh_info in meshes_with_materials:
             mesh_data = mesh_info["mesh_data"]
             material_key = mesh_info["material_key"]
             material_name = mesh_info["material_name"]
-            original_name = mesh_info["original_name"]
             geometry_id = self._get_next_id()
             model_id = self._get_next_id()
             material_id = material_ids[material_key]
@@ -58,7 +58,7 @@ class FBXMeshWriter:
         header = f"""; FBX 7.4.0 project file
 ; Created by OST Visualizer
 ; Display Mode: {display_mode}
-; Creation time: {timestamp.strftime('%Y-%m-%d %H:%M:%S')}
+; Creation time: {timestamp.strftime("%Y-%m-%d %H:%M:%S")}
 FBXHeaderExtension: {{
 \tFBXHeaderVersion: 1003
 \tFBXVersion: 7400
@@ -70,7 +70,7 @@ FBXHeaderExtension: {{
 \t\tHour: {timestamp.hour}
 \t\tMinute: {timestamp.minute}
 \t\tSecond: {timestamp.second}
-\t\tMillisecond: {timestamp.microsecond//1000}
+\t\tMillisecond: {timestamp.microsecond // 1000}
 \t}}
 \tCreator: "OST Visualizer"
 }}
@@ -121,8 +121,8 @@ Objects: {{
 """
         f.write(header)
 
-    def _write_materials(self, f, materials_info: Dict, material_ids: Dict):
-        for key, (material_name, original_name, hex_color) in materials_info.items():
+    def _write_materials(self, f, materials_info: dict, material_ids: dict):
+        for key, (material_name, _original_name, hex_color) in materials_info.items():
             material_id = material_ids[key]
             r, g, b = self._color_service.hex_to_rgb(hex_color)
             material_def = f"""\tMaterial: {material_id}, "Material::{material_name}", "" {{
@@ -140,7 +140,7 @@ Objects: {{
 """
             f.write(material_def)
 
-    def _write_geometries_and_models(self, f, geometry_models: List[Dict]):
+    def _write_geometries_and_models(self, f, geometry_models: list[dict]):
         for gm in geometry_models:
             f.write(
                 f'\tModel: {gm["model_id"]}, "Model::{gm["mesh_name"]}", "Mesh" {{\n'
@@ -160,30 +160,28 @@ Objects: {{
             mesh_type = gm.get("mesh_type", "")
             f.write(
                 f'\tGeometry: {gm["geometry_id"]}, "Geometry::{gm["mesh_name"]}", "Mesh" {{\n'
-                f"\t\tVertices: *{len(vertices)*3} {{\n"
+                f"\t\tVertices: *{len(vertices) * 3} {{\n"
                 f"\t\t\ta: "
             )
             f.write(",".join(f"{x:.6f},{y:.6f},{z:.6f}" for x, y, z in vertices))
             f.write("\n\t\t}\n")
-            f.write(f"\t\tPolygonVertexIndex: *{len(faces)*3} {{\n\t\t\ta: ")
+            f.write(f"\t\tPolygonVertexIndex: *{len(faces) * 3} {{\n\t\t\ta: ")
             f.write(
                 ",".join(f"{a},{b},-{c + 1}" for a, b, c in self._fbx_triangles(faces))
             )
             f.write("\n\t\t}\n")
-            f.write(
-                f"\t\tEdges: *0 {{\n\t\t\ta: \n\t\t}}\n" f"\t\tGeometryVersion: 124\n"
-            )
+            f.write("\t\tEdges: *0 {\n\t\t\ta: \n\t\t}\n\t\tGeometryVersion: 124\n")
             self._write_normals(f, vertices, faces, mesh_type)
             f.write(
-                f"\t\tLayerElementMaterial: 0 {{\n"
-                f"\t\t\tVersion: 101\n"
-                f'\t\t\tName: ""\n'
-                f'\t\t\tMappingInformationType: "AllSame"\n'
-                f'\t\t\tReferenceInformationType: "IndexToDirect"\n'
-                f"\t\t\tMaterials: *1 {{\n"
-                f"\t\t\t\ta: 0\n"
-                f"\t\t\t}}\n"
-                f"\t\t}}\n"
+                "\t\tLayerElementMaterial: 0 {\n"
+                "\t\t\tVersion: 101\n"
+                '\t\t\tName: ""\n'
+                '\t\t\tMappingInformationType: "AllSame"\n'
+                '\t\t\tReferenceInformationType: "IndexToDirect"\n'
+                "\t\t\tMaterials: *1 {\n"
+                "\t\t\t\ta: 0\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
             )
             f.write(
                 "\t\tLayer: 0 {\n"
@@ -211,7 +209,7 @@ Objects: {{
             f'\t\t\tName: ""\n'
             f'\t\t\tMappingInformationType: "ByPolygonVertex"\n'
             f'\t\t\tReferenceInformationType: "Direct"\n'
-            f"\t\t\tNormals: *{len(faces)*9} {{\n"
+            f"\t\t\tNormals: *{len(faces) * 9} {{\n"
             f"\t\t\t\ta: "
         )
         normals = []
@@ -231,7 +229,7 @@ Objects: {{
         f.write(",".join(normals))
         f.write("\n\t\t\t}\n\t\t}\n")
 
-    def _write_connections(self, f, geometry_models: List[Dict]):
+    def _write_connections(self, f, geometry_models: list[dict]):
         f.write("}\n\nConnections: {\n")
         for gm in geometry_models:
             f.write(

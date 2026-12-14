@@ -2,6 +2,7 @@ import math
 import unittest
 from collections import Counter
 from dataclasses import replace
+
 from ost_visualizer.domain.entities.tower_crane_spec import resolve_tower_crane
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     tower_crane_kit_parts,
@@ -73,12 +74,12 @@ def _closest_beside(points, start, end, near, far):
     """The least distance from the line start-end to the points beside it
     that lie between ``near`` and ``far`` metres along it from the start."""
     length = math.dist(start, end)
-    axis = [(e - s) / length for s, e in zip(start, end)]
+    axis = [(e - s) / length for s, e in zip(start, end, strict=False)]
     closest = math.inf
     for point in points:
-        along = sum((p - s) * a for p, s, a in zip(point, start, axis))
+        along = sum((p - s) * a for p, s, a in zip(point, start, axis, strict=False))
         if near <= along <= far:
-            foot = [s + along * a for s, a in zip(start, axis)]
+            foot = [s + along * a for s, a in zip(start, axis, strict=False)]
             closest = min(closest, math.dist(point, foot))
     return closest
 
@@ -288,9 +289,12 @@ class _LayoutChecks:
                 cx, cdy, cz = anchors["head_counterjib"]
                 head_jib = (hx, top + hdy, hz)
                 head_counter = (cx, top + cdy, cz)
-                from_head = lambda r, head: all(  # noqa: E731
-                    abs(a - b) < 1e-9 for a, b in zip(r[0], head)
-                )
+
+                def from_head(r, head):
+                    return all(
+                        abs(a - b) < 1e-9 for a, b in zip(r[0], head, strict=False)
+                    )
+
                 jib_pendants = [
                     r for r in _ropes(layout) if from_head(r, head_jib) and r[1][0] > 0
                 ]
@@ -305,15 +309,15 @@ class _LayoutChecks:
                 self.assertEqual(
                     len(counter_pendants), len(anchors["counterjib_pendant"]["lateral"])
                 )
-                for start, end, side, _matrix in jib_pendants + counter_pendants:
+                for _start, _end, side, _matrix in jib_pendants + counter_pendants:
                     self.assertAlmostEqual(side, thickness)
-                for start, end, _side, _matrix in jib_pendants:
+                for _start, end, _side, _matrix in jib_pendants:
                     self.assertAlmostEqual(end[1], top + anchors["jib_pendant"]["dy"])
                     self.assertIn(round(end[2], 6), [round(v, 6) for v in laterals])
                     # Each pendant lands on a lug (within the lug's own length).
                     self.assertLess(min(abs(end[0] - lug[0]) for lug in lugs), 0.4)
                 (cjib_lug,) = _origins(layout, "cjib_lug")
-                for start, end, _side, _matrix in counter_pendants:
+                for _start, end, _side, _matrix in counter_pendants:
                     self.assertAlmostEqual(
                         end[0], cjib_lug[0] + anchors["counterjib_pendant"]["dx"]
                     )
@@ -389,20 +393,26 @@ class _LayoutChecks:
         # Moving the trolley or the hook leaves the structure where it was.
         for name in ("trolley_ft", "hook_rope_ft"):
             layout = build_tower_crane_layout(changes[name], self.kit)
-            fixed = lambda lay: [  # noqa: E731
-                item
-                for item in lay.items
-                if item[0] not in ("rope", "trolley", "hook_block")
-            ]
+
+            def fixed(lay):
+                return [
+                    item
+                    for item in lay.items
+                    if item[0] not in ("rope", "trolley", "hook_block")
+                ]
+
             self.assertEqual(fixed(layout), fixed(default))
         # The jib ropes follow the jib; the counterjib pendants do not move.
         longer = build_tower_crane_layout(changes["jib"], self.kit)
         head_counter_x = self.kit["anchors"]["head_counterjib"][0]
-        counter = lambda lay: [  # noqa: E731
-            r[1]
-            for r in _ropes(lay)
-            if abs(r[0][0] - head_counter_x) < 1e-9 and r[1][0] < 0
-        ]
+
+        def counter(lay):
+            return [
+                r[1]
+                for r in _ropes(lay)
+                if abs(r[0][0] - head_counter_x) < 1e-9 and r[1][0] < 0
+            ]
+
         self.assertEqual(counter(longer), counter(default))
 
     def test_extreme_cranes_still_assemble(self):
@@ -499,7 +509,7 @@ class ClassicLayoutTests(_LayoutChecks, unittest.TestCase):
         # The one-piece model: jib tip at 37.17 m, counterjib end at -14.33 m,
         # apex at 50.80 m, mast anchors 0.37 m into the footing, cab +-4.14 m.
         for got, want in zip(
-            low + high, (-14.33, -0.372, -4.138, 37.17, 50.796, 4.138)
+            low + high, (-14.33, -0.372, -4.138, 37.17, 50.796, 4.138), strict=False
         ):
             self.assertAlmostEqual(got, want, delta=0.01)
 
@@ -559,7 +569,9 @@ class LiebherrLayoutTests(_LayoutChecks, unittest.TestCase):
         low, high = self._layout().bounds
         # Jib tip at 44.95 m, counterjib end at -14.58 m, apex at 49.90 m, the
         # base block on the footing, cab and trolley within 4 m.
-        for got, want in zip(low[:2] + high[:2], (-14.58, 0.0, 44.95, 49.90)):
+        for got, want in zip(
+            low[:2] + high[:2], (-14.58, 0.0, 44.95, 49.90), strict=False
+        ):
             self.assertAlmostEqual(got, want, delta=0.02)
         self.assertLess(high[2] - low[2], 8.0)
 

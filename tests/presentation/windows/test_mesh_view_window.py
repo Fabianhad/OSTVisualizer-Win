@@ -1,21 +1,21 @@
 import unittest
 from types import SimpleNamespace
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_RESET_VIEW,
     ACTION_UNDO,
     ACTION_ZOOM_IN,
 )
-from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
 from ost_visualizer.presentation.components.popup_tracking_combo import (
     PopupTrackingComboBox,
-    parse_zoom_percent,
-    update_zoom_combo,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from ost_visualizer.presentation.texts import (
     ACTION_RESET_VIEW_LABEL,
     ACTION_ZOOM_IN_LABEL,
 )
+from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
 
 
 class MeshViewWindowCleanupTests(unittest.TestCase):
@@ -405,6 +405,7 @@ class DetachedThreeDControlStripLayoutTests(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import patch
+
         from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
         from tests.integration.surfaces.test_presentation import FakeColorService
         from tests.presentation.windows.detached_controls_support import (

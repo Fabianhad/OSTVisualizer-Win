@@ -1,9 +1,11 @@
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPainterPath, QPolygonF
 from PySide6.QtWidgets import QGraphicsRectItem
+
 from .....application.interfaces.i_linear_geometry import ILinearGeometry
 from .....domain.entities.condition import Condition
 from ....visualization.core.geometry.takeoff_geometry import (
@@ -126,12 +128,11 @@ def resize_cursor_for_edge(dx: float, dy: float) -> Qt.CursorShape:
     perp_deg = math.degrees(math.atan2(dy, dx) + math.pi / 2) % 180
     if perp_deg < 22.5 or perp_deg >= 157.5:
         return Qt.CursorShape.SizeHorCursor
-    elif perp_deg < 67.5:
+    if perp_deg < 67.5:
         return Qt.CursorShape.SizeFDiagCursor
-    elif perp_deg < 112.5:
+    if perp_deg < 112.5:
         return Qt.CursorShape.SizeVerCursor
-    else:
-        return Qt.CursorShape.SizeBDiagCursor
+    return Qt.CursorShape.SizeBDiagCursor
 
 
 def cursor_for_direction(dx: float, dy: float) -> Qt.CursorShape:
@@ -140,12 +141,11 @@ def cursor_for_direction(dx: float, dy: float) -> Qt.CursorShape:
     deg = math.degrees(math.atan2(dy, dx)) % 180
     if deg < 22.5 or deg >= 157.5:
         return Qt.CursorShape.SizeHorCursor
-    elif deg < 67.5:
+    if deg < 67.5:
         return Qt.CursorShape.SizeFDiagCursor
-    elif deg < 112.5:
+    if deg < 112.5:
         return Qt.CursorShape.SizeVerCursor
-    else:
-        return Qt.CursorShape.SizeBDiagCursor
+    return Qt.CursorShape.SizeBDiagCursor
 
 
 def polygon_centroid(pos: list, n: int) -> tuple:

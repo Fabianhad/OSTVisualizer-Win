@@ -1,5 +1,6 @@
 import logging
 import unittest
+
 from ost_visualizer.application.use_cases.project.reload_database_use_case import (
     ReloadDatabaseUseCase,
 )

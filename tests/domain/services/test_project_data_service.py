@@ -1,4 +1,20 @@
-from ost_visualizer.domain.entities.layer import BidLayer
+import unittest
+from types import SimpleNamespace
+from typing import ClassVar
+
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.annotation import (
+    ANNOTATION_TYPE_TEXT,
+    BidAnnotation,
+)
+from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID, BidArea
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.cdn_type import CdnType
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
+from ost_visualizer.domain.entities.employee import Employee, PayClass
+from ost_visualizer.domain.entities.file_results import BidLoadResult
+from ost_visualizer.domain.entities.folder import Folder
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
@@ -7,21 +23,11 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyPageInfo,
     HierarchyProjectInfo,
 )
-from ost_visualizer.domain.entities.employee import Employee, PayClass
-from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
-from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.folder import Folder
-from ost_visualizer.domain.entities.file_results import BidLoadResult
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.annotation import BidAnnotation
-from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.entities.condition import Condition
-from types import SimpleNamespace
-import unittest
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.domain.services.uom_service import (
     CALC_LINEAR_BOTH_SIDES,
     CALC_LINEAR_LENGTH,
@@ -34,10 +40,6 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_SQUARE_FEET,
     normalize_condition_uoms_for_system,
 )
-from ost_visualizer.domain.entities.annotation import (
-    ANNOTATION_TYPE_TEXT,
-)
-from ost_visualizer.domain.entities.area import BidArea, UNASSIGNED_AREA_UID
 
 
 class _AreaUsageModel:
@@ -794,7 +796,7 @@ class ProjectDataServiceSnapshotTests(unittest.TestCase):
 
         class _Repository:
             active_file_path = "C:/Data/Test.mdb"
-            cdn_types = {}
+            cdn_types: ClassVar[dict] = {}
 
             @classmethod
             def get_cdn_types(cls, _file_path):
@@ -1402,7 +1404,7 @@ class ProjectDataServiceDatabaseSettingsTests(unittest.TestCase):
             service.get_employee_snapshot("db1"),
             service.get_pay_class_snapshot("db1"),
         )
-        self.assertEqual([l.name for l in snapshots[0]], ["Layer"])
+        self.assertEqual([layer.name for layer in snapshots[0]], ["Layer"])
         self.assertEqual([j.name for j in snapshots[1]], ["Open"])
         self.assertEqual([e.first_name for e in snapshots[2]], ["Ann"])
         self.assertEqual([p.name for p in snapshots[3]], ["Hourly"])
@@ -1483,11 +1485,13 @@ class ProjectDataServiceDatabaseSettingsTests(unittest.TestCase):
         )
         # The three real kinds are "employees" < "job_statuses" < "pay_classes"; probe names on every side of them.
         for kind in ("a", "employee", "g", "layers", "pay", "zzz", "", "Employees"):
-            with self.subTest(kind=kind):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(kind=kind),
+                self.assertRaisesRegex(
                     ValueError, "^Unsupported master-data usage kind$"
-                ):
-                    service.get_master_data_uids_in_use("db1", kind)
+                ),
+            ):
+                service.get_master_data_uids_in_use("db1", kind)
 
     def test_cover_sheet_page_delete_content_and_defaults_are_keyed_by_database_and_bid(
         self,
@@ -2727,8 +2731,8 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
         self,
     ):
         self.service.set_bid_layer_visibility(
-            self.layers
-            + [
+            [
+                *self.layers,
                 BidLayer("", "b1", "No uid", False, 9),
                 BidLayer("blank", "b1", "", False, 10),
             ]
@@ -2763,12 +2767,14 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
             self.service.get_bid_annotation_layer_uid(BidRef("c:/A.MDB", "b1")), "ann"
         )
         for other in (BidRef("C:/a.mdb", "b2"), BidRef("C:/b.mdb", "b1")):
-            with self.subTest(other=other):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(other=other),
+                self.assertRaisesRegex(
                     ValueError,
                     "^Annotation Layer lookup requires the current Bid context$",
-                ):
-                    self.service.get_bid_annotation_layer_uid(other)
+                ),
+            ):
+                self.service.get_bid_annotation_layer_uid(other)
         self.assertEqual(
             self.service.get_bid_annotation_layer_uid(BidRef("C:/a.mdb", "b1")), "ann"
         )
@@ -2796,12 +2802,14 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
             BidRef("C:/zz.mdb", "b2"),
             BidRef("C:/z.mdb", "b3"),
         ):
-            with self.subTest(other=other):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(other=other),
+                self.assertRaisesRegex(
                     ValueError,
                     "^Annotation Layer lookup requires the current Bid context$",
-                ):
-                    self.service.get_bid_annotation_layer_uid(other)
+                ),
+            ):
+                self.service.get_bid_annotation_layer_uid(other)
         self.assertEqual(
             self.service.get_bid_annotation_layer_uid(BidRef("C:/z.mdb", "b2")), "ann"
         )
@@ -2850,7 +2858,8 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
     ):
         self.aggregate.bid_layers = self.layers[:4]
         self.assertEqual(
-            [l.uid for l in self.service.get_bid_layer_snapshot()], ["ann", "img"]
+            [layer.uid for layer in self.service.get_bid_layer_snapshot()],
+            ["ann", "img"],
         )
         self.aggregate.bid_layers = []
         self.aggregate.bid_layer_names_by_uid = {
@@ -2862,7 +2871,10 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
         self.aggregate.bid_layer_visibility = {"u1": False}
         snapshot = self.service.get_bid_layer_snapshot()
         self.assertEqual(
-            [(l.uid, l.bid_uid, l.name, l.show, l.sequence) for l in snapshot],
+            [
+                (layer.uid, layer.bid_uid, layer.name, layer.show, layer.sequence)
+                for layer in snapshot
+            ],
             [
                 ("u1", "b1", "annotation", False, 0),
                 ("u3", "b1", "u3", True, 2),
@@ -2917,10 +2929,12 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
         self.assertIs(self.aggregate.bid_layer_visibility["ann"], False)
         self.assertIs(self.aggregate.bid_layer_visibility_by_name["annotation"], False)
         self.assertEqual(
-            [l.show for l in self.aggregate.bid_layers if l.uid == "ann"], [False]
+            [layer.show for layer in self.aggregate.bid_layers if layer.uid == "ann"],
+            [False],
         )
         self.assertEqual(
-            [l.show for l in self.aggregate.bid_layers if l.uid == "img"], [True]
+            [layer.show for layer in self.aggregate.bid_layers if layer.uid == "img"],
+            [True],
         )
         self.assertEqual(self.service.update_layer_visibility("img", 0), ["p"])
         self.assertIs(page.layer_visible, False)
@@ -2943,7 +2957,7 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
         self.assertEqual(
             set(self.aggregate.bid_layer_visibility_by_name.values()), {False}
         )
-        self.assertEqual({l.show for l in self.aggregate.bid_layers}, {False})
+        self.assertEqual({layer.show for layer in self.aggregate.bid_layers}, {False})
         self.assertEqual(self.service.update_all_layer_visibility(1), ["p"])
         self.assertEqual((condition.layer_visible, page.layer_visible), (True, True))
         self.assertEqual(set(self.aggregate.bid_layer_visibility.values()), {True})
@@ -2998,7 +3012,8 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
         }
         self.assertEqual(self.aggregate.bid_layer_visibility, expected_hidden)
         self.assertEqual(
-            {l.uid: l.show for l in self.aggregate.bid_layers}, expected_hidden
+            {layer.uid: layer.show for layer in self.aggregate.bid_layers},
+            expected_hidden,
         )
         self.assertEqual(
             self.aggregate.bid_layer_visibility_by_name,
@@ -3113,7 +3128,6 @@ class ProjectDataServiceDatabaseHierarchyReplacementTests(unittest.TestCase):
             "8": CdnType(uid="8", name="Slabs"),
         }
         self.registered = []
-        file_entry_ref = {}
 
         class FileManager:
             current_file_path = None
@@ -4006,9 +4020,9 @@ class ProjectDataServiceRoundTwoBatchTests(unittest.TestCase):
             "test_scale_text_values_are_coerced_to_numbers"
         )
         setup.setUp()
-        setup.page.overlay_offset_x = Decimal("4")
+        setup.page.overlay_offset_x = Decimal(4)
         setup.page.overlay_offset_y = "6"
-        setup.page.overlay_rect = (Decimal("10"), 20, 30, 40)
+        setup.page.overlay_rect = (Decimal(10), 20, 30, 40)
         setup.service.apply_page_scales(setup.ref, [setup.page], 1.0, 48.0)
         self.assertEqual(
             (setup.page.overlay_offset_x, setup.page.overlay_offset_y), (2.0, 3.0)
@@ -4325,7 +4339,7 @@ class ProjectDataServiceRoundTwoBatchTests(unittest.TestCase):
             used_employee_uids=(uid for uid in ["e1"]),
         )
         self.assertEqual(
-            [l.uid for l in service.get_default_layer_snapshot("db")], ["l"]
+            [layer.uid for layer in service.get_default_layer_snapshot("db")], ["l"]
         )
         self.assertEqual([j.uid for j in service.get_job_status_snapshot("db")], ["j"])
         self.assertEqual([e.uid for e in service.get_employee_snapshot("db")], ["e"])

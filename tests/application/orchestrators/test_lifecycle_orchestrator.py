@@ -1,6 +1,7 @@
 import logging
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.application.interfaces.i_shutdown_aware import IShutdownAware
 from ost_visualizer.application.orchestrators.lifecycle_orchestrator import (
     LifecycleOrchestrator,
@@ -459,10 +460,14 @@ class LifecycleInterruptPolicyTests(unittest.TestCase):
         self.assertEqual(
             logger.messages,
             [
-                "SystemExit while shutting down two after KeyboardInterrupt;"
-                " the original KeyboardInterrupt is re-raised",
-                "SystemExit while cleaning up application controller after"
-                " KeyboardInterrupt; the original KeyboardInterrupt is re-raised",
+                (
+                    "SystemExit while shutting down two after KeyboardInterrupt;"
+                    " the original KeyboardInterrupt is re-raised"
+                ),
+                (
+                    "SystemExit while cleaning up application controller after"
+                    " KeyboardInterrupt; the original KeyboardInterrupt is re-raised"
+                ),
             ],
         )
         self._assert_released_and_retry_is_a_noop(lifecycle, calls)
@@ -483,8 +488,10 @@ class LifecycleInterruptPolicyTests(unittest.TestCase):
         self.assertEqual(
             logger.messages,
             [
-                "KeyboardInterrupt while cleaning up application controller after"
-                " SystemExit; the original SystemExit is re-raised"
+                (
+                    "KeyboardInterrupt while cleaning up application controller after"
+                    " SystemExit; the original SystemExit is re-raised"
+                )
             ],
         )
         self._assert_released_and_retry_is_a_noop(lifecycle, calls)

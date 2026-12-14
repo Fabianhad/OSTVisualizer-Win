@@ -1,4 +1,5 @@
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from collections.abc import Iterable, Sequence
+
 from ....application.dtos.color_dtos import ColorMappingResult, ColorWithOpacity
 from ....application.interfaces.i_color_service import ColorRGBA
 from ....domain.entities import pattern as pt
@@ -6,7 +7,7 @@ from ....domain.entities.condition import Condition
 from ....domain.entities.config import Config
 
 
-def parse_hex_color(color: str) -> Tuple[float, float, float]:
+def parse_hex_color(color: str) -> tuple[float, float, float]:
     hex_value = color.lstrip("#")
     if len(hex_value) != 6:
         return 0.5, 0.5, 0.5
@@ -40,14 +41,14 @@ def int_to_hex(color_fill) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def hex_to_rgb(_hex: str) -> Tuple[float, float, float]:
+def hex_to_rgb(_hex: str) -> tuple[float, float, float]:
     r = int(_hex[1:3], base=16) / 255.0
     g = int(_hex[3:5], base=16) / 255.0
     b = int(_hex[5:7], base=16) / 255.0
     return (r, g, b)
 
 
-def hex_to_rgb_int(hex_color: str) -> List[int]:
+def hex_to_rgb_int(hex_color: str) -> list[int]:
     r, g, b = hex_to_rgb(hex_color)
     return [int(r * 255), int(g * 255), int(b * 255)]
 
@@ -60,8 +61,8 @@ def _as_grayscale(hex_color: str) -> str:
 
 
 def _apply_transparent(
-    color_map: Dict[str, ColorWithOpacity],
-) -> Dict[str, ColorWithOpacity]:
+    color_map: dict[str, ColorWithOpacity],
+) -> dict[str, ColorWithOpacity]:
     return {
         uid: ColorWithOpacity(hex=entry.hex, opacity=entry.opacity * 0.5)
         for uid, entry in color_map.items()
@@ -69,8 +70,8 @@ def _apply_transparent(
 
 
 def _apply_grayscale(
-    color_map: Dict[str, ColorWithOpacity],
-) -> Dict[str, ColorWithOpacity]:
+    color_map: dict[str, ColorWithOpacity],
+) -> dict[str, ColorWithOpacity]:
     return {
         uid: ColorWithOpacity(hex=_as_grayscale(entry.hex), opacity=entry.opacity)
         for uid, entry in color_map.items()
@@ -94,19 +95,19 @@ def _create_hierarchy_map(
     *,
     apply_pattern_alpha: bool = False,
 ):
-    conditions_by_type: Dict[str, List[Condition]] = {}
+    conditions_by_type: dict[str, list[Condition]] = {}
     for condition_uid in conditions_used:
         condition = bid_conditions[condition_uid]
-        cdn_type = condition.cdn_type_name if condition.cdn_type_name else "Unknown"
+        cdn_type = condition.cdn_type_name or "Unknown"
         conditions_by_type.setdefault(cdn_type, []).append(condition)
-    for cdn_type in conditions_by_type:
-        conditions_by_type[cdn_type].sort(key=lambda c: (c.z_value or 0, c.name or ""))
+    for type_conditions in conditions_by_type.values():
+        type_conditions.sort(key=lambda c: (c.z_value or 0, c.name or ""))
     cdn_types_sorted = sorted(conditions_by_type.keys())
-    condition_color_map: Dict[str, ColorWithOpacity] = {}
-    hierarchy_map: Dict[str, list] = {}
+    condition_color_map: dict[str, ColorWithOpacity] = {}
+    hierarchy_map: dict[str, list] = {}
     for cdn_type in cdn_types_sorted:
         hierarchy_map[cdn_type] = []
-        seen_combinations: Dict[Tuple[str, int, str], list] = {}
+        seen_combinations: dict[tuple[str, int, str], list] = {}
         for condition in conditions_by_type[cdn_type]:
             color_fill = condition.color_fill or 0
             hex_color = int_to_hex(color_fill)
@@ -142,11 +143,9 @@ def _create_hierarchy_map(
 
 
 class ColorService:
-    def convert_to_rgba(
-        self, color_entry: Union[str, dict, Sequence[object]]
-    ) -> ColorRGBA:
+    def convert_to_rgba(self, color_entry: str | dict | Sequence[object]) -> ColorRGBA:
         opacity = 1.0
-        color_value: Union[str, Sequence[object]] = "#808080"
+        color_value: str | Sequence[object] = "#808080"
         if isinstance(color_entry, dict):
             color_value = color_entry.get("color", "#808080")
             opacity = color_entry.get("opacity", 1.0)
@@ -211,7 +210,7 @@ class ColorService:
     def is_inactive_area_takeoff(
         self,
         takeoff,
-        page_area_selections: Optional[Dict[str, Optional[str]]],
+        page_area_selections: dict[str, str | None] | None,
     ) -> bool:
         if not page_area_selections:
             return False
@@ -222,7 +221,7 @@ class ColorService:
             return takeoff_area_uid != selected_area_uid
         return False
 
-    def get_condition_color(self, condition) -> List[int]:
+    def get_condition_color(self, condition) -> list[int]:
         color_int = condition.color_fill if condition.color_fill is not None else 255
         hex_color = int_to_hex(color_int)
         return hex_to_rgb_int(hex_color)
@@ -265,9 +264,9 @@ class ColorService:
         self,
         takeoff,
         condition,
-        color_map: Dict,
+        color_map: dict,
         display_mode: str,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
     ) -> ColorWithOpacity:
@@ -275,7 +274,7 @@ class ColorService:
         color_entry = color_map.get(condition_uid, "#808080")
         color_hex, opacity = self.as_hex_with_opacity(color_entry)
         if display_mode == Config.DISPLAY_MODE_ORIGINAL:
-            pattern_type = condition.pattern if condition.pattern else pt.SOLID
+            pattern_type = condition.pattern or pt.SOLID
             opacity = pt.get_3d_opacity(pattern_type)
         if self.is_inactive_area_takeoff(takeoff, page_area_selections):
             color_hex = inactive_object_color
@@ -285,8 +284,8 @@ class ColorService:
         self,
         takeoff,
         condition,
-        color_map: Dict,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
+        color_map: dict,
+        page_area_selections: dict[str, str | None] | None = None,
         *,
         inactive_object_color: str,
     ) -> ColorWithOpacity:
@@ -300,11 +299,11 @@ class ColorService:
     def int_to_hex(self, color_fill: int) -> str:
         return int_to_hex(color_fill)
 
-    def hex_to_rgb_int(self, hex_color: str) -> List[int]:
+    def hex_to_rgb_int(self, hex_color: str) -> list[int]:
         return hex_to_rgb_int(hex_color)
 
-    def hex_to_rgb(self, _hex: str) -> Tuple[float, float, float]:
+    def hex_to_rgb(self, _hex: str) -> tuple[float, float, float]:
         return hex_to_rgb(_hex)
 
-    def parse_hex_color(self, color: str) -> Tuple[float, float, float]:
+    def parse_hex_color(self, color: str) -> tuple[float, float, float]:
         return parse_hex_color(color)

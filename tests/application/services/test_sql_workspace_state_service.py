@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+
 from ost_visualizer.application.dtos.user_workspace_state_dtos import (
     UserBidWorkspaceState,
     UserPageViewState,
@@ -244,8 +245,9 @@ class SqlWorkspaceStateServiceTests(_WorkspaceFixture):
             (1, float("inf"), 0),
             (1, 0, float("-inf")),
         ):
-            with self.subTest(values=values), self.assertRaisesRegex(
-                ValueError, "finite"
+            with (
+                self.subTest(values=values),
+                self.assertRaisesRegex(ValueError, "finite"),
             ):
                 service.save_page_view("sql-db", "7", "101", *values)
         self.assertTrue(service.wait_for_idle(0))
@@ -254,11 +256,14 @@ class SqlWorkspaceStateServiceTests(_WorkspaceFixture):
     def test_worker_start_failure_leaves_service_retryable(self):
         repository = _MemoryRepository()
         service = self._service(repository)
-        with patch(
-            "threading.Thread.start", side_effect=RuntimeError("cannot start worker")
+        with (
+            patch(
+                "threading.Thread.start",
+                side_effect=RuntimeError("cannot start worker"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "cannot start worker"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "cannot start worker"):
-                service.save_active_page("sql-db", "7", "101")
+            service.save_active_page("sql-db", "7", "101")
         self.assertEqual(repository.attempts, [])
         service.save_active_page("sql-db", "7", "105")
         self.assertTrue(service.wait_for_idle(1.0))
@@ -341,9 +346,13 @@ class SqlWorkspaceStateServiceTests(_WorkspaceFixture):
             with self.subTest(database=database):
                 self.assertFalse(service.uses_sql_workspace(database))
                 for operation in (
-                    lambda: service.load_bid_state(database, "7"),
-                    lambda: service.save_active_page(database, "7", "101"),
-                    lambda: service.save_page_view(database, "7", "101", 1, 0, 0),
+                    lambda *, database=database: service.load_bid_state(database, "7"),
+                    lambda *, database=database: service.save_active_page(
+                        database, "7", "101"
+                    ),
+                    lambda *, database=database: service.save_page_view(
+                        database, "7", "101", 1, 0, 0
+                    ),
                 ):
                     with self.assertRaisesRegex(ValueError, "requires a SQL Server"):
                         operation()
@@ -392,30 +401,38 @@ class SqlWorkspaceStateLifecycleBoundaryTests(_WorkspaceFixture):
         repository = _MemoryRepository()
         repository.fail = True
         service = self._service(repository, logger)
-        with self.assertNoLogs(self.WORKSPACE_LOGGER, level="WARNING"):
-            with self.assertLogs(logger, level="WARNING") as logged:
-                service.save_active_page("sql-db", "7", "101")
-                self.assertTrue(service.wait_for_idle(1.0))
-                service.save_active_page("sql-db", "7", "102")
-                self.assertTrue(service.wait_for_idle(1.0))
-                service.save_page_view("sql-db", "7", "101", 1.0, 0.0, 0.0)
-                self.assertTrue(service.wait_for_idle(1.0))
-                repository.fail_read = True
-                self.assertEqual(
-                    service.load_bid_state("sql-db", "7"), UserBidWorkspaceState()
-                )
+        with (
+            self.assertNoLogs(self.WORKSPACE_LOGGER, level="WARNING"),
+            self.assertLogs(logger, level="WARNING") as logged,
+        ):
+            service.save_active_page("sql-db", "7", "101")
+            self.assertTrue(service.wait_for_idle(1.0))
+            service.save_active_page("sql-db", "7", "102")
+            self.assertTrue(service.wait_for_idle(1.0))
+            service.save_page_view("sql-db", "7", "101", 1.0, 0.0, 0.0)
+            self.assertTrue(service.wait_for_idle(1.0))
+            repository.fail_read = True
+            self.assertEqual(
+                service.load_bid_state("sql-db", "7"), UserBidWorkspaceState()
+            )
         self.assertEqual(len(logged.records), 4)
         for record in logged.records:
             self.assertIsInstance(record.exc_info[1], OSError)
         self.assertEqual(
             [record.getMessage() for record in logged.records[:3]],
             [
-                "Per-user SQL workspace write failed for "
-                "('active_page', 'sql-db', '7') generation 1",
-                "Per-user SQL workspace write failed for "
-                "('active_page', 'sql-db', '7') generation 2",
-                "Per-user SQL workspace write failed for "
-                "('page_view', 'sql-db', '7', '101') generation 1",
+                (
+                    "Per-user SQL workspace write failed for "
+                    "('active_page', 'sql-db', '7') generation 1"
+                ),
+                (
+                    "Per-user SQL workspace write failed for "
+                    "('active_page', 'sql-db', '7') generation 2"
+                ),
+                (
+                    "Per-user SQL workspace write failed for "
+                    "('page_view', 'sql-db', '7', '101') generation 1"
+                ),
             ],
         )
         self.assertIn("database sql-db bid 7", logged.records[3].getMessage())
@@ -480,9 +497,10 @@ class SqlWorkspaceStateLifecycleBoundaryTests(_WorkspaceFixture):
             joins.append(timeout)
             return real_join(timeout)
 
-        with patch.object(service._thread, "join", join), patch.object(
-            threading, "excepthook"
-        ) as excepthook:
+        with (
+            patch.object(service._thread, "join", join),
+            patch.object(threading, "excepthook") as excepthook,
+        ):
             self.assertIs(service.cleanup(1.0), True)
             real_join(1.0)
         excepthook.assert_not_called()

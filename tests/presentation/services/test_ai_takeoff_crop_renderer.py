@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import CropPlan
 from ost_visualizer.application.services.ai_takeoff_read_service import (
     AiTakeoffReadService,
@@ -22,7 +24,6 @@ from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
 )
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
-from PySide6 import QtGui, QtWidgets
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,

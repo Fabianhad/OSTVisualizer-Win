@@ -3,11 +3,12 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtGui, QtTest
+
 from ost_visualizer.presentation.utils.zoom_debouncer import (
     ZOOM_SETTLE_DELAY_MS,
     ZoomDebouncer,
 )
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
 )

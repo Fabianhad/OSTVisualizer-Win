@@ -1,10 +1,10 @@
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass
 class RenderResult:
     request_id: str
     success: bool
-    image: Optional[Any]
-    error: Optional[str]
+    image: Any | None
+    error: str | None

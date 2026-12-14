@@ -4,8 +4,9 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtGui
+
 from ost_visualizer.application.services.config_service import ConfigService
-from PySide6 import QtCore, QtGui, QtWidgets
 from tests.paths import REPO_ROOT
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,

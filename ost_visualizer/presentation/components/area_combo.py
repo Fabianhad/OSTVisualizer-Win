@@ -1,9 +1,10 @@
 from __future__ import annotations
-from typing import Dict, List, Optional, Set
+
 from PySide6 import QtCore, QtGui
+
 from ...domain.entities.area import BidArea
-from .tree_popup_combo import TreePopupComboBoxBase
 from ..texts import AREA_COMBO_LABEL_ALL_AREAS, AREA_COMBO_LABEL_UNASSIGNED
+from .tree_popup_combo import TreePopupComboBoxBase
 
 _ITEM_ROLE_UID = QtCore.Qt.ItemDataRole.UserRole
 
@@ -14,16 +15,16 @@ class AreaComboBox(TreePopupComboBoxBase):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._open_popup_on_line_edit_press()
-        self._area_items: Dict[str, QtGui.QStandardItem] = {}
+        self._area_items: dict[str, QtGui.QStandardItem] = {}
         self._selected_uid: str = ""
         self._block_signals: bool = False
         self._tree.clicked.connect(self._on_tree_clicked)
 
     def load_areas(
         self,
-        areas: List[BidArea],
-        areas_with_takeoff: Optional[Set[str]] = None,
-        selected_uid: Optional[str] = None,
+        areas: list[BidArea],
+        areas_with_takeoff: set[str] | None = None,
+        selected_uid: str | None = None,
     ) -> None:
         self._block_signals = True
         self._model.clear()
@@ -32,7 +33,7 @@ class AreaComboBox(TreePopupComboBoxBase):
         root = self._model.invisibleRootItem()
         self._add_item(root, "", AREA_COMBO_LABEL_ALL_AREAS, bold=False)
         self._add_item(root, "0", AREA_COMBO_LABEL_UNASSIGNED, bold="0" in takeoff_set)
-        by_parent: Dict[str, List[BidArea]] = {}
+        by_parent: dict[str, list[BidArea]] = {}
         for area in areas:
             key = area.parent_uid or ""
             by_parent.setdefault(key, []).append(area)
@@ -106,7 +107,7 @@ class AreaComboBox(TreePopupComboBoxBase):
         else:
             self.setEditText("")
 
-    def set_current_area_uid(self, uid: Optional[str]) -> None:
+    def set_current_area_uid(self, uid: str | None) -> None:
         target = uid or ""
         if target not in self._area_items:
             target = ""
@@ -115,7 +116,7 @@ class AreaComboBox(TreePopupComboBoxBase):
     def get_current_area_uid(self) -> str:
         return self._selected_uid or ""
 
-    def update_bold_states(self, areas_with_takeoff: Set[str]) -> None:
+    def update_bold_states(self, areas_with_takeoff: set[str]) -> None:
         for uid, item in self._area_items.items():
             if uid == "":
                 continue

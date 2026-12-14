@@ -1,11 +1,17 @@
 from __future__ import annotations
-from contextlib import contextmanager
+
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from typing import Generator, Iterable, Optional
+
 import pyodbc
+
 from ...domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
+)
+from ...shared.texts import (
+    CONNECTION_MANAGER_MESSAGE_MICROSOFT_ODBC_DRIVER_18_FOR,
 )
 from ..database.connection_wrapper import CursorLease
 from .errors import (
@@ -13,9 +19,6 @@ from .errors import (
     SqlErrorDetails,
     SqlInfrastructureError,
     classify_pyodbc_error,
-)
-from ...shared.texts import (
-    CONNECTION_MANAGER_MESSAGE_MICROSOFT_ODBC_DRIVER_18_FOR,
 )
 
 _REQUIRED_DRIVER = "ODBC Driver 18 for SQL Server"
@@ -25,7 +28,7 @@ _REQUIRED_DRIVER = "ODBC Driver 18 for SQL Server"
 class SqlConnectionRequest:
     location: SqlServerDatabaseLocation
     password: str = ""
-    database_override: Optional[str] = None
+    database_override: str | None = None
     read_only: bool = False
 
     def __repr__(self) -> str:
@@ -48,10 +51,8 @@ class SqlConnectionLease:
         if self._closed:
             raise RuntimeError("SQL connection lease is closed")
         raw_cursor = self._connection.cursor()
-        try:
+        with suppress(AttributeError, pyodbc.Error):
             raw_cursor.timeout = self._command_timeout
-        except (AttributeError, pyodbc.Error):
-            pass
         cursor = CursorLease(self, raw_cursor)
         self._cursors.append(cursor)
         return cursor
@@ -75,20 +76,16 @@ class SqlConnectionLease:
         self._closed = True
         try:
             for cursor in reversed(tuple(self._cursors)):
-                try:
+                with suppress(pyodbc.Error):
                     cursor.close()
-                except pyodbc.Error:
-                    pass
             self._cursors.clear()
         finally:
-            try:
+            with suppress(pyodbc.Error):
                 self._connection.close()
-            except pyodbc.Error:
-                pass
 
 
 class SqlConnectionManager:
-    def __init__(self, drivers: Optional[Iterable[str]] = None) -> None:
+    def __init__(self, drivers: Iterable[str] | None = None) -> None:
         available = tuple(drivers) if drivers is not None else tuple(pyodbc.drivers())
         self._driver = _REQUIRED_DRIVER if _REQUIRED_DRIVER in available else ""
 
@@ -118,10 +115,8 @@ class SqlConnectionManager:
                 autocommit=autocommit,
                 timeout=request.location.connection_timeout_seconds,
             )
-            try:
+            with suppress(AttributeError, pyodbc.Error):
                 connection.timeout = request.location.command_timeout_seconds
-            except (AttributeError, pyodbc.Error):
-                pass
             lease = SqlConnectionLease(
                 connection, request.location.command_timeout_seconds
             )
@@ -132,10 +127,8 @@ class SqlConnectionManager:
             if lease is not None:
                 lease.close()
             elif connection is not None:
-                try:
+                with suppress(pyodbc.Error):
                     connection.close()
-                except pyodbc.Error:
-                    pass
 
     def build_connection_string(self, request: SqlConnectionRequest) -> str:
         location = request.location
@@ -147,8 +140,10 @@ class SqlConnectionManager:
             f"SERVER={_brace(_normalize_server(location.server))}",
             f"DATABASE={_brace(database)}",
             f"Encrypt={'yes' if location.encrypt else 'no'}",
-            "TrustServerCertificate="
-            f"{'yes' if location.trust_server_certificate else 'no'}",
+            (
+                "TrustServerCertificate="
+                f"{'yes' if location.trust_server_certificate else 'no'}"
+            ),
             f"Connection Timeout={location.connection_timeout_seconds}",
             "MARS_Connection=no",
             "APP=OST Visualizer",

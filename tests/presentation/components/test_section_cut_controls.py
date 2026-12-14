@@ -3,6 +3,11 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.presentation.components.mesh_view import (
     SECTION_CUT_EAST_WEST,
     SECTION_CUT_NORTH_SOUTH,
@@ -19,9 +24,6 @@ from ost_visualizer.presentation.texts import (
     SECTION_CUT_NORTH_SOUTH_LABEL,
     SECTION_CUT_OFF_TEXT,
 )
-from unittest.mock import patch
-from PySide6 import QtCore, QtGui, QtWidgets
-from shiboken6 import delete
 from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
 
 

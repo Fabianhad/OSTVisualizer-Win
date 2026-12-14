@@ -4,6 +4,10 @@ import secrets
 import unittest
 from unittest.mock import patch
 
+from tests.helpers.sql.database_foundation_support import (
+    _FakeApiFunction,
+)
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.sql.credential_store import (
     _CREDENTIALW,
@@ -69,12 +73,14 @@ class CredentialStoreDatabaseDescriptorTests(unittest.TestCase):
                 store.read_password("OSTVisualizer/SqlServer/t")
             with self.assertRaises(OSError):
                 store.delete_password("OSTVisualizer/SqlServer/t")
-            with patch(
-                "ost_visualizer.infrastructure.sql.credential_store.ctypes.memset",
-                wraps=ctypes.memset,
-            ) as wipe:
-                with self.assertRaises(OSError):
-                    store.write_password("OSTVisualizer/SqlServer/t", "u", "secret")
+            with (
+                patch(
+                    "ost_visualizer.infrastructure.sql.credential_store.ctypes.memset",
+                    wraps=ctypes.memset,
+                ) as wipe,
+                self.assertRaises(OSError),
+            ):
+                store.write_password("OSTVisualizer/SqlServer/t", "u", "secret")
         self.assertEqual(read_error.exception.winerror, 5)
         wipe.assert_called_once()
 
@@ -90,11 +96,6 @@ class CredentialStoreDatabaseDescriptorTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     store.delete_password(target)
         self.assertEqual(api._records, {})
-
-
-from tests.helpers.sql.database_foundation_support import (  # noqa: E402
-    _FakeApiFunction,
-)
 
 
 class _StrictCredentialApi:
@@ -157,9 +158,9 @@ class _StrictCredentialApi:
         credential.CredentialBlobSize = len(blob_bytes)
         credential.CredentialBlob = ctypes.cast(blob, ctypes.POINTER(ctypes.c_ubyte))
         pointer = ctypes.pointer(credential)
-        ctypes.cast(result_pointer, ctypes.POINTER(ctypes.POINTER(_CREDENTIALW)))[
-            0
-        ] = pointer
+        ctypes.cast(result_pointer, ctypes.POINTER(ctypes.POINTER(_CREDENTIALW)))[0] = (
+            pointer
+        )
         self._buffers.append((blob, credential, pointer))
         self.reads += 1
         return True
@@ -333,7 +334,15 @@ class CredentialStoreAdapterContractTests(unittest.TestCase):
                 api = _StrictCredentialApi()
                 released = []
 
-                def read(target, credential_type, flags, result_pointer):
+                def read(
+                    target,
+                    credential_type,
+                    flags,
+                    result_pointer,
+                    *,
+                    api=api,
+                    size=size,
+                ):
                     credential = _CREDENTIALW()
                     credential.CredentialBlobSize = size
                     pointer = ctypes.pointer(credential)
@@ -345,7 +354,7 @@ class CredentialStoreAdapterContractTests(unittest.TestCase):
 
                 api.CredReadW = _FakeApiFunction(read)
                 api.CredFree = _FakeApiFunction(
-                    lambda pointer: released.append(pointer)
+                    lambda pointer, *, released=released: released.append(pointer)
                 )
                 store = WindowsCredentialStore(api)
                 # the NULL blob is never dereferenced (that would crash the process)

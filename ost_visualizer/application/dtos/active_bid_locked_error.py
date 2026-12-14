@@ -1,4 +1,5 @@
 import uuid
+
 from .collaboration_dtos import (
     BID_LOCKED_MESSAGE,
     MutationOutcomeStatus,

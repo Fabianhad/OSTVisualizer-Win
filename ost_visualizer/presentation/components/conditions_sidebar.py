@@ -1,31 +1,25 @@
 from __future__ import annotations
+
 from collections import defaultdict
-from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
+from collections.abc import Callable, Iterator
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
 from shiboken6 import isValid
+
 from ...application.utils.quantity_display import format_quantity_with_uom
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
 from ...domain.entities.condition_folder import BidConditionFolder
 from ...domain.entities.layer import BidLayer
-from ..config import COMPACT_SPACING, NO_MARGINS
-from ..managers.context_menu_manager import ContextMenuManager
-from ..managers.icon_manager import IconId, IconManager
-from ..managers.shortcut_manager import ShortcutManager
-from ..utils.compact_context_menu import populate_compact_context_menu
-from ..utils.condition_icon import make_condition_color_icon
-from ..utils.condition_tree_style import (
-    apply_condition_tree_style,
-    set_condition_tree_item_row_height,
-)
-from ..utils.dialog import exec_transient_menu
-from ..utils.messagebox import show_warning
-from ..utils.theme import get_app_disabled_text_color
 from ...shared.texts import (
     CONDITION_SUMMARY_DTOS_LABEL_UNASSIGNED,
     CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
 )
+from ..config import COMPACT_SPACING, NO_MARGINS
+from ..managers.context_menu_manager import ContextMenuManager
+from ..managers.icon_manager import IconId, IconManager
+from ..managers.shortcut_manager import ShortcutManager
 from ..texts import (
     CONDITIONS_SIDEBAR_HEADER_NAME,
     CONDITIONS_SIDEBAR_HEADER_NO,
@@ -57,6 +51,15 @@ from ..texts import (
     CONDITIONS_SIDEBAR_TITLE_SET_TYPE,
     CONDITIONS_SIDEBAR_TOOLTIP_NEW_FOLDER,
 )
+from ..utils.compact_context_menu import populate_compact_context_menu
+from ..utils.condition_icon import make_condition_color_icon
+from ..utils.condition_tree_style import (
+    apply_condition_tree_style,
+    set_condition_tree_item_row_height,
+)
+from ..utils.messagebox import show_warning
+from ..utils.qt_lifecycle import exec_transient_menu
+from ..utils.theme import get_app_disabled_text_color
 
 _ITEM_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _SORT_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
@@ -72,10 +75,10 @@ _COL_QTY3 = 4
 
 
 class _ConditionsTree(QtWidgets.QTreeWidget):
-    def __init__(self, parent_sidebar: "ConditionsSidebar"):
+    def __init__(self, parent_sidebar: ConditionsSidebar):
         super().__init__(parent_sidebar)
         self._sidebar = parent_sidebar
-        self._drag_uid: Optional[str] = None
+        self._drag_uid: str | None = None
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
@@ -157,9 +160,7 @@ class _ConditionsTree(QtWidgets.QTreeWidget):
         event.acceptProposedAction()
         self._sidebar._on_condition_folder_move(condition_uid, folder_uid)
 
-    def _is_valid_drop_target(
-        self, target: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> bool:
+    def _is_valid_drop_target(self, target: QtWidgets.QTreeWidgetItem | None) -> bool:
         if target is None:
             return False
         data = target.data(_COL_NO, _ITEM_ROLE)
@@ -198,18 +199,18 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def __init__(self, parent: QtWidgets.QWidget, uom_label_fn=None):
         super().__init__(parent)
         self._uom_label_fn = uom_label_fn or (lambda _: "")
-        self._condition_items: Dict[str, QtWidgets.QTreeWidgetItem] = {}
-        self._conditions: Dict[str, Condition] = {}
+        self._condition_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self._conditions: dict[str, Condition] = {}
         self._block_selection_signal = False
         self._tree_revision = 0
-        self._duplicate_reassign_command_factory: Optional[
-            Callable[[Condition], Optional[Callable[[], None]]]
-        ] = None
-        self._select_objects_command_factory: Optional[
-            Callable[[Condition], Optional[Callable[[], None]]]
-        ] = None
-        self._selected_condition_uids: List[str] = []
-        self._copied_condition_uids: List[str] = []
+        self._duplicate_reassign_command_factory: (
+            Callable[[Condition], Callable[[], None] | None] | None
+        ) = None
+        self._select_objects_command_factory: (
+            Callable[[Condition], Callable[[], None] | None] | None
+        ) = None
+        self._selected_condition_uids: list[str] = []
+        self._copied_condition_uids: list[str] = []
         self._condition_clipboard_cut: bool = False
         self._condition_clipboard_revision: int = 0
         self._duplicate_allowed: bool = False
@@ -220,20 +221,18 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self._create_allowed: bool = False
         self._create_folder_allowed: bool = False
         self._structure_edit_allowed: bool = False
-        self._folder_items: Dict[str, QtWidgets.QTreeWidgetItem] = {}
-        self._folders: Dict[str, BidConditionFolder] = {}
+        self._folder_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self._folders: dict[str, BidConditionFolder] = {}
         self._project_name: str = ""
         self._grayscale: bool = False
         self._group_by_type: bool = True
-        self._available_layers: List[BidLayer] = []
-        self._available_condition_types: List[CdnType] = []
-        self._selected_folder_uids: List[str] = []
-        self._pending_folder_edit_uid: Optional[str] = None
-        self._pending_condition_select_uid: Optional[str] = None
+        self._available_layers: list[BidLayer] = []
+        self._available_condition_types: list[CdnType] = []
+        self._selected_folder_uids: list[str] = []
+        self._pending_folder_edit_uid: str | None = None
+        self._pending_condition_select_uid: str | None = None
         self._block_item_changed: bool = False
-        self._editing_folder: Optional[Tuple[QtWidgets.QTreeWidgetItem, str, str]] = (
-            None
-        )
+        self._editing_folder: tuple[QtWidgets.QTreeWidgetItem, str, str] | None = None
         self._folder_editor_connected: bool = False
         self._build_ui()
         self._connect_signals()
@@ -321,7 +320,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self.tree.customContextMenuRequested.connect(self._on_context_menu)
 
     @staticmethod
-    def _tree_shortcut_action_key(event: QtGui.QKeyEvent) -> Optional[str]:
+    def _tree_shortcut_action_key(event: QtGui.QKeyEvent) -> str | None:
         sequence = QtGui.QKeySequence(event.keyCombination())
         for action_key in ("copy", "cut", "paste", "duplicate", "delete"):
             if sequence == ShortcutManager.sequence(action_key):
@@ -352,8 +351,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def _sync_button_states(self) -> None:
         items = self.tree.selectedItems()
-        selected_cond_uids: List[str] = []
-        selected_folder_uids: List[str] = []
+        selected_cond_uids: list[str] = []
+        selected_folder_uids: list[str] = []
         for item in items:
             data = item.data(_COL_NO, _ITEM_ROLE)
             if not data:
@@ -377,10 +376,10 @@ class ConditionsSidebar(QtWidgets.QWidget):
         )
         self._edit_btn.setEnabled(can_edit_selected and self._properties_allowed)
 
-    def get_selected_condition_uids(self) -> List[str]:
+    def get_selected_condition_uids(self) -> list[str]:
         return self._selected_condition_uids[:]
 
-    def get_active_condition_uid(self) -> Optional[str]:
+    def get_active_condition_uid(self) -> str | None:
         current = self.tree.currentItem()
         if current is not None and current.isSelected():
             data = current.data(_COL_NO, _ITEM_ROLE)
@@ -390,8 +389,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self._selected_condition_uids[-1] if self._selected_condition_uids else None
         )
 
-    def collect_ordered_condition_uids(self) -> List[str]:
-        ordered: List[str] = []
+    def collect_ordered_condition_uids(self) -> list[str]:
+        ordered: list[str] = []
         for item in self._iter_child_items(self.tree.invisibleRootItem()):
             data = item.data(_COL_NO, _ITEM_ROLE)
             if data and data[0] == _TYPE_CONDITION:
@@ -412,8 +411,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def load_conditions(
         self,
-        conditions: Dict[str, Condition],
-        folders: Dict[str, BidConditionFolder],
+        conditions: dict[str, Condition],
+        folders: dict[str, BidConditionFolder],
         project_name: str,
         grayscale: bool = False,
     ) -> None:
@@ -426,9 +425,9 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def apply_layer_visibility_state(
         self,
-        conditions: Dict[str, Condition],
+        conditions: dict[str, Condition],
         grayscale: bool = False,
-        layer_uid: Optional[str] = None,
+        layer_uid: str | None = None,
     ) -> None:
         self._conditions = conditions
         self._grayscale = grayscale
@@ -507,14 +506,14 @@ class ConditionsSidebar(QtWidgets.QWidget):
             root.setFont(0, bold_font)
             self.tree.addTopLevelItem(root)
             root.setFirstColumnSpanned(True)
-            conds_by_folder: Dict[Optional[str], List[Condition]] = defaultdict(list)
+            conds_by_folder: dict[str | None, list[Condition]] = defaultdict(list)
             for cond in self._conditions.values():
                 fuid = cond.folder_uid
                 if fuid and fuid in self._folders:
                     conds_by_folder[fuid].append(cond)
                 else:
                     conds_by_folder[None].append(cond)
-            children_by_parent: Dict[Optional[str], List[BidConditionFolder]] = (
+            children_by_parent: dict[str | None, list[BidConditionFolder]] = (
                 defaultdict(list)
             )
             for folder in self._folders.values():
@@ -561,15 +560,15 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self.start_folder_edit(pending)
         self._sync_button_states()
 
-    def _expanded_item_keys(self) -> Set[Tuple[Tuple[str, str], ...]]:
-        keys: Set[Tuple[Tuple[str, str], ...]] = set()
+    def _expanded_item_keys(self) -> set[tuple[tuple[str, str], ...]]:
+        keys: set[tuple[tuple[str, str], ...]] = set()
         for item in self._iter_child_items(self.tree.invisibleRootItem()):
             if item.isExpanded():
                 keys.add(self._item_path_key(item))
         return keys
 
     def _restore_expanded_item_keys(
-        self, keys: Set[Tuple[Tuple[str, str], ...]]
+        self, keys: set[tuple[tuple[str, str], ...]]
     ) -> None:
         for item in self._iter_child_items(self.tree.invisibleRootItem()):
             kind, _uid = self._item_kind_uid(item)
@@ -577,8 +576,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def _item_path_key(
         self, item: QtWidgets.QTreeWidgetItem
-    ) -> Tuple[Tuple[str, str], ...]:
-        parts: List[Tuple[str, str]] = []
+    ) -> tuple[tuple[str, str], ...]:
+        parts: list[tuple[str, str]] = []
         current = item
         while current is not None:
             kind, uid = self._item_kind_uid(current)
@@ -587,12 +586,12 @@ class ConditionsSidebar(QtWidgets.QWidget):
             current = current.parent()
         return tuple(reversed(parts))
 
-    def set_available_layers(self, layers: List[BidLayer]) -> None:
+    def set_available_layers(self, layers: list[BidLayer]) -> None:
         self._available_layers = list(layers or [])
 
-    def set_available_condition_types(self, condition_types: List[CdnType]) -> None:
+    def set_available_condition_types(self, condition_types: list[CdnType]) -> None:
         self._available_condition_types = sorted(
-            list(condition_types or []), key=lambda cdn_type: cdn_type.name.lower()
+            condition_types or [], key=lambda cdn_type: cdn_type.name.lower()
         )
 
     def is_group_by_type_enabled(self) -> bool:
@@ -613,10 +612,10 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def _restore_context_selection(
         self,
-        condition_uids: List[str],
-        folder_uids: List[str],
+        condition_uids: list[str],
+        folder_uids: list[str],
         *,
-        current_key: Optional[Tuple[Optional[str], str]] = None,
+        current_key: tuple[str | None, str] | None = None,
     ) -> None:
         self._block_selection_signal = True
         try:
@@ -655,9 +654,9 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def _build_folder_tree(
         self,
         parent_item: QtWidgets.QTreeWidgetItem,
-        children_by_parent: Dict[Optional[str], List[BidConditionFolder]],
-        conds_by_folder: Dict[Optional[str], List[Condition]],
-        parent_uid: Optional[str],
+        children_by_parent: dict[str | None, list[BidConditionFolder]],
+        conds_by_folder: dict[str | None, list[Condition]],
+        parent_uid: str | None,
         grayscale: bool,
     ) -> None:
         for folder in children_by_parent.get(parent_uid, []):
@@ -689,7 +688,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def _add_condition_group(
         self,
         parent_item: QtWidgets.QTreeWidgetItem,
-        conditions: List[Condition],
+        conditions: list[Condition],
         grayscale: bool,
     ) -> None:
         if self._group_by_type:
@@ -701,13 +700,13 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def _build_cdn_type_groups(
         self,
         parent_item: QtWidgets.QTreeWidgetItem,
-        conditions: List[Condition],
+        conditions: list[Condition],
         grayscale: bool = False,
     ) -> None:
-        by_cdn: Dict[Optional[str], List[Condition]] = defaultdict(list)
+        by_cdn: dict[str | None, list[Condition]] = defaultdict(list)
         for cond in conditions:
             by_cdn[cond.cdn_type_uid].append(cond)
-        cdn_name_map: Dict[Optional[str], str] = {}
+        cdn_name_map: dict[str | None, str] = {}
         for cdn_uid, conds in by_cdn.items():
             if cdn_uid:
                 cdn_name_map[cdn_uid] = conds[0].cdn_type_name
@@ -799,7 +798,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def update_quantities(
         self,
-        quantities: Dict[str, Tuple[float, float, float]],
+        quantities: dict[str, tuple[float, float, float]],
         partial: bool = False,
     ) -> None:
         updates_enabled = self.tree.updatesEnabled()
@@ -825,7 +824,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
                 )
                 qtys = quantities.get(cond_uid, (0.0, 0.0, 0.0))
                 for col, (val, uom_code) in enumerate(
-                    zip(qtys, uom_codes), start=_COL_QTY1
+                    zip(qtys, uom_codes, strict=False), start=_COL_QTY1
                 ):
                     text = format_quantity_with_uom(val, uom_code, self._uom_label_fn)
                     item.setText(col, text)
@@ -858,7 +857,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         )
 
     def _expand_item_path(self, item: QtWidgets.QTreeWidgetItem) -> None:
-        parents: List[QtWidgets.QTreeWidgetItem] = []
+        parents: list[QtWidgets.QTreeWidgetItem] = []
         parent = item.parent()
         while parent is not None:
             parents.append(parent)
@@ -875,7 +874,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return False
 
     def highlight_conditions(
-        self, condition_uids: Set[str], reveal: bool = True
+        self, condition_uids: set[str], reveal: bool = True
     ) -> None:
         ordered_uids = list(condition_uids)
         if not reveal:
@@ -1031,12 +1030,12 @@ class ConditionsSidebar(QtWidgets.QWidget):
         exec_transient_menu(menu, self.tree.viewport().mapToGlobal(pos))
 
     def set_select_objects_command_factory(
-        self, factory: Callable[[Condition], Optional[Callable[[], None]]]
+        self, factory: Callable[[Condition], Callable[[], None] | None]
     ) -> None:
         self._select_objects_command_factory = factory
 
     def set_duplicate_reassign_command_factory(
-        self, factory: Callable[[Condition], Optional[Callable[[], None]]]
+        self, factory: Callable[[Condition], Callable[[], None] | None]
     ) -> None:
         self._duplicate_reassign_command_factory = factory
 
@@ -1085,8 +1084,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def _add_change_properties_action(
         self,
         menu: QtWidgets.QMenu,
-        kind: Optional[str],
-        condition_uids: List[str],
+        kind: str | None,
+        condition_uids: list[str],
         enabled: bool,
     ) -> None:
         change_action = self._add_context_action(
@@ -1104,8 +1103,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self,
         menu: QtWidgets.QMenu,
         item: QtWidgets.QTreeWidgetItem,
-        kind: Optional[str],
-        condition_uids: List[str],
+        kind: str | None,
+        condition_uids: list[str],
         can_cut_conditions: bool,
         can_copy_conditions: bool,
     ) -> None:
@@ -1163,7 +1162,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         )
 
     def _add_condition_assignment_submenus(
-        self, menu: QtWidgets.QMenu, condition_uids: List[str], enabled: bool
+        self, menu: QtWidgets.QMenu, condition_uids: list[str], enabled: bool
     ) -> None:
         self._add_layer_submenu(menu, condition_uids, enabled)
         self._add_type_submenu(menu, condition_uids, enabled)
@@ -1172,8 +1171,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self,
         menu: QtWidgets.QMenu,
         item: QtWidgets.QTreeWidgetItem,
-        kind: Optional[str],
-        condition_uids: List[str],
+        kind: str | None,
+        condition_uids: list[str],
     ) -> None:
         rename_action = self._add_context_action(
             menu,
@@ -1190,7 +1189,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         text: str,
         callback,
         enabled: bool,
-        action_key: Optional[str] = None,
+        action_key: str | None = None,
         checkable: bool = False,
         checked: bool = False,
     ) -> QtGui.QAction:
@@ -1214,14 +1213,14 @@ class ConditionsSidebar(QtWidgets.QWidget):
         )
 
     def _item_kind_uid(
-        self, item: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> Tuple[Optional[str], str]:
+        self, item: QtWidgets.QTreeWidgetItem | None
+    ) -> tuple[str | None, str]:
         data = item.data(_COL_NO, _ITEM_ROLE) if item else None
         if not data:
             return None, ""
         return data[0], data[1] or ""
 
-    def _can_delete_context_target(self, kind: Optional[str]) -> bool:
+    def _can_delete_context_target(self, kind: str | None) -> bool:
         if kind == _TYPE_FOLDER:
             return bool(self._selected_folder_uids) and self._structure_edit_allowed
         if kind == _TYPE_CONDITION:
@@ -1230,25 +1229,25 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def _delete_context_target(
         self,
-        kind: Optional[str],
-        condition_uids: List[str],
-        folder_uids: List[str],
+        kind: str | None,
+        condition_uids: list[str],
+        folder_uids: list[str],
     ):
         if kind == _TYPE_FOLDER:
             return lambda: self._delete_context_folders(folder_uids)
         return lambda: self._delete_context_conditions(condition_uids)
 
-    def _delete_context_conditions(self, condition_uids: List[str]) -> None:
+    def _delete_context_conditions(self, condition_uids: list[str]) -> None:
         current_uids = [uid for uid in condition_uids if uid in self._conditions]
         if self._delete_allowed and current_uids:
             self.delete_requested.emit(current_uids)
 
-    def _delete_context_folders(self, folder_uids: List[str]) -> None:
+    def _delete_context_folders(self, folder_uids: list[str]) -> None:
         current_uids = [uid for uid in folder_uids if uid in self._folder_items]
         if self._structure_edit_allowed and current_uids:
             self.folder_delete_requested.emit(current_uids)
 
-    def _edit_context_conditions(self, condition_uids: List[str]) -> None:
+    def _edit_context_conditions(self, condition_uids: list[str]) -> None:
         if (
             self._properties_allowed
             and len(condition_uids) == 1
@@ -1256,19 +1255,19 @@ class ConditionsSidebar(QtWidgets.QWidget):
         ):
             self.edit_requested.emit(condition_uids[:])
 
-    def _duplicate_context_conditions(self, condition_uids: List[str]) -> None:
+    def _duplicate_context_conditions(self, condition_uids: list[str]) -> None:
         current_uids = [uid for uid in condition_uids if uid in self._conditions]
         if self._duplicate_allowed and current_uids:
             self.duplicate_requested.emit(current_uids)
 
-    def _copy_context_conditions(self, condition_uids: List[str]) -> None:
+    def _copy_context_conditions(self, condition_uids: list[str]) -> None:
         current_uids = [uid for uid in condition_uids if uid in self._conditions]
         if self._copy_allowed and current_uids:
             self._copied_condition_uids = current_uids
             self._condition_clipboard_cut = False
             self._condition_clipboard_revision += 1
 
-    def _cut_context_conditions(self, condition_uids: List[str]) -> None:
+    def _cut_context_conditions(self, condition_uids: list[str]) -> None:
         current_uids = [uid for uid in condition_uids if uid in self._conditions]
         if self._structure_edit_allowed and current_uids:
             self._copied_condition_uids = current_uids
@@ -1276,7 +1275,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self._condition_clipboard_revision += 1
 
     def _can_rename_context_target(
-        self, kind: Optional[str], condition_uids: List[str]
+        self, kind: str | None, condition_uids: list[str]
     ) -> bool:
         if kind == _TYPE_FOLDER:
             return len(self._selected_folder_uids) == 1 and self._create_folder_allowed
@@ -1289,7 +1288,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return False
 
     def _can_paste_context_target(
-        self, kind: Optional[str], item: Optional[QtWidgets.QTreeWidgetItem]
+        self, kind: str | None, item: QtWidgets.QTreeWidgetItem | None
     ) -> bool:
         return kind in (
             _TYPE_ROOT,
@@ -1309,7 +1308,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         ):
             self.tree.editItem(item, _COL_NAME)
 
-    def _is_current_tree_item(self, item: Optional[QtWidgets.QTreeWidgetItem]) -> bool:
+    def _is_current_tree_item(self, item: QtWidgets.QTreeWidgetItem | None) -> bool:
         if item is None or not isValid(item) or item.treeWidget() is not self.tree:
             return False
         kind, uid = self._item_kind_uid(item)
@@ -1320,7 +1319,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return kind in (_TYPE_ROOT, _TYPE_CDN_TYPE)
 
     def _add_layer_submenu(
-        self, menu: QtWidgets.QMenu, condition_uids: List[str], enabled: bool
+        self, menu: QtWidgets.QMenu, condition_uids: list[str], enabled: bool
     ) -> None:
         checked_uid = self._single_selected_value(
             self._conditions[uid].layer_uid
@@ -1338,7 +1337,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         )
 
     def _add_type_submenu(
-        self, menu: QtWidgets.QMenu, condition_uids: List[str], enabled: bool
+        self, menu: QtWidgets.QMenu, condition_uids: list[str], enabled: bool
     ) -> None:
         checked_uid = self._single_selected_value(
             self._conditions[uid].cdn_type_uid
@@ -1355,7 +1354,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self._request_condition_type_change,
         )
 
-    def _single_selected_value(self, values) -> Optional[str]:
+    def _single_selected_value(self, values) -> str | None:
         selected_values = set(values)
         return next(iter(selected_values)) if len(selected_values) == 1 else None
 
@@ -1363,10 +1362,10 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self,
         menu: QtWidgets.QMenu,
         title: str,
-        condition_uids: List[str],
+        condition_uids: list[str],
         items: list,
         enabled: bool,
-        checked_uid: Optional[str],
+        checked_uid: str | None,
         callback,
     ) -> None:
         submenu = QtWidgets.QMenu(title, menu)
@@ -1393,14 +1392,14 @@ class ConditionsSidebar(QtWidgets.QWidget):
         populate_compact_context_menu(submenu, items, _add_assignment_action)
 
     def _request_condition_layer_change(
-        self, condition_uids: List[str], layer_uid: str
+        self, condition_uids: list[str], layer_uid: str
     ) -> None:
         if not condition_uids or not self._edit_allowed:
             return
         self.condition_layer_change_requested.emit(condition_uids[:], layer_uid)
 
     def _request_condition_type_change(
-        self, condition_uids: List[str], cdn_type_uid: str
+        self, condition_uids: list[str], cdn_type_uid: str
     ) -> None:
         if not condition_uids or not self._edit_allowed:
             return
@@ -1596,8 +1595,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return False
 
     def _resolve_folder_context_uid(
-        self, item: Optional[QtWidgets.QTreeWidgetItem] = None
-    ) -> Optional[str]:
+        self, item: QtWidgets.QTreeWidgetItem | None = None
+    ) -> str | None:
         if item is None:
             item = self.tree.currentItem()
         if item is None:
@@ -1612,8 +1611,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return None
 
     def _resolve_paste_target(
-        self, item: Optional[QtWidgets.QTreeWidgetItem] = None
-    ) -> Optional[dict]:
+        self, item: QtWidgets.QTreeWidgetItem | None = None
+    ) -> dict | None:
         if item is None:
             return None
         data = item.data(_COL_NO, _ITEM_ROLE)
@@ -1655,8 +1654,8 @@ class ConditionsSidebar(QtWidgets.QWidget):
         return None
 
     def _folder_uid_for_item(
-        self, item: Optional[QtWidgets.QTreeWidgetItem]
-    ) -> Optional[str]:
+        self, item: QtWidgets.QTreeWidgetItem | None
+    ) -> str | None:
         item = item.parent() if item is not None else None
         while item is not None:
             data = item.data(_COL_NO, _ITEM_ROLE)
@@ -1671,9 +1670,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
     def _can_cut_selected_conditions(self) -> bool:
         return bool(self._selected_condition_uids) and self._structure_edit_allowed
 
-    def _can_paste_to_item(
-        self, item: Optional[QtWidgets.QTreeWidgetItem] = None
-    ) -> bool:
+    def _can_paste_to_item(self, item: QtWidgets.QTreeWidgetItem | None = None) -> bool:
         can_write = (
             self._structure_edit_allowed
             if self._condition_clipboard_cut
@@ -1685,7 +1682,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
             and self._resolve_paste_target(item) is not None
         )
 
-    def _current_copied_condition_uids(self) -> List[str]:
+    def _current_copied_condition_uids(self) -> list[str]:
         return [uid for uid in self._copied_condition_uids if uid in self._conditions]
 
     def _copy_selected_conditions(self) -> None:
@@ -1707,7 +1704,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self._condition_clipboard_revision += 1
 
     def _paste_copied_conditions(
-        self, item: Optional[QtWidgets.QTreeWidgetItem] = None
+        self, item: QtWidgets.QTreeWidgetItem | None = None
     ) -> None:
         if self._text_editor_has_focus():
             return
@@ -1735,7 +1732,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
 
     def complete_cut_paste(
         self,
-        moved_condition_uids: List[str],
+        moved_condition_uids: list[str],
         clipboard_revision: int,
     ) -> None:
         if (
@@ -1775,14 +1772,12 @@ class ConditionsSidebar(QtWidgets.QWidget):
         if self._delete_allowed and self._selected_condition_uids:
             self.delete_requested.emit(self._selected_condition_uids[:])
 
-    def condition_selection_after_delete(
-        self, condition_uids: List[str]
-    ) -> Optional[str]:
+    def condition_selection_after_delete(self, condition_uids: list[str]) -> str | None:
         return self._delete_replacement_condition_uid(condition_uids)
 
     def _delete_replacement_condition_uid(
-        self, condition_uids: List[str]
-    ) -> Optional[str]:
+        self, condition_uids: list[str]
+    ) -> str | None:
         deleting = {str(uid) for uid in condition_uids if uid}
         if not deleting:
             return None

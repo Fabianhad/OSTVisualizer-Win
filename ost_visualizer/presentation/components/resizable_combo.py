@@ -1,4 +1,5 @@
 from PySide6 import QtCore, QtWidgets
+
 from .tree_popup_combo import TreePopupComboBoxBase
 
 

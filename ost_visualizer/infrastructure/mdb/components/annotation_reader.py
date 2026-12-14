@@ -1,5 +1,7 @@
-from typing import Any, List
+from typing import Any
+
 import pyodbc
+
 from ....domain.entities.annotation import BidAnnotation, int_color_to_hex
 from ....domain.entities.layer import BidLayers
 from ...database.bid_owned_identity import require_valid_unique_bid_owned_uids
@@ -30,8 +32,8 @@ class AnnotationReaderMixin:
         bid_uid: str,
         bid_layers: BidLayers,
         schema: IDatabaseSchemaInspector,
-    ) -> List[BidAnnotation]:
-        bid_annotations: List[BidAnnotation] = []
+    ) -> list[BidAnnotation]:
+        bid_annotations: list[BidAnnotation] = []
         layer_mapper = MdbAnnotationLayerMapper(bid_layers)
         with connection.cursor() as cursor:
             try:

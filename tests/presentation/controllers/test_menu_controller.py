@@ -1,19 +1,38 @@
-from tests.presentation.dialogs.options.preference_support import (
-    _app as _preferences_support__app,
-)
-from tests.helpers.workspace_state import make_workspace_state_model
+import datetime
+import inspect
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest import mock
+from unittest.mock import patch
+
+from PySide6 import QtGui, QtWidgets
 from shiboken6 import delete, isValid
-from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.presentation.managers.ui_access_manager import Feature
-from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
+
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.project_write_service import (
+    WriteReloadResult,
+)
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetPage
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseBackend,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.actions import action_ids
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.actions.action_ids import (
+    ACTION_SHOW_ORIGINAL_IMAGE,
+    ACTION_SHOW_OVERLAY_IMAGE,
+)
 from ost_visualizer.presentation.components.menu_builder import MenuBuilder
+from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
 from ost_visualizer.presentation.handlers.export_handler import ExportHandler
 from ost_visualizer.presentation.handlers.file_operation_handler import (
@@ -23,52 +42,13 @@ from ost_visualizer.presentation.handlers.import_handler import ImportHandler
 from ost_visualizer.presentation.handlers.project_write_handler import (
     ProjectWriteHandler,
 )
-from tests.presentation.managers.surface_access_support import (
-    _Capabilities as _surface_access_support__Capabilities,
-    _EventBus as _surface_access_support__EventBus,
-    _License as _surface_access_support__License,
-    _TransactionMonitor as _surface_access_support__TransactionMonitor,
-)
-from unittest import mock
-from pathlib import Path
-import datetime
-import inspect
-import os
-import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
-from ost_visualizer.presentation.controllers.menu_controller import MenuController
-from ost_visualizer.presentation.main_window import MainWindow
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.presentation.actions.action_ids import (
-    ACTION_SHOW_ORIGINAL_IMAGE,
-    ACTION_SHOW_OVERLAY_IMAGE,
-)
 from ost_visualizer.presentation.interfaces.i_workspace_shell import (
     CurrentAreaSelectionContext,
 )
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    credential_target_for,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.sql.database_foundation_support import (
-    _IconProvider as _database_foundation_support__IconProvider,
-    _app as _database_foundation_support__app,
-)
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
-from ost_visualizer.application.services.project_write_service import (
-    DeleteValidationResult,
-    ProjectWriteService,
-    WriteReloadResult,
-)
-from tests.presentation.handlers.project_command_support import (
-    _FakeDeferredPersistence as _permissions__FakeDeferredPersistence,
+from ost_visualizer.presentation.main_window import MainWindow
+from ost_visualizer.presentation.managers.ui_access_manager import (
+    Feature,
+    UIAccessManager,
 )
 from ost_visualizer.presentation.texts import (
     MENU_CONTROLLER_LABEL_DATABASE_NAME,
@@ -78,6 +58,24 @@ from ost_visualizer.presentation.texts import (
     MENU_CONTROLLER_TITLE_SELECT_OBJECTS_IN_CURRENT_AREA,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
     VIEW_TOOLBAR_LABEL,
+)
+from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
+from tests.helpers.sql.database_foundation_support import (
+    _app as _database_foundation_support__app,
+    _IconProvider as _database_foundation_support__IconProvider,
+)
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.options.preference_support import (
+    _app as _preferences_support__app,
+)
+from tests.presentation.handlers.project_command_support import (
+    _FakeDeferredPersistence as _permissions__FakeDeferredPersistence,
+)
+from tests.presentation.managers.surface_access_support import (
+    _Capabilities as _surface_access_support__Capabilities,
+    _EventBus as _surface_access_support__EventBus,
+    _License as _surface_access_support__License,
+    _TransactionMonitor as _surface_access_support__TransactionMonitor,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -454,11 +452,10 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 side_effect=execute,
             ),
             mock.patch(
-                "ost_visualizer.presentation.controllers.menu_controller."
-                "show_warning"
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
             ) as warning,
             mock.patch(
-                "ost_visualizer.presentation.controllers.menu_controller." "show_error"
+                "ost_visualizer.presentation.controllers.menu_controller.show_error"
             ) as critical,
         ):
             controller._new_project()
@@ -1411,7 +1408,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
         self.assertEqual(sql_calls, ["sql"])
 
         class _AccessNameDialog:
-            instances = []
+            instances: ClassVar[list] = []
             result = QtWidgets.QDialog.DialogCode.Accepted
 
             def __init__(self, _parent):
@@ -1469,7 +1466,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 "remove_minimize_maximize"
             ),
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller." "show_error",
+                "ost_visualizer.presentation.controllers.menu_controller.show_error",
                 side_effect=AssertionError("a created database is not an error"),
             ),
         ):
@@ -1519,9 +1516,9 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 _TypeDialog,
             ),
             patch.object(QtWidgets, "QInputDialog", _AccessNameDialog),
+            self.assertRaisesRegex(RuntimeError, "icon setup failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "icon setup failed"):
-                MenuController._new_database(controller)
+            MenuController._new_database(controller)
         self.assertTrue(_AccessNameDialog.instances[2].deleted)
         controller.icon_provider = original_icon_provider
 
@@ -1653,7 +1650,7 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
                 return_value=True,
             ),
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller." "show_error"
+                "ost_visualizer.presentation.controllers.menu_controller.show_error"
             ) as critical,
         ):
             MenuController._new_database(controller)
@@ -1810,12 +1807,11 @@ class BidLockPermissionTests(unittest.TestCase):
         )
         with (
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller."
-                "show_warning",
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning",
                 side_effect=lambda *args, **_options: warnings.append(args),
             ),
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller." "show_error",
+                "ost_visualizer.presentation.controllers.menu_controller.show_error",
                 side_effect=lambda *args, **_options: criticals.append(args),
             ),
         ):
@@ -1826,8 +1822,10 @@ class BidLockPermissionTests(unittest.TestCase):
                 (
                     controller.window,
                     "Refresh Error",
-                    "The project was created, but the project tree could not be "
-                    "refreshed. Reopen the database to see the created project.",
+                    (
+                        "The project was created, but the project tree could not be "
+                        "refreshed. Reopen the database to see the created project."
+                    ),
                 )
             ],
         )
@@ -1891,11 +1889,10 @@ class BidLockPermissionTests(unittest.TestCase):
         )
         with (
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller."
-                "show_warning"
+                "ost_visualizer.presentation.controllers.menu_controller.show_warning"
             ) as warning,
             patch(
-                "ost_visualizer.presentation.controllers.menu_controller." "show_error"
+                "ost_visualizer.presentation.controllers.menu_controller.show_error"
             ) as critical,
         ):
             MenuController._new_folder(controller)
@@ -1924,7 +1921,9 @@ class BidLockPermissionTests(unittest.TestCase):
                 )
                 controller._project_write_service = SimpleNamespace(
                     uses_sql_collaboration_mutations=lambda _file_path: False,
-                    create_project_result=lambda *_args: created.append(1),
+                    create_project_result=lambda *_args, created=created: (
+                        created.append(1)
+                    ),
                 )
                 controller.new_folder_in("db.mdb")
                 self.assertEqual(created, [])
@@ -2311,12 +2310,12 @@ class _RealMenuHarness:
             }
         )
         self.backout_refreshes = []
-        self.handlers.ui_event.refresh_backout_action = (
-            lambda: self.backout_refreshes.append(1)
+        self.handlers.ui_event.refresh_backout_action = lambda: (
+            self.backout_refreshes.append(1)
         )
         self.handlers.ui_event.can_renumber_conditions = lambda: self.env.can_renumber
-        self.handlers.ui_event.can_delete_current_page = (
-            lambda: self.env.can_delete_page
+        self.handlers.ui_event.can_delete_current_page = lambda: (
+            self.env.can_delete_page
         )
         self.config_updates = []
         self.config_service = SimpleNamespace(
@@ -2635,7 +2634,6 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             h.env.page.width_pts = 0
 
         no_export_content = {"export_as_html", "export_as_xlsx"}
-        all_exports = set(_REAL_MENU_EXPORT_KEYS)
         # (label, setup, disabled keys, annotation tools placeable)
         return [
             ("baseline", lambda h: None, set(), True),
@@ -4019,9 +4017,9 @@ class MenuControllerSecondPassResolverTests(unittest.TestCase):
                 self.assertFalse(actions[name].isChecked())
         self.assertTrue(actions["toolbar_visible"].isChecked())
         controller._sync_variable_actions(takeoff_active=True)
-        for name in actions:
+        for name, action in actions.items():
             with self.subTest(restored=name):
-                self.assertTrue(actions[name].isChecked())
+                self.assertTrue(action.isChecked())
 
     def test_variable_action_without_data_checks_from_a_truthy_non_bool_value(self):
         action = QtGui.QAction()
@@ -4059,7 +4057,7 @@ class MenuControllerSecondPassResolverTests(unittest.TestCase):
 class _NewProjectDialogRecorder:
     """Stands in for CoverSheetDialog and records how it was built and disposed."""
 
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, *args, **kwargs):
         self.args = args
@@ -4809,9 +4807,9 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
                 "ost_visualizer.presentation.controllers.menu_controller.delete_later_if_valid",
                 side_effect=lambda _dialog: events.append("delete"),
             ),
+            self.assertRaisesRegex(RuntimeError, "cleanup failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
-                controller._show_about_dialog()
+            controller._show_about_dialog()
         self.assertEqual(events, ["cleanup", "delete"])
 
     def test_options_dialog_gets_the_config_window_and_both_callbacks(self):
@@ -5096,7 +5094,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
         self.assertIn("type-delete", events)
 
     def test_new_database_stops_when_the_type_dialog_dies_but_the_window_lives(self):
-        controller, events, type_dialog, name_dialog = self._new_database_controller(
+        controller, events, _type_dialog, name_dialog = self._new_database_controller(
             DatabaseBackend.SQL_SERVER
         )
 
@@ -5144,7 +5142,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
     def test_new_access_database_stops_when_the_name_dialog_dies_but_the_window_lives(
         self,
     ):
-        controller, events, type_dialog, name_dialog = self._new_database_controller(
+        controller, events, type_dialog, _name_dialog = self._new_database_controller(
             DatabaseBackend.ACCESS
         )
 
@@ -5438,7 +5436,7 @@ class MenuControllerSecondPassSweepTests(unittest.TestCase):
                 )
                 controller._project_write_service = SimpleNamespace(
                     uses_sql_collaboration_mutations=lambda _path: False,
-                    create_project_result=lambda path, name: (
+                    create_project_result=lambda path, name, *, created=created: (
                         created.append((path, name))
                         or WriteReloadResult(
                             "project-new", write_success=True, reload_success=True

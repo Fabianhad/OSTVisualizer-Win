@@ -1,4 +1,5 @@
-from typing import Any, Dict, Protocol
+from typing import Any, Protocol
+
 from ...domain.entities.page import Page
 
 
@@ -26,4 +27,4 @@ class IPageLoadStrategyService(Protocol):
         strategy: ILoadStrategy,
         pdf_width_pts: float,
         pdf_height_pts: float,
-    ) -> Dict[str, Any]: ...
+    ) -> dict[str, Any]: ...

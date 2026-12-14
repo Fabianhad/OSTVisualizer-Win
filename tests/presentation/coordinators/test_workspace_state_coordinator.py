@@ -2,14 +2,16 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
-    WorkspaceStateCoordinator,
-)
-from ost_visualizer.presentation.interfaces.i_workspace_shell import IWorkspaceShell
 from types import SimpleNamespace
 from unittest import mock
+
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryGrouping,
+)
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
 )
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
@@ -19,22 +21,19 @@ from ost_visualizer.domain.entities.workspace_state import (
     HeaderLayoutState,
     WorkspaceState,
 )
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import InMemoryWorkspaceStateRepository
+from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
+    WorkspaceStateCoordinator,
+)
+from ost_visualizer.presentation.interfaces.i_workspace_shell import IWorkspaceShell
 from tests.presentation.coordinators.workspace_restore_support import (
     FakeDetachedWindow as _detached_support_FakeDetachedWindow,
     FakeSplitterForSidebarSizes as _detached_support_FakeSplitterForSidebarSizes,
     FakeWorkspaceSaveTimer as _detached_support_FakeWorkspaceSaveTimer,
-    RecordingWorkspaceStateRepository as _detached_support_RecordingWorkspaceStateRepository,
     _encoded_geometry as _detached_support__encoded_geometry,
     _workspace_state_model as _detached_support__workspace_state_model,
 )
 from tests.presentation.windows.detached_lifecycle_support import (
     TrackableDetachedWindow as _detached_support_TrackableDetachedWindow,
-    TrackableSignal as _detached_support_TrackableSignal,
-)
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
 )
 
 
@@ -1093,11 +1092,14 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
 
     def test_page_window_auto_restore_is_gated_on_pending_ready_and_restorable(self):
         for kind in ("annotation", "view"):
-            attempt = lambda coordinator, kind=kind: (
-                coordinator._try_restore_annotation_window()
-                if kind == "annotation"
-                else coordinator._try_restore_view_window()
-            )
+
+            def attempt(coordinator, kind=kind):
+                return (
+                    coordinator._try_restore_annotation_window()
+                    if kind == "annotation"
+                    else coordinator._try_restore_view_window()
+                )
+
             pending_attr = f"_pending_{kind}_restore"
             for label, options in (
                 ("not pending", {"pending": False}),
@@ -1515,7 +1517,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
     def test_untracking_detached_window_releases_filters_and_callbacks(self):
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
         window = _detached_support_TrackableDetachedWindow()
-        callback = lambda *_args: None
+
+        def callback(*_args):
+            return None
+
         key = WorkspaceStateCoordinator._DETACHED_ANNOTATION
         coordinator._tracked_detached_destroy_callbacks = {key: callback}
         window.installEventFilter(coordinator)
@@ -1533,7 +1538,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
     def test_untracking_mesh_window_leaves_dropdown_signal_connected(self):
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
         window = _detached_support_TrackableDetachedWindow()
-        callback = lambda *_args: None
+
+        def callback(*_args):
+            return None
+
         key = WorkspaceStateCoordinator._DETACHED_MESH
         coordinator._tracked_detached_destroy_callbacks = {key: callback}
         window.installEventFilter(coordinator)
@@ -1545,7 +1553,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
     def test_untracking_deleted_window_still_releases_destroy_callback(self):
         coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
         window = _detached_support_TrackableDetachedWindow()
-        callback = lambda *_args: None
+
+        def callback(*_args):
+            return None
+
         key = WorkspaceStateCoordinator._DETACHED_VIEW
 
         def removeEventFilter(_filter):
@@ -1726,7 +1737,10 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         key = WorkspaceStateCoordinator._DETACHED_VIEW
         stale_window = _detached_support_TrackableDetachedWindow()
         replacement_window = _detached_support_TrackableDetachedWindow()
-        callback = lambda *_args: None
+
+        def callback(*_args):
+            return None
+
         coordinator._tracked_detached_windows = {key: replacement_window}
         coordinator._tracked_detached_destroy_callbacks = {key: callback}
         coordinator._detached_restore_applied = {key: True}

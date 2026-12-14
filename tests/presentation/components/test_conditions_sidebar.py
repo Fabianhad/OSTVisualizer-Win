@@ -1,51 +1,51 @@
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
-from PySide6 import QtWidgets
 import os
 import unittest
-from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from shiboken6 import delete
+
+from ost_visualizer.application.dtos.condition_summary_dtos import (
+    ConditionSummaryGrouping,
+)
+from ost_visualizer.application.use_cases.project.condition_summary_service import (
+    ConditionSummaryService,
+)
+from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
 from ost_visualizer.presentation.components import (
     conditions_sidebar as conditions_sidebar_module,
 )
+from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManager
+from ost_visualizer.presentation.texts import (
+    CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
+    CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
+)
 from ost_visualizer.presentation.utils.compact_context_menu import (
     COMPACT_CONTEXT_MENU_MAX_VISIBLE_ROWS,
     COMPACT_CONTEXT_MENU_NEXT_TEXT,
     COMPACT_CONTEXT_MENU_PREVIOUS_TEXT,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
-from ost_visualizer.application.use_cases.project.condition_summary_service import (
-    ConditionSummaryService,
-)
-from ost_visualizer.domain.entities.area import BidArea
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
-from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
-from ost_visualizer.application.dtos.condition_summary_dtos import (
-    ConditionSummaryGrouping,
-)
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
-from tests.helpers.workspace_state import make_workspace_state_model
-from ost_visualizer.presentation.texts import (
-    CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
-    CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
-)
+from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
+from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -230,7 +230,9 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
                 self.addCleanup(sidebar.deleteLater)
                 assigned = []
                 sidebar.condition_layer_change_requested.connect(
-                    lambda uids, layer_uid: assigned.append((list(uids), layer_uid))
+                    lambda uids, layer_uid, *, assigned=assigned: assigned.append(
+                        (list(uids), layer_uid)
+                    )
                 )
                 sidebar.load_conditions(self._make_conditions(1), {}, "Project")
                 sidebar.set_edit_enabled(edit_allowed)
@@ -705,11 +707,13 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
             sidebar.tree.signalsBlocked(),
             sidebar._block_item_changed,
         )
-        with patch.object(
-            sidebar, "_build_folder_tree", side_effect=RuntimeError("build failed")
+        with (
+            patch.object(
+                sidebar, "_build_folder_tree", side_effect=RuntimeError("build failed")
+            ),
+            self.assertRaisesRegex(RuntimeError, "build failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "build failed"):
-                sidebar.load_conditions({"c1": condition}, {}, "Project")
+            sidebar.load_conditions({"c1": condition}, {}, "Project")
         self.assertEqual(
             (
                 sidebar.tree.isSortingEnabled(),
@@ -2201,6 +2205,7 @@ class ConditionsSidebarRevealGeometryTests(unittest.TestCase):
                         QT_SCALE_FACTOR=scale,
                         PYTHONDONTWRITEBYTECODE="1",
                     ),
+                    check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 line = next(

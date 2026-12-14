@@ -1,47 +1,16 @@
 import base64
-import copy
-import math
 import tempfile
-import unittest
-from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
-from ost_visualizer.application.dtos.export_dto import ExportRequestDto
-from ost_visualizer.application.interfaces.i_html_renderer import IHtmlRenderer
-from ost_visualizer.application.services.export_service import ExportService
-from ost_visualizer.application.services.page_visualization_metadata_service import (
-    PageVisualizationMetadataService,
-)
-from ost_visualizer.domain.entities import shape as shapes
+
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.elevation_callout import ElevationCalloutSettings
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.services.page_image_plane_transform import (
-    PAGE_PLANE_FLOOR_OFFSET,
-    resolve_page_floor_elevations,
-)
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
-from ost_visualizer.infrastructure.visualization_provider import (
-    _ExportStrategyAdapter,
-    _HtmlExportStrategyAdapter,
-    _HtmlRendererAdapter,
-)
-from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.meshing.mesh_factory import MeshFactory
-from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
-    ThreejsMeshAdapter,
-)
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
     _build_multi_page_data,
-    visualize_with_threejs,
-)
-from ost_visualizer.presentation.visualization.renderers.threejs.two_d_takeoff_processor import (
-    process_takeoffs_2d_for_threejs,
 )
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,

@@ -1,5 +1,6 @@
 import io
 import unittest
+
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters.adapters.obj_writer import (
     OBJMeshWriter,

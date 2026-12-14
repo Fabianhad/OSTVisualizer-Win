@@ -1,6 +1,8 @@
 import math
 from dataclasses import dataclass
+
 from PySide6 import QtGui, QtWidgets
+
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_DIMENSION,
     ANNOTATION_TYPE_HIGHLIGHT,
@@ -32,6 +34,7 @@ from ..actions.action_ids import (
     ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT,
 )
+from ..managers.context_menu_manager import ContextMenuManager
 from ..texts import (
     ACTION_RESET_VIEW_LABEL,
     ACTION_SELECT_OVERLAY_IMAGE_LABEL,
@@ -61,7 +64,6 @@ from ..texts import (
     VIEW_CONTEXT_MENU_TITLE_TOOLS,
     VIEW_CONTEXT_MENU_TITLE_ZOOM,
 )
-from ..managers.context_menu_manager import ContextMenuManager
 from .annotation_style_controls import apply_annotation_tool_icon_color
 from .compact_context_menu import populate_compact_context_menu
 from .condition_icon import make_condition_color_icon
@@ -246,10 +248,7 @@ def build_selected_annotation_style_context_state(
 
 
 def context_command_state(action_state_fn, action_key: str, fallback_text: str) -> dict:
-    if action_state_fn:
-        state = dict(action_state_fn(action_key) or {})
-    else:
-        state = {}
+    state = dict(action_state_fn(action_key) or {}) if action_state_fn else {}
     return {
         "text": state.get("text") or fallback_text,
         "enabled": bool(state.get("enabled", False)),
@@ -321,8 +320,8 @@ def add_selected_annotation_style_actions(
             width_group.addAction(action)
             line_width_menu.addAction(action)
             action.triggered.connect(
-                lambda _checked=False, selected_width=float(width): (
-                    line_width_callback(selected_width)
+                lambda _checked=False, selected_width=float(width): line_width_callback(
+                    selected_width
                 )
             )
             width_actions[action] = float(width)

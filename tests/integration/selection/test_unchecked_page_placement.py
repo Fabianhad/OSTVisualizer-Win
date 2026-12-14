@@ -2,16 +2,14 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
-    EditLeaseHandle,
-    EditLeaseLoss,
-    EditLeaseResult,
     MutationExecutionResult,
     MutationOutcomeStatus,
-    PlanItemsPastePayload,
-    QueuedMutationResult,
-    ResourceLock,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     parse_annotation_resource_id,
@@ -29,11 +27,8 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_style_for_tool,
-    set_annotation_styles_by_tool,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 class FakePlanView:
@@ -173,7 +168,7 @@ class _FakeConfigModel:
 
 
 class FakeUiState:
-    place_condition_uids = []
+    place_condition_uids: ClassVar[list] = []
     active_page_uid = "p1"
     config_model = _FakeConfigModel(Config())
 
@@ -860,7 +855,7 @@ class FakeWriteService:
             )
         takeoff_map = {
             payload.takeoff_source_uids[index]: uid
-            for index, uid in zip(regular_indexes, regular_uids)
+            for index, uid in zip(regular_indexes, regular_uids, strict=False)
         }
         hole_specs = []
         for index in hole_indexes:
@@ -889,7 +884,7 @@ class FakeWriteService:
         takeoff_map.update(
             {
                 payload.takeoff_source_uids[index]: uid
-                for index, uid in zip(hole_indexes, hole_uids)
+                for index, uid in zip(hole_indexes, hole_uids, strict=False)
             }
         )
         annotation_uids = []
@@ -914,7 +909,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                for index, uid in zip(named_indexes, named_uids):
+                for index, uid in zip(named_indexes, named_uids, strict=False):
                     by_index[index] = uid
                     remap.namedview_uids[
                         parse_annotation_resource_id(
@@ -929,7 +924,7 @@ class FakeWriteService:
                     remap,
                     False,
                 )
-                by_index.update(dict(zip(other_indexes, other_uids)))
+                by_index.update(dict(zip(other_indexes, other_uids, strict=False)))
             if len(by_index) != len(payload.annotation_specs):
                 return MutationExecutionResult(
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
@@ -945,10 +940,12 @@ class FakeWriteService:
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 message="Incomplete annotation identity map",
             )
-        annotation_map = dict(zip(payload.annotation_source_uids, annotation_uids))
+        annotation_map = dict(
+            zip(payload.annotation_source_uids, annotation_uids, strict=False)
+        )
         if options.get("publish_database_refreshed_after_write", True):
             self.reload_and_notify(database_id)
-        created_ids = tuple((*takeoff_map.values(), *annotation_map.values()))
+        created_ids = (*takeoff_map.values(), *annotation_map.values())
         return MutationExecutionResult(
             outcome_status=MutationOutcomeStatus.COMMITTED,
             created_resource_ids=created_ids,

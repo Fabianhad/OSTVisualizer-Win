@@ -2,34 +2,36 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 from PySide6.QtWidgets import QApplication
+
+import tests.integration.history.test_annotation_lifetimes as text_fixture
+import tests.integration.history.test_property_lifetimes as history_fixture
+import tests.presentation.components.plan_view.components.test_placement_mode as placement_fixture
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     MutationOutcomeStatus,
     PlanItemsPastePayload,
     QueuedMutationResult,
 )
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    annotation_resource_id,
+)
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-    annotation_resource_id,
-)
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
-from ost_visualizer.presentation.services.selection_clipboard_service import (
-    SelectionClipboardService,
-)
-import tests.integration.history.test_property_lifetimes as history_fixture
-import tests.presentation.components.plan_view.components.test_placement_mode as placement_fixture
-import tests.integration.history.test_annotation_lifetimes as text_fixture
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
+)
+from ost_visualizer.presentation.services.selection_clipboard_service import (
+    SelectionClipboardService,
 )
 
 
@@ -44,7 +46,7 @@ class CrossSystemWorkflowTests(unittest.TestCase):
         )
         # These workflows exercise placement ownership/history, independent of
         # the host font catalog (other fixtures install a minimal catalog).
-        handler._default_takeoff_label_extras = lambda: {}
+        handler._default_takeoff_label_extras = dict
         write.sql_collaboration_mutations = queued
         data.pages["p1"].scale_factor1 = 0.125
         data.pages["p1"].scale_factor2 = 12
@@ -146,8 +148,10 @@ class CrossSystemWorkflowTests(unittest.TestCase):
             error.call_args.args[1:3],
             (
                 "Undo",
-                "The change could not be undone because the page or item it "
-                "belongs to no longer exists. It is still in the undo history.",
+                (
+                    "The change could not be undone because the page or item it "
+                    "belongs to no longer exists. It is still in the undo history."
+                ),
             ),
         )
 
@@ -751,7 +755,7 @@ class CrossSystemPlacementOutcomeTests(unittest.TestCase):
     def test_failed_queued_placement_on_the_same_bid_refreshes_the_plan_and_releases_history(
         self,
     ):
-        handler, data, write, undo = self.mixed_handler(True)
+        handler, _data, write, undo = self.mixed_handler(True)
         undo.push_local(lambda: True, lambda: True)
         handler.on_takeoff_created("c1", [24, 24, 48, 24, 48, 48], "p1")
         operation_id, callback = write.queued_takeoff_callbacks[-1]
@@ -775,7 +779,7 @@ class CrossSystemPlacementOutcomeTests(unittest.TestCase):
     def test_placement_cancelled_before_start_after_its_preview_was_deleted_stays_silent(
         self,
     ):
-        handler, data, write, undo = self.mixed_handler(True)
+        handler, _data, write, undo = self.mixed_handler(True)
         undo.push_local(lambda: True, lambda: True)
         handler.on_takeoff_created("c1", [24, 24, 48, 24, 48, 48], "p1")
         operation_id, callback = write.queued_takeoff_callbacks[-1]

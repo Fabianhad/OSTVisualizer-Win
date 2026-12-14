@@ -4,6 +4,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from types import SimpleNamespace
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceResult,
@@ -12,6 +17,9 @@ from ost_visualizer.application.interfaces.i_database_maintenance import (
 )
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
+)
+from ost_visualizer.application.services.database_maintenance_service import (
+    DatabaseMaintenanceService,
 )
 from ost_visualizer.application.services.file_loading_service import (
     FileLoadingService,
@@ -26,26 +34,19 @@ from ost_visualizer.application.use_cases.project.cleanup_deleted_files_use_case
     CleanupDeletedFilesUseCase,
 )
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
-from ost_visualizer.domain.services.project_data_service import ProjectDataService
-from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.managers.deferred_persistence_manager import (
-    DeferredPersistenceManager,
-)
-from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
-from ost_visualizer.application.services.database_maintenance_service import (
-    DatabaseMaintenanceService,
-)
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.database.maintenance_router import (
     DatabaseMaintenanceRouter,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.infrastructure.sql.database_maintenance import (
     SqlDatabaseMaintenance,
 )
@@ -53,14 +54,14 @@ from ost_visualizer.presentation.dialogs.open_files_dialog import OpenFilesDialo
 from ost_visualizer.presentation.handlers.file_operation_handler import (
     FileOperationHandler,
 )
-from PySide6 import QtWidgets
-from shiboken6 import delete
-from tests.helpers.workspace_state import make_workspace_state_model
-from types import SimpleNamespace
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from ost_visualizer.presentation.managers.deferred_persistence_manager import (
+    DeferredPersistenceManager,
+)
+from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
 from ost_visualizer.presentation.texts import (
     OPEN_FILES_DIALOG_GROUP_DATABASE_ACTIONS,
 )
+from tests.helpers.workspace_state import make_workspace_state_model
 
 
 def _icons():
@@ -197,25 +198,32 @@ class DatabaseMaintenanceUiTests(unittest.TestCase):
                     dialog.table.setCurrentItem(item)
                     self.assertTrue(dialog.compact_button.isEnabled())
                     dialog.maintenance_requested.connect(
-                        lambda entry: handler._compact_database(dialog, entry)
+                        lambda entry, *, dialog=dialog, handler=handler: (
+                            handler._compact_database(dialog, entry)
+                        )
                     )
 
-                    def exec_progress(progress):
+                    def exec_progress(progress, *, dialog=dialog):
                         dialog.compact_button.click()
                         progress._result = progress._task_fn()
                         return QtWidgets.QDialog.DialogCode.Accepted
 
-                    with patch(
-                        "ost_visualizer.presentation.handlers.file_operation_handler.confirm",
-                        return_value=True,
-                    ), patch(
-                        "ost_visualizer.presentation.handlers.file_operation_handler.ProgressDialog.exec",
-                        exec_progress,
-                    ), patch(
-                        "ost_visualizer.presentation.handlers.file_operation_handler.show_info"
-                    ) as info, patch(
-                        "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
-                    ) as warning:
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.handlers.file_operation_handler.confirm",
+                            return_value=True,
+                        ),
+                        patch(
+                            "ost_visualizer.presentation.handlers.file_operation_handler.ProgressDialog.exec",
+                            exec_progress,
+                        ),
+                        patch(
+                            "ost_visualizer.presentation.handlers.file_operation_handler.show_info"
+                        ) as info,
+                        patch(
+                            "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
+                        ) as warning,
+                    ):
                         dialog.compact_button.click()
                     service.prepare.assert_called_once_with(
                         service.capture_target.return_value
@@ -253,8 +261,8 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
         backend = Mock(spec=IDatabaseMaintenance)
         backend.unavailable_reason.return_value = ""
         backend.capture_target.return_value = "source-A"
-        backend.is_target_current.side_effect = (
-            lambda _locator, identity: backend.capture_target.return_value == identity
+        backend.is_target_current.side_effect = lambda _locator, identity: (
+            backend.capture_target.return_value == identity
         )
         committed = Mock(return_value=DatabaseMaintenanceResult(True, "done"))
         staged = Mock(spec=IPreparedDatabaseMaintenance)
@@ -318,17 +326,22 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
         if transition == "initial_selection":
             dialog.table.clearSelection()
         try:
-            with patch(
-                "ost_visualizer.presentation.handlers.file_operation_handler.confirm",
-                confirm,
-            ), patch(
-                "ost_visualizer.presentation.handlers.file_operation_handler.ProgressDialog.exec",
-                progress_exec,
-            ), patch(
-                "ost_visualizer.presentation.handlers.file_operation_handler.show_info"
-            ) as info, patch(
-                "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
-            ) as warning:
+            with (
+                patch(
+                    "ost_visualizer.presentation.handlers.file_operation_handler.confirm",
+                    confirm,
+                ),
+                patch(
+                    "ost_visualizer.presentation.handlers.file_operation_handler.ProgressDialog.exec",
+                    progress_exec,
+                ),
+                patch(
+                    "ost_visualizer.presentation.handlers.file_operation_handler.show_info"
+                ) as info,
+                patch(
+                    "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
+                ) as warning,
+            ):
                 handler._compact_database(dialog, target)
             if transition == "current":
                 committed.assert_called_once()
@@ -353,8 +366,10 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
                     warning.call_args.args[1:],
                     (
                         "Compact/Repair",
-                        "Compact/Repair completed successfully. "
-                        "Some temporary files could not be removed.",
+                        (
+                            "Compact/Repair completed successfully. "
+                            "Some temporary files could not be removed."
+                        ),
                     ),
                 )
             else:
@@ -453,10 +468,13 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
             return QtWidgets.QDialog.DialogCode.Rejected
 
         try:
-            with patch(
-                "ost_visualizer.presentation.handlers.file_operation_handler.OpenFilesDialog",
-                return_value=dialog,
-            ), patch.object(dialog, "exec", run):
+            with (
+                patch(
+                    "ost_visualizer.presentation.handlers.file_operation_handler.OpenFilesDialog",
+                    return_value=dialog,
+                ),
+                patch.object(dialog, "exec", run),
+            ):
                 handler.open_files()
             access.unsubscribe_access_state_changed.assert_called_once_with(
                 callbacks[0]

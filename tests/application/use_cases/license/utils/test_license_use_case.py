@@ -1,8 +1,8 @@
-from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
 import unittest
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
+
 from ost_visualizer.application.dtos.license_dto import (
-    LicenseOperationResultDto,
     LicenseOperationStatus,
 )
 from ost_visualizer.application.use_cases.license.utils.license_use_case import (
@@ -18,7 +18,7 @@ from ost_visualizer.application.use_cases.license.utils.license_use_case import 
     parse_failure_response,
     parse_signed_success_response,
 )
-from ost_visualizer.domain.entities.license import License, LicenseStatus
+from ost_visualizer.domain.entities.license import LicenseStatus
 from ost_visualizer.shared.texts import (
     ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
     LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RETURNED_AN_INVALID_2,
@@ -252,7 +252,7 @@ class LicenseActivationContractTests(unittest.TestCase):
                 self.assertEqual(failure.server_message, expected)
 
     def test_the_success_message_is_one_full_sentence_per_operation(self):
-        expiry = datetime(2027, 1, 31, tzinfo=timezone.utc)
+        expiry = datetime(2027, 1, 31, tzinfo=UTC)
         self.assertEqual(
             build_success_result(
                 expiry, ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL

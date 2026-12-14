@@ -2,8 +2,9 @@ import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from PySide6 import QtCore, QtGui
+
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 
 
 class FakeFrameCacheAdapter(PageCache):

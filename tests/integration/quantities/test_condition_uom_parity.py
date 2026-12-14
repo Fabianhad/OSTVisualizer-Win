@@ -3,8 +3,8 @@ import unittest
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
 from shiboken6 import delete
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_COLUMN_UOM1,
     SUMMARY_COLUMN_UOM2,
@@ -21,18 +21,13 @@ from ost_visualizer.domain.services.condition_quantity_service import (
     compute_page_quantities,
 )
 from ost_visualizer.domain.services.uom_service import (
-    CALC_COUNT,
     CALC_AREA,
-    CALC_LINEAR_BOTH_SIDES,
-    CALC_LINEAR_LENGTH,
-    CALC_VOLUME,
-    UOM_CUBIC_FEET,
+    CALC_COUNT,
     UOM_EACH,
     UOM_LINEAR_FEET,
     UOM_M,
     UOM_M2,
     UOM_M3,
-    UOM_SQUARE_FEET,
     UOM_SQUARE_ROOFING,
     get_uom_label,
     normalize_condition_uoms_for_system,

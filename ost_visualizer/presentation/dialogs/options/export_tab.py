@@ -1,4 +1,5 @@
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ....application.dtos.annotation_caption_dto import ANNOTATION_CAPTION_SPECS
 from ....domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,

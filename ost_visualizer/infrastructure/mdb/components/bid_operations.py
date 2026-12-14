@@ -1,7 +1,16 @@
 import datetime
 import uuid
-from typing import Dict, List, Optional
+
 import pyodbc
+
+from ....shared.texts import (
+    BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER,
+    BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_FOLDER_REFERENCES_UNAVAILABLE,
+    BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_REFERENCES_UNAVAILABLE_PAGE,
+    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
+    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
+    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+)
 from ...database.bid_owned_identity import (
     DanglingBidOwnedReferenceError,
     require_acyclic_bid_owned_parent_graph,
@@ -34,14 +43,6 @@ from .constants import (
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import coerce_binary_column_value, encode_text_blob
 from .sql_helpers import placeholders
-from ....shared.texts import (
-    BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER,
-    BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_FOLDER_REFERENCES_UNAVAILABLE,
-    BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_REFERENCES_UNAVAILABLE_PAGE,
-    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
-    BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_2,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-)
 
 _BID_SCOPED_PRE = (
     "BidLaborActivity",
@@ -87,7 +88,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
     def _global_settings_write_table_sql() -> str:
         return "[Settings]"
 
-    def delete_bids(self, db_path: str, bid_uids: List[str]) -> bool:
+    def delete_bids(self, db_path: str, bid_uids: list[str]) -> bool:
         if not bid_uids:
             return True
         try:
@@ -241,8 +242,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         if not schema.optional_table_missing("BidTakeoffs"):
             if schema.column_exists("BidTakeoffs", "BidUID"):
                 cursor.execute(
-                    "DELETE FROM [BidTakeoffs] "
-                    f"WHERE BidUID IN ({placeholders_sql})",
+                    f"DELETE FROM [BidTakeoffs] WHERE BidUID IN ({placeholders_sql})",
                     *uids,
                 )
             else:
@@ -251,7 +251,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             _del_bid(table)
         cursor.execute(f"DELETE FROM [Bids] WHERE UID IN ({placeholders_sql})", *uids)
 
-    def duplicate_bid(self, db_path: str, bid_uid: str) -> Optional[str]:
+    def duplicate_bid(self, db_path: str, bid_uid: str) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -268,7 +268,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 source_row = cursor.fetchone()
                 if not source_row:
                     return None
-                bid_data = dict(zip(cols, source_row))
+                bid_data = dict(zip(cols, source_row, strict=False))
                 for column, table in (
                     ("JobStatusUID", "JobStatuses"),
                     ("EstimatorUID", "Employees"),
@@ -318,7 +318,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     "duplicate_bid",
                 )
                 new_bid_uid = str(new_bid_uid_int)
-                duplicated_uid_maps: Dict[str, Dict[str, str]] = {}
+                duplicated_uid_maps: dict[str, dict[str, str]] = {}
                 _uid_map_tables = {
                     "BidConditions",
                     "BidConditionFolders",
@@ -428,8 +428,10 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 new_page_uids = self._next_uids_preserving_references(
                     cursor, schema, "BidPages", len(page_rows)
                 )
-                for page_row, new_page_uid_int in zip(page_rows, new_page_uids):
-                    page_data = dict(zip(page_cols, page_row))
+                for page_row, new_page_uid_int in zip(
+                    page_rows, new_page_uids, strict=False
+                ):
+                    page_data = dict(zip(page_cols, page_row, strict=False))
                     old_page_uid = str(int(page_data["UID"]))
                     if "GUID" in page_data:
                         page_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
@@ -437,7 +439,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         (
                             new_page_uid_int
                             if c == "UID"
-                            else new_bid_uid if c == "BidUID" else page_data[c]
+                            else new_bid_uid
+                            if c == "BidUID"
+                            else page_data[c]
                         )
                         for c in insert_page_cols
                     ]
@@ -445,7 +449,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         cursor,
                         schema,
                         "BidPages",
-                        dict(zip(insert_page_cols, page_values)),
+                        dict(zip(insert_page_cols, page_values, strict=False)),
                         ("UID", "BidUID"),
                         "duplicate_bid_page",
                     )
@@ -488,8 +492,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             return None
 
     def create_bid(
-        self, db_path: str, project_uid: Optional[str], updates: Dict[str, object]
-    ) -> Optional[str]:
+        self, db_path: str, project_uid: str | None, updates: dict[str, object]
+    ) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -622,7 +626,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 )
                 for i, (tpl, assigned_uid) in enumerate(
-                    zip(template_rows, template_uids)
+                    zip(template_rows, template_uids, strict=False)
                 ):
                     show_val = -1 if tpl.Show in (True, -1, 1) else 0
                     locked_val = -1 if tpl.IsLocked in (True, -1, 1) else 0
@@ -644,14 +648,14 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 pages = updates.get("pages", [])
                 first_page_uid = None
-                local_folder_uid_map: Dict[str, int] = {}
+                local_folder_uid_map: dict[str, int] = {}
                 if new_folders:
                     folder_uids = iter(
                         self._next_uids_preserving_references(
                             cursor, schema, "BidPageFolders", len(new_folders)
                         )
                     )
-                    for nf, assigned_uid in zip(new_folders, folder_uids):
+                    for nf, assigned_uid in zip(new_folders, folder_uids, strict=False):
                         raw_parent = nf.get("parent_uid")
                         if raw_parent and str(raw_parent) in local_folder_uid_map:
                             parent_val = local_folder_uid_map[str(raw_parent)]
@@ -697,7 +701,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 )
                 for page_counter, (page, page_uid) in enumerate(
-                    zip(writable_pages, page_uids)
+                    zip(writable_pages, page_uids, strict=False)
                 ):
                     if first_page_uid is None:
                         first_page_uid = page_uid
@@ -797,7 +801,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
 
     @staticmethod
     def _require_valid_new_bid_folder_references(
-        updates: Dict[str, object],
+        updates: dict[str, object],
     ) -> list[dict]:
         normalized_folders: list[dict] = []
         folder_by_uid: dict[str, dict] = {}
@@ -859,11 +863,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         uid_col: str,
         old_uid: str,
         new_uid: str,
-        extra_overrides: dict = None,
-        excluded_source_uids: Optional[set[str]] = None,
+        extra_overrides: dict | None = None,
+        excluded_source_uids: set[str] | None = None,
         schema=None,
-    ) -> Dict[str, str]:
-        uid_map: Dict[str, str] = {}
+    ) -> dict[str, str]:
+        uid_map: dict[str, str] = {}
         if schema is None:
             schema = self._schema(cursor.connection)
         try:
@@ -878,7 +882,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 old_uid,
             )
             binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
-            rows = [dict(zip(cols, row)) for row in cursor.fetchall()]
+            rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
             if not rows:
                 return uid_map
             if excluded_source_uids and "UID" in cols:
@@ -920,7 +924,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     cursor,
                     schema,
                     table,
-                    dict(zip(insert_cols, values)),
+                    dict(zip(insert_cols, values, strict=False)),
                     (uid_col,),
                     f"copy_{table}",
                 )
@@ -935,7 +939,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         self,
         cursor,
         schema,
-        duplicated_uid_maps: Dict[str, Dict[str, str]],
+        duplicated_uid_maps: dict[str, dict[str, str]],
         new_bid_uid: str,
     ) -> None:
         for relationship in BID_RELATIONSHIPS:
@@ -1021,9 +1025,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         table: str,
         column: str,
         child_uids,
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         normalized_uids = list(dict.fromkeys(int(uid) for uid in child_uids))
-        references: Dict[str, str] = {}
+        references: dict[str, str] = {}
         for uid_chunk in self._iter_access_chunks(normalized_uids):
             uid_sql = placeholders(uid_chunk)
             cursor.execute(
@@ -1054,9 +1058,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         table: str,
         source_bid_uid: str,
         new_bid_uid: str,
-        page_uid_map: Dict[str, str],
-    ) -> Dict[str, str]:
-        uid_map: Dict[str, str] = {}
+        page_uid_map: dict[str, str],
+    ) -> dict[str, str]:
+        uid_map: dict[str, str] = {}
         try:
             if schema.optional_table_missing(table) or not schema.column_exists(
                 table, "BidPageUID"
@@ -1076,7 +1080,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 for description in cursor.description
                 if description[1] is bytearray
             }
-            rows = [dict(zip(cols, row)) for row in cursor.fetchall()]
+            rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
             if table == "BidPageSettings":
                 rows = canonicalize_page_area_settings(rows)
             has_uid = "UID" in cols
@@ -1130,11 +1134,11 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cursor,
         schema,
         source_bid_uid: str,
-        area_uid_map: Dict[str, str],
-        typical_area_uid_map: Dict[str, str],
-    ) -> Dict[str, str]:
+        area_uid_map: dict[str, str],
+        typical_area_uid_map: dict[str, str],
+    ) -> dict[str, str]:
         table = "BidTypAreaCounts"
-        uid_map: Dict[str, str] = {}
+        uid_map: dict[str, str] = {}
         if (
             not area_uid_map
             or schema.optional_table_missing(table)
@@ -1156,7 +1160,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             for description in cursor.description
             if description[1] is bytearray
         }
-        rows = [dict(zip(cols, row)) for row in cursor.fetchall()]
+        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
         if not rows:
             return uid_map
         has_uid = "UID" in cols
@@ -1205,8 +1209,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cursor,
         schema,
         bid_uid: int,
-    ) -> Dict[str, set[str]]:
-        skipped_derived_uids: Dict[str, set[str]] = {}
+    ) -> dict[str, set[str]]:
+        skipped_derived_uids: dict[str, set[str]] = {}
         checked: set[tuple[str, str, str, str]] = set()
         for relationship in BID_RELATIONSHIPS:
             key = (
@@ -1231,9 +1235,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             }.issubset(child_columns) or not {
                 "BidUID",
                 relationship.parent_column,
-            }.issubset(
-                parent_columns
-            ):
+            }.issubset(parent_columns):
                 continue
             cursor.execute(
                 f"SELECT [child].[UID], [child].[{relationship.child_column}] "
@@ -1313,7 +1315,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cursor.execute("SELECT [UID] FROM [BidTypAreas] WHERE [BidUID]=?", bid_uid)
         typical_area_uids = {int(row[0]) for row in cursor.fetchall()}
         cursor.execute(
-            "SELECT [UID], [BidAreaUID], [BidTypAreaUID] " "FROM [BidTypAreaCounts]"
+            "SELECT [UID], [BidAreaUID], [BidTypAreaUID] FROM [BidTypAreaCounts]"
         )
         rows = [
             row
@@ -1425,8 +1427,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         self,
         cursor,
         schema,
-        source_bid: Dict[str, object],
-        page_uid_map: Dict[str, str],
+        source_bid: dict[str, object],
+        page_uid_map: dict[str, str],
         new_bid_uid: str,
     ) -> None:
         try:
@@ -1459,7 +1461,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         old_uid: str,
         new_uid: str,
         schema=None,
-        relationship_uid_maps: Optional[Dict[str, Dict[str, str]]] = None,
+        relationship_uid_maps: dict[str, dict[str, str]] | None = None,
     ) -> dict:
         uid_map = {}
         if schema is None:
@@ -1488,7 +1490,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             )
             insert_cols = cols
             for row in rows:
-                row_data = dict(zip(cols, row))
+                row_data = dict(zip(cols, row, strict=False))
                 old_row_uid = str(int(row_data["UID"]))
                 new_row_uid_int = next(new_row_uids)
                 row_data["UID"] = new_row_uid_int
@@ -1509,7 +1511,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     cursor,
                     schema,
                     table,
-                    dict(zip(insert_cols, values)),
+                    dict(zip(insert_cols, values, strict=False)),
                     ("UID", uid_col),
                     f"copy_with_uid_map_{table}",
                 )
@@ -1522,8 +1524,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
     @staticmethod
     def _remap_row_relationships(
         table: str,
-        row_data: Dict[str, object],
-        relationship_uid_maps: Dict[str, Dict[str, str]],
+        row_data: dict[str, object],
+        relationship_uid_maps: dict[str, dict[str, str]],
     ) -> None:
         for relationship in BID_RELATIONSHIPS:
             if relationship.child_table != table:

@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.services.update_check_service import UpdateCheckService
 from ost_visualizer.domain.entities.version_info import VersionInfo
 
@@ -221,8 +222,10 @@ class UpdateCheckServiceVersionAndLogTests(unittest.TestCase):
                     [
                         (
                             "warning",
-                            "Server response has no release_notes_markdown text "
-                            f"(response keys: {', '.join(sorted(response))})",
+                            (
+                                "Server response has no release_notes_markdown text "
+                                f"(response keys: {', '.join(sorted(response))})"
+                            ),
                         )
                     ]
                     if warned

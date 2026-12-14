@@ -3,6 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_COMMAND_ARGUMENTS,
     AI_TAKEOFF_COMMANDS,
@@ -368,7 +369,7 @@ class ToolCatalogGoldenTests(unittest.TestCase):
         self.assertEqual(
             [item["name"] for item in current], [item["name"] for item in golden]
         )
-        for now, expected in zip(current, golden):
+        for now, expected in zip(current, golden, strict=False):
             with self.subTest(tool=expected["name"]):
                 self.assertEqual(
                     now,

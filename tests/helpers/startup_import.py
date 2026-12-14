@@ -1,63 +1,26 @@
 from __future__ import annotations
-import importlib.util
-import json
-import tempfile
-import unittest
-import uuid
-import xml.etree.ElementTree as ET
-from pathlib import Path
+
 from types import SimpleNamespace
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-)
-from ost_visualizer.application.dtos.import_result import IMPORT_SUCCEEDED
+from typing import ClassVar
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
     parse_project_file_args,
 )
-from ost_visualizer.application.use_cases.project import (
-    import_project_files_from_args_use_case as import_args_use_case,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.application.dtos.import_result import IMPORT_SUCCEEDED
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.project_constants import (
-    DELETED_BIDS_PROJECT_NAME,
-    DELETED_BIDS_PROJECT_UID,
-)
-from ost_visualizer.domain.entities.workspace_state import (
-    WORKSPACE_NODE_KIND_BID,
-    WORKSPACE_NODE_KIND_PROJECT,
-    ProjectTreeSelectionState,
-    WorkspaceState,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.windows.file_associations import (
     ASSOCIATIONS,
-    FileAssociationRegistrar,
-    FileAssociationRegistryError,
-    WinRegRegistry,
-    build_open_command,
 )
-from ost_visualizer.main import (
-    _install_single_instance_handler,
-    _project_file_args_from_payload,
-    _project_file_args_to_payload,
-)
-from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.main_window import MainWindow
-from PySide6 import QtWidgets
 from tests.paths import REPO_ROOT
 
 MSI_CREATOR_ROOT = REPO_ROOT.parent / "msicreator-master"
@@ -235,7 +198,7 @@ class FakeLocalServer:
 
 class FakeStartupProgressDialog:
     result_code = QtWidgets.QDialog.DialogCode.Accepted
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, filename, task_fn, parent=None, reporter=None, label_text=None):
         self.filename = filename

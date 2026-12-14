@@ -2,20 +2,19 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.application.interfaces.i_database_catalog import (
-    DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
 )
 from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
     SqlServerDatabaseLocation,
-    credential_target_for,
 )
 from ost_visualizer.infrastructure.sql.schema_definition import (
     SQL_SCHEMA_V1,
-    schema_record_is_canonical,
 )
 from ost_visualizer.presentation.config import (
     COMPACT_MARGINS,
@@ -23,7 +22,6 @@ from ost_visualizer.presentation.config import (
     NEW_DATABASE_TYPE_DIALOG_WIDTH,
     RELAXED_MARGINS,
     RELAXED_SPACING,
-    SELECT_DATABASE_TYPE_DIALOG_WIDTH,
     SQL_CONNECTION_DIALOG_WIDTH,
     SQL_DATABASE_PROPERTIES_DIALOG_WIDTH,
 )
@@ -37,39 +35,20 @@ from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
 from ost_visualizer.presentation.dialogs.sql_database_dialog import (
     SqlDatabasePropertiesDialog,
     SqlDatabasePropertiesMode,
-    SqlDatabasePropertiesResult,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
-from tests.helpers.sql.database_foundation_support import (
-    _Catalog as _database_foundation_support__Catalog,
-    _IconProvider as _database_foundation_support__IconProvider,
-    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
-    _app as _database_foundation_support__app,
-)
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
-from ost_visualizer.application.interfaces.i_sql_database_creator import (
-    SqlDatabaseCreationResult,
-    SqlDatabaseRuntimeCredentials,
-)
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlAuthenticationMode,
-    SqlServerDatabaseLocation,
-    validate_sql_database_creation_name,
-    validate_sql_database_name,
-)
-from ost_visualizer.presentation.dialogs.sql_database_dialog import (
-    SqlDatabasePropertiesDialog,
-    SqlDatabasePropertiesMode,
+from ost_visualizer.presentation.texts import (
+    NEW_DATABASE_TYPE_DIALOG_TITLE_NEW_DATABASE_TYPE,
+    SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER,
 )
 from tests.helpers.sql.creation_handoff_support import (
     _CREATOR as _creation_handoff_support__CREATOR,
     _RUNTIME as _creation_handoff_support__RUNTIME,
 )
-from ost_visualizer.presentation.texts import (
-    NEW_DATABASE_TYPE_DIALOG_TITLE_NEW_DATABASE_TYPE,
-    SQL_DATABASE_DIALOG_TITLE_DATABASE_PROPERTIES_SQL_SERVER,
+from tests.helpers.sql.database_foundation_support import (
+    _app as _database_foundation_support__app,
+    _Catalog as _database_foundation_support__Catalog,
+    _IconProvider as _database_foundation_support__IconProvider,
+    _SqlDatabaseCreator as _database_foundation_support__SqlDatabaseCreator,
 )
 
 
@@ -256,7 +235,7 @@ class DialogLayoutContractCreationDialogIdentityTests(unittest.TestCase):
             )
             self.addCleanup(larger[1].deleteLater)
             self.addCleanup(larger[1].cleanup)
-            for before, after in zip(normal, larger):
+            for before, after in zip(normal, larger, strict=False):
                 self.assertGreater(after.height(), before.height())
                 self.assertEqual(after.height(), _content_height(after))
                 self.assertFalse(hasattr(after, "options_button"))

@@ -1,3 +1,5 @@
+import contextlib
+
 from ...application.dtos.hotlink_dto import HotlinkDto
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_shutdown_aware import IShutdownAware
@@ -14,10 +16,8 @@ class HotlinkEventAdapter(IShutdownAware):
 
     def shutdown(self) -> None:
         if self._plan_view:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._plan_view.hotlink_clicked.disconnect(self._on_hotlink_clicked)
-            except (TypeError, RuntimeError):
-                pass
             self._plan_view = None
 
     def _on_hotlink_clicked(self, info: HotlinkDto) -> None:

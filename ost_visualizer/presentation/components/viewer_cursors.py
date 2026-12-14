@@ -1,4 +1,5 @@
 from PySide6 import QtCore, QtGui
+
 from ..configurators.window_configurator import resource_path
 
 OUTLINE_OFFSETS = [

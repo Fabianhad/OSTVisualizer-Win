@@ -1,7 +1,10 @@
 from __future__ import annotations
-from typing import Callable, Iterable, List, Tuple
+
+from collections.abc import Callable, Iterable
+
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Signal
+
 from ...application.dtos.condition_summary_dtos import (
     SUMMARY_COLUMN_AREA,
     SUMMARY_COLUMN_HEIGHT,
@@ -26,12 +29,6 @@ from ..actions.action_ids import ACTION_COPY, ACTION_DELETE
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
 from ..managers.shortcut_manager import ShortcutManager
-from ..utils.condition_icon import make_condition_color_icon
-from ..utils.condition_tree_style import (
-    apply_condition_tree_style,
-    set_condition_tree_item_row_height,
-)
-from ..utils.dialog import exec_transient_menu
 from ..texts import (
     CONDITION_SUMMARY_ACTION_COLLAPSE_ALL,
     CONDITION_SUMMARY_ACTION_COPY,
@@ -49,6 +46,12 @@ from ..texts import (
     CONDITION_SUMMARY_LABEL_GROUP_BY_PAGE,
     CONDITION_SUMMARY_LABEL_GROUP_BY_TYPE,
 )
+from ..utils.condition_icon import make_condition_color_icon
+from ..utils.condition_tree_style import (
+    apply_condition_tree_style,
+    set_condition_tree_item_row_height,
+)
+from ..utils.qt_lifecycle import exec_transient_menu
 
 _NODE_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _COL_NUMBER = 0
@@ -268,7 +271,7 @@ class ConditionSummaryTab(QtWidgets.QWidget):
         elif self._root_node is not None:
             self._rebuild_tree()
 
-    def _visible_column_keys(self) -> List[str]:
+    def _visible_column_keys(self) -> list[str]:
         keys = list(_BASE_COLUMN_KEYS)
         if self._grouping.by_area:
             keys.remove(SUMMARY_COLUMN_AREA)
@@ -452,7 +455,7 @@ class ConditionSummaryTab(QtWidgets.QWidget):
             item.setFont(col, font)
 
     def _set_bold_columns(
-        self, item: QtWidgets.QTreeWidgetItem, column_keys: Tuple[str, ...]
+        self, item: QtWidgets.QTreeWidgetItem, column_keys: tuple[str, ...]
     ) -> None:
         for col, key in enumerate(self._column_keys):
             if key in column_keys:

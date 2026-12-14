@@ -1,53 +1,25 @@
+import contextlib
 import gc
 import json
 import shutil
-import subprocess
-import sys
 import tempfile
-import unittest
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
-from tests.paths import FIXTURES_ROOT, REPO_ROOT
 from types import SimpleNamespace
-from unittest.mock import Mock
+
 import pyodbc
 
-pyodbc.pooling = False
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.database.settings_cardinality import (
-    GlobalSettingsCardinalityError,
-)
-from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
-from ost_visualizer.infrastructure.mdb import schema_contract
-from ost_visualizer.infrastructure.mdb.bid_settings_contract import (
-    BidSettingsCardinalityError,
-)
-from ost_visualizer.infrastructure.mdb.components.constants import (
-    LAYER_REFERENCE_TABLES,
-    PAGE_DELETE_CHILD_TABLES,
-)
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.database_creator import (
     DatabaseCreator,
-    get_reference_schema_model,
 )
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
-from ost_visualizer.infrastructure.mdb.schema_compatibility import (
-    MdbSchemaInspector,
-    UnsupportedMdbSchemaError,
-)
-from ost_visualizer.infrastructure.persistence.repositories.file_project_repository import (
-    FileProjectRepository,
-    MdbFileParser,
-)
+from tests.paths import FIXTURES_ROOT
+
+pyodbc.pooling = False
 
 try:
     import win32com.client as _win32_client
@@ -152,7 +124,7 @@ def _extract_mdb_metadata(path: Path) -> dict:
         adox = _win32_client.Dispatch("ADOX.Catalog")
         try:
             adox.ActiveConnection = (
-                "Provider=Microsoft.ACE.OLEDB.12.0;" f"Data Source={path};"
+                f"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={path};"
             )
             adox_tables = {
                 adox.Tables(index).Name for index in range(adox.Tables.Count)
@@ -223,10 +195,8 @@ def _extract_mdb_metadata(path: Path) -> dict:
                     "max_uid": max_uid,
                 }
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 adox.ActiveConnection.Close()
-            except Exception:
-                pass
             adox = None
         return metadata
     finally:
@@ -499,8 +469,7 @@ def _run_employee_estimator_round_trip_for_label(
         try:
             rows = _fetch_dicts(
                 cursor,
-                "SELECT [EstimatorUID] FROM [Bids] "
-                "WHERE [JobName]='Compatibility Bid'",
+                "SELECT [EstimatorUID] FROM [Bids] WHERE [JobName]='Compatibility Bid'",
             )
             if len(rows) != 1:
                 raise AssertionError("imported bid row was not found")
@@ -518,3 +487,8 @@ def _run_employee_estimator_round_trip_for_label(
             raise AssertionError("imported employee row was not found")
         if estimator_uid != employee_rows[0]["UID"]:
             raise AssertionError("imported estimator does not point to employee")
+
+
+__all__ = [
+    "MdbConnectionManager",
+]

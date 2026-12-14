@@ -1,7 +1,9 @@
 import unittest
-from dataclasses import asdict, replace
 from copy import deepcopy
+from dataclasses import asdict, replace
+from typing import ClassVar
 from unittest.mock import Mock
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_GROUP_AREA,
     SUMMARY_GROUP_PAGE,
@@ -1384,11 +1386,11 @@ class TakeoffLifecycleQuantityTests(unittest.TestCase):
 class QuantityRuleTests(unittest.TestCase):
     def setUp(self):
         repo = FakeProjectRepository()
-        area_kwargs = dict(
-            condition_type=Condition.TYPE_AREA,
-            calc_type1=CALC_AREA,
-            uom1=UOM_SQUARE_INCHES,
-        )
+        area_kwargs = {
+            "condition_type": Condition.TYPE_AREA,
+            "calc_type1": CALC_AREA,
+            "uom1": UOM_SQUARE_INCHES,
+        }
         repo.bid_data.bid_conditions = {
             "slab": Condition(uid="slab", name="Slab", ref_no=1, **area_kwargs),
             "hidden": Condition(
@@ -1444,7 +1446,11 @@ class QuantityRuleTests(unittest.TestCase):
             for row in quantities
         }
 
-    EXPECTED = {"slab": (196.0, 2, 1), "hidden": (100.0, 1, 0), "zero": (0.0, 1, 0)}
+    EXPECTED: ClassVar[dict] = {
+        "slab": (196.0, 2, 1),
+        "hidden": (100.0, 1, 0),
+        "zero": (0.0, 1, 0),
+    }
 
     def test_summarize_quantities_counts_hidden_layers_and_reports_holes_separately(
         self,

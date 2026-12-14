@@ -1,5 +1,6 @@
 import os
 import unittest
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     SUMMARY_COLUMN_AREA,
     SUMMARY_GROUP_AREA,

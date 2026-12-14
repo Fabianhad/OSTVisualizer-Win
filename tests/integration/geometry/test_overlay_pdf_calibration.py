@@ -1,8 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+
 from ost_visualizer.domain.entities.overlay import overlay_units_per_sheet_inch
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
     PageRenderer,
 )

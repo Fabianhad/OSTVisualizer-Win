@@ -1,4 +1,3 @@
-from typing import List, Set
 from ..schema_contract import BID_SECTIONS
 
 COVER_SHEET_PAGE_SELECTION_TYPE = 1
@@ -27,13 +26,13 @@ NUMERIC_TYPE_SUBSTRINGS = (
     "numeric",
     "decimal",
 )
-BID_TABLES_WRITE_ORDER: List[str] = (
+BID_TABLES_WRITE_ORDER: list[str] = (
     [t for t in BID_SECTIONS if t not in {"BidSettings", "BidTypGroupViews"}]
     + ["BidPages"]
     + ["BidSettings", "BidTypGroupViews"]
     + ["BidNamedViews", "BidHotLinks"]
 )
-HANDLED_SEPARATELY: Set[str] = {
+HANDLED_SEPARATELY: set[str] = {
     "BidTypGroupViews",
     "BidSettings",
     "BidTakeoffTotals",
@@ -109,12 +108,10 @@ PAGE_AUXILIARY_CHILD_TABLES = (
 )
 PAGE_DELETE_CHILD_TABLES = PAGE_ANNOTATION_TABLES + PAGE_AUXILIARY_CHILD_TABLES
 PAGE_CONTENT_TABLES = (
-    ("BidTakeoffs",)
-    + PAGE_ANNOTATION_TABLES
-    + (
-        "BidNamedViews",
-        "BidHotLinks",
-    )
+    "BidTakeoffs",
+    *PAGE_ANNOTATION_TABLES,
+    "BidNamedViews",
+    "BidHotLinks",
 )
 PAGE_DELETE_CONFIRMATION_TABLES = tuple(
     table for table in PAGE_CONTENT_TABLES if table != "BidLegends"

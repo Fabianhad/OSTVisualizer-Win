@@ -2,10 +2,11 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationRequest,
     MutationOutcomeStatus,
@@ -41,9 +42,6 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
-from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
-    BidDataReaderMixin,
-)
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
@@ -54,26 +52,19 @@ from ost_visualizer.presentation.services.annotation_write_coordinator import (
 )
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
-from tests.presentation.windows.detached_annotation_support import FakeDetachedPlanView
-from tests.presentation.windows.detached_access_support import _full_plan_surface_access
-from tests.helpers.mdb.operations import (
-    _SqliteAnnotationOps,
-    _SqliteConnectionWrapper,
-    _SqliteDuplicateOps,
-    _SqliteSchema,
+from tests.helpers import skips
+from tests.integration.annotations.layer_ownership_support import (
+    _AnnotationOps as _layer_ownership_support__AnnotationOps,
+    _Connections as _layer_ownership_support__Connections,
+    _RoutedAnnotationWriter as _layer_ownership_support__RoutedAnnotationWriter,
 )
 from tests.presentation.handlers.test_plan_view_action_handler import (
     FakePlanView,
     FakeUndoService,
     FakeWriteService,
 )
-from tests.integration.annotations.layer_ownership_support import (
-    _AnnotationOps as _layer_ownership_support__AnnotationOps,
-    _Connections as _layer_ownership_support__Connections,
-    _RoutedAnnotationWriter as _layer_ownership_support__RoutedAnnotationWriter,
-    _TransactionConnection as _layer_ownership_support__TransactionConnection,
-)
-from tests.helpers import skips
+from tests.presentation.windows.detached_access_support import _full_plan_surface_access
+from tests.presentation.windows.detached_annotation_support import FakeDetachedPlanView
 
 
 class AnnotationLayerOwnershipTests(unittest.TestCase):
@@ -263,9 +254,12 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         # The database changes after hydration: retain strict persistence validation.
         self.connection.execute("DELETE FROM BidLayers WHERE UID=7")
         self.connection.commit()
-        with patch(
-            "ost_visualizer.presentation.handlers.plan_view_action_handler.show_warning"
-        ) as warning, self.assertLogs(level="WARNING") as logs:
+        with (
+            patch(
+                "ost_visualizer.presentation.handlers.plan_view_action_handler.show_warning"
+            ) as warning,
+            self.assertLogs(level="WARNING") as logs,
+        ):
             handler.on_annotation_created("rect", [0, 0, 5, 5], "20")
         warning.assert_called_once()
         self.assertIn("BidLayers has no row for UID 7", "\n".join(logs.output))
@@ -294,9 +288,10 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         handler, _plan, _undo, writer = self.make_handler(
             Mock(spec=AnnotationWriteService)
         )
-        with patch.object(
-            writer, "uses_sql_collaboration_mutations", return_value=True
-        ), patch.object(writer, "queue_plan_items_paste") as queue:
+        with (
+            patch.object(writer, "uses_sql_collaboration_mutations", return_value=True),
+            patch.object(writer, "queue_plan_items_paste") as queue,
+        ):
             handler.on_annotation_created("rect", [0, 0, 5, 5], "20")
         payload = queue.call_args.args[1]
         self.assertEqual(payload.annotation_specs[0].layer_uid, "7")
@@ -325,8 +320,9 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
     def test_scoped_lookup_rejects_other_bid_or_database(self):
         self.select_bid("179326", "20")
         for ref in (BidRef("layers.mdb", "1"), BidRef("other.mdb", "179326")):
-            with self.subTest(ref=ref), self.assertRaisesRegex(
-                ValueError, "current Bid"
+            with (
+                self.subTest(ref=ref),
+                self.assertRaisesRegex(ValueError, "current Bid"),
             ):
                 self.data.get_bid_annotation_layer_uid(ref)
 
@@ -378,7 +374,7 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         self.addCleanup(pythoncom.CoUninitialize)
         try:
             engine = win32com.client.Dispatch("DAO.DBEngine.120")
-        except pythoncom.com_error as exc:
+        except pythoncom.com_error:
             skips.skip_now(skips.ACCESS_DAO)
         folder = tempfile.TemporaryDirectory(prefix="ostv_annotation_acceptance_")
         self.addCleanup(folder.cleanup)
@@ -390,12 +386,16 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
                 "INSERT INTO Bids VALUES (179326)",
                 "CREATE TABLE BidPages (UID LONG, BidUID LONG)",
                 "INSERT INTO BidPages VALUES (20, 179326)",
-                "CREATE TABLE BidLayers (UID LONG, BidUID LONG, Name TEXT, "
-                "Show YESNO, Sequence LONG, IsTemplate YESNO, IsLocked YESNO)",
+                (
+                    "CREATE TABLE BidLayers (UID LONG, BidUID LONG, Name TEXT, "
+                    "Show YESNO, Sequence LONG, IsTemplate YESNO, IsLocked YESNO)"
+                ),
                 "INSERT INTO BidLayers VALUES (2, NULL, 'Annotation', -1, 1, -1, -1)",
-                "CREATE TABLE BidAnnotationRects (UID LONG, BidUID LONG, "
-                "BidPageUID LONG, BidLayerUID LONG, Position LONGBINARY, "
-                "Color LONG, Width LONG)",
+                (
+                    "CREATE TABLE BidAnnotationRects (UID LONG, BidUID LONG, "
+                    "BidPageUID LONG, BidLayerUID LONG, Position LONGBINARY, "
+                    "Color LONG, Width LONG)"
+                ),
             ):
                 database.Execute(statement)
         finally:
@@ -549,9 +549,10 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         handler, _plan, _undo, writer = self.make_handler(
             Mock(spec=AnnotationWriteService)
         )
-        with patch.object(
-            writer, "uses_sql_collaboration_mutations", return_value=True
-        ), patch.object(writer, "queue_plan_items_paste") as queue:
+        with (
+            patch.object(writer, "uses_sql_collaboration_mutations", return_value=True),
+            patch.object(writer, "queue_plan_items_paste") as queue,
+        ):
             handler.on_annotation_created("rect", [0, 0, 5, 5], "20")
         self.assertEqual(queue.call_args.kwargs["dependency_resources"], ())
         self.assertEqual(queue.call_args.args[1].annotation_specs[0].layer_uid, "")

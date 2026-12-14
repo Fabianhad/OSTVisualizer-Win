@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.folder import Folder
 from ost_visualizer.domain.entities.page import Page

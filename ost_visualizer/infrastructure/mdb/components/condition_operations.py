@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import asdict
 from types import MappingProxyType
-from typing import Dict, List, Optional
+
 from ....application.dtos.create_condition_spec_dto import CreateConditionSpec
 from ....application.dtos.update_condition_dto import (
     MAX_CONDITION_NUMBER,
@@ -10,6 +10,12 @@ from ....application.dtos.update_condition_dto import (
     UpdateConditionDto,
 )
 from ....domain.services.uom_service import normalize_uoms_for_calculations
+from ....shared.texts import (
+    CONDITION_OPERATIONS_MESSAGE_CANNOT_ADD_CONDITIONS,
+    CONDITION_OPERATIONS_MESSAGE_CANNOT_ADD_ONE_CONDITION,
+    CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
+    CONDITION_OPERATIONS_MESSAGE_CONDITION_NUMBER_CANNOT_BE_USED_THE,
+)
 from ...database.bid_owned_identity import (
     require_existing_bid_scoped_uid_match,
     require_existing_bid_scoped_uid_matches,
@@ -22,12 +28,6 @@ from .constants import (
 )
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import coerce_binary_column_value, encode_text_blob
-from ....shared.texts import (
-    CONDITION_OPERATIONS_MESSAGE_CANNOT_ADD_CONDITIONS,
-    CONDITION_OPERATIONS_MESSAGE_CANNOT_ADD_ONE_CONDITION,
-    CONDITION_OPERATIONS_MESSAGE_CANNOT_RENUMBER_THE_CONDITIONS_NO_TEMPORARY,
-    CONDITION_OPERATIONS_MESSAGE_CONDITION_NUMBER_CANNOT_BE_USED_THE,
-)
 
 
 class ConditionOperationsMixin(AccessIdentityAllocationMixin):
@@ -97,16 +97,16 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 if description[1] is bytearray
             )
             for row in cursor.fetchall():
-                row_data = dict(zip(table_cols, row))
+                row_data = dict(zip(table_cols, row, strict=False))
                 rows_by_uid[int(row_data["UID"])] = row_data
         return table_cols, binary_cols, rows_by_uid
 
     def duplicate_conditions(
-        self, db_path: str, bid_uid: str, condition_uids: List[str]
-    ) -> List[str]:
+        self, db_path: str, bid_uid: str, condition_uids: list[str]
+    ) -> list[str]:
         if not condition_uids:
             return []
-        new_uids: List[str] = []
+        new_uids: list[str] = []
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -144,7 +144,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         cursor,
                         schema,
                         "BidConditions",
-                        dict(zip(cols, values)),
+                        dict(zip(cols, values, strict=False)),
                         ("UID", "BidUID"),
                         "duplicate_conditions",
                     )
@@ -163,14 +163,14 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
         db_path: str,
         source_bid_uid: str,
         destination_bid_uid: str,
-        condition_uids: List[str],
-    ) -> Dict[str, str]:
+        condition_uids: list[str],
+    ) -> dict[str, str]:
         if not condition_uids:
             return {}
         ordered_uids = list(dict.fromkeys(str(uid) for uid in condition_uids if uid))
         if not ordered_uids:
             return {}
-        uid_map: Dict[str, str] = {}
+        uid_map: dict[str, str] = {}
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -244,7 +244,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         cursor,
                         schema,
                         "BidConditions",
-                        dict(zip(cols, values)),
+                        dict(zip(cols, values, strict=False)),
                         ("UID", "BidUID"),
                         "duplicate_conditions_to_bid",
                     )
@@ -265,7 +265,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
 
     def insert_condition(
         self, db_path: str, bid_uid: str, spec: CreateConditionSpec
-    ) -> Optional[str]:
+    ) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -332,17 +332,19 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                             0,
                             -1,
                         ],
+                        strict=False,
                     )
                 )
                 values_by_col["Backout"] = -1 if spec.backout else 0
-                for field_name, val in asdict(spec).items():
+                for field_name, raw_value in asdict(spec).items():
                     col = self._FIELD_TO_COLUMN.get(field_name)
                     if col is None or col in _RESERVED:
                         continue
+                    val = raw_value
                     if col == "Notes":
-                        val = encode_text_blob(val) if val else None
+                        val = encode_text_blob(raw_value) if raw_value else None
                     elif col in ("CdnTypeUID", "BidLayerUID", "BidConditionFolderUID"):
-                        val = int(val) if val else None
+                        val = int(raw_value) if raw_value else None
                     values_by_col[col] = val
                 self._execute_insert_values(
                     cursor,
@@ -362,7 +364,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             return None
 
     def delete_conditions(
-        self, db_path: str, bid_uid: str, condition_uids: List[str]
+        self, db_path: str, bid_uid: str, condition_uids: list[str]
     ) -> bool:
         if not condition_uids:
             return True
@@ -575,7 +577,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             bid_uid,
         )
 
-    _FIELD_TO_COLUMN: Dict[str, str] = MappingProxyType(
+    _FIELD_TO_COLUMN: dict[str, str] = MappingProxyType(
         {
             "name": "Name",
             "condition_type": "Type",
@@ -687,18 +689,20 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 schema = self._schema(conn)
                 cursor = conn.cursor()
                 values_by_col = {}
-                for field_name, val in changes.items():
+                for field_name, raw_value in changes.items():
                     col_name = self._FIELD_TO_COLUMN.get(field_name)
                     if col_name is None:
                         continue
+                    val = raw_value
                     if col_name == "Notes":
-                        val = encode_text_blob(val) if val else None
-                    elif col_name == "CdnTypeUID":
-                        val = int(val) if val else None
-                    elif col_name in ("BidLayerUID", "BidConditionFolderUID"):
-                        val = int(val) if val else None
+                        val = encode_text_blob(raw_value) if raw_value else None
+                    elif col_name == "CdnTypeUID" or col_name in (
+                        "BidLayerUID",
+                        "BidConditionFolderUID",
+                    ):
+                        val = int(raw_value) if raw_value else None
                     elif col_name == "Backout":
-                        val = -1 if val else 0
+                        val = -1 if raw_value else 0
                     values_by_col[col_name] = val
                 if not values_by_col:
                     return True
@@ -752,7 +756,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
             return False
 
     def renumber_conditions(
-        self, db_path: str, bid_uid: str, ordered_condition_uids: List[str]
+        self, db_path: str, bid_uid: str, ordered_condition_uids: list[str]
     ) -> bool:
         if not ordered_condition_uids:
             return True

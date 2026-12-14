@@ -17,11 +17,11 @@ from ost_visualizer.infrastructure.sql.collaboration_store import SqlCollaborati
 from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionRequest
 from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChangeReader
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
+from tests.helpers import skips
 from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
-from tests.helpers import skips
 
 _RECT = (12.5, -7.25, 610.0, 455.5)
 _ROTATION = math.radians(1.75)
@@ -45,25 +45,29 @@ class OverlayPlacementCollaborationTests(unittest.TestCase):
                 *client[3:],
             )
             descriptor, registry, credentials = client[:3]
-            with database.connections.connection(
-                SqlConnectionRequest(database.location, password=configuration.password),
-                autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
-                    )
-                    bid_uid = int(cursor.fetchone()[0])
-                    cursor.execute(
-                        "INSERT INTO [dbo].[BidPages] ([BidUID], [OverlayRect], "
-                        "[OverlayRotation], [OverlayResized]) OUTPUT INSERTED.[UID] "
-                        "VALUES (?, ?, ?, ?)",
-                        bid_uid,
-                        "0,0,600,450",
-                        0.0,
-                        "0",
-                    )
-                    page_uid = int(cursor.fetchone()[0])
+            with (
+                database.connections.connection(
+                    SqlConnectionRequest(
+                        database.location, password=configuration.password
+                    ),
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "INSERT INTO [dbo].[Bids] OUTPUT INSERTED.[UID] DEFAULT VALUES"
+                )
+                bid_uid = int(cursor.fetchone()[0])
+                cursor.execute(
+                    "INSERT INTO [dbo].[BidPages] ([BidUID], [OverlayRect], "
+                    "[OverlayRotation], [OverlayResized]) OUTPUT INSERTED.[UID] "
+                    "VALUES (?, ?, ?, ?)",
+                    bid_uid,
+                    "0,0,600,450",
+                    0.0,
+                    "0",
+                )
+                page_uid = int(cursor.fetchone()[0])
             store = SqlCollaborationStore(
                 registry,
                 credentials,
@@ -84,7 +88,9 @@ class OverlayPlacementCollaborationTests(unittest.TestCase):
             try:
                 baseline = min(row.last_acknowledged_version for row in sessions)
                 session_registry = DatabaseSessionRegistry()
-                session_registry.register(descriptor.database_id, sessions[0].session_id)
+                session_registry.register(
+                    descriptor.database_id, sessions[0].session_id
+                )
                 writer = SqlProjectWriter(
                     registry, credentials, session_registry, database.connections
                 )
@@ -151,13 +157,11 @@ class OverlayPlacementCollaborationTests(unittest.TestCase):
                 info = remote.remote_batch.bid_data_by_bid[bid_uid].bid_pages[
                     str(page_uid)
                 ]
-                for actual, expected in zip(info.overlay_rect, _RECT):
+                for actual, expected in zip(info.overlay_rect, _RECT, strict=False):
                     self.assertAlmostEqual(actual, expected, places=6)
                 self.assertAlmostEqual(info.overlay_rotation, _ROTATION, places=12)
                 self.assertTrue(info.overlay_resized)
-                self.assertAlmostEqual(
-                    info.deskew_rotation_overlay, _DESKEW, places=12
-                )
+                self.assertAlmostEqual(info.deskew_rotation_overlay, _DESKEW, places=12)
             finally:
                 for session in sessions:
                     store.close_session(

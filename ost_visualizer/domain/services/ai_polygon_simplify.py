@@ -1,6 +1,7 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Sequence, Tuple
+
 from ..entities.ai_changeset import polygon_area, ring_within
 from .ai_linework import SegmentGrid
 from .ai_planar_regions import point_in_ring
@@ -8,21 +9,21 @@ from .ai_planar_regions import point_in_ring
 SIMPLIFY_TOLERANCE_IN = 0.25
 AREA_TOLERANCE = 0.001
 MIN_TOLERANCE_IN = 1e-4
-Flat = Tuple[float, ...]
-Point = Tuple[float, float]
+Flat = tuple[float, ...]
+Point = tuple[float, float]
 
 
 @dataclass(frozen=True)
 class SimplifiedSlab:
     outline: Flat
-    holes: Tuple[Flat, ...]
+    holes: tuple[Flat, ...]
     holes_dropped: int
-    outline_vertices: Tuple[int, int]
-    hole_vertices: Tuple[int, int]
+    outline_vertices: tuple[int, int]
+    hole_vertices: tuple[int, int]
     area_change_pct: float
 
 
-def _points(ring: Flat) -> List[Point]:
+def _points(ring: Flat) -> list[Point]:
     return [(float(ring[i]), float(ring[i + 1])) for i in range(0, len(ring) - 1, 2)]
 
 
@@ -33,7 +34,7 @@ def _distance(point: Point, start: Point, end: Point) -> float:
     )
 
 
-def _douglas_peucker(points: List[Point], tolerance: float) -> List[Point]:
+def _douglas_peucker(points: list[Point], tolerance: float) -> list[Point]:
     keep = [False] * len(points)
     keep[0] = keep[-1] = True
     stack = [(0, len(points) - 1)]
@@ -48,10 +49,10 @@ def _douglas_peucker(points: List[Point], tolerance: float) -> List[Point]:
             keep[index] = True
             stack.append((first, index))
             stack.append((index, last))
-    return [point for point, flag in zip(points, keep) if flag]
+    return [point for point, flag in zip(points, keep, strict=False) if flag]
 
 
-def _simplified_once(points: List[Point], tolerance: float) -> List[Point]:
+def _simplified_once(points: list[Point], tolerance: float) -> list[Point]:
     far = max(range(len(points)), key=lambda index: math.dist(points[0], points[index]))
     first = _douglas_peucker(points[: far + 1], tolerance)
     second = _douglas_peucker(points[far:] + points[:1], tolerance)
@@ -134,7 +135,7 @@ def _area_holds(before: float, after: float) -> bool:
     return abs(after - before) <= AREA_TOLERANCE * abs(before)
 
 
-def _simplified_rings(rings: List[Flat], tolerance: float) -> List[Flat]:
+def _simplified_rings(rings: list[Flat], tolerance: float) -> list[Flat]:
     while tolerance >= MIN_TOLERANCE_IN:
         candidate = []
         for ring in rings:
@@ -146,7 +147,7 @@ def _simplified_rings(rings: List[Flat], tolerance: float) -> List[Flat]:
         if (
             all(
                 _area_holds(abs(polygon_area(old)), abs(polygon_area(new)))
-                for old, new in zip(rings, candidate)
+                for old, new in zip(rings, candidate, strict=False)
             )
             and _area_holds(
                 _net_area(rings[0], rings[1:]), _net_area(candidate[0], candidate[1:])

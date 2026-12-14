@@ -1,6 +1,11 @@
 import logging
 import uuid
-from typing import Callable, Optional
+from collections.abc import Callable
+
+from ...shared.texts import (
+    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS,
+    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE,
+)
 from ..dtos.collaboration_dtos import (
     CollaborationMutationType,
     DatabaseMutationRequest,
@@ -20,10 +25,6 @@ from ..interfaces.i_mdb_connection_manager import DatabaseConnectionUnavailableE
 from .database_capability_service import DatabaseCapabilityService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
 from .synchronization_conflict_publisher import publish_synchronization_conflict
-from ...shared.texts import (
-    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS,
-    BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE,
-)
 
 
 class BaseWriteService:
@@ -31,7 +32,7 @@ class BaseWriteService:
         self,
         reload_database: Callable[[str], bool],
         event_bus,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._reload_database = reload_database
         self._event_bus = event_bus
@@ -88,7 +89,7 @@ class DatabaseMutationWriteService(BaseWriteService):
         session_registry: IDatabaseSessionRegistry,
         concurrency_tokens: DatabaseConcurrencyTokenService,
         database_capability_service: DatabaseCapabilityService,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(reload_database, event_bus, logger)
         self._mutation_executor = mutation_executor

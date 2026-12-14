@@ -1,7 +1,7 @@
-import logging
 import unittest
-from contextlib import contextmanager
+
 import pyodbc
+
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
 )
@@ -9,16 +9,11 @@ from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
     ACCESS_BULK_CHUNK_SIZE,
     AccessBulkWriteMixin,
 )
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
+from tests.helpers import skips
 from tests.helpers.mdb.operations import (
     _RecordingConnection,
-    _RecordingCursor,
-    _RecordingSchema,
     _RecordingTakeoffOps,
 )
-from tests.helpers import skips
 
 
 class BulkWriteHelpersPersistenceTests(unittest.TestCase):
@@ -50,9 +45,11 @@ class BulkWriteHelpersPersistenceTests(unittest.TestCase):
             [[1, 2], [3, 4], [5]],
         )
         for bad_size in (0, -1):
-            with self.subTest(chunk_size=bad_size):
-                with self.assertRaises(ValueError):
-                    list(ops._iter_access_chunks([1], bad_size))
+            with (
+                self.subTest(chunk_size=bad_size),
+                self.assertRaises(ValueError),
+            ):
+                list(ops._iter_access_chunks([1], bad_size))
 
     def test_uid_where_clause_uses_equality_for_one_uid_and_in_for_many(self):
         self.assertEqual(
@@ -79,8 +76,10 @@ class BulkWriteHelpersPersistenceTests(unittest.TestCase):
             ops.executions,
             [
                 (
-                    "UPDATE [BidTakeoffs] SET [BidAreaUID]=?, [Name]=? "
-                    "WHERE [UID] IN (?,?)",
+                    (
+                        "UPDATE [BidTakeoffs] SET [BidAreaUID]=?, [Name]=? "
+                        "WHERE [UID] IN (?,?)"
+                    ),
                     (None, "n", 1, 2),
                 ),
                 (
@@ -108,11 +107,8 @@ class BulkWriteHelpersPersistenceTests(unittest.TestCase):
     def test_correlation_uids_must_be_present_and_unique(self):
         AccessBulkWriteMixin._require_unique_correlation_uids(["a", 1, "2"], "takeoff")
         for bad in (["a", "a"], ["1", 1], ["a", None], ["a", ""], [""]):
-            with self.subTest(uids=bad):
-                with self.assertRaises(ValueError):
-                    AccessBulkWriteMixin._require_unique_correlation_uids(
-                        bad, "takeoff"
-                    )
+            with self.subTest(uids=bad), self.assertRaises(ValueError):
+                AccessBulkWriteMixin._require_unique_correlation_uids(bad, "takeoff")
 
 
 class BulkWriteHelperContractTests(unittest.TestCase):
@@ -293,6 +289,7 @@ class BulkWriteRealAccessTests(unittest.TestCase):
     def _exercise_real_access():
         import tempfile
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
 
         class Spy:
@@ -365,7 +362,7 @@ class BulkWriteRealAccessTests(unittest.TestCase):
     def test_chunked_update_and_delete_run_on_real_access(self):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -379,6 +376,7 @@ class BulkWriteRealAccessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

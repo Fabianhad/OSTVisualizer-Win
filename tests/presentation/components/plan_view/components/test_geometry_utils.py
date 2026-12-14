@@ -1,7 +1,10 @@
 import math
 import unittest
+from typing import ClassVar
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainterPath
+
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.presentation.components.plan_view.components import geometry_utils
@@ -51,7 +54,7 @@ class TakeoffLifecyclePrecisionTests(unittest.TestCase):
                 for coordinate in (offset + 3 - x, offset + 2 - y)
             ]
             self.assertEqual(len(rotated), len(expected))
-            for actual_value, expected_value in zip(rotated, expected):
+            for actual_value, expected_value in zip(rotated, expected, strict=False):
                 self.assertAlmostEqual(actual_value, expected_value, delta=1e-6)
 
 
@@ -165,7 +168,7 @@ class PolygonPathHelperTests(unittest.TestCase):
 
 
 class AttachmentFitTests(unittest.TestCase):
-    PARENT = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
+    PARENT: ClassVar[list] = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
 
     @staticmethod
     def _condition(condition_type=Condition.TYPE_ATTACHMENT):
@@ -390,9 +393,9 @@ class PolygonCentroidTests(unittest.TestCase):
 class RotatePositionCoordsTests(unittest.TestCase):
     def assertCoords(self, actual, expected):
         self.assertEqual(len(actual), len(expected), msg=repr(actual))
-        for index, (a, e) in enumerate(zip(actual, expected)):
+        for index, (a, e) in enumerate(zip(actual, expected, strict=False)):
             self.assertAlmostEqual(
-                a, e, places=9, msg="index %d: %r vs %r" % (index, actual, expected)
+                a, e, places=9, msg=f"index {index:d}: {actual!r} vs {expected!r}"
             )
 
     def test_empty_position_returns_an_empty_copy(self):
@@ -535,7 +538,7 @@ class RotateAndMirrorPointsTests(unittest.TestCase):
     def test_rotate_points_around_an_explicit_centre(self):
         result = rotate_points_around([3.0, 2.0, 1.0, 0.0, 7.0], 90.0, 1.0, 1.0)
         self.assertEqual(len(result), 5)
-        for actual, expected in zip(result, [0.0, 3.0, 2.0, 1.0, 7.0]):
+        for actual, expected in zip(result, [0.0, 3.0, 2.0, 1.0, 7.0], strict=False):
             self.assertAlmostEqual(actual, expected, places=9)
 
     def test_rotate_points_around_oblique_angle_uses_both_trig_terms(self):

@@ -2,16 +2,16 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
+from ost_visualizer.presentation.texts import (
+    ANNOTATION_WINDOW_TITLE,
+)
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
 )
 from ost_visualizer.presentation.windows.annotation_view_window import (
     _ANNOTATION_WINDOW_CONFIG,
-    AnnotationViewWindow,
-)
-from PySide6 import QtCore, QtWidgets
-from ost_visualizer.presentation.texts import (
-    ANNOTATION_WINDOW_TITLE,
 )
 
 

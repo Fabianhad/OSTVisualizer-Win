@@ -1,39 +1,19 @@
 import logging
 import sqlite3
-import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from collections import namedtuple
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
+
 import pyodbc
-from ost_visualizer.application.interfaces.i_uom_service import IUOMService
+
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.infrastructure.database.settings_cardinality import (
-    BidNumberAllocationUnavailableError,
-    GlobalSettingsCardinalityError,
-)
-from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.components.import_operations import (
     ImportOperationsMixin,
 )
 from ost_visualizer.infrastructure.mdb.components.page_operations import (
     PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
-from ost_visualizer.infrastructure.mdb.importers import (
-    osp_importer as osp_importer_module,
-)
-from ost_visualizer.infrastructure.mdb.importers.osp_importer import OspImporter
-from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
-    RAW_BID_RELATIONSHIPS,
-    prepare_raw_bid_data_for_export,
-    validate_raw_bid_integrity,
 )
 from ost_visualizer.infrastructure.mdb.schema_compatibility import (
     UnsupportedMdbSchemaError,
@@ -45,9 +25,6 @@ from ost_visualizer.infrastructure.mdb.schema_contract import (
     PAGE_SECTIONS,
 )
 from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
-from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
-from ost_visualizer.presentation.visualization.exporters import ost_cab
-from ost_visualizer.presentation.visualization.exporters.osp_exporter import OspExporter
 from tests.helpers import skips
 
 _ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"

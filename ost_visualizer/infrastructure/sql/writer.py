@@ -1,13 +1,17 @@
 from __future__ import annotations
+
 import contextvars
 import itertools
 import json
 import logging
 import threading
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from typing import Callable, Generator, Optional, Sequence, TypeVar
+from typing import TypeVar
+
 import pyodbc
+
 from ...application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
     COLLABORATION_STALE_SECONDS,
@@ -38,6 +42,45 @@ from ...application.interfaces.i_database_session_registry import (
     IDatabaseSessionRegistry,
 )
 from ...domain.dtos.raw_bid_data_dto import RawBidData
+from ...shared.texts import (
+    WRITER_LOG_THE_SQL_SESSION_CONTEXT_COULD_NOT,
+    WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE,
+    WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
+    WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
+    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_CANNOT_RECONSTRUCT,
+    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_HAS_AN,
+    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_ID_WAS,
+    WRITER_MESSAGE_A_REQUIRED_SQL_EDIT_LOCK_EXPIRED,
+    WRITER_MESSAGE_A_SQL_EDIT_LOCK_DOES_NOT,
+    WRITER_MESSAGE_A_SQL_MUTATION_CANNOT_SWITCH_DATABASES,
+    WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
+    WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
+    WRITER_MESSAGE_IMPORTED_BID_IDENTITY_WAS_NOT_ALLOCATED,
+    WRITER_MESSAGE_IMPORTED_EMPLOYEE_REFERENCES_AN_UNKNOWN,
+    WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED,
+    WRITER_MESSAGE_SQL_PLAN_ITEM_VALIDATION_RETURNED_AN,
+    WRITER_MESSAGE_SQL_PLAN_ITEM_VALIDATION_RETURNED_NO,
+    WRITER_MESSAGE_SQL_TAKEOFF_DELETION_RETURNED_NO_RESULT,
+    WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A,
+    WRITER_MESSAGE_THE_CURRENT_SQL_SCHEMA_IS_MISSING,
+    WRITER_MESSAGE_THE_MUTATION_DID_NOT_PRESENT_ITS,
+    WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
+    WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
+    WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD,
+    WRITER_MESSAGE_THE_SQL_ROWVERSION_VALIDATION_BATCH_RETURNED,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_2,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_3,
+    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4,
+    WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
+    WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
+    WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
+    WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
+    WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
+    WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
+    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
+)
 from ..database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 from ..database.bid_owned_identity import (
     MissingBidOwnedUidError,
@@ -80,45 +123,6 @@ from .errors import (
 from .schema_definition import SQL_SCHEMA_V1
 from .schema_lock import acquire_resource_transaction_locks
 from .write_schema import CurrentSqlWriteSchema
-from ...shared.texts import (
-    WRITER_LOG_THE_SQL_SESSION_CONTEXT_COULD_NOT,
-    WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE,
-    WRITER_MESSAGE_ANOTHER_SESSION_IS_RESOLVING_THE_SAME,
-    WRITER_MESSAGE_AN_ANNOTATION_CHANGED_OR_WAS_DELETED,
-    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_CANNOT_RECONSTRUCT,
-    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_HAS_AN,
-    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_ID_WAS,
-    WRITER_MESSAGE_A_REQUIRED_SQL_EDIT_LOCK_EXPIRED,
-    WRITER_MESSAGE_A_SQL_EDIT_LOCK_DOES_NOT,
-    WRITER_MESSAGE_A_SQL_MUTATION_CANNOT_SWITCH_DATABASES,
-    WRITER_MESSAGE_A_TAKEOFF_CHANGED_OR_WAS_DELETED,
-    WRITER_MESSAGE_IMPORTED_BID_IDENTITY_WAS_NOT_ALLOCATED,
-    WRITER_MESSAGE_IMPORTED_EMPLOYEE_REFERENCES_AN_UNKNOWN,
-    WRITER_MESSAGE_SQL_EDIT_LOCK_VALIDATION_FAILED,
-    WRITER_MESSAGE_SQL_PLAN_ITEM_VALIDATION_RETURNED_AN,
-    WRITER_MESSAGE_SQL_PLAN_ITEM_VALIDATION_RETURNED_NO,
-    WRITER_MESSAGE_SQL_TAKEOFF_DELETION_RETURNED_NO_RESULT,
-    WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A,
-    WRITER_MESSAGE_THE_CURRENT_SQL_SCHEMA_IS_MISSING,
-    WRITER_MESSAGE_THE_MUTATION_DID_NOT_PRESENT_ITS,
-    WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
-    WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
-    WRITER_MESSAGE_THE_SQL_MUTATION_DID_NOT_RECORD,
-    WRITER_MESSAGE_THE_SQL_ROWVERSION_VALIDATION_BATCH_RETURNED,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_2,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_3,
-    WRITER_MESSAGE_THE_SQL_VERSION_FEED_BATCH_RETURNED_4,
-    WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
-    WRITER_MESSAGE_THIS_BID_CONTAINS_AN_ITEM_BEING,
-    WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED,
-    WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY,
-    WRITER_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY,
-    WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
-    WRITER_LOG_THIS_OST_DATABASE_IS_MISSING_REQUIRED,
-    WRITER_MESSAGE_THIS_SQL_SERVER_DATABASE_CANNOT_SAVE,
-    WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
-)
 
 T = TypeVar("T")
 _IMPORT_GRAPH_TABLES = frozenset({"Bids", *BID_TABLES_WRITE_ORDER, *PAGE_SECTIONS})
@@ -161,8 +165,8 @@ class _OptimisticConflict(SqlInfrastructureError):
     def __init__(
         self,
         resource: ResourceRef,
-        expected: Optional[ConcurrencyToken],
-        actual: Optional[ConcurrencyToken],
+        expected: ConcurrencyToken | None,
+        actual: ConcurrencyToken | None,
         *,
         message: str = WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
     ) -> None:
@@ -197,7 +201,7 @@ class _SqlMutationState(IMutationRecorder):
     request: DatabaseMutationRequest
     transaction_id: str = ""
     records: list[_RecordedMutation] = field(default_factory=list)
-    operation_error: Optional[BaseException] = None
+    operation_error: BaseException | None = None
 
     def __post_init__(self) -> None:
         self.transaction_id = self.request.operation_id
@@ -221,8 +225,8 @@ class SqlProjectWriter(MdbWriter):
         descriptor_registry: IDatabaseDescriptorRegistry,
         credential_store: ICredentialStore,
         session_registry: IDatabaseSessionRegistry,
-        connection_manager: Optional[SqlConnectionManager] = None,
-        logger: Optional[logging.Logger] = None,
+        connection_manager: SqlConnectionManager | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
         self._requests = SqlDescriptorConnectionFactory(
@@ -538,7 +542,7 @@ class SqlProjectWriter(MdbWriter):
         ) as lease:
             transaction_finished = False
             commit_attempted = False
-            interrupt: Optional[BaseException] = None
+            interrupt: BaseException | None = None
             try:
                 state = _SqlMutationState(request.database_id, lease, request)
                 self._require_sql_client_editability(lease, state)
@@ -589,10 +593,8 @@ class SqlProjectWriter(MdbWriter):
                     )
                 else:
                     if not transaction_finished and not commit_attempted:
-                        try:
+                        with suppress(pyodbc.Error):
                             lease.rollback()
-                        except pyodbc.Error:
-                            pass
                     self._clear_session_context(lease)
 
     def _clean_up_after_interrupt(
@@ -633,7 +635,7 @@ class SqlProjectWriter(MdbWriter):
 
     def _prepare_mutation(
         self, state: _SqlMutationState
-    ) -> Optional[DatabaseMutationResult]:
+    ) -> DatabaseMutationResult | None:
         cursor = state.lease.cursor()
         try:
             cursor.execute(
@@ -842,7 +844,7 @@ class SqlProjectWriter(MdbWriter):
             return
         kind = str(violation[0])
         if kind == "bid_locked":
-            raise _BidLockedRefusal()
+            raise _BidLockedRefusal
         if kind == "rowversion":
             ordinal = int(violation[2])
             if ordinal < 0 or ordinal >= len(expected_versions):
@@ -1136,7 +1138,7 @@ class SqlProjectWriter(MdbWriter):
 
     @staticmethod
     def _require_sql_client_editability(
-        lease, state: Optional[_SqlMutationState] = None
+        lease, state: _SqlMutationState | None = None
     ) -> None:
         cursor = lease.cursor()
         try:
@@ -1171,7 +1173,7 @@ class SqlProjectWriter(MdbWriter):
         values: dict,
         required_columns: tuple[str, ...],
         operation: str,
-    ) -> Optional[int]:
+    ) -> int | None:
         filtered = self._filter_existing_write_values(
             schema, table, values, required_columns, operation
         )
@@ -1243,7 +1245,7 @@ class SqlProjectWriter(MdbWriter):
     def _is_access_resource_exceeded(_exc: BaseException) -> bool:
         return False
 
-    def create_project(self, db_path: str, name: str) -> Optional[str]:
+    def create_project(self, db_path: str, name: str) -> str | None:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             self._require_write_columns(schema, "BidProjects", ("UID", "Name"))
@@ -1261,7 +1263,7 @@ class SqlProjectWriter(MdbWriter):
         db_path: str,
         raw_data: RawBidData,
         transform_fn,
-        target_project_uid: Optional[str] = None,
+        target_project_uid: str | None = None,
     ) -> dict[str, object]:
         with self._connection(db_path) as connection:
             cdn_map = self._resolve_global_by_column(
@@ -1288,9 +1290,7 @@ class SqlProjectWriter(MdbWriter):
                 pay_class_map,
             )
             self._assign_next_bid_no(connection, remapped)
-            remapped.bid_row["BidProjectUID"] = (
-                target_project_uid if target_project_uid else None
-            )
+            remapped.bid_row["BidProjectUID"] = target_project_uid or None
             table_uid_maps = self._write_remapped_identity_graph(connection, remapped)
         annotation_uids = {
             annotation_resource_id(
@@ -1443,7 +1443,7 @@ class SqlProjectWriter(MdbWriter):
         identity_map: dict[tuple[str, str], int] = {}
         pending: list[tuple[str, int, str, str, str]] = []
         table_info_cache = {}
-        actual_bid_uid: Optional[int] = None
+        actual_bid_uid: int | None = None
         for table, row in rows_by_table:
             table_info = table_info_cache.get(table)
             if table_info is None:

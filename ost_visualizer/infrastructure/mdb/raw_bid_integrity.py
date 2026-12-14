@@ -1,6 +1,7 @@
 from collections import Counter, deque
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Mapping, Sequence, Set, Tuple
+
 from ...domain.dtos.raw_bid_data_dto import RawBidData, RawTable
 from ...domain.entities.takeoff import (
     find_takeoff_parent_cycle_uids,
@@ -109,16 +110,16 @@ RawBidFormattedIssue = RawBidIntegrityIssue | RawBidGraphIssue
 
 @dataclass(frozen=True)
 class TakeoffGraphResolution:
-    fatal_issues: Tuple[RawBidGraphIssue, ...] = ()
-    missing_parent_roots: Tuple[RawBidIntegrityIssue, ...] = ()
-    dependent_descendants: Tuple[RawBidIntegrityIssue, ...] = ()
+    fatal_issues: tuple[RawBidGraphIssue, ...] = ()
+    missing_parent_roots: tuple[RawBidIntegrityIssue, ...] = ()
+    dependent_descendants: tuple[RawBidIntegrityIssue, ...] = ()
 
     @property
     def skipped_count(self) -> int:
         return len(self.missing_parent_roots) + len(self.dependent_descendants)
 
 
-BID_RELATIONSHIPS: Tuple[RawBidRelationship, ...] = (
+BID_RELATIONSHIPS: tuple[RawBidRelationship, ...] = (
     RawBidRelationship("Bids", "BidProjectUID", "BidProjects"),
     RawBidRelationship("Bids", "OrigBidProjectUID", "BidProjects"),
     RawBidRelationship("Bids", "JobStatusUID", "JobStatuses"),
@@ -271,12 +272,12 @@ BID_RELATIONSHIPS: Tuple[RawBidRelationship, ...] = (
     RawBidRelationship("Employees", "AccessLevelUID", "AccessLevels"),
 )
 _RAW_TABLES = (
-    ("Bids",)
-    + tuple(BID_SECTIONS)
-    + ("BidPages",)
-    + tuple(BID_TAIL_SECTIONS)
-    + tuple(PAGE_SECTIONS)
-    + tuple(GLOBAL_SECTIONS)
+    "Bids",
+    *tuple(BID_SECTIONS),
+    "BidPages",
+    *tuple(BID_TAIL_SECTIONS),
+    *tuple(PAGE_SECTIONS),
+    *tuple(GLOBAL_SECTIONS),
 )
 _RAW_TABLE_SET = set(_RAW_TABLES)
 _GLOBAL_TABLE_SET = set(GLOBAL_SECTIONS)
@@ -288,7 +289,7 @@ _IMPORT_RECONCILED_OPTIONAL_MASTER_REFERENCES = frozenset(
         ("Bids", "JobSiteManagerUID"),
     }
 )
-RAW_BID_RELATIONSHIPS: Tuple[RawBidRelationship, ...] = tuple(
+RAW_BID_RELATIONSHIPS: tuple[RawBidRelationship, ...] = tuple(
     relationship
     for relationship in BID_RELATIONSHIPS
     if relationship.child_table in _RAW_TABLE_SET
@@ -354,8 +355,8 @@ def clone_raw_bid_data(raw_data: RawBidData) -> RawBidData:
     )
 
 
-def raw_bid_table_rows(raw_data: RawBidData) -> Dict[str, RawTable]:
-    rows: Dict[str, RawTable] = {table: [] for table in _RAW_TABLES}
+def raw_bid_table_rows(raw_data: RawBidData) -> dict[str, RawTable]:
+    rows: dict[str, RawTable] = {table: [] for table in _RAW_TABLES}
     if raw_data.bid_row:
         rows["Bids"] = [raw_data.bid_row]
     for source in (raw_data.bid_tables, raw_data.page_tables, raw_data.global_tables):
@@ -365,7 +366,7 @@ def raw_bid_table_rows(raw_data: RawBidData) -> Dict[str, RawTable]:
     return rows
 
 
-def _present_uids(rows: Iterable[Mapping[str, str]], column: str) -> Set[str]:
+def _present_uids(rows: Iterable[Mapping[str, str]], column: str) -> set[str]:
     return {
         str(row.get(column, ""))
         for row in rows
@@ -376,10 +377,10 @@ def _present_uids(rows: Iterable[Mapping[str, str]], column: str) -> Set[str]:
 def validate_raw_bid_integrity(
     raw_data: RawBidData,
     relationships: Sequence[RawBidRelationship] = RAW_BID_RELATIONSHIPS,
-) -> List[RawBidFormattedIssue]:
+) -> list[RawBidFormattedIssue]:
     rows_by_table = raw_bid_table_rows(raw_data)
-    parent_uid_cache: Dict[Tuple[str, str], Set[str]] = {}
-    issues: List[RawBidFormattedIssue] = []
+    parent_uid_cache: dict[tuple[str, str], set[str]] = {}
+    issues: list[RawBidFormattedIssue] = []
     for table in _RAW_TABLES:
         table_rows = rows_by_table.get(table, [])
         uid_counts: Counter[str] = Counter()
@@ -504,9 +505,9 @@ def resolve_takeoff_graph(raw_data: RawBidData) -> TakeoffGraphResolution:
     rows = raw_data.page_tables.get("BidTakeoffs", [])
     if not rows:
         return TakeoffGraphResolution()
-    malformed: List[RawBidMalformedUid] = []
-    rows_by_uid: Dict[str, Mapping[str, str]] = {}
-    duplicate_counts: Dict[str, int] = {}
+    malformed: list[RawBidMalformedUid] = []
+    rows_by_uid: dict[str, Mapping[str, str]] = {}
+    duplicate_counts: dict[str, int] = {}
     for row in rows:
         uid = str(row.get("UID", ""))
         if not _is_valid_takeoff_uid(uid):
@@ -522,8 +523,8 @@ def resolve_takeoff_graph(raw_data: RawBidData) -> TakeoffGraphResolution:
     ]
     if malformed or duplicates:
         return TakeoffGraphResolution(fatal_issues=tuple(malformed + duplicates))
-    parent_by_uid: Dict[str, str] = {}
-    children_by_parent_uid: Dict[str, List[str]] = {}
+    parent_by_uid: dict[str, str] = {}
+    children_by_parent_uid: dict[str, list[str]] = {}
     for uid, row in rows_by_uid.items():
         parent_uid = str(row.get("ParentUID", ""))
         if not is_present_uid(parent_uid):
@@ -557,7 +558,7 @@ def resolve_takeoff_graph(raw_data: RawBidData) -> TakeoffGraphResolution:
     )
     invalid_uids = {issue.row_uid for issue in missing_parent_roots}
     pending = deque(issue.row_uid for issue in missing_parent_roots)
-    dependent_descendants: List[RawBidIntegrityIssue] = []
+    dependent_descendants: list[RawBidIntegrityIssue] = []
     while pending:
         invalid_parent_uid = pending.popleft()
         for child_uid in children_by_parent_uid.get(invalid_parent_uid, []):
@@ -590,9 +591,9 @@ def _is_valid_takeoff_uid(value: str) -> bool:
 
 def clear_missing_selected_page_references(
     raw_data: RawBidData,
-) -> List[RawBidIntegrityIssue]:
+) -> list[RawBidIntegrityIssue]:
     page_uids = _present_uids(raw_data.bid_tables.get("BidPages", []), "UID")
-    cleared: List[RawBidIntegrityIssue] = []
+    cleared: list[RawBidIntegrityIssue] = []
     for row in raw_data.bid_tables.get("BidSettings", []):
         selected_uid = str(row.get("BidPageSelectedUID", ""))
         if (
@@ -616,9 +617,9 @@ def clear_missing_selected_page_references(
 
 def clear_missing_annotation_takeoff_references(
     raw_data: RawBidData,
-) -> List[RawBidIntegrityIssue]:
+) -> list[RawBidIntegrityIssue]:
     takeoff_uids = _present_uids(raw_data.page_tables.get("BidTakeoffs", []), "UID")
-    cleared: List[RawBidIntegrityIssue] = []
+    cleared: list[RawBidIntegrityIssue] = []
     for table, columns in _ANNOTATION_TAKEOFF_REFERENCE_COLUMNS.items():
         for row in raw_data.page_tables.get(table, []):
             for column in columns:
@@ -693,7 +694,7 @@ def _prune_export_orphans(raw_data: RawBidData) -> bool:
 def _prune_rows(
     table: str,
     rows: RawTable,
-    parent_uid_cache: Mapping[Tuple[str, str], Set[str]],
+    parent_uid_cache: Mapping[tuple[str, str], set[str]],
 ) -> RawTable:
     if table not in _RAW_TABLE_SET or table in _GLOBAL_TABLE_SET:
         return rows

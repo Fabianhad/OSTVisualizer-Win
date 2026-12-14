@@ -1,17 +1,9 @@
+import contextlib
 from pathlib import Path
-from typing import Optional
+
 from PySide6 import QtCore, QtWidgets
+
 from ...config import NO_MARGINS, RELAXED_MARGINS, RELAXED_SPACING
-from ...utils.mcp_setup_config import (
-    TAKEOFF_MCP_SERVER_NAME,
-    build_claude_desktop_config,
-    build_codex_config_toml,
-    build_codex_mcp_add_command,
-    default_file_state_path,
-    default_mcp_helper_path,
-    default_takeoff_helper_path,
-)
-from ...utils.theme import get_dialog_header_font
 from ...texts import (
     MCP_SETUP_TAB_BUTTON_COPY_AI_TAKEOFF_JSON,
     MCP_SETUP_TAB_BUTTON_COPY_CODEX_TOML,
@@ -33,14 +25,24 @@ from ...texts import (
     MCP_SETUP_TAB_STATUS_READY_AFTER_YOU_CHECK_AT_LEAST,
     MCP_SETUP_TAB_STATUS_READY_TO_CONNECT_CHECKED_OST_VISUALIZER,
 )
+from ...utils.mcp_setup_config import (
+    TAKEOFF_MCP_SERVER_NAME,
+    build_claude_desktop_config,
+    build_codex_config_toml,
+    build_codex_mcp_add_command,
+    default_file_state_path,
+    default_mcp_helper_path,
+    default_takeoff_helper_path,
+)
+from ...utils.theme import get_dialog_header_font
 
 
 class McpSetupTab(QtWidgets.QWidget):
     def __init__(
         self,
         parent=None,
-        helper_path: Optional[Path] = None,
-        takeoff_helper_path: Optional[Path] = None,
+        helper_path: Path | None = None,
+        takeoff_helper_path: Path | None = None,
     ):
         super().__init__(parent)
         self.helper_path = (
@@ -222,10 +224,8 @@ class McpSetupTab(QtWidgets.QWidget):
             self.copy_takeoff_button,
         ):
             if button:
-                try:
+                with contextlib.suppress(TypeError, RuntimeError):
                     button.clicked.disconnect()
-                except (TypeError, RuntimeError):
-                    pass
         self.status_label = None
         self.claude_config_edit = None
         self.codex_config_edit = None

@@ -1,14 +1,11 @@
 from __future__ import annotations
-import io
+
 import os
-import tempfile
 import time
-import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+
 from tests.paths import REPO_ROOT
-from sql_server.python.ostv_sql_admin import admin, common, host_state
 
 SQL_SERVER_ROOT = REPO_ROOT / "sql_server"
 
@@ -45,7 +42,7 @@ def _environment_text(state_root: Path) -> str:
     return "".join(f"{key}={value}\n" for key, value in values.items())
 
 
-def windows_safe_replace() -> "patch":
+def windows_safe_replace() -> patch:
     """Patcher making os.replace retry the transient Windows sharing violation.
     A freshly written file can be locked for a few milliseconds by the search
     indexer or antivirus, which makes the tooling's atomic temp-file rename
@@ -62,5 +59,6 @@ def windows_safe_replace() -> "patch":
                 if os.name != "nt" or attempt == 39:
                     raise
                 time.sleep(0.05)
+        return None
 
     return patch.object(os, "replace", replace)

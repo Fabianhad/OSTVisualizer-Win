@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from ...application.interfaces.i_credential_store import ICredentialStore
 from ...application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
@@ -8,12 +9,12 @@ from ...domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     credential_target_for,
 )
-from .connection_manager import SqlConnectionRequest
-from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 from ...shared.texts import (
     DESCRIPTOR_CONNECTION_MESSAGE_THE_SAVED_SQL_SERVER_CREDENTIAL_IS,
     DESCRIPTOR_CONNECTION_MESSAGE_THE_SAVED_SQL_SERVER_DATABASE_CONNECTION,
 )
+from .connection_manager import SqlConnectionRequest
+from .errors import SqlErrorCode, SqlErrorDetails, SqlInfrastructureError
 
 
 class SqlDescriptorConnectionFactory:

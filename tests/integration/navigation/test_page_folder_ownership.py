@@ -2,7 +2,8 @@ import logging
 import sqlite3
 import unittest
 from copy import deepcopy
-from unittest.mock import Mock, create_autospec
+from unittest.mock import create_autospec
+
 from ost_visualizer.application.dtos.user_workspace_state_dtos import (
     UserBidWorkspaceState,
 )
@@ -26,7 +27,7 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyPageInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
+from ost_visualizer.domain.entities.page import build_pages_from_bid_data
 from ost_visualizer.domain.entities.project_factory import build_bid
 from ost_visualizer.domain.repositories.i_file_parser import IFileParser
 from ost_visualizer.domain.services.file_manager_service import FileManager

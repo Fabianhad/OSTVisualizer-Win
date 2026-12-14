@@ -1,6 +1,9 @@
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
+
+from ...shared.texts import SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH
 from ..database.schema_model import DatabaseSchemaModel, sql_server_type_for_access
 from .schema_definition import (
     SQL_CHANGE_TRACKING_AUTO_CLEANUP_REQUIREMENT,
@@ -12,7 +15,6 @@ from .schema_definition import (
     SqlTableDefinition,
 )
 from .schema_inspector import SqlColumnInventory, SqlSchemaInventory
-from ...shared.texts import SCHEMA_VALIDATOR_MESSAGE_SCHEMA_MISMATCH
 
 
 @dataclass(frozen=True)
@@ -309,7 +311,9 @@ def _validate_table_constraints(
         and foreign_key.child_table == table.name
     }
     for expected in table.foreign_keys:
-        for child, parent in zip(expected.columns, expected.referenced_columns):
+        for child, parent in zip(
+            expected.columns, expected.referenced_columns, strict=False
+        ):
             key = (
                 expected.name,
                 child,

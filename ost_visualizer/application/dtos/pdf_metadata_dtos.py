@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -27,7 +26,7 @@ class PdfTextRunDto:
 @dataclass(frozen=True)
 class PdfPathStyleDto:
     width_pts: float = 0.0
-    dash_pts: Tuple[float, ...] = ()
+    dash_pts: tuple[float, ...] = ()
     stroke_rgba: int = 0
     fill_rgba: int = 0
     stroked: bool = True
@@ -44,10 +43,10 @@ class PdfVectorSegmentDto:
     group: str = ""
     curve: bool = False
     closed: bool = False
-    style: Optional[PdfPathStyleDto] = None
+    style: PdfPathStyleDto | None = None
 
 
 @dataclass(frozen=True)
 class PdfVectorSegmentsDto:
-    segments: Tuple[PdfVectorSegmentDto, ...] = ()
+    segments: tuple[PdfVectorSegmentDto, ...] = ()
     truncated: bool = False

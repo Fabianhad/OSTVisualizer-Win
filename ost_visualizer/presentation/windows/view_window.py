@@ -1,5 +1,5 @@
-from ..texts import VIEW_WINDOW_TITLE
 from ..modes.cursor import CURSOR_MODE_PAN
+from ..texts import VIEW_WINDOW_TITLE
 from .components.window import DetachedPageViewWindow, DetachedPageViewWindowConfig
 
 _VIEW_WINDOW_CONFIG = DetachedPageViewWindowConfig(

@@ -1,16 +1,3 @@
-import unittest
-from dataclasses import replace
-from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    MAIN_PLAN_SURFACE_ID,
-    PlanSurfaceAccessContext,
-    PlanSurfaceAccessState,
-    UIAccessManager,
-)
-
-
 class _EventBus:
     def __init__(self):
         self.subscribers = {}

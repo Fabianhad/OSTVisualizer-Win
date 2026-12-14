@@ -8,6 +8,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import PureWindowsPath
+
 from ...shared.texts import (
     PATH_PROBE_MESSAGE_ACCESS_IS_DENIED,
     PATH_PROBE_MESSAGE_ALREADY_CONNECTED_WITH_DIFFERENT_CREDENTIALS,

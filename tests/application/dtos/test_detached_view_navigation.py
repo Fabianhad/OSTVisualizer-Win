@@ -1,5 +1,6 @@
 import ast
 import unittest
+
 from ost_visualizer.application.dtos.detached_view_navigation import (
     USER_NAVIGATION_SOURCES,
     DetachedViewNavigationSource,
@@ -63,8 +64,10 @@ class NoCallerPassesAnUnknownSourceTests(unittest.TestCase):
                 if name not in _ENTRY_POINTS:
                     continue
                 if name == "open_view" and not (
-                    isinstance(func, ast.Attribute)
-                    and "manager" in ast.unparse(func.value)
+                    (
+                        isinstance(func, ast.Attribute)
+                        and "manager" in ast.unparse(func.value)
+                    )
                     or path.name == "open_annotation_view_use_case.py"
                 ):
                     continue
@@ -90,11 +93,15 @@ class NoCallerPassesAnUnknownSourceTests(unittest.TestCase):
                     sites = [
                         ast.unparse(node)
                         for node in ast.walk(tree)
-                        if isinstance(node, ast.Call)
-                        and setter in ast.unparse(node.func)
-                        or isinstance(node, ast.Call)
-                        and any(setter in ast.unparse(arg) for arg in node.args)
-                        and "connect" in ast.unparse(node.func)
+                        if (
+                            isinstance(node, ast.Call)
+                            and setter in ast.unparse(node.func)
+                        )
+                        or (
+                            isinstance(node, ast.Call)
+                            and any(setter in ast.unparse(arg) for arg in node.args)
+                            and "connect" in ast.unparse(node.func)
+                        )
                     ]
                     self.assertTrue(sites)
                     for site in sites:

@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import logging
 import threading
 from pathlib import Path
-from typing import Optional
+
 from ....application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     PendingMutationState,
@@ -21,8 +22,8 @@ class JsonPendingSqlOperationRepository(
 ):
     def __init__(
         self,
-        file_path: Optional[Path] = None,
-        logger: Optional[logging.Logger] = None,
+        file_path: Path | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         path = file_path or (get_app_data_dir() / "pending_sql_operations.json")
         super().__init__(path, "pending SQL operations", logger)

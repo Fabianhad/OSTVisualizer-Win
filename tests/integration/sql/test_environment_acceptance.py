@@ -2,7 +2,9 @@ import os
 import secrets
 import unittest
 from dataclasses import replace
+
 import pyodbc
+
 from ost_visualizer.domain.entities.database_descriptor import SqlAuthenticationMode
 from ost_visualizer.infrastructure.sql.client_permissions import (
     apply_sql_client_permissions,
@@ -12,12 +14,12 @@ from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionRequest,
 )
 from ost_visualizer.infrastructure.sql.errors import SqlInfrastructureError
+from tests.helpers import skips
 from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
     _require_test_database_name,
 )
-from tests.helpers import skips
 
 
 def _execute_batch(
@@ -58,40 +60,44 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
             authentication_mode=SqlAuthenticationMode.WINDOWS,
             username="",
         )
-        with manager.connection(
-            SqlConnectionRequest(windows_location, database_override="master"),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('Edition')), "
-                    "CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')), "
-                    "encrypt_option, net_transport FROM sys.dm_exec_connections "
-                    "WHERE session_id=@@SPID"
-                )
-                windows_row = cursor.fetchone()
+        with (
+            manager.connection(
+                SqlConnectionRequest(windows_location, database_override="master"),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('Edition')), "
+                "CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')), "
+                "encrypt_option, net_transport FROM sys.dm_exec_connections "
+                "WHERE session_id=@@SPID"
+            )
+            windows_row = cursor.fetchone()
         self.assertIn("Developer", str(windows_row[0]))
         self.assertGreaterEqual(
             tuple(map(int, str(windows_row[1]).split("."))), (16, 0, 4262, 2)
         )
         self.assertEqual(str(windows_row[2]), "TRUE")
         self.assertEqual(str(windows_row[3]), "TCP")
-        with manager.connection(
-            SqlConnectionRequest(
-                configuration.location,
-                password=configuration.password,
-                database_override="master",
-            ),
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT IS_SRVROLEMEMBER(N'sysadmin'), "
-                    "IS_SRVROLEMEMBER(N'dbcreator'), "
-                    "COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, "
-                    "N'CREATE ANY DATABASE'), 0)"
-                )
-                permission_row = cursor.fetchone()
+        with (
+            manager.connection(
+                SqlConnectionRequest(
+                    configuration.location,
+                    password=configuration.password,
+                    database_override="master",
+                ),
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT IS_SRVROLEMEMBER(N'sysadmin'), "
+                "IS_SRVROLEMEMBER(N'dbcreator'), "
+                "COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, "
+                "N'CREATE ANY DATABASE'), 0)"
+            )
+            permission_row = cursor.fetchone()
         self.assertEqual(tuple(map(int, permission_row)), (0, 0, 0))
 
     def test_change_tracking_rowversion_transactions_and_application_locks(self):
@@ -101,25 +107,27 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                 database.location,
                 password=configuration.password,
             )
-            with database.connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT [is_auto_cleanup_on], [retention_period], "
-                        "[retention_period_units_desc] FROM "
-                        "sys.change_tracking_databases WHERE [database_id]=DB_ID()"
-                    )
-                    tracking = cursor.fetchone()
-                    self.assertIsNotNone(tracking)
-                    self.assertEqual(int(tracking[0]), 1)
-                    self.assertGreaterEqual(int(tracking[1]), 2)
-                    self.assertEqual(str(tracking[2]), "DAYS")
-                    cursor.execute(
-                        "CREATE TABLE [ostv_it].[ChangeTrackingProbe] "
-                        "([Id] int NOT NULL PRIMARY KEY, [Value] nvarchar(64) "
-                        "NOT NULL, [Token] rowversion NOT NULL); "
-                        "ALTER TABLE [ostv_it].[ChangeTrackingProbe] ENABLE "
-                        "CHANGE_TRACKING"
-                    )
+            with (
+                database.connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT [is_auto_cleanup_on], [retention_period], "
+                    "[retention_period_units_desc] FROM "
+                    "sys.change_tracking_databases WHERE [database_id]=DB_ID()"
+                )
+                tracking = cursor.fetchone()
+                self.assertIsNotNone(tracking)
+                self.assertEqual(int(tracking[0]), 1)
+                self.assertGreaterEqual(int(tracking[1]), 2)
+                self.assertEqual(str(tracking[2]), "DAYS")
+                cursor.execute(
+                    "CREATE TABLE [ostv_it].[ChangeTrackingProbe] "
+                    "([Id] int NOT NULL PRIMARY KEY, [Value] nvarchar(64) "
+                    "NOT NULL, [Token] rowversion NOT NULL); "
+                    "ALTER TABLE [ostv_it].[ChangeTrackingProbe] ENABLE "
+                    "CHANGE_TRACKING"
+                )
             with database.connections.connection(request, autocommit=False) as lease:
                 with lease.cursor() as cursor:
                     cursor.execute(
@@ -127,25 +135,26 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                         "([Id], [Value]) VALUES (1, N'committed')"
                     )
                 lease.commit()
-            with database.connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT CHANGE_TRACKING_CURRENT_VERSION(), "
-                        "CHANGE_TRACKING_MIN_VALID_VERSION("
-                        "OBJECT_ID(N'ostv_it.ChangeTrackingProbe'))"
-                    )
-                    versions = cursor.fetchone()
-                    cursor.execute(
-                        "SELECT [SYS_CHANGE_OPERATION] FROM "
-                        "CHANGETABLE(CHANGES [ostv_it].[ChangeTrackingProbe], 0) c "
-                        "WHERE c.[Id]=1"
-                    )
-                    change = cursor.fetchone()
-                    cursor.execute(
-                        "SELECT [Token] FROM [ostv_it].[ChangeTrackingProbe] "
-                        "WHERE [Id]=1"
-                    )
-                    original_token = bytes(cursor.fetchone()[0])
+            with (
+                database.connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT CHANGE_TRACKING_CURRENT_VERSION(), "
+                    "CHANGE_TRACKING_MIN_VALID_VERSION("
+                    "OBJECT_ID(N'ostv_it.ChangeTrackingProbe'))"
+                )
+                versions = cursor.fetchone()
+                cursor.execute(
+                    "SELECT [SYS_CHANGE_OPERATION] FROM "
+                    "CHANGETABLE(CHANGES [ostv_it].[ChangeTrackingProbe], 0) c "
+                    "WHERE c.[Id]=1"
+                )
+                change = cursor.fetchone()
+                cursor.execute(
+                    "SELECT [Token] FROM [ostv_it].[ChangeTrackingProbe] WHERE [Id]=1"
+                )
+                original_token = bytes(cursor.fetchone()[0])
             self.assertGreater(int(versions[0]), 0)
             self.assertGreaterEqual(int(versions[1]), 0)
             self.assertEqual(str(change[0]), "I")
@@ -156,47 +165,49 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                         "[Value]=N'rolled-back' WHERE [Id]=1"
                     )
                 lease.rollback()
-            with database.connections.connection(request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT [Value], [Token] FROM "
-                        "[ostv_it].[ChangeTrackingProbe] WHERE [Id]=1"
-                    )
-                    rolled_back = cursor.fetchone()
+            with (
+                database.connections.connection(request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT [Value], [Token] FROM "
+                    "[ostv_it].[ChangeTrackingProbe] WHERE [Id]=1"
+                )
+                rolled_back = cursor.fetchone()
             self.assertEqual(str(rolled_back[0]), "committed")
             self.assertEqual(bytes(rolled_back[1]), original_token)
             resource = f"OSTV_IT_LOCK_{database.run_marker}"
-            with database.connections.connection(request, autocommit=True) as first:
-                with database.connections.connection(
-                    request, autocommit=True
-                ) as second:
-                    with first.cursor() as first_cursor, second.cursor() as second_cursor:
-                        first_cursor.execute(
-                            "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
-                            "@Resource=?, @LockMode=N'Exclusive', "
-                            "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
-                            resource,
-                        )
-                        self.assertGreaterEqual(int(first_cursor.fetchone()[0]), 0)
-                        second_cursor.execute(
-                            "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
-                            "@Resource=?, @LockMode=N'Exclusive', "
-                            "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
-                            resource,
-                        )
-                        self.assertLess(int(second_cursor.fetchone()[0]), 0)
-                        first_cursor.execute(
-                            "EXEC sys.sp_releaseapplock @Resource=?, "
-                            "@LockOwner=N'Session'",
-                            resource,
-                        )
-                        second_cursor.execute(
-                            "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
-                            "@Resource=?, @LockMode=N'Exclusive', "
-                            "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
-                            resource,
-                        )
-                        self.assertGreaterEqual(int(second_cursor.fetchone()[0]), 0)
+            with (
+                database.connections.connection(request, autocommit=True) as first,
+                database.connections.connection(request, autocommit=True) as second,
+                first.cursor() as first_cursor,
+                second.cursor() as second_cursor,
+            ):
+                first_cursor.execute(
+                    "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
+                    "@Resource=?, @LockMode=N'Exclusive', "
+                    "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
+                    resource,
+                )
+                self.assertGreaterEqual(int(first_cursor.fetchone()[0]), 0)
+                second_cursor.execute(
+                    "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
+                    "@Resource=?, @LockMode=N'Exclusive', "
+                    "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
+                    resource,
+                )
+                self.assertLess(int(second_cursor.fetchone()[0]), 0)
+                first_cursor.execute(
+                    "EXEC sys.sp_releaseapplock @Resource=?, @LockOwner=N'Session'",
+                    resource,
+                )
+                second_cursor.execute(
+                    "DECLARE @Result int; EXEC @Result=sys.sp_getapplock "
+                    "@Resource=?, @LockMode=N'Exclusive', "
+                    "@LockOwner=N'Session', @LockTimeout=0; SELECT @Result",
+                    resource,
+                )
+                self.assertGreaterEqual(int(second_cursor.fetchone()[0]), 0)
 
     def test_executor_cannot_bypass_guarded_database_procedures(self):
         configuration = DisposableSqlConfiguration.from_environment()
@@ -212,11 +223,13 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
         )
         created = False
         try:
-            with self.assertRaises(SqlInfrastructureError):
-                with manager.connection(executor_master, autocommit=True) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(f"CREATE DATABASE [{direct_name}]")
-                        created = True
+            with (
+                self.assertRaises(SqlInfrastructureError),
+                manager.connection(executor_master, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                cursor.execute(f"CREATE DATABASE [{direct_name}]")
+                created = True
         finally:
             if created:
                 windows_location = replace(
@@ -224,73 +237,87 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                     authentication_mode=SqlAuthenticationMode.WINDOWS,
                     username="",
                 )
-                with manager.connection(
-                    SqlConnectionRequest(
-                        windows_location,
-                        database_override="master",
-                    ),
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            f"EXEC [{direct_name}].sys.sp_addextendedproperty "
-                            "@name=N'OSTVisualizerDisposableTestRun', @value=?",
-                            direct_marker,
-                        )
-                with manager.connection(executor_master, autocommit=True) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "EXEC [ostv_it].[DropDatabase] "
-                            "@DatabaseName=?, @RunMarker=?, "
-                            "@ExpectedServerMarker=?",
-                            direct_name,
-                            direct_marker,
-                            configuration.server_marker,
-                        )
-        mismatched_marker_name = f"OSTV_IT_MARKER_DENIED_{secrets.token_hex(6)}"
-        with self.assertRaises(SqlInfrastructureError):
-            with manager.connection(executor_master, autocommit=True) as lease:
-                with lease.cursor() as cursor:
+                with (
+                    manager.connection(
+                        SqlConnectionRequest(
+                            windows_location,
+                            database_override="master",
+                        ),
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
                     cursor.execute(
-                        "EXEC [ostv_it].[CreateDatabase] "
-                        "@DatabaseName=?, @RunMarker=?, @ExpectedServerMarker=?",
-                        mismatched_marker_name,
-                        secrets.token_hex(16),
-                        "deliberately-invalid-marker",
+                        f"EXEC [{direct_name}].sys.sp_addextendedproperty "
+                        "@name=N'OSTVisualizerDisposableTestRun', @value=?",
+                        direct_marker,
                     )
-        with manager.connection(executor_master, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute("SELECT DB_ID(?)", mismatched_marker_name)
-                self.assertIsNone(cursor.fetchone()[0])
-        with DisposableSqlDatabase(configuration) as database:
-            with self.assertRaises(SqlInfrastructureError):
-                with manager.connection(executor_master, autocommit=True) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(f"DROP DATABASE [{database.database_name}]")
+                with (
+                    manager.connection(executor_master, autocommit=True) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "EXEC [ostv_it].[DropDatabase] "
+                        "@DatabaseName=?, @RunMarker=?, "
+                        "@ExpectedServerMarker=?",
+                        direct_name,
+                        direct_marker,
+                        configuration.server_marker,
+                    )
+        mismatched_marker_name = f"OSTV_IT_MARKER_DENIED_{secrets.token_hex(6)}"
+        with (
+            self.assertRaises(SqlInfrastructureError),
+            manager.connection(executor_master, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "EXEC [ostv_it].[CreateDatabase] "
+                "@DatabaseName=?, @RunMarker=?, @ExpectedServerMarker=?",
+                mismatched_marker_name,
+                secrets.token_hex(16),
+                "deliberately-invalid-marker",
+            )
+        with (
+            manager.connection(executor_master, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute("SELECT DB_ID(?)", mismatched_marker_name)
+            self.assertIsNone(cursor.fetchone()[0])
+        with (
+            DisposableSqlDatabase(configuration) as database,
+            self.assertRaises(SqlInfrastructureError),
+            manager.connection(executor_master, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(f"DROP DATABASE [{database.database_name}]")
 
     def test_disposable_database_is_removed_after_test_failure(self):
         configuration = DisposableSqlConfiguration.from_environment()
         database = DisposableSqlDatabase(configuration)
         # If the context manager regresses, still remove the database.
         self.addCleanup(database.drop)
-        with self.assertRaisesRegex(RuntimeError, "deliberate test failure"):
-            with database:
-                # Positive control: the database exists until the failure unwinds.
-                self.assertTrue(database._database_exists())
-                raise RuntimeError("deliberate test failure")
+        with (
+            self.assertRaisesRegex(RuntimeError, "deliberate test failure"),
+            database,
+        ):
+            # Positive control: the database exists until the failure unwinds.
+            self.assertTrue(database._database_exists())
+            raise RuntimeError("deliberate test failure")
         master_request = SqlConnectionRequest(
             configuration.location,
             password=configuration.password,
             database_override="master",
             read_only=True,
         )
-        with database.connections.connection(
-            master_request,
-            autocommit=True,
-        ) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute("SELECT DB_ID(?)", database.database_name)
-                self.assertIsNone(cursor.fetchone()[0])
+        with (
+            database.connections.connection(
+                master_request,
+                autocommit=True,
+            ) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute("SELECT DB_ID(?)", database.database_name)
+            self.assertIsNone(cursor.fetchone()[0])
 
     def test_guarded_restore_preserves_data_and_database_marker(self):
         configuration = DisposableSqlConfiguration.from_environment()
@@ -315,18 +342,20 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                     authentication_mode=SqlAuthenticationMode.WINDOWS,
                     username="",
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(windows_location),
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "CREATE TABLE [ostv_it].[RestoreProbe] "
-                            "([Id] int NOT NULL PRIMARY KEY, "
-                            "[Value] nvarchar(32) NOT NULL); "
-                            "INSERT INTO [ostv_it].[RestoreProbe] "
-                            "([Id], [Value]) VALUES (1, N'preserved')"
-                        )
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(windows_location),
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "CREATE TABLE [ostv_it].[RestoreProbe] "
+                        "([Id] int NOT NULL PRIMARY KEY, "
+                        "[Value] nvarchar(32) NOT NULL); "
+                        "INSERT INTO [ostv_it].[RestoreProbe] "
+                        "([Id], [Value]) VALUES (1, N'preserved')"
+                    )
                 escaped_path = backup_path.replace("'", "''")
                 _execute_batch(
                     database.connections,
@@ -373,29 +402,30 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                     configuration.location,
                     database=restored_name,
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(
-                        restored_location,
-                        password=configuration.password,
-                    ),
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT CONVERT(nvarchar(128), value) FROM "
-                            "sys.extended_properties WHERE class=0 AND "
-                            "name=N'OSTVisualizerDisposableTestRun'"
-                        )
-                        restored_marker = str(cursor.fetchone()[0])
-                        restored_marker_verified = secrets.compare_digest(
-                            restored_marker,
-                            database.run_marker,
-                        )
-                        cursor.execute(
-                            "SELECT [Value] FROM [ostv_it].[RestoreProbe] "
-                            "WHERE [Id]=1"
-                        )
-                        restored_value = str(cursor.fetchone()[0])
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(
+                            restored_location,
+                            password=configuration.password,
+                        ),
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT CONVERT(nvarchar(128), value) FROM "
+                        "sys.extended_properties WHERE class=0 AND "
+                        "name=N'OSTVisualizerDisposableTestRun'"
+                    )
+                    restored_marker = str(cursor.fetchone()[0])
+                    restored_marker_verified = secrets.compare_digest(
+                        restored_marker,
+                        database.run_marker,
+                    )
+                    cursor.execute(
+                        "SELECT [Value] FROM [ostv_it].[RestoreProbe] WHERE [Id]=1"
+                    )
+                    restored_value = str(cursor.fetchone()[0])
                 self.assertTrue(restored_marker_verified)
                 self.assertEqual(restored_value, "preserved")
         finally:
@@ -405,19 +435,21 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                     password=configuration.password,
                     database_override="master",
                 )
-                with database.connections.connection(
-                    master_request,
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "EXEC [ostv_it].[DropDatabase] "
-                            "@DatabaseName=?, @RunMarker=?, "
-                            "@ExpectedServerMarker=?",
-                            restored_name,
-                            database.run_marker,
-                            configuration.server_marker,
-                        )
+                with (
+                    database.connections.connection(
+                        master_request,
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "EXEC [ostv_it].[DropDatabase] "
+                        "@DatabaseName=?, @RunMarker=?, "
+                        "@ExpectedServerMarker=?",
+                        restored_name,
+                        database.run_marker,
+                        configuration.server_marker,
+                    )
             if backup_path and os.path.exists(backup_path):
                 os.remove(backup_path)
 
@@ -450,46 +482,50 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
         )
         _require_marked_server(configuration)
         try:
-            with manager.connection(windows_master_request, autocommit=True) as lease:
-                with lease.cursor() as cursor:
-                    for login, (_role, password) in accounts.items():
-                        cursor.execute(
-                            "DECLARE @secret nvarchar(128)=?; "
-                            "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
-                            f"[{login}] WITH PASSWORD=' + "
-                            "QUOTENAME(@secret, NCHAR(39)) + "
-                            "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
-                            "EXEC sys.sp_executesql @statement",
-                            password,
-                        )
+            with (
+                manager.connection(windows_master_request, autocommit=True) as lease,
+                lease.cursor() as cursor,
+            ):
+                for login, (_role, password) in accounts.items():
+                    cursor.execute(
+                        "DECLARE @secret nvarchar(128)=?; "
+                        "DECLARE @statement nvarchar(max)=N'CREATE LOGIN "
+                        f"[{login}] WITH PASSWORD=' + "
+                        "QUOTENAME(@secret, NCHAR(39)) + "
+                        "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF'; "
+                        "EXEC sys.sp_executesql @statement",
+                        password,
+                    )
             with DisposableSqlDatabase(configuration) as database:
                 windows_location = replace(
                     database.location,
                     authentication_mode=SqlAuthenticationMode.WINDOWS,
                     username="",
                 )
-                with database.connections.connection(
-                    SqlConnectionRequest(windows_location),
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "CREATE TABLE [dbo].[PermissionProbe] "
-                            "([Id] int NOT NULL PRIMARY KEY, [Value] int NOT NULL)"
-                        )
-                        for login, (account_type, _password) in accounts.items():
-                            cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                            if account_type == "reader":
+                with (
+                    database.connections.connection(
+                        SqlConnectionRequest(windows_location),
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "CREATE TABLE [dbo].[PermissionProbe] "
+                        "([Id] int NOT NULL PRIMARY KEY, [Value] int NOT NULL)"
+                    )
+                    for login, (account_type, _password) in accounts.items():
+                        cursor.execute(f"CREATE USER [{login}] FOR LOGIN [{login}]")
+                        if account_type == "reader":
+                            cursor.execute(
+                                f"ALTER ROLE [ostv_it_reader] ADD MEMBER [{login}]"
+                            )
+                        else:
+                            apply_sql_client_permissions(cursor, login)
+                            if account_type == "administrator":
                                 cursor.execute(
-                                    f"ALTER ROLE [ostv_it_reader] ADD MEMBER [{login}]"
+                                    "ALTER ROLE [ostv_it_collaboration_admin] "
+                                    f"ADD MEMBER [{login}]"
                                 )
-                            else:
-                                apply_sql_client_permissions(cursor, login)
-                                if account_type == "administrator":
-                                    cursor.execute(
-                                        "ALTER ROLE [ostv_it_collaboration_admin] "
-                                        f"ADD MEMBER [{login}]"
-                                    )
                 reader_login, editor_login, administrator_login = accounts
                 reader = self._sql_login_request(
                     database,
@@ -518,49 +554,55 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
                     self._database_permissions(database, administrator),
                     (1, 1, 1, 1, 0, 1, 1, 1, 1),
                 )
-                with self.assertRaises(SqlInfrastructureError):
-                    with database.connections.connection(
+                with (
+                    self.assertRaises(SqlInfrastructureError),
+                    database.connections.connection(
                         reader,
                         autocommit=True,
-                    ) as lease:
-                        with lease.cursor() as cursor:
-                            cursor.execute(
-                                "INSERT INTO [dbo].[PermissionProbe] "
-                                "([Id], [Value]) VALUES (1, 1)"
-                            )
-                with database.connections.connection(
-                    editor,
-                    autocommit=True,
-                ) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute(
-                            "INSERT INTO [dbo].[PermissionProbe] "
-                            "([Id], [Value]) VALUES (1, 1); "
-                            "UPDATE [dbo].[PermissionProbe] SET [Value]=2 "
-                            "WHERE [Id]=1; "
-                            "DELETE FROM [dbo].[PermissionProbe] WHERE [Id]=1"
-                        )
-                with self.assertRaises(SqlInfrastructureError):
-                    with database.connections.connection(
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "INSERT INTO [dbo].[PermissionProbe] "
+                        "([Id], [Value]) VALUES (1, 1)"
+                    )
+                with (
+                    database.connections.connection(
                         editor,
                         autocommit=True,
-                    ) as lease:
-                        with lease.cursor() as cursor:
-                            cursor.execute(
-                                "CREATE TABLE [dbo].[ForbiddenSchemaChange] "
-                                "([Id] int NOT NULL)"
-                            )
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "INSERT INTO [dbo].[PermissionProbe] "
+                        "([Id], [Value]) VALUES (1, 1); "
+                        "UPDATE [dbo].[PermissionProbe] SET [Value]=2 "
+                        "WHERE [Id]=1; "
+                        "DELETE FROM [dbo].[PermissionProbe] WHERE [Id]=1"
+                    )
+                with (
+                    self.assertRaises(SqlInfrastructureError),
+                    database.connections.connection(
+                        editor,
+                        autocommit=True,
+                    ) as lease,
+                    lease.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "CREATE TABLE [dbo].[ForbiddenSchemaChange] ([Id] int NOT NULL)"
+                    )
         finally:
-            with manager.connection(
-                windows_master_request,
-                autocommit=True,
-            ) as lease:
-                with lease.cursor() as cursor:
-                    for login in accounts:
-                        cursor.execute(
-                            f"IF SUSER_ID(N'{login}') IS NOT NULL "
-                            f"DROP LOGIN [{login}]"
-                        )
+            with (
+                manager.connection(
+                    windows_master_request,
+                    autocommit=True,
+                ) as lease,
+                lease.cursor() as cursor,
+            ):
+                for login in accounts:
+                    cursor.execute(
+                        f"IF SUSER_ID(N'{login}') IS NOT NULL DROP LOGIN [{login}]"
+                    )
 
     @staticmethod
     def _sql_login_request(
@@ -580,21 +622,23 @@ class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
         database: DisposableSqlDatabase,
         request: SqlConnectionRequest,
     ) -> tuple[int, int, int, int, int, int, int, int, int]:
-        with database.connections.connection(request, autocommit=True) as lease:
-            with lease.cursor() as cursor:
-                cursor.execute(
-                    "SELECT "
-                    "HAS_PERMS_BY_NAME(N'dbo.PermissionProbe', N'OBJECT', N'SELECT'), "
-                    "HAS_PERMS_BY_NAME(N'dbo.PermissionProbe', N'OBJECT', N'INSERT'), "
-                    "HAS_PERMS_BY_NAME(N'ostv.Sessions', N'OBJECT', N'INSERT'), "
-                    "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DATABASE STATE'), "
-                    "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DEFINITION'), "
-                    "HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'VIEW DEFINITION'), "
-                    "HAS_PERMS_BY_NAME(N'ostv', N'SCHEMA', N'VIEW DEFINITION'), "
-                    "ISNULL(IS_ROLEMEMBER(N'db_datareader'), 0), "
-                    "ISNULL(IS_ROLEMEMBER(N'db_datawriter'), 0)"
-                )
-                return tuple(map(int, cursor.fetchone()))
+        with (
+            database.connections.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT "
+                "HAS_PERMS_BY_NAME(N'dbo.PermissionProbe', N'OBJECT', N'SELECT'), "
+                "HAS_PERMS_BY_NAME(N'dbo.PermissionProbe', N'OBJECT', N'INSERT'), "
+                "HAS_PERMS_BY_NAME(N'ostv.Sessions', N'OBJECT', N'INSERT'), "
+                "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DATABASE STATE'), "
+                "HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'VIEW DEFINITION'), "
+                "HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'VIEW DEFINITION'), "
+                "HAS_PERMS_BY_NAME(N'ostv', N'SCHEMA', N'VIEW DEFINITION'), "
+                "ISNULL(IS_ROLEMEMBER(N'db_datareader'), 0), "
+                "ISNULL(IS_ROLEMEMBER(N'db_datawriter'), 0)"
+            )
+            return tuple(map(int, cursor.fetchone()))
 
 
 if __name__ == "__main__":

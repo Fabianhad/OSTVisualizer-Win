@@ -1,10 +1,11 @@
 import unittest
 from dataclasses import replace
 from itertools import product
+
 import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    PlanItemsPastePayload,
     AuthoritativeMutationResult,
+    PlanItemsPastePayload,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 
@@ -60,7 +61,7 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
         # the persisted Takeoff, so the other cases prove the ownership checks.
         for switch in ("same", "bid", "page"):
             with self.subTest(switch=switch):
-                handler, data, write, undo = fixture.make_handler()
+                handler, data, write, _undo = fixture.make_handler()
                 bid_ref = handler._ui_state.get_selected_bid_ref()
                 payload = PlanItemsPastePayload(
                     source_bid_uid="7",
@@ -75,7 +76,9 @@ class TakeoffLifecycleHistoryTests(unittest.TestCase):
                 )
                 if switch == "bid":
                     other = BidRef(bid_ref.file_path, "8")
-                    handler._ui_state.get_selected_bid_ref = lambda: other
+                    handler._ui_state.get_selected_bid_ref = lambda *, other=other: (
+                        other
+                    )
                 elif switch == "page":
                     handler._plan_view.current_page_uid = "p2"
                 callback(

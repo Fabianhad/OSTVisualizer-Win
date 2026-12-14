@@ -1,10 +1,14 @@
 import math
 import os
 import unittest
+from typing import ClassVar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.visualization.pdf.renderers import pattern_renderer
+import itertools
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
+from ost_visualizer.presentation.visualization.pdf.renderers import pattern_renderer
 
 
 def _app():
@@ -108,8 +112,8 @@ class PatternRendererGeometryTests(unittest.TestCase):
 
     def assertSegments(self, actual, expected):
         self.assertEqual(len(actual), len(expected), actual)
-        for got, want in zip(actual, expected):
-            for got_point, want_point in zip(got, want):
+        for got, want in zip(actual, expected, strict=False):
+            for got_point, want_point in zip(got, want, strict=False):
                 self.assertAlmostEqual(got_point[0], want_point[0], places=3)
                 self.assertAlmostEqual(got_point[1], want_point[1], places=3)
 
@@ -365,7 +369,7 @@ class PatternRendererGeometryTests(unittest.TestCase):
 
     def test_spacing_is_converted_from_ost_units_through_the_coordinate_system(self):
         class Coordinates:
-            page_info = {"view_scale": 2.0}
+            page_info: ClassVar[dict] = {"view_scale": 2.0}
 
             @staticmethod
             def ost_to_pdf_points(value):
@@ -398,8 +402,12 @@ class PatternRendererGeometryTests(unittest.TestCase):
         )
         self.assertSegments(
             _segments(grid),
-            [((0, 30), (100, 30)), ((0, 60), (100, 60)), ((0, 90), (100, 90))]
-            + [((60, 0), (60, 100))],
+            [
+                ((0, 30), (100, 30)),
+                ((0, 60), (100, 60)),
+                ((0, 90), (100, 90)),
+                ((60, 0), (60, 100)),
+            ],
         )
 
     def test_a_degenerate_flat_shape_yields_no_parallel_lines(self):
@@ -495,7 +503,7 @@ class PatternRendererCoverageTests(unittest.TestCase):
                     # extreme corners, so no part of the shape is left unhatched.
                     self.assertLess(values[0] - lowest, step + 1e-6)
                     self.assertLess(highest - values[-1], step + 1e-6)
-                    for earlier, later in zip(values, values[1:]):
+                    for earlier, later in itertools.pairwise(values):
                         self.assertAlmostEqual(later - earlier, step, places=6)
                     for start, end in segments:
                         self.assertAlmostEqual(
@@ -624,7 +632,7 @@ class PatternRendererCoverageTests(unittest.TestCase):
                 self.assertEqual(pattern_renderer._convert_spacing(value, None), value)
 
         class Scaled:
-            page_info = {"view_scale": 1.0}
+            page_info: ClassVar[dict] = {"view_scale": 1.0}
 
             def __init__(self, converted):
                 self.converted = converted
@@ -640,7 +648,7 @@ class PatternRendererCoverageTests(unittest.TestCase):
                 return 5.0
 
         class Raising:
-            page_info = {"view_scale": 1.0}
+            page_info: ClassVar[dict] = {"view_scale": 1.0}
 
             def __init__(self, error):
                 self.error = error
@@ -698,8 +706,8 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
 
     def assertSegments(self, actual, expected):
         self.assertEqual(len(actual), len(expected), actual)
-        for got, want in zip(actual, expected):
-            for got_point, want_point in zip(got, want):
+        for got, want in zip(actual, expected, strict=False):
+            for got_point, want_point in zip(got, want, strict=False):
                 self.assertAlmostEqual(got_point[0], want_point[0], places=6)
                 self.assertAlmostEqual(got_point[1], want_point[1], places=6)
 

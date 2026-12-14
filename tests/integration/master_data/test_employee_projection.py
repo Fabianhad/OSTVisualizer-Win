@@ -1,5 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.infrastructure.events.event_bus import EventBus
@@ -10,14 +14,12 @@ from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
-from PySide6 import QtWidgets
-from shiboken6 import delete
+from ost_visualizer.presentation.texts import (
+    EMPLOYEES_DIALOG_BUTTON_NEW,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
-)
-from ost_visualizer.presentation.texts import (
-    EMPLOYEES_DIALOG_BUTTON_NEW,
 )
 
 
@@ -100,9 +102,10 @@ class EmployeeNestedProjectionTests(unittest.TestCase):
         try:
             parent.tree.setCurrentItem(parent.tree.topLevelItem(0))
             item = parent.tree.currentItem()
-            with patch.object(EmployeeDetailDialog, "exec", exercise), patch.object(
-                parent, "_populate"
-            ) as rebuild:
+            with (
+                patch.object(EmployeeDetailDialog, "exec", exercise),
+                patch.object(parent, "_populate") as rebuild,
+            ):
                 parent._on_change()
                 rebuild.assert_not_called()
                 self.assertIs(parent.tree.currentItem(), item)
@@ -244,9 +247,10 @@ class EmployeeNestedProjectionTests(unittest.TestCase):
 
         try:
             parent.tree.setCurrentItem(parent.tree.topLevelItem(0))
-            with patch.object(EmployeeDetailDialog, "exec", exercise), patch.object(
-                parent, "_populate"
-            ) as rebuild:
+            with (
+                patch.object(EmployeeDetailDialog, "exec", exercise),
+                patch.object(parent, "_populate") as rebuild,
+            ):
                 parent._on_change()
                 rebuild.assert_not_called()
             self.assertEqual(len(executed), 1)

@@ -6,6 +6,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+
 from tests.paths import REPO_ROOT, TESTS_ROOT
 
 _DISCOVER_COMMAND = re.compile(r"unittest\s+discover\b")
@@ -31,7 +32,7 @@ def _directories_without_init(tests_root, repo_root):
     missing = set()
     for path in tests_root.rglob("test_*.py"):
         directory = path.parent
-        while directory != repo_root and directory != directory.parent:
+        while directory not in (repo_root, directory.parent):
             if not (directory / "__init__.py").is_file():
                 missing.add(directory.relative_to(repo_root).as_posix())
             directory = directory.parent
@@ -49,9 +50,11 @@ def _legacy_flat_imports(source):
                 modules.extend("tests." + alias.name for alias in node.names)
             elif node.module:
                 modules.append(node.module)
-        for module in modules:
-            if module.startswith("tests.test_") and module != "tests.test_main":
-                stale.append(module)
+        stale.extend(
+            module
+            for module in modules
+            if module.startswith("tests.test_") and module != "tests.test_main"
+        )
     return stale
 
 

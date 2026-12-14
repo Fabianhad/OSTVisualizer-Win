@@ -4,9 +4,10 @@ import copy
 import json
 import re
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+
 from ..application.dtos.ai_takeoff_dtos import INLINE_RESPONSE_MAX_BYTES
 from .protocol import INVALID_PARAMS, JsonRpcError
 from .tool_catalog import TOOLS, tool_items
@@ -133,7 +134,7 @@ def _image_section(structured: dict) -> dict:
     return image if isinstance(image, dict) else {}
 
 
-def _pop_png(structured: dict) -> Optional[bytes]:
+def _pop_png(structured: dict) -> bytes | None:
     image = _image_section(structured)
     encoded = image.pop("png_base64", None)
     if not isinstance(encoded, str):

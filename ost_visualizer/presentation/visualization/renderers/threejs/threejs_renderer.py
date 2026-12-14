@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import html
 import json
 import os
@@ -6,7 +7,7 @@ import re
 import tempfile
 import webbrowser
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+
 from .....application.dtos.page_visualization_page_dto import PageVisualizationPageDto
 from .....application.dtos.scene_data_dto import SceneData, ScenePageImageLayer
 from .....application.interfaces.i_color_service import IColorService
@@ -25,34 +26,34 @@ from .....domain.services.page_image_plane_transform import (
     resolve_page_floor_elevations,
     threejs_page_plane_transform,
 )
+from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
+from ....utils.theme import current_theme_choice
 from ...exporters import ost_pdf_writer
 from .adapters.threejs_mesh_adapter import ThreejsMeshAdapter
 from .mesh_processor import process_meshes_for_threejs
 from .tower_crane_scene import build_tower_crane_scene_data
 from .two_d_takeoff_processor import process_takeoffs_2d_for_threejs
-from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
-from ....utils.theme import current_theme_choice
 
 
 def visualize_with_threejs(
-    bid_conditions: Dict[str, Condition],
-    bid_takeoffs: List[Takeoff],
+    bid_conditions: dict[str, Condition],
+    bid_takeoffs: list[Takeoff],
     coord_system: ICoordinateTransformer,
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
     title: str = THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION,
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     auto_open: bool = True,
     display_mode_3d: str = Config.DISPLAY_MODE_SOLID,
     display_mode_2d: str = Config.DISPLAY_MODE_SOLID,
     display_modes_synced: bool = True,
     grayscale_enabled: bool = True,
-    page_area_selections: Optional[Dict] = None,
-    pages: Optional[List[PageVisualizationPageDto]] = None,
+    page_area_selections: dict | None = None,
+    pages: list[PageVisualizationPageDto] | None = None,
     active_page_uid: str = "",
-    layers: Optional[List[BidLayer]] = None,
-    areas: Optional[List[BidArea]] = None,
-    page_image_layer: Optional[ScenePageImageLayer] = None,
+    layers: list[BidLayer] | None = None,
+    areas: list[BidArea] | None = None,
+    page_image_layer: ScenePageImageLayer | None = None,
     *,
     inactive_object_color: str,
     include_elevation_callouts: bool,
@@ -63,7 +64,7 @@ def visualize_with_threejs(
     subtitle: str = "",
     show_edges: bool = False,
     show_tower_crane: bool = True,
-) -> Optional[str]:
+) -> str | None:
     if not bid_conditions or not bid_takeoffs:
         return None
     processed_meshes, bounds = process_meshes_for_threejs(
@@ -141,9 +142,8 @@ def visualize_with_threejs(
             scene_data["pdf_documents"] = pdf_documents
     html_content = _generate_html(scene_data, title, subtitle)
     if output_path is None:
-        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".html")
-        output_path = temp_file.name
-        temp_file.close()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".html") as temp_file:
+            output_path = temp_file.name
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html_content)
     if auto_open:
@@ -152,18 +152,18 @@ def visualize_with_threejs(
 
 
 def _build_multi_page_data(
-    pages: List[PageVisualizationPageDto],
-    bid_conditions: Dict[str, Condition],
-    bid_takeoffs: List[Takeoff],
+    pages: list[PageVisualizationPageDto],
+    bid_conditions: dict[str, Condition],
+    bid_takeoffs: list[Takeoff],
     color_service: IColorService,
     takeoff_service: ITakeoffDomainService,
     display_mode: str,
     grayscale_enabled: bool,
-    page_area_selections: Optional[Dict],
+    page_area_selections: dict | None,
     *,
     inactive_object_color: str,
     include_elevation_callouts: bool,
-    page_floor_elevations: Dict[str, float],
+    page_floor_elevations: dict[str, float],
     elevation_callout_settings: ElevationCalloutSettings = (
         DEFAULT_ELEVATION_CALLOUT_SETTINGS
     ),
@@ -172,9 +172,9 @@ def _build_multi_page_data(
     page_entries = []
     takeoffs_2d = []
     elevation_callouts = []
-    pdf_documents_by_source_page: Dict[Tuple[str, int], str] = {}
+    pdf_documents_by_source_page: dict[tuple[str, int], str] = {}
     pdf_documents = []
-    takeoffs_by_page: Dict[str, List[Takeoff]] = {}
+    takeoffs_by_page: dict[str, list[Takeoff]] = {}
     for takeoff in bid_takeoffs:
         takeoffs_by_page.setdefault(takeoff.page_uid or "", []).append(takeoff)
     for page in pages:
@@ -275,10 +275,8 @@ def _extract_pdf_page_base64(pdf_path: str, page_index: int) -> str:
         return ""
     finally:
         if output_path:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(output_path)
-            except OSError:
-                pass
 
 
 def _export_theme() -> str:
@@ -288,7 +286,7 @@ def _export_theme() -> str:
 
 def _generate_html(scene_data: SceneData, title: str, subtitle: str = "") -> str:
     template_path = Path(__file__).parent / "templates" / "viewer.html"
-    with open(template_path, "r", encoding="utf-8") as f:
+    with open(template_path, encoding="utf-8") as f:
         template = f.read()
     scene_json = json.dumps(scene_data, separators=(",", ":")).replace("<", "\\u003c")
     replacements = {

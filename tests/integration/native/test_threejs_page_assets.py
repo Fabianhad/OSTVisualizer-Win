@@ -1,22 +1,11 @@
-import base64
 import tempfile
 import unittest
 from pathlib import Path
-from ost_visualizer.domain.entities.config import Config
+
 from ost_visualizer.domain.services.page_image_plane_transform import (
     PAGE_PLANE_FLOOR_OFFSET,
-    resolve_page_floor_elevations,
-)
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
-    _build_multi_page_data,
-    visualize_with_threejs,
-)
-from ost_visualizer.presentation.visualization.services.color_service import (
-    ColorService,
 )
 from tests.presentation.visualization.renderers.threejs.export_support import (
-    _TakeoffService as _export_support__TakeoffService,
     _build_pages_without_takeoffs as _export_support__build_pages_without_takeoffs,
     _decode_pdf_document as _export_support__decode_pdf_document,
     _page_template as _export_support__page_template,

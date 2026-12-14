@@ -3,6 +3,7 @@ import win32con
 import win32net
 import win32netcon
 from pywintypes import error as WindowsApiError
+
 from ...application.dtos.license_activation_identity_dto import (
     LICENSE_ACTIVATION_IDENTITY_VERSION,
     LicenseActivationIdentityDto,

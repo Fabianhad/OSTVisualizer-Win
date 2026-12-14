@@ -1,5 +1,6 @@
 import logging
-from typing import Callable, Tuple
+from collections.abc import Callable
+
 from ..exporters import ost_pdf_writer
 
 logger = logging.getLogger(__name__)
@@ -9,7 +10,7 @@ def read_visible_box_origin(
     file_path: str,
     page_index: int,
     reader_factory: Callable = ost_pdf_writer.PDFWriter,
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     try:
         geometries = reader_factory().get_page_geometries(file_path)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:

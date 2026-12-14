@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock
+
 from ost_visualizer.application.interfaces.i_mdb_writer import IMdbWriter
 from ost_visualizer.application.use_cases.project.move_bids_use_case import (
     MoveBidsUseCase,

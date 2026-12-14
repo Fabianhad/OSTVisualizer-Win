@@ -4,6 +4,11 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
+from ost_visualizer.application.dtos.detached_view_navigation import (
+    DetachedViewNavigationSource,
+)
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.use_cases.annotation_view.open_annotation_view_use_case import (
@@ -23,18 +28,12 @@ from ost_visualizer.presentation.managers.detached_page_view_manager import (
 from ost_visualizer.presentation.managers.ui_access_manager import (
     PlanSurfaceAccessState,
 )
-from PySide6 import QtCore, QtWidgets
-from tests.presentation.windows.detached_lifecycle_support import (
-    FakeConstructedWindow as _detached_support_FakeConstructedWindow,
-    FakeSignal as _detached_support_FakeSignal,
-    TrackableSignal as _detached_support_TrackableSignal,
-)
 from tests.presentation.windows.detached_access_support import (
     FakePlanSurfaceAccessManager as _detached_support_FakePlanSurfaceAccessManager,
     _full_plan_surface_access as _detached_support__full_plan_surface_access,
 )
-from ost_visualizer.application.dtos.detached_view_navigation import (
-    DetachedViewNavigationSource,
+from tests.presentation.windows.detached_lifecycle_support import (
+    FakeConstructedWindow as _detached_support_FakeConstructedWindow,
 )
 
 
@@ -80,7 +79,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             get_bid=lambda _bid_ref: None,
             get_current_bid_ref=lambda: bid_ref,
             get_current_bid_file_path=lambda: bid_ref.file_path,
-            get_all_takeoffs=lambda: [],
+            get_all_takeoffs=list,
             get_all_annotations=lambda: [named_view],
             find_hotlinks_targeting=lambda _uids: [],
         )

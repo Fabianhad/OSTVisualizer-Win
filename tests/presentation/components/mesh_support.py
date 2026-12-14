@@ -1,24 +1,7 @@
-import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
-from ost_visualizer.application.dtos.mesh_geometry_dto import (
-    MeshGeometry,
-    MeshSceneIdentity,
-)
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.services.page_image_plane_transform import (
-    resolve_page_floor_elevations,
-)
-from ost_visualizer.presentation.components.mesh_view import OpenGLViewer, ost_renderer
-from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManager
-from ost_visualizer.presentation.modes.cursor import CURSOR_MODE_DEFAULT
-from ost_visualizer.presentation.visualization.native_page_plane import (
-    NativePageImagePlaneData,
-)
-from ost_visualizer.presentation.visualization.utils.mesh import meshes_to_geometries
-from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
-from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtTest import QTest
+from typing import ClassVar
+
+from ost_visualizer.presentation.components.mesh_view import ost_renderer
 
 
 class FakeColorService:
@@ -274,5 +257,5 @@ class FailingInitializationRenderer:
 
 
 class FakeSourceMesh:
-    vertices = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
-    faces = [(0, 1, 2)]
+    vertices: ClassVar[list] = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    faces: ClassVar[list] = [(0, 1, 2)]

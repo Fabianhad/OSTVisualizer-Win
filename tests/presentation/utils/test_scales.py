@@ -1,6 +1,7 @@
 """Custom calibration labels retain precision and reject invalid scale ratios."""
 
 import unittest
+
 from ost_visualizer.presentation.utils.scales import format_custom_scale
 
 

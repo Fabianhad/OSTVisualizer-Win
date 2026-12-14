@@ -1,9 +1,13 @@
+import contextlib
 import logging
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union
+from typing import NamedTuple
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
+
 from ...application.condition_change_impact import (
     condition_changes_require_mesh_refresh,
     condition_changes_require_plan_refresh,
@@ -32,14 +36,14 @@ from ...application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
 from ...application.dtos.conflict_resolution_dtos import ConflictResolutionAction
-from ...application.dtos.page_write_errors import (
-    PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
-    PageScaleRangeError,
-)
 from ...application.dtos.mesh_geometry_dto import (
     MeshGeometry,
     MeshSceneIdentity,
     normalize_scene_page_uids,
+)
+from ...application.dtos.page_write_errors import (
+    PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
+    PageScaleRangeError,
 )
 from ...application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
@@ -49,7 +53,6 @@ from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_database_catalog import DatabaseCatalogError
 from ...domain.dtos.tower_crane_placement_dto import TowerCranePlacement
-from ...domain.entities.tower_crane_spec import TowerCraneSpec
 from ...domain.entities.bid import Bid
 from ...domain.entities.condition import Condition
 from ...domain.entities.cover_sheet import resolve_bid_status_lock
@@ -60,8 +63,15 @@ from ...domain.entities.loaded_file import LoadedFile
 from ...domain.entities.named_view import NamedView, build_named_view_from_annotation
 from ...domain.entities.page import Page
 from ...domain.entities.project_factory import build_loaded_files
+from ...domain.entities.tower_crane_spec import TowerCraneSpec
 from ...domain.services.file_error_reasons import describe_failure
 from ...domain.services.page_image_plane_transform import resolve_page_floor_elevations
+from ...shared.texts import (
+    PAGE_LABEL_PAGE,
+    PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
+    PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
+    PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
+)
 from ..config import TAB_INDEX_PROJECTS, TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..dialogs.adjust_images_dialog import AdjustImagesDialog, ImageAdjustmentSettings
 from ..dialogs.areas_dialog import BidAreasDialog
@@ -86,31 +96,6 @@ from ..modes.cursor import (
     CURSOR_MODE_SELECT,
 )
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
-from ..utils.dialog import delete_later_if_valid
-from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
-from ..utils.messagebox import (
-    DB_LOCKED_HINT,
-    confirm_delete_page_with_contents,
-    queued_change_failure_message,
-    show_error,
-    show_warning,
-)
-from ..utils.named_view_focus import focus_plan_view_on_named_view
-from ..utils.ost_blocking import exec_with_ost_blocking
-from ..utils.overlay_context_menu import (
-    resolve_overlay_visibility_mode,
-    select_overlay_image_path,
-)
-from ..utils.qt_callback_bridge import QtVoidCallback
-from ..utils.view_context_menu import build_selected_takeoff_context_state
-from ..visualization.assets.tower_crane_models import tower_crane_catalog
-from ..visualization.utils.source_signature import invalidate_source_files
-from ..windows.mesh_view_window import MeshViewWindow
-from .navigation_state_machine import NavigationStateMachine, NavState
-from .placement_coordinator import PlacementCoordinator
-from .sidebar_coordinator import SidebarCoordinator
-from .toolbar_state_coordinator import ToolbarStateCoordinator
-from .viewer_sync_coordinator import ViewerSyncCoordinator
 from ..texts import (
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
@@ -139,15 +124,15 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
-    UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_SELECTED_PAGE_CHANGED_WHILE_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
-    UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
+    UI_EVENT_COORDINATOR_MESSAGE_THIS_LAYER_IS_A_LOCKED_TEMPLATE,
     UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES,
     UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
     UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
@@ -172,28 +157,47 @@ from ..texts import (
     UI_EVENT_COORDINATOR_TITLE_SET_SCALE,
     UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
 )
-from ...shared.texts import (
-    PAGE_LABEL_PAGE,
-    PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
-    PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
-    PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
+from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm_delete_page_with_contents,
+    queued_change_failure_message,
+    show_error,
+    show_warning,
 )
+from ..utils.named_view_focus import focus_plan_view_on_named_view
+from ..utils.ost_blocking import exec_with_ost_blocking
+from ..utils.overlay_context_menu import (
+    resolve_overlay_visibility_mode,
+    select_overlay_image_path,
+)
+from ..utils.qt_callback_bridge import QtVoidCallback
+from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.view_context_menu import build_selected_takeoff_context_state
+from ..visualization.assets.tower_crane_models import tower_crane_catalog
+from ..visualization.utils.source_signature import invalidate_source_files
+from ..windows.mesh_view_window import MeshViewWindow
+from .navigation_state_machine import NavigationStateMachine, NavState
+from .placement_coordinator import PlacementCoordinator
+from .sidebar_coordinator import SidebarCoordinator
+from .toolbar_state_coordinator import ToolbarStateCoordinator
+from .viewer_sync_coordinator import ViewerSyncCoordinator
 
 logger = logging.getLogger(__name__)
 _BID_PAGES_LOADING_STATUS = UI_EVENT_COORDINATOR_MESSAGE_LOADING_BID_PAGES
-MeshRenderBuffers = Tuple[
-    List[List[float]],
-    List[List[float]],
-    List[List[int]],
-    List[Dict[str, Union[float, str]]],
-    List[str],
-    List[str],
+MeshRenderBuffers = tuple[
+    list[list[float]],
+    list[list[float]],
+    list[list[int]],
+    list[dict[str, float | str]],
+    list[str],
+    list[str],
 ]
 
 
 class _TakeoffPageChoice(NamedTuple):
-    page_uids: List[str]
-    active_uid: Optional[str]
+    page_uids: list[str]
+    active_uid: str | None
     is_fallback: bool = False
 
 
@@ -204,22 +208,22 @@ class _SuspendedLayerTool:
     bid_ref: BidRef
     bid_owner: Bid
     tool_revision: int
-    annotation_type: Optional[str] = None
-    condition_uid: Optional[str] = None
-    condition_identities: Tuple[Tuple[str, Condition], ...] = ()
+    annotation_type: str | None = None
+    condition_uid: str | None = None
+    condition_identities: tuple[tuple[str, Condition], ...] = ()
 
 
 @dataclass(frozen=True)
 class _MeshScenePublication:
-    vertices: List[List[float]]
-    normals: List[List[float]]
-    indices: List[List[int]]
-    colors: List[Dict[str, Union[float, str]]]
+    vertices: list[list[float]]
+    normals: list[list[float]]
+    indices: list[list[int]]
+    colors: list[dict[str, float | str]]
     scene_identity: MeshSceneIdentity
     page_floor_elevations: Mapping[str, float]
-    condition_uids: List[str]
-    takeoff_uids: List[str]
-    tower_cranes: Tuple[TowerCranePlacement, ...] = ()
+    condition_uids: list[str]
+    takeoff_uids: list[str]
+    tower_cranes: tuple[TowerCranePlacement, ...] = ()
 
     def apply_to(self, surface) -> None:
         surface.apply_mesh_data(
@@ -236,7 +240,7 @@ class _MeshScenePublication:
 
 
 def _mesh_geometries_to_render_buffers(
-    geometries: List[MeshGeometry],
+    geometries: list[MeshGeometry],
 ) -> MeshRenderBuffers:
     return (
         [geometry.vertices for geometry in geometries],
@@ -252,9 +256,9 @@ def _mesh_geometries_to_render_buffers(
 
 
 class UIEventCoordinator:
-    _last_mesh_scene: Optional[_MeshScenePublication] = None
-    _tower_crane_tagged: Optional[Tuple[BidRef, Mapping[str, TowerCraneSpec]]] = None
-    _tower_crane_warnings_logged: Optional[set] = None
+    _last_mesh_scene: _MeshScenePublication | None = None
+    _tower_crane_tagged: tuple[BidRef, Mapping[str, TowerCraneSpec]] | None = None
+    _tower_crane_warnings_logged: set | None = None
 
     def __init__(
         self,
@@ -329,14 +333,14 @@ class UIEventCoordinator:
         self._view_stack = None
         self._status_panel = None
         self._tab_widget = None
-        self._bid_data_cache: Dict[BidRef, Bid] = {}
+        self._bid_data_cache: dict[BidRef, Bid] = {}
         self._subscriptions = []
         self._page_settings_bar = None
         self._undo_service = None
-        self._suspended_layer_tool: Optional[_SuspendedLayerTool] = None
-        self._mesh_window: Optional[MeshViewWindow] = None
-        self._mesh_window_action: Optional[QtGui.QAction] = None
-        self._last_mesh_scene: Optional[_MeshScenePublication] = None
+        self._suspended_layer_tool: _SuspendedLayerTool | None = None
+        self._mesh_window: MeshViewWindow | None = None
+        self._mesh_window_action: QtGui.QAction | None = None
+        self._last_mesh_scene: _MeshScenePublication | None = None
         self._tower_crane_tagged = None
         self._tower_crane_warnings_logged = set()
         self._pending_3d_takeoff_uids_by_bid: dict[BidRef, set[str]] = {}
@@ -344,18 +348,18 @@ class UIEventCoordinator:
         self._dirty_mesh_page_uids: set[str] = set()
         self._pending_dirty_mesh_refresh: bool = False
         self._plan_view_handler = None
-        self._takeoff_workspace_bid_ref: Optional[BidRef] = None
+        self._takeoff_workspace_bid_ref: BidRef | None = None
         self._is_cleaning_up: bool = False
-        self._pending_takeoff_page_uids: Optional[List[str]] = None
-        self._pending_takeoff_active_page_uid: Optional[str] = None
+        self._pending_takeoff_page_uids: list[str] | None = None
+        self._pending_takeoff_active_page_uid: str | None = None
         self._pending_takeoff_selected_area_uid: str = ""
-        self._pending_takeoff_place_condition_uid: Optional[str] = None
-        self._pending_takeoff_place_condition_uids: List[str] = []
-        self._page_delete_stage_token: Optional[object] = None
-        self._selected_takeoff_uids: Tuple[str, ...] = ()
+        self._pending_takeoff_place_condition_uid: str | None = None
+        self._pending_takeoff_place_condition_uids: list[str] = []
+        self._page_delete_stage_token: object | None = None
+        self._selected_takeoff_uids: tuple[str, ...] = ()
         self._selection_projected_condition_uids: set[str] = set()
-        self._pending_hotlink_page_uid: Optional[str] = None
-        self._pending_hotlink_named_view: Optional[NamedView] = None
+        self._pending_hotlink_page_uid: str | None = None
+        self._pending_hotlink_named_view: NamedView | None = None
         self._bid_lock_reverify_scheduled: set[str] = set()
         self._bid_lock_watch: set[str] = set()
         self._plan_view_signaler = QtVoidCallback(parent=main_window)
@@ -519,7 +523,7 @@ class UIEventCoordinator:
 
     def _prepare_condition_takeoff_target(
         self, condition: Condition, *, require_edit: bool = False
-    ) -> Optional[Callable[[], set[str]]]:
+    ) -> Callable[[], set[str]] | None:
         plan = self.plan_view
         if self._is_cleaning_up or plan is None or not isValid(plan):
             return None
@@ -586,7 +590,7 @@ class UIEventCoordinator:
 
     def prepare_condition_object_selection(
         self, condition: Condition
-    ) -> Optional[Callable[[], None]]:
+    ) -> Callable[[], None] | None:
         matching_uids = self._prepare_condition_takeoff_target(condition)
         if matching_uids is None:
             return None
@@ -605,7 +609,7 @@ class UIEventCoordinator:
 
     def prepare_condition_duplicate_reassignment(
         self, condition: Condition
-    ) -> Optional[Callable[[], None]]:
+    ) -> Callable[[], None] | None:
         matching_uids = self._prepare_condition_takeoff_target(
             condition, require_edit=True
         )
@@ -790,7 +794,7 @@ class UIEventCoordinator:
         self._mesh_window_action = action
         self._sync_mesh_window_action(self._mesh_window is not None)
 
-    def get_mesh_window(self) -> Optional[MeshViewWindow]:
+    def get_mesh_window(self) -> MeshViewWindow | None:
         return self._mesh_window
 
     def _connect_native_view_option_requests(self, view) -> None:
@@ -811,7 +815,7 @@ class UIEventCoordinator:
         self,
         visible: bool,
         *,
-        initial_geometry: Optional[QtCore.QByteArray] = None,
+        initial_geometry: QtCore.QByteArray | None = None,
         initial_is_maximized: bool = True,
     ) -> None:
         if visible:
@@ -940,7 +944,7 @@ class UIEventCoordinator:
         self._project_pending_3d_mutations(surface, active_bid_ref)
         return True
 
-    def _project_pending_3d_mutations(self, surface, bid_ref: Optional[BidRef]) -> None:
+    def _project_pending_3d_mutations(self, surface, bid_ref: BidRef | None) -> None:
         takeoff_uids = (
             self._pending_3d_takeoff_uids_by_bid.get(bid_ref, set())
             if bid_ref is not None
@@ -970,8 +974,8 @@ class UIEventCoordinator:
     def _discard_mesh_camera_states(
         self,
         *,
-        bid_ref: Optional[BidRef] = None,
-        file_path: Optional[str] = None,
+        bid_ref: BidRef | None = None,
+        file_path: str | None = None,
     ) -> None:
         for view in self._native_3d_views():
             view.discard_saved_camera_states(
@@ -998,14 +1002,14 @@ class UIEventCoordinator:
         self._dirty_mesh_page_uids.clear()
         self._pending_dirty_mesh_refresh = False
 
-    def _mark_mesh_scene_dirty(self, page_uids: List[str]) -> None:
+    def _mark_mesh_scene_dirty(self, page_uids: list[str]) -> None:
         valid_uids = [str(uid) for uid in page_uids if uid]
         if not valid_uids:
             return
         self._mesh_scene_dirty = True
         self._dirty_mesh_page_uids.update(valid_uids)
 
-    def _current_tower_crane_specs(self) -> Dict[str, TowerCraneSpec]:
+    def _current_tower_crane_specs(self) -> dict[str, TowerCraneSpec]:
         conditions = self.project_data.get_bid_conditions()
         if not isinstance(conditions, Mapping):
             return {}
@@ -1059,9 +1063,9 @@ class UIEventCoordinator:
 
     def _request_or_defer_mesh_refresh(
         self,
-        page_uids: List[str],
+        page_uids: list[str],
         *,
-        dirty_page_uids: Optional[List[str]] = None,
+        dirty_page_uids: list[str] | None = None,
     ) -> None:
         if not self.ui_access_manager.is_allowed(Feature.VIEW_3D):
             self._clear_mesh_views_for_scene_update()
@@ -1215,11 +1219,11 @@ class UIEventCoordinator:
 
     def _stage_takeoff_restore(
         self,
-        page_uids: Optional[List[str]] = None,
-        active_page_uid: Optional[str] = None,
+        page_uids: list[str] | None = None,
+        active_page_uid: str | None = None,
         selected_area_uid: str = "",
-        place_condition_uid: Optional[str] = None,
-        place_condition_uids: Optional[List[str]] = None,
+        place_condition_uid: str | None = None,
+        place_condition_uids: list[str] | None = None,
     ) -> None:
         self._page_delete_stage_token = None
         if page_uids is None:
@@ -1246,7 +1250,7 @@ class UIEventCoordinator:
         self._pending_takeoff_place_condition_uid = place_condition_uid
         self._pending_takeoff_place_condition_uids = list(place_condition_uids or [])
 
-    def _resolve_takeoff_selection(self) -> tuple[List[str], Optional[str]]:
+    def _resolve_takeoff_selection(self) -> tuple[list[str], str | None]:
         choice = self._resolve_takeoff_page_choice()
         return choice.page_uids, choice.active_uid
 
@@ -1287,9 +1291,9 @@ class UIEventCoordinator:
 
     def _resolve_authoritative_page_selection(
         self,
-        page_uids: List[str],
-        active_page_uid: Optional[str],
-    ) -> tuple[List[str], Optional[str]]:
+        page_uids: list[str],
+        active_page_uid: str | None,
+    ) -> tuple[list[str], str | None]:
         valid_pages = [
             uid for uid in page_uids if uid and self.project_data.get_page(uid)
         ]
@@ -1428,7 +1432,7 @@ class UIEventCoordinator:
 
     def _resolve_hotlink_named_view(
         self, page_uid: str, named_view_uid: str
-    ) -> Optional[NamedView]:
+    ) -> NamedView | None:
         if not named_view_uid:
             return None
         for annotation in self.project_data.get_page_annotations(page_uid):
@@ -1541,8 +1545,8 @@ class UIEventCoordinator:
         self._toolbar.set_select_checked()
 
     def _active_layer_tool_snapshot(
-        self, layer_uid: Optional[str]
-    ) -> Optional[_SuspendedLayerTool]:
+        self, layer_uid: str | None
+    ) -> _SuspendedLayerTool | None:
         if not self.plan_view:
             return None
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
@@ -1607,7 +1611,7 @@ class UIEventCoordinator:
                 )
         return None
 
-    def _suspend_active_layer_tool(self, layer_uid: Optional[str] = None) -> None:
+    def _suspend_active_layer_tool(self, layer_uid: str | None = None) -> None:
         suspended = self._active_layer_tool_snapshot(layer_uid)
         if suspended is None:
             return
@@ -1617,7 +1621,7 @@ class UIEventCoordinator:
             tool_revision=self.plan_view.tool_revision,
         )
 
-    def _restore_suspended_layer_tool(self, layer_uid: Optional[str] = None) -> None:
+    def _restore_suspended_layer_tool(self, layer_uid: str | None = None) -> None:
         suspended = self._suspended_layer_tool
         if suspended is None or not self.plan_view:
             return
@@ -1664,7 +1668,7 @@ class UIEventCoordinator:
 
     def _canonical_takeoff_selection(
         self, uids: list
-    ) -> tuple[Tuple[str, ...], set[str]]:
+    ) -> tuple[tuple[str, ...], set[str]]:
         condition_uid_by_takeoff = {
             takeoff.uid: takeoff.condition_uid
             for takeoff in self.project_data.get_all_takeoffs()
@@ -1726,7 +1730,7 @@ class UIEventCoordinator:
             self._selection_projected_condition_uids = set()
         return projection_changed
 
-    _unpicked_fallback_page_uid: Optional[str] = None
+    _unpicked_fallback_page_uid: str | None = None
     _SOURCE_2D = "2d"
     _SOURCE_3D = "3d_embedded"
     _SOURCE_3D_WINDOW = "3d_window"
@@ -2024,8 +2028,8 @@ class UIEventCoordinator:
         database_id: str,
         resources: tuple[ResourceRef, ...],
         cleanup: Callable[[], None],
-        after_close: Optional[Callable[[bool], None]] = None,
-        lease_session: Optional[ModalEditLeaseSession] = None,
+        after_close: Callable[[bool], None] | None = None,
+        lease_session: ModalEditLeaseSession | None = None,
     ) -> None:
         database_owner = next(
             (
@@ -2211,7 +2215,7 @@ class UIEventCoordinator:
         changes,
         completed,
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
             completed(False, None)
@@ -2664,8 +2668,8 @@ class UIEventCoordinator:
             insert_fn=lambda name, after_sequence: (
                 self._insert_default_layer_from_dialog(file_path, name, after_sequence)
             ),
-            delete_many_fn=lambda layer_uids: (
-                self._delete_default_layers_from_dialog(file_path, layer_uids)
+            delete_many_fn=lambda layer_uids: self._delete_default_layers_from_dialog(
+                file_path, layer_uids
             ),
             update_show_fn=lambda layer_uid, show: (
                 self._update_default_layer_show_from_dialog(file_path, layer_uid, show)
@@ -2728,12 +2732,14 @@ class UIEventCoordinator:
             update_name_async_fn=(
                 (
                     lambda uid, name, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_update_async(
-                            file_path,
-                            "rename",
-                            {"layer_uid": uid, "name": name},
-                            lease_completed,
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self._save_default_layer_update_async(
+                                file_path,
+                                "rename",
+                                {"layer_uid": uid, "name": name},
+                                lease_completed,
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -2744,12 +2750,14 @@ class UIEventCoordinator:
             move_async_fn=(
                 (
                     lambda uid, neighbor, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_update_async(
-                            file_path,
-                            "reorder",
-                            {"layer_uid": uid, "neighbor_uid": neighbor},
-                            lease_completed,
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self._save_default_layer_update_async(
+                                file_path,
+                                "reorder",
+                                {"layer_uid": uid, "neighbor_uid": neighbor},
+                                lease_completed,
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -2760,12 +2768,14 @@ class UIEventCoordinator:
             update_show_async_fn=(
                 (
                     lambda uid, show, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_update_async(
-                            file_path,
-                            "show",
-                            {"layer_uid": uid, "show": show},
-                            lease_completed,
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self._save_default_layer_update_async(
+                                file_path,
+                                "show",
+                                {"layer_uid": uid, "show": show},
+                                lease_completed,
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -2776,12 +2786,14 @@ class UIEventCoordinator:
             update_all_show_async_fn=(
                 (
                     lambda show, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_default_layer_update_async(
-                            file_path,
-                            "show_all",
-                            {"show": show},
-                            lease_completed,
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self._save_default_layer_update_async(
+                                file_path,
+                                "show_all",
+                                {"show": show},
+                                lease_completed,
+                                edit_lease_handle=handle,
+                            )
                         ),
                         completed,
                     )
@@ -2812,7 +2824,7 @@ class UIEventCoordinator:
         completed,
         result_family: str,
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             completed(False, None)
@@ -2889,7 +2901,7 @@ class UIEventCoordinator:
         values: dict,
         completed,
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> bool:
         return self._save_default_layer_async(
             file_path,
@@ -2932,7 +2944,7 @@ class UIEventCoordinator:
             return False
         return self._project_write_service.save_pay_classes(file_path, changes)
 
-    def _save_master_condition_types(self, file_path: str, changes) -> Optional[dict]:
+    def _save_master_condition_types(self, file_path: str, changes) -> dict | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
         result = self._project_write_service.save_condition_types_result(
@@ -2954,7 +2966,7 @@ class UIEventCoordinator:
         changes,
         completed,
         *,
-        edit_lease_handle: Optional[EditLeaseHandle] = None,
+        edit_lease_handle: EditLeaseHandle | None = None,
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             completed(False, None)
@@ -3022,7 +3034,7 @@ class UIEventCoordinator:
 
     def _insert_default_layer_from_dialog(
         self, file_path: str, name: str, after_sequence: int
-    ) -> Optional[str]:
+    ) -> str | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
         result = self._project_write_service.insert_default_layer_result(
@@ -3079,10 +3091,10 @@ class UIEventCoordinator:
             file_path, layer_uid, neighbor_uid
         )
 
-    def _resolve_master_data_file_path(self) -> Optional[str]:
+    def _resolve_master_data_file_path(self) -> str | None:
         return self.main_window.get_selected_database_context_file_path()
 
-    def _editable_master_data_file_path(self) -> Optional[str]:
+    def _editable_master_data_file_path(self) -> str | None:
         file_path = self._resolve_master_data_file_path()
         if not file_path:
             return None
@@ -3135,7 +3147,7 @@ class UIEventCoordinator:
     def _remote_bid_change_invalidates_plan_interaction(
         self,
         changed_families: set[str],
-        affected_page_uids_by_family: Mapping[str, Tuple[str, ...]],
+        affected_page_uids_by_family: Mapping[str, tuple[str, ...]],
     ) -> bool:
         if (
             self.plan_view is None
@@ -3231,15 +3243,11 @@ class UIEventCoordinator:
             cleanup_step(self._plan_view_handler.prepare_for_authoritative_refresh)
             cleanup_step(self._plan_view_handler.invalidate_pending_takeoff_placements)
         if self._view_stack:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._view_stack.currentChanged.disconnect(self._on_view_stack_changed)
-            except (TypeError, RuntimeError):
-                pass
         if self._tab_widget:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError):
                 self._tab_widget.currentChanged.disconnect(self._on_tab_changed)
-            except (TypeError, RuntimeError):
-                pass
         if self._undo_service:
             cleanup_step(lambda: self._undo_service.set_change_callback(None))
         errors.extend(self._cleanup_event_subscriptions())
@@ -3349,8 +3357,8 @@ class UIEventCoordinator:
         file_path: str = "",
         database_id: str = "",
         bid_uid: str = "",
-        families: Optional[List[str]] = None,
-        resource_uids_by_family: Optional[Dict[str, List[str]]] = None,
+        families: list[str] | None = None,
+        resource_uids_by_family: dict[str, list[str]] | None = None,
         image_sources_unchanged: bool = False,
         **_event_data,
     ) -> None:
@@ -3495,7 +3503,7 @@ class UIEventCoordinator:
     def _on_takeoffs_changed(
         self,
         page_uid: str = "",
-        page_uids: Optional[List[str]] = None,
+        page_uids: list[str] | None = None,
         takeoff_uids: list | None = None,
         condition_uids: list | None = None,
         update_shell: bool = True,
@@ -3550,7 +3558,7 @@ class UIEventCoordinator:
     def _on_pending_plan_mutations_changed(
         self,
         database_id: str,
-        takeoff_uids: Optional[List[str]] = None,
+        takeoff_uids: list[str] | None = None,
         pending: bool = True,
         *,
         bid_uid: str,
@@ -3573,9 +3581,9 @@ class UIEventCoordinator:
         self,
         database_id: str = "",
         bid_uid: str = "",
-        families: Optional[List[str]] = None,
-        resource_uids_by_family: Optional[Dict[str, List[str]]] = None,
-        affected_page_uids_by_family: Optional[Dict[str, List[str]]] = None,
+        families: list[str] | None = None,
+        resource_uids_by_family: dict[str, list[str]] | None = None,
+        affected_page_uids_by_family: dict[str, list[str]] | None = None,
         defer_plan_projection: bool = False,
         local_completion: bool = False,
         image_sources_unchanged: bool = False,
@@ -3788,9 +3796,9 @@ class UIEventCoordinator:
     def _on_annotations_changed(
         self,
         page_uid: str = "",
-        page_uids: Optional[List[str]] = None,
-        annotation_uids: Optional[List[str]] = None,
-        annotation_types: Optional[List[str]] = None,
+        page_uids: list[str] | None = None,
+        annotation_uids: list[str] | None = None,
+        annotation_types: list[str] | None = None,
         update_shell: bool = True,
         update_plan: bool = True,
     ) -> None:
@@ -3816,9 +3824,9 @@ class UIEventCoordinator:
         self,
         database_id: str = "",
         bid_uid: str = "",
-        condition_uids: Optional[List[str]] = None,
-        changed_fields: Optional[List[str]] = None,
-        change_operations: Optional[List[str]] = None,
+        condition_uids: list[str] | None = None,
+        changed_fields: list[str] | None = None,
+        change_operations: list[str] | None = None,
         defer_plan_projection: bool = False,
         invalidates_undo: bool = False,
         local_completion: bool = False,
@@ -3888,7 +3896,7 @@ class UIEventCoordinator:
         self,
         database_id: str = "",
         bid_uid: str = "",
-        area_uids: Optional[List[str]] = None,
+        area_uids: list[str] | None = None,
         defer_plan_projection: bool = False,
         local_completion: bool = False,
         takeoff_family_pending: bool = False,
@@ -3992,7 +4000,7 @@ class UIEventCoordinator:
         self,
         database_id: str = "",
         bid_uid: str = "",
-        users: Optional[List] = None,
+        users: list | None = None,
     ) -> None:
         if not self._status_panel:
             return
@@ -4005,7 +4013,7 @@ class UIEventCoordinator:
         database_id: str,
         *,
         reset_mutation: bool,
-    ) -> Optional[CollaborationStatus]:
+    ) -> CollaborationStatus | None:
         if not self._status_panel:
             return None
         self._status_panel.set_collaboration_presence([])
@@ -4108,7 +4116,7 @@ class UIEventCoordinator:
         areas_changed: bool,
         resource_uids_by_family: dict[str, tuple[str, ...]],
         barrier: RemoteProjectionBarrier,
-        affected_page_uids_by_family: Optional[Dict[str, tuple[str, ...]]] = None,
+        affected_page_uids_by_family: dict[str, tuple[str, ...]] | None = None,
         mesh_scene_unchanged: bool = False,
         page_texture_only: bool = False,
     ) -> None:
@@ -4217,7 +4225,7 @@ class UIEventCoordinator:
         message: str = "",
         blocks_database: bool = True,
         draft_id: str = "",
-        allowed_actions: Optional[List[str]] = None,
+        allowed_actions: list[str] | None = None,
     ) -> None:
         if blocks_database:
             self._sql_collaboration.enter_conflict(database_id, message)
@@ -4570,15 +4578,13 @@ class UIEventCoordinator:
             file_path or "",
             reset_mutation=True,
         )
-        if collaboration_status is not None:
-            if (
-                collaboration_status.state
-                == SynchronizationState.RECONCILIATION_REQUIRED
-            ):
-                self._on_full_reconciliation_required(
-                    file_path,
-                    collaboration_status.message,
-                )
+        if collaboration_status is not None and (
+            collaboration_status.state == SynchronizationState.RECONCILIATION_REQUIRED
+        ):
+            self._on_full_reconciliation_required(
+                file_path,
+                collaboration_status.message,
+            )
 
     def _on_app_config_updated(self, setting: str = "", value=None) -> None:
         _ = setting
@@ -4619,7 +4625,7 @@ class UIEventCoordinator:
 
     def _on_native_scene_updated(
         self,
-        geometries: List[MeshGeometry],
+        geometries: list[MeshGeometry],
         scene_identity: MeshSceneIdentity,
         scene_failed: bool,
     ) -> None:
@@ -4719,9 +4725,7 @@ class UIEventCoordinator:
         if selected_pages and live_surfaces:
             self._plan_view_signaler.request()
 
-    def handle_bid_selection(
-        self, bid_ref: Optional[BidRef], force: bool = False
-    ) -> None:
+    def handle_bid_selection(self, bid_ref: BidRef | None, force: bool = False) -> None:
         prev_bid_ref = self.ui_state_manager.get_selected_bid_ref()
         if (
             bid_ref
@@ -4818,8 +4822,8 @@ class UIEventCoordinator:
     def _complete_bid_navigation_load(
         self,
         bid_ref: BidRef,
-        prev_bid_ref: Optional[BidRef],
-        prev_current_file_path: Optional[str],
+        prev_bid_ref: BidRef | None,
+        prev_current_file_path: str | None,
         load_success: bool,
         load_error: str,
     ) -> None:
@@ -4874,7 +4878,7 @@ class UIEventCoordinator:
             self._activate_takeoff_workspace()
         self._sync_page_info_status()
 
-    def handle_page_selection(self, page_uids: List[str]) -> None:
+    def handle_page_selection(self, page_uids: list[str]) -> None:
         if self._nav.is_refreshing:
             return
         if not self.ui_state_manager.get_selected_bid_ref():
@@ -4883,7 +4887,7 @@ class UIEventCoordinator:
             return
         self._update_page_selection(page_uids)
 
-    def handle_active_page_changed(self, active_uid: Optional[str]) -> None:
+    def handle_active_page_changed(self, active_uid: str | None) -> None:
         if self._nav.is_refreshing:
             return
         self._prepare_plan_for_authoritative_refresh()
@@ -4923,7 +4927,7 @@ class UIEventCoordinator:
         self._update_export_menu_state()
 
     def _sync_navigation_for_active_page(
-        self, bid_ref: Optional[BidRef], active_page_uid: Optional[str]
+        self, bid_ref: BidRef | None, active_page_uid: str | None
     ) -> None:
         if not bid_ref:
             return
@@ -5007,7 +5011,7 @@ class UIEventCoordinator:
             self._page_settings_bar.get_selected_area_uid() or ""
         )
 
-    def _update_page_selection(self, page_uids: List[str]) -> None:
+    def _update_page_selection(self, page_uids: list[str]) -> None:
         previous = list(self.ui_state_manager.selected_page_uids)
         selected = self.project_data.select_pages(page_uids)
         self.ui_state_manager.set_page_selection(selected)
@@ -5023,10 +5027,10 @@ class UIEventCoordinator:
         self._update_export_menu_state()
         self._sync_page_info_status()
 
-    def _cache_bid_data(self, loaded_files: List[LoadedFile]) -> None:
+    def _cache_bid_data(self, loaded_files: list[LoadedFile]) -> None:
         if self._bid_data_cache:
             self._bid_data_cache.clear()
-        cache: Dict[BidRef, Bid] = {}
+        cache: dict[BidRef, Bid] = {}
         for loaded_file in loaded_files:
             file_path = loaded_file.file_path
             for project in loaded_file.projects:
@@ -5049,7 +5053,7 @@ class UIEventCoordinator:
         self.visualization_service.start_database_monitoring()
 
     def _save_current_page_view_state(
-        self, selected_page_override: Optional[str] = None
+        self, selected_page_override: str | None = None
     ) -> None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
         if not bid_ref:
@@ -5092,15 +5096,15 @@ class UIEventCoordinator:
             bid_ref.file_path, bid_ref.bid_uid, page_to_save
         )
 
-    def _flush_deferred_for_file(self, file_path: Optional[str]) -> bool:
+    def _flush_deferred_for_file(self, file_path: str | None) -> bool:
         if not file_path:
             return True
         return bool(self._deferred_persistence.flush_for_file(file_path))
 
-    def flush_deferred_for_file(self, file_path: Optional[str]) -> bool:
+    def flush_deferred_for_file(self, file_path: str | None) -> bool:
         return self._flush_deferred_for_file(file_path)
 
-    def _sync_overlay_display_mode(self, page_uid: Optional[str]) -> None:
+    def _sync_overlay_display_mode(self, page_uid: str | None) -> None:
         if not page_uid:
             return
         page = self.project_data.get_page(page_uid)
@@ -5129,7 +5133,7 @@ class UIEventCoordinator:
 
     def _update_plan_view(
         self,
-        page_uid: Optional[str],
+        page_uid: str | None,
         condition_uids=None,
         takeoff_uids=None,
         refresh_quantities=True,
@@ -5145,9 +5149,9 @@ class UIEventCoordinator:
 
     def _update_plan_view_annotations(
         self,
-        page_uid: Optional[str],
-        annotation_uids: Optional[List[str]] = None,
-        annotation_types: Optional[List[str]] = None,
+        page_uid: str | None,
+        annotation_uids: list[str] | None = None,
+        annotation_types: list[str] | None = None,
     ) -> None:
         active_page_uid = self.ui_state_manager.active_page_uid
         if page_uid and page_uid != active_page_uid:
@@ -5262,7 +5266,7 @@ class UIEventCoordinator:
         )
 
     def _on_remote_master_data_changed(
-        self, database_id: str = "", families: Optional[List[str]] = None
+        self, database_id: str = "", families: list[str] | None = None
     ) -> None:
         if database_id in self._bid_lock_watch and "job_statuses" in (families or ()):
             self._reverify_bid_lock_state(database_id)
@@ -5477,12 +5481,14 @@ class UIEventCoordinator:
             save_async_fn=(
                 (
                     lambda settings, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_image_adjustments_async(
-                            bid_ref,
-                            page_uid,
-                            settings,
-                            lambda success: lease_completed(success, None),
-                            edit_lease_handle=handle,
+                        lambda handle, lease_completed: (
+                            self._save_image_adjustments_async(
+                                bid_ref,
+                                page_uid,
+                                settings,
+                                lambda success: lease_completed(success, None),
+                                edit_lease_handle=handle,
+                            )
                         ),
                         lambda success, _value: completed(success),
                     )
@@ -5515,7 +5521,7 @@ class UIEventCoordinator:
             page_uids.append(current_page_uid)
         return tuple(ResourceRef("page", uid, bid_value) for uid in page_uids)
 
-    def _page_setting_uids(self, page_uid: str, apply_to_all_pages: bool) -> List[str]:
+    def _page_setting_uids(self, page_uid: str, apply_to_all_pages: bool) -> list[str]:
         if not apply_to_all_pages:
             return [page_uid]
         if not self.takeoff_sidebar:
@@ -5619,7 +5625,7 @@ class UIEventCoordinator:
         )
 
     def open_set_scale_dialog(
-        self, file_path: Optional[str] = None, page_uid: Optional[str] = None
+        self, file_path: str | None = None, page_uid: str | None = None
     ) -> None:
         page_uid = page_uid or self.ui_state_manager.active_page_uid
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
@@ -5892,15 +5898,17 @@ class UIEventCoordinator:
             ),
             save_async_fn=(
                 (
-                    lambda target_page_uid, new_name, completed: lease_session.submit_mutation(
-                        lambda handle, lease_completed: self._save_page_name_async(
-                            bid_ref,
-                            target_page_uid,
-                            new_name,
-                            lambda success: lease_completed(success, None),
-                            edit_lease_handle=handle,
-                        ),
-                        lambda success, _value: completed(success),
+                    lambda target_page_uid, new_name, completed: (
+                        lease_session.submit_mutation(
+                            lambda handle, lease_completed: self._save_page_name_async(
+                                bid_ref,
+                                target_page_uid,
+                                new_name,
+                                lambda success: lease_completed(success, None),
+                                edit_lease_handle=handle,
+                            ),
+                            lambda success, _value: completed(success),
+                        )
                     )
                 )
                 if uses_sql_queue
@@ -5922,10 +5930,10 @@ class UIEventCoordinator:
             lease_session=lease_session,
         )
 
-    def _rename_page_targets(self) -> List[PageRenameTarget]:
+    def _rename_page_targets(self) -> list[PageRenameTarget]:
         if not self.takeoff_sidebar:
             return []
-        targets: List[PageRenameTarget] = []
+        targets: list[PageRenameTarget] = []
         for page_uid in self.takeoff_sidebar.get_page_order():
             page = self.project_data.get_page(page_uid) if page_uid else None
             if page:
@@ -5937,7 +5945,7 @@ class UIEventCoordinator:
         bid_ref: BidRef,
         active_page_uid: str,
         active_page: Page,
-        page_owners: Dict[str, Optional[Page]],
+        page_owners: dict[str, Page | None],
         page_uid: str,
         new_name: str,
     ) -> bool:
@@ -6327,12 +6335,12 @@ class UIEventCoordinator:
         bid_ref: BidRef,
         page_uid: str,
         area_uid: str,
-        page_owner: Optional[Page] = None,
+        page_owner: Page | None = None,
     ) -> None:
         if not self._page_setting_owner_is_current(bid_ref, page_uid, page_owner):
             return
         page_area_selections = self.project_data.get_page_area_selections()
-        page_area_selections[page_uid] = area_uid if area_uid else None
+        page_area_selections[page_uid] = area_uid or None
         if self.ui_state_manager.active_page_uid == page_uid:
             self.ui_state_manager.selected_area_uid = area_uid or ""
             self._update_page_settings_bar(page_uid)
@@ -6387,7 +6395,7 @@ class UIEventCoordinator:
         bid_ref: BidRef,
         page_uid: str,
         show_mode: int,
-        page_owner: Optional[Page] = None,
+        page_owner: Page | None = None,
     ) -> None:
         if not self._page_setting_owner_is_current(bid_ref, page_uid, page_owner):
             return
@@ -6410,7 +6418,7 @@ class UIEventCoordinator:
         self,
         bid_ref: BidRef,
         page_uid: str,
-        page_owner: Optional[Page] = None,
+        page_owner: Page | None = None,
     ) -> bool:
         if (
             self._is_cleaning_up
@@ -6519,7 +6527,7 @@ class UIEventCoordinator:
         flag_name: str,
         write_fn,
         value: bool,
-        page_owner: Optional[Page] = None,
+        page_owner: Page | None = None,
     ) -> None:
         if not self._page_setting_owner_is_current(bid_ref, page_uid, page_owner):
             return
@@ -6608,16 +6616,14 @@ class UIEventCoordinator:
             if sidebar:
                 sidebar.set_layer_visible(layer_uid, previous_show)
             return False
-        if not self._project_layer_visibility_if_current(
+        return self._project_layer_visibility_if_current(
             bid_ref, bid_owner, layer_uid, show
-        ):
-            return False
-        return True
+        )
 
     def _project_layer_visibility_if_current(
         self,
         bid_ref: BidRef,
-        bid_owner: Optional[Bid],
+        bid_owner: Bid | None,
         layer_uid: str,
         show: bool,
     ) -> bool:
@@ -6687,7 +6693,7 @@ class UIEventCoordinator:
         layer_uid: str,
         show: bool,
         *,
-        changed_page_uids: Optional[List[str]] = None,
+        changed_page_uids: list[str] | None = None,
         all_layers: bool = False,
     ) -> None:
         active_page_uid = self.ui_state_manager.active_page_uid
@@ -6890,14 +6896,14 @@ class UIEventCoordinator:
         )
 
     def _on_queued_layers_delete_complete(
-        self, result: QueuedMutationResult, next_uid: Optional[str]
+        self, result: QueuedMutationResult, next_uid: str | None
     ) -> None:
         if result.outcome_status == MutationOutcomeStatus.COMMITTED:
             self._select_layer_after_delete(next_uid)
             return
         self._finish_queued_layer_write(result, UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER)
 
-    def _select_layer_after_delete(self, next_uid: Optional[str]) -> None:
+    def _select_layer_after_delete(self, next_uid: str | None) -> None:
         sidebar = self._sidebar.bid_layers_sidebar
         if sidebar is not None and next_uid:
             sidebar.set_pending_selection(next_uid)
@@ -6964,27 +6970,25 @@ class UIEventCoordinator:
             bid_ref.bid_uid,
             show,
             changed_layer_uids,
-            restore_authoritative=lambda: (
-                self._project_layer_visibility_map_if_current(
-                    bid_ref,
-                    bid_owner,
-                    {
-                        layer_uid: previous_visibility[layer_uid]
-                        for layer_uid in changed_layer_uids
-                    },
-                )
+            restore_authoritative=lambda: self._project_layer_visibility_map_if_current(
+                bid_ref,
+                bid_owner,
+                {
+                    layer_uid: previous_visibility[layer_uid]
+                    for layer_uid in changed_layer_uids
+                },
             ),
             project_value=lambda: self._project_layer_visibility_map_if_current(
                 bid_ref,
                 bid_owner,
-                {layer_uid: show for layer_uid in changed_layer_uids},
+                dict.fromkeys(changed_layer_uids, show),
             ),
         )
         if not scheduled:
             return False
         if self._sidebar.bid_layers_sidebar:
             self._sidebar.bid_layers_sidebar.set_layer_visibilities(
-                {layer_uid: show for layer_uid in previous_visibility}
+                dict.fromkeys(previous_visibility, show)
             )
         if not show:
             self._suspend_active_layer_tool()
@@ -7017,8 +7021,8 @@ class UIEventCoordinator:
     def _project_layer_visibility_map_if_current(
         self,
         bid_ref: BidRef,
-        bid_owner: Optional[Bid],
-        visibility_by_uid: Dict[str, bool],
+        bid_owner: Bid | None,
+        visibility_by_uid: dict[str, bool],
     ) -> bool:
         if (
             self._is_cleaning_up
@@ -7086,7 +7090,7 @@ class UIEventCoordinator:
 
     def _refresh_conditions_sidebar_layer_visibility_from_memory(
         self,
-        layer_uid: Optional[str] = None,
+        layer_uid: str | None = None,
         *,
         update_summary: bool = True,
     ) -> None:

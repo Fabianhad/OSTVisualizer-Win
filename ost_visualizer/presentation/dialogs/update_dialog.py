@@ -1,7 +1,9 @@
 import html
 import logging
 import webbrowser
+
 from PySide6 import QtGui, QtWidgets
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ...domain.entities.version_info import VersionInfo
 from ..config import (
@@ -12,8 +14,6 @@ from ..config import (
     UPDATE_WINDOW_HEIGHT,
     UPDATE_WINDOW_WIDTH,
 )
-from ..utils.theme import get_dialog_header_font
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     UPDATE_DIALOG_BUTTON_NO_LATER,
     UPDATE_DIALOG_BUTTON_YES_DOWNLOAD,
@@ -24,6 +24,8 @@ from ..texts import (
     UPDATE_DIALOG_MESSAGE_NO_RELEASE_NOTES_ARE_AVAILABLE,
     UPDATE_DIALOG_TITLE_UPDATE_AVAILABLE,
 )
+from ..utils.theme import get_dialog_header_font
+from ..utils.windows import remove_minimize_maximize
 
 logger = logging.getLogger(__name__)
 _MARKDOWN_FEATURES = QtGui.QTextDocument.MarkdownFeature(

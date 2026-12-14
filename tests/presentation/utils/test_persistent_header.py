@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
 )
@@ -18,11 +20,9 @@ from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import InMemoryWorkspaceStateRepository
 from tests.presentation.utils.header_support import (
-    _CountingWorkspaceStateRepository as _header_support__CountingWorkspaceStateRepository,
     _app as _header_support__app,
+    _CountingWorkspaceStateRepository as _header_support__CountingWorkspaceStateRepository,
 )
 
 
@@ -260,16 +260,18 @@ class PersistentHeaderTests(unittest.TestCase):
                 ("number", "name", "name"),
                 ("number", "", "quantity"),
             ):
-                with self.subTest(keys=keys):
-                    with self.assertRaises(ValueError):
-                        PersistentHeaderController(
-                            tree,
-                            "ordinary_table",
-                            keys,
-                            self.model,
-                            sorting=True,
-                            movable=True,
-                        )
+                with (
+                    self.subTest(keys=keys),
+                    self.assertRaises(ValueError),
+                ):
+                    PersistentHeaderController(
+                        tree,
+                        "ordinary_table",
+                        keys,
+                        self.model,
+                        sorting=True,
+                        movable=True,
+                    )
             with self.assertRaises(ValueError):
                 PersistentHeaderController(
                     tree,

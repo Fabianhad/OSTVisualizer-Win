@@ -1,11 +1,12 @@
 import unittest
+
 from ost_visualizer.domain.entities.layer import (
-    is_shared_template_layer,
     BUILT_IN_DEFAULT_LAYER_UIDS,
     BidLayer,
     Layer,
     LayerSet,
     is_locked_built_in_default_layer,
+    is_shared_template_layer,
     merge_layers_for_bid,
 )
 
@@ -119,6 +120,7 @@ class LayerEntityContractTests(unittest.TestCase):
 
     def test_layer_visibility_is_a_frozen_value_pair(self):
         from dataclasses import FrozenInstanceError
+
         from ost_visualizer.domain.entities.layer import LayerVisibility
 
         visibility = LayerVisibility("7", False)

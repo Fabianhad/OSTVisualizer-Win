@@ -1,13 +1,12 @@
 import logging
-from typing import Optional
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.collaboration_dtos import MutationOutcomeStatus
 from ...domain.entities.file_state import normalize_path
 from ..components.progress_dialog import ProgressDialog
 from ..managers.ui_access_manager import Feature
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import show_error, show_info, show_warning
 from ..texts import (
     IMPORT_HANDLER_FILE_FILTER_FILES,
     IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT,
@@ -28,6 +27,8 @@ from ..texts import (
     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
     PROGRESS_DIALOG_LABEL_IMPORTING,
 )
+from ..utils.messagebox import show_error, show_info, show_warning
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class ImportHandler:
         self,
         format_key: str,
         target_db: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
     ) -> None:
         if format_key == "ost":
             self._import_file(
@@ -114,7 +115,7 @@ class ImportHandler:
         extension: str,
         import_fn,
         target_db: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
     ) -> None:
         if not self._ui_access_manager.can_import_project_file(
             target_db, target_project_uid
@@ -217,9 +218,10 @@ class ImportHandler:
                     )
             else:
                 message = (
-                    worker_result.message if worker_result is not None else ""
-                ) or IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT.format(
-                    format_name=format_name
+                    (worker_result.message if worker_result is not None else "")
+                    or IMPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_IMPORT.format(
+                        format_name=format_name
+                    )
                 )
                 if worker_error is None:
                     show_error(self.window, IMPORT_HANDLER_TITLE_IMPORT_ERROR, message)
@@ -274,7 +276,7 @@ class ImportHandler:
             ),
         )
 
-    def _resolve_target_project_uid(self) -> Optional[str]:
+    def _resolve_target_project_uid(self) -> str | None:
         if self.ui_state_manager.selected_project_uid:
             return self.ui_state_manager.selected_project_uid
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
@@ -282,9 +284,7 @@ class ImportHandler:
             return self.project_data.find_project_uid_for_bid(bid_ref)
         return None
 
-    def _resolve_target_identity(
-        self, target_db: str, target_project_uid: Optional[str]
-    ):
+    def _resolve_target_identity(self, target_db: str, target_project_uid: str | None):
         hierarchy = self.project_data.get_hierarchy()
         target_key = normalize_path(target_db)
         for file_entry in hierarchy.loaded_files:
@@ -301,7 +301,7 @@ class ImportHandler:
     def _target_identity_is_current(
         self,
         target_db: str,
-        target_project_uid: Optional[str],
+        target_project_uid: str | None,
         expected_identity,
     ) -> bool:
         current = self._resolve_target_identity(target_db, target_project_uid)
@@ -311,7 +311,7 @@ class ImportHandler:
             and current[1] is expected_identity[1]
         )
 
-    def _resolve_target_db(self) -> Optional[str]:
+    def _resolve_target_db(self) -> str | None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
         if bid_ref:
             return bid_ref.file_path

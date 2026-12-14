@@ -1,4 +1,5 @@
-from typing import Callable
+from collections.abc import Callable
+
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QColor, QImage, QPainter
 

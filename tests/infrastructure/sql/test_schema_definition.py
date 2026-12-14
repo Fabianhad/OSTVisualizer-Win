@@ -1,10 +1,27 @@
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-import unittest
+import dataclasses
+import hashlib
 import os
+import unittest
+
+from ost_visualizer.application.dtos.collaboration_resource_catalog import (
+    COLLABORATION_RESOURCE_CATALOG,
+)
+from ost_visualizer.infrastructure.database.annotation_storage import (
+    ANNOTATION_TYPE_BY_TABLE,
+)
+from ost_visualizer.infrastructure.sql.schema_definition import (
+    SQL_SCHEMA_V1,
+    SqlColumnDefinition,
+    SqlForeignKeyDefinition,
+    SqlIndexDefinition,
+    SqlSchemaDefinition,
+    SqlTableDefinition,
+    render_sql_index,
+    render_sql_table,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.infrastructure.sql.schema_definition import (
-    SQL_SCHEMA_V1,
     schema_record_is_canonical,
 )
 
@@ -207,25 +224,6 @@ class SchemaDefinitionDatabaseDescriptorTests(unittest.TestCase):
         self.assertFalse(schema_record_is_canonical(None, SQL_SCHEMA_V1.checksum))
 
 
-import dataclasses  # noqa: E402
-import hashlib  # noqa: E402
-from ost_visualizer.application.dtos.collaboration_resource_catalog import (  # noqa: E402
-    COLLABORATION_RESOURCE_CATALOG,
-)
-from ost_visualizer.infrastructure.database.annotation_storage import (  # noqa: E402
-    ANNOTATION_TYPE_BY_TABLE,
-)
-from ost_visualizer.infrastructure.sql.schema_definition import (  # noqa: E402
-    SqlColumnDefinition,
-    SqlForeignKeyDefinition,
-    SqlIndexDefinition,
-    SqlSchemaDefinition,
-    SqlTableDefinition,
-    render_sql_index,
-    render_sql_table,
-)
-
-
 class SchemaDefinitionValueObjectTests(unittest.TestCase):
     def test_definitions_are_frozen_value_objects(self):
         table = SQL_SCHEMA_V1.tables[0]
@@ -244,9 +242,11 @@ class SchemaDefinitionValueObjectTests(unittest.TestCase):
                 "name",
             ),
         ):
-            with self.subTest(definition=label):
-                with self.assertRaises(dataclasses.FrozenInstanceError):
-                    setattr(instance, attribute, "changed")
+            with (
+                self.subTest(definition=label),
+                self.assertRaises(dataclasses.FrozenInstanceError),
+            ):
+                setattr(instance, attribute, "changed")
 
     def test_definition_defaults_are_the_strict_ones(self):
         column = SqlColumnDefinition("A", "int")
@@ -460,8 +460,10 @@ class SchemaDefinitionSeedTests(unittest.TestCase):
             if definition.collection and definition.bid_scoped
         ]
         tail = [
-            f"{self.PREFIX}SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), "
-            "NULL FROM [dbo].[BidProjects]",
+            (
+                f"{self.PREFIX}SELECT N'project_bids', CONVERT(nvarchar(128), [UID]), "
+                "NULL FROM [dbo].[BidProjects]"
+            ),
             "INSERT INTO [ostv].[ChangeFeedState] ([SingletonId]) VALUES (1)",
             "INSERT INTO [ostv].[ExternalAdapterState] ([SingletonId]) VALUES (1)",
         ]

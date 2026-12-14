@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+
 from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCALE
 from ost_visualizer.application.services.page_load_strategy_service import (
     PageLoadStrategyService,
@@ -13,7 +14,7 @@ from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer impor
 
 def _write_vector_pdf(path: Path, width_pts: float, height_pts: float) -> None:
     stream = (
-        f"0 0 m {width_pts} {height_pts} l S\n" f"0 {height_pts} m {width_pts} 0 l S\n"
+        f"0 0 m {width_pts} {height_pts} l S\n0 {height_pts} m {width_pts} 0 l S\n"
     ).encode("ascii")
     objects = [
         b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",

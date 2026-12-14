@@ -1,8 +1,17 @@
 import logging
-from typing import Optional
+
 from ....domain.aggregates.license_aggregate import LicenseAggregate
 from ....domain.repositories.i_license_api_client import ILicenseApiClient
 from ....domain.services.hardware_identity import HWID_VERSION
+from ....shared.texts import (
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_KEY_IS_MISSING_OR_TOO,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
+    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS,
+)
 from ...dtos.license_activation_identity_dto import LicenseActivationIdentityError
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .utils.license_use_case import (
@@ -13,15 +22,6 @@ from .utils.license_use_case import (
     parse_failure_response,
     parse_signed_success_response,
 )
-from ....shared.texts import (
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_KEY_IS_MISSING_OR_TOO,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_DETERMINE_THIS_COMPUTER_S,
-    ACTIVATE_LICENSE_USE_CASE_MESSAGE_UNABLE_TO_IDENTIFY_THE_CURRENT_WINDOWS,
-)
 
 
 class ActivateLicenseUseCase:
@@ -29,7 +29,7 @@ class ActivateLicenseUseCase:
         self,
         model: LicenseAggregate,
         api_client: ILicenseApiClient,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ):
         self.model = model
         self.api_client = api_client
@@ -105,7 +105,7 @@ class ActivateLicenseUseCase:
             )
         return self._failure_result(response)
 
-    def _failure_result(self, response: Optional[dict]) -> LicenseOperationResultDto:
+    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="activate",

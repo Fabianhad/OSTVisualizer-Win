@@ -1,30 +1,18 @@
+import os
 import unittest
 from unittest.mock import Mock, patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
-from ost_visualizer.domain.entities.employee import Employee, PayClass
+from ost_visualizer.domain.entities.employee import Employee
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
-from PySide6 import QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import make_workspace_state_model
-import os
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.dialogs.employees_dialog import (
-    EmployeesDialog as MasterEmployeesDialog,
-)
-from PySide6 import QtCore, QtWidgets
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from tests.presentation.dialogs.master_data_support import (
-    FakeIconProvider as _master_data_support_FakeIconProvider,
-    MasterEmployeesDialog as _master_data_support_MasterEmployeesDialog,
-    _app as _master_data_support__app,
-)
 from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_BUTTON_CANCEL,
     EMPLOYEES_DIALOG_BUTTON_CHANGE,
@@ -32,6 +20,11 @@ from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_BUTTON_NEW,
     EMPLOYEES_DIALOG_MESSAGE_FAILED_TO_CREATE_EMPLOYEE,
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterEmployeesDialog as _master_data_support_MasterEmployeesDialog,
+    _app as _master_data_support__app,
 )
 
 
@@ -218,8 +211,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                 pass
 
         with patch(
-            "ost_visualizer.presentation.dialogs.employees_dialog."
-            "EmployeeDetailDialog",
+            "ost_visualizer.presentation.dialogs.employees_dialog.EmployeeDetailDialog",
             DestroyingDetailDialog,
         ):
             dialog._open_detail_dialog(dialog._employees, 0)
@@ -275,14 +267,17 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                     lambda _changes, result=save_result: result
                 )
                 try:
-                    with patch(
-                        "ost_visualizer.presentation.dialogs.employees_dialog."
-                        "EmployeeDetailDialog",
-                        self._employee_detail_dialog_stub(),
-                    ), patch(
-                        "ost_visualizer.presentation.dialogs.employees_dialog."
-                        "show_warning"
-                    ) as warning:
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.dialogs.employees_dialog."
+                            "EmployeeDetailDialog",
+                            self._employee_detail_dialog_stub(),
+                        ),
+                        patch(
+                            "ost_visualizer.presentation.dialogs.employees_dialog."
+                            "show_warning"
+                        ) as warning,
+                    ):
                         dialog._on_new_with_first_name("Mia")
                     warning.assert_called_once_with(
                         dialog,
@@ -528,7 +523,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                 pay_classes_save_async_fn=None,
                 pay_class_usage_fn=None,
                 employee_baselines=None,
-                workspace_state_model=make_workspace_state_model(),
+                workspace_state_model=None,
             ):
                 self._employees = list(employees)
                 self._current_index = current_index

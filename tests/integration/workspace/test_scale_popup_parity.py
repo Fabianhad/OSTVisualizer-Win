@@ -4,33 +4,27 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.application.dtos.page_view_dto import PageViewDto
+from PySide6 import QtCore, QtWidgets
+
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
-from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.page_settings_bar import PageSettingsBar
 from ost_visualizer.presentation.components.resizable_combo import ResizableComboBox
 from ost_visualizer.presentation.config import (
-    TAB_INDEX_TAKEOFF,
     VIEWER_SCALE_COMBO_WIDTH,
 )
-from ost_visualizer.presentation.managers.ui_access_manager import (
-    PlanSurfaceAccessState,
-)
 from ost_visualizer.presentation.windows.annotation_view_window import (
-    _ANNOTATION_WINDOW_CONFIG,
     AnnotationViewWindow,
 )
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
-from PySide6 import QtCore, QtWidgets
+from tests.presentation.windows.detached_access_support import (
+    _full_plan_surface_access as _detached_support__full_plan_surface_access,
+)
 from tests.presentation.windows.detached_controls_support import (
     FakeDetachedPageData as _detached_support_FakeDetachedPageData,
     FakeToolbarPlanView as _detached_support_FakeToolbarPlanView,
     FakeWindowIconProvider as _detached_support_FakeWindowIconProvider,
     _detached_toolbar_renderers as _detached_support__detached_toolbar_renderers,
-)
-from tests.presentation.windows.detached_access_support import (
-    _full_plan_surface_access as _detached_support__full_plan_surface_access,
 )
 
 
@@ -48,11 +42,14 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         window_options = {}
         if include_write_coordinator:
             window_options["annotation_write_coordinator"] = SimpleNamespace()
-        with patch(
-            "ost_visualizer.presentation.windows.components.window.TakeoffPlanView",
-            _detached_support_FakeToolbarPlanView,
-        ), patch.object(
-            DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+        with (
+            patch(
+                "ost_visualizer.presentation.windows.components.window.TakeoffPlanView",
+                _detached_support_FakeToolbarPlanView,
+            ),
+            patch.object(
+                DetachedPageViewWindow, "load_view", lambda *_args, **_kwargs: None
+            ),
         ):
             window = window_cls(
                 _detached_support_FakeWindowIconProvider(),

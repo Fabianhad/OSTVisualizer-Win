@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.hotlink import build_hotlink_from_annotation
 

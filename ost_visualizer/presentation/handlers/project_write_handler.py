@@ -1,10 +1,12 @@
 import logging
 import weakref
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+
 from PySide6 import QtWidgets
 from shiboken6 import isValid
+
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
@@ -14,14 +16,6 @@ from ...application.dtos.write_reload_result import WriteReloadResult
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
-from ..utils.dialog import delete_later_if_valid
-from ..utils.messagebox import (
-    DB_LOCKED_HINT,
-    confirm,
-    queued_change_failure_message,
-    show_error,
-    show_warning,
-)
 from ..texts import (
     PROGRESS_DIALOG_LABEL_DUPLICATING,
     PROGRESS_DIALOG_LABEL_PASTING,
@@ -73,6 +67,14 @@ from ..texts import (
     PROJECT_WRITE_HANDLER_TITLE_RESTORE_BIDS,
     PROJECT_WRITE_HANDLER_TITLE_RESTORE_ERROR,
 )
+from ..utils.messagebox import (
+    DB_LOCKED_HINT,
+    confirm,
+    queued_change_failure_message,
+    show_error,
+    show_warning,
+)
+from ..utils.qt_lifecycle import delete_later_if_valid
 
 _DELETED_BIDS_PROJECT_UID = "1"
 logger = logging.getLogger(__name__)
@@ -175,13 +177,13 @@ class ProjectWriteHandler:
     def set_duplicate_action(self, action) -> None:
         self._duplicate_action = action
 
-    def _flush_deferred_for_file(self, file_path: Optional[str]) -> bool:
+    def _flush_deferred_for_file(self, file_path: str | None) -> bool:
         if not file_path:
             return True
         return bool(self._deferred_persistence.flush_for_file(file_path))
 
     def _discard_deleting_bid_selected_page_writes(
-        self, file_path: str, bid_uids: List[str]
+        self, file_path: str, bid_uids: list[str]
     ) -> None:
         self._deferred_persistence.cancel_bid_selected_pages(file_path, bid_uids)
 
@@ -299,7 +301,7 @@ class ProjectWriteHandler:
         elif not busy and self._ui_event_coordinator is not None:
             self._ui_event_coordinator.refresh_toolbar()
 
-    def delete_selected(self, selection_after_delete: Optional[dict] = None) -> None:
+    def delete_selected(self, selection_after_delete: dict | None = None) -> None:
         bid_refs = self.ui_state_manager.get_selected_bid_refs()
         project_uids = self.ui_state_manager.selected_project_uids
         if bid_refs:
@@ -310,7 +312,7 @@ class ProjectWriteHandler:
             self._delete_projects(project_uids, file_path)
 
     def rename_project(
-        self, project_uid: str, new_name: str, file_path: Optional[str]
+        self, project_uid: str, new_name: str, file_path: str | None
     ) -> bool:
         resolved_path = file_path or self.project_data.get_current_file_path()
         if not resolved_path or not new_name.strip():
@@ -400,9 +402,7 @@ class ProjectWriteHandler:
                 ),
             )
 
-    def move_bids(
-        self, bid_refs: List[BidRef], target_project_uid: Optional[str]
-    ) -> bool:
+    def move_bids(self, bid_refs: list[BidRef], target_project_uid: str | None) -> bool:
         if not bid_refs:
             return True
         for file_path, uids in self._group_bids_by_file(bid_refs).items():
@@ -437,10 +437,10 @@ class ProjectWriteHandler:
 
     def paste_bids(
         self,
-        bid_refs: List[BidRef],
-        target_project_uid: Optional[str],
+        bid_refs: list[BidRef],
+        target_project_uid: str | None,
         is_cut: bool = False,
-        on_cut_committed: Optional[Callable[[], None]] = None,
+        on_cut_committed: Callable[[], None] | None = None,
     ) -> bool:
         if not bid_refs:
             return True
@@ -551,10 +551,10 @@ class ProjectWriteHandler:
 
     def _paste_bids_with_reload(
         self,
-        bid_refs: List[BidRef],
-        target_project_uid: Optional[str],
+        bid_refs: list[BidRef],
+        target_project_uid: str | None,
         is_cut: bool,
-        source_projects: Dict[str, Optional[str]],
+        source_projects: dict[str, str | None],
         reporter: ProgressReporter,
     ) -> _PasteBidsResult:
         file_path = bid_refs[0].file_path
@@ -571,7 +571,7 @@ class ProjectWriteHandler:
                 return _PasteBidsResult(False, False)
             changed = True
         else:
-            moved_uids: List[str] = []
+            moved_uids: list[str] = []
             total = len(bid_refs)
             for index, ref in enumerate(bid_refs, start=1):
                 reporter.report(
@@ -607,7 +607,7 @@ class ProjectWriteHandler:
         reload_success = self._write_service.reload_database(file_path)
         return _PasteBidsResult(False, reload_success, partial_success=True)
 
-    def _paste_bid_label(self, bid_refs: List[BidRef]) -> str:
+    def _paste_bid_label(self, bid_refs: list[BidRef]) -> str:
         if len(bid_refs) != 1:
             return PROJECT_WRITE_HANDLER_NAME_BIDS.format(bid_count=len(bid_refs))
         return self._duplicate_bid_name(bid_refs[0])
@@ -618,7 +618,7 @@ class ProjectWriteHandler:
         task_fn: Callable[[], object],
         label_text: str,
         reporter: ProgressReporter,
-    ) -> Tuple[QtWidgets.QDialog.DialogCode, object, Optional[Exception]]:
+    ) -> tuple[QtWidgets.QDialog.DialogCode, object, Exception | None]:
         dialog = ProgressDialog(
             label,
             task_fn,
@@ -637,8 +637,8 @@ class ProjectWriteHandler:
             finally:
                 delete_later_if_valid(dialog)
 
-    def restore_bids(self, bid_refs: List[BidRef]) -> None:
-        groups: Dict[tuple, List[str]] = defaultdict(list)
+    def restore_bids(self, bid_refs: list[BidRef]) -> None:
+        groups: dict[tuple, list[str]] = defaultdict(list)
         for ref in bid_refs:
             orig = self._get_bid_orig_project_uid(ref)
             groups[(ref.file_path, orig)].append(ref.bid_uid)
@@ -671,33 +671,33 @@ class ProjectWriteHandler:
                 )
                 return
 
-    def _get_bid_orig_project_uid(self, bid_ref: BidRef) -> Optional[str]:
+    def _get_bid_orig_project_uid(self, bid_ref: BidRef) -> str | None:
         bid_info = self.project_data.get_hierarchy().find_bid_info(bid_ref)
         return bid_info.orig_bid_project_uid if bid_info else None
 
     def delete_bids(
-        self, bid_refs: List[BidRef], selection_after_delete: Optional[dict] = None
+        self, bid_refs: list[BidRef], selection_after_delete: dict | None = None
     ) -> None:
         self._delete_bids(bid_refs, selection_after_delete)
 
-    def delete_projects(self, file_path: str, project_uids: List[str]) -> None:
+    def delete_projects(self, file_path: str, project_uids: list[str]) -> None:
         self._delete_projects(project_uids, file_path)
 
-    def _group_bids_by_file(self, bid_refs: List[BidRef]) -> Dict[str, List[str]]:
-        grouped: Dict[str, tuple[str, List[str]]] = {}
+    def _group_bids_by_file(self, bid_refs: list[BidRef]) -> dict[str, list[str]]:
+        grouped: dict[str, tuple[str, list[str]]] = {}
         for ref in bid_refs:
             key = normalize_path(ref.file_path)
             if key not in grouped:
                 grouped[key] = (ref.file_path, [])
             grouped[key][1].append(ref.bid_uid)
-        return {file_path: uids for file_path, uids in grouped.values()}
+        return dict(grouped.values())
 
     def _delete_bids(
-        self, bid_refs: List[BidRef], selection_after_delete: Optional[dict] = None
+        self, bid_refs: list[BidRef], selection_after_delete: dict | None = None
     ) -> None:
-        in_trash: List[BidRef] = []
-        active: List[BidRef] = []
-        active_orig: Dict[str, List[BidRef]] = defaultdict(list)
+        in_trash: list[BidRef] = []
+        active: list[BidRef] = []
+        active_orig: dict[str, list[BidRef]] = defaultdict(list)
         for ref in bid_refs:
             current_project_uid = self.project_data.find_project_uid_for_bid(ref)
             if current_project_uid == _DELETED_BIDS_PROJECT_UID:
@@ -819,14 +819,14 @@ class ProjectWriteHandler:
                             file_path,
                             ("trash_bids", *uids),
                             PROJECT_WRITE_HANDLER_TITLE_MOVE_BIDS,
-                            lambda callback, fp=file_path, values=uids, orig=(
-                                orig_project_uid or None
-                            ): self._write_service.queue_bids_move(
-                                fp,
-                                values,
-                                _DELETED_BIDS_PROJECT_UID,
-                                callback,
-                                original_project_uid=orig,
+                            lambda callback, fp=file_path, values=uids, orig=(orig_project_uid or None): (
+                                self._write_service.queue_bids_move(
+                                    fp,
+                                    values,
+                                    _DELETED_BIDS_PROJECT_UID,
+                                    callback,
+                                    original_project_uid=orig,
+                                )
                             ),
                             lambda _result, fp=file_path, owner=selection_owner, bid_owner=selection_bid_owner: (
                                 self._finish_sql_bid_removal(
@@ -872,8 +872,8 @@ class ProjectWriteHandler:
     def _finish_sql_bid_removal(
         self,
         file_path: str,
-        selection_after_delete: Optional[dict],
-        selection_owner: Optional[BidRef],
+        selection_after_delete: dict | None,
+        selection_owner: BidRef | None,
         selection_bid_owner,
     ) -> None:
         if (
@@ -920,7 +920,7 @@ class ProjectWriteHandler:
         return None
 
     def _apply_delete_selection_state(
-        self, file_path: str, selection_state: Optional[dict]
+        self, file_path: str, selection_state: dict | None
     ) -> None:
         state = self._valid_delete_selection_state(file_path, selection_state)
         if state and state["kind"] == "bid":
@@ -938,8 +938,8 @@ class ProjectWriteHandler:
         self.ui_state_manager.set_database_selected(True, selected_file_path)
 
     def _valid_delete_selection_state(
-        self, file_path: str, selection_state: Optional[dict]
-    ) -> Optional[dict]:
+        self, file_path: str, selection_state: dict | None
+    ) -> dict | None:
         if not isinstance(selection_state, dict):
             return self._database_selection_state(file_path)
         kind = str(selection_state.get("kind") or "")
@@ -976,7 +976,7 @@ class ProjectWriteHandler:
             }
         return self._database_selection_state(file_path)
 
-    def _database_selection_state(self, file_path: str) -> Optional[dict]:
+    def _database_selection_state(self, file_path: str) -> dict | None:
         if not self._database_file_exists(file_path):
             return None
         return {
@@ -997,12 +997,10 @@ class ProjectWriteHandler:
     def _same_file(left: str, right: str) -> bool:
         return bool(left and right and normalize_path(left) == normalize_path(right))
 
-    def _delete_projects(
-        self, project_uids: List[str], file_path: Optional[str]
-    ) -> None:
+    def _delete_projects(self, project_uids: list[str], file_path: str | None) -> None:
         if not file_path:
             return
-        deletable: List[str] = []
+        deletable: list[str] = []
         for uid in project_uids:
             if uid == _DELETED_BIDS_PROJECT_UID:
                 continue

@@ -1,8 +1,10 @@
 from __future__ import annotations
-from typing import Optional
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from shiboken6 import isValid
+
+from ..texts import PAN_SIDEBAR_LABEL_NO_PAGE_OPEN
 from ..utils.minimap_geometry import (
     center_for_click,
     clamp_center,
@@ -11,7 +13,6 @@ from ..utils.minimap_geometry import (
     grab_offset,
     scene_to_map_rect,
 )
-from ..texts import PAN_SIDEBAR_LABEL_NO_PAGE_OPEN
 
 PAN_SIDEBAR_EMPTY_TEXT = PAN_SIDEBAR_LABEL_NO_PAGE_OPEN
 
@@ -22,11 +23,11 @@ class PanSidebar(QtWidgets.QWidget):
     LOAD_REFRESH_DELAY_MS = 0
     MARGIN = 6
 
-    def __init__(self, parent: Optional[QtWidgets.QWidget] = None):
+    def __init__(self, parent: QtWidgets.QWidget | None = None):
         super().__init__(parent)
         self._plan_view = None
-        self._thumbnail: Optional[QtGui.QImage] = None
-        self._inverted: Optional[QtGui.QImage] = None
+        self._thumbnail: QtGui.QImage | None = None
+        self._inverted: QtGui.QImage | None = None
         self._render_count = 0
         self._stale = False
         self._dragging = False
@@ -45,7 +46,7 @@ class PanSidebar(QtWidgets.QWidget):
     def thumbnail_render_count(self) -> int:
         return self._render_count
 
-    def thumbnail(self) -> Optional[QtGui.QImage]:
+    def thumbnail(self) -> QtGui.QImage | None:
         return self._thumbnail
 
     def bind_plan_view(self, plan_view) -> None:

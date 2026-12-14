@@ -6,20 +6,15 @@ import zlib
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
-    CLOUD_SCALLOP_SIZE_SCALE,
-    calculate_annotation_geometry,
-    calculate_cloud_scallop_radius,
-    calculate_highlight_quad_path,
-    create_cloud_path_points,
-    format_dimension_distance,
-)
+import contextlib
+
 from PySide6.QtWidgets import (
     QApplication,
-    QGraphicsPathItem,
-    QGraphicsScene,
-    QGraphicsTextItem,
+)
+
+from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
+from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
+    calculate_highlight_quad_path,
 )
 
 
@@ -629,10 +624,8 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         match = re.search(r"stream\r?\n(.*?)\r?\n?endstream", object_block, re.DOTALL)
         self.assertIsNotNone(match)
         stream_data = match.group(1).encode("latin-1")
-        try:
+        with contextlib.suppress(zlib.error):
             stream_data = zlib.decompress(stream_data)
-        except zlib.error:
-            pass
         return stream_data.decode("latin-1", errors="ignore")
 
     def _array_values(self, object_block, key):
@@ -652,6 +645,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             if f"/Subj ({subject})" in annot_block:
                 return annot_block
         self.fail(f"Annotation with subject {subject!r} was not found")
+        return None
 
     def _annotation_blocks(self, pdf_text):
         blocks = []

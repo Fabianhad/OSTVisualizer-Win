@@ -1,9 +1,9 @@
 import math
-from typing import Optional
+
 from PySide6 import QtCore, QtWidgets
 
 
-def parse_zoom_percent(text: str) -> Optional[float]:
+def parse_zoom_percent(text: str) -> float | None:
     value = str(text).strip().rstrip("%")
     try:
         percent = float(value)

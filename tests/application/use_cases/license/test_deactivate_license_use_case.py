@@ -1,17 +1,17 @@
 import logging
 import unittest
+
+from ost_visualizer.application.dtos.license_dto import LicenseOperationStatus
 from ost_visualizer.application.use_cases.license.deactivate_license_use_case import (
     DeactivateLicenseUseCase,
 )
-from ost_visualizer.application.dtos.license_dto import LicenseOperationStatus
 from ost_visualizer.application.use_cases.license.utils.license_use_case import (
     ERROR_CONTRACT,
     ERROR_LICENSE_EXPIRED,
 )
-from ost_visualizer.domain.entities.license import License, LicenseStatus
+from ost_visualizer.domain.entities.license import LicenseStatus
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
-    HardwareIdentityError,
 )
 
 TEST_HWID = "v1:" + "A" * 64

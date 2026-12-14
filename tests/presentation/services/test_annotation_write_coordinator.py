@@ -12,6 +12,7 @@ the injected ``execute_paste`` callable.
 import inspect
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
     MutationExecutionResult,

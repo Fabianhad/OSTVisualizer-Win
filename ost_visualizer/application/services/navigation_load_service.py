@@ -1,22 +1,26 @@
 from __future__ import annotations
+
+import contextlib
 import logging
 import queue
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Generic, Optional, TypeVar
+from typing import Generic, TypeVar
+
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.services.file_error_reasons import describe_failure
-from ..interfaces.i_database_catalog import DatabaseCatalogError
-from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
-from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 from ...shared.texts import (
     NAVIGATION_LOAD_SERVICE_MESSAGE_A_NAVIGATION_READ_REQUIRES_A_DATABASE,
     NAVIGATION_LOAD_SERVICE_MESSAGE_NAVIGATION_LOADING_HAS_STOPPED,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_OPENING,
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
 )
+from ..interfaces.i_database_catalog import DatabaseCatalogError
+from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 
 T = TypeVar("T")
 
@@ -36,7 +40,7 @@ class NavigationLoadResult(Generic[T]):
     database_id: str
     bid_uid: str
     state: NavigationLoadState
-    value: Optional[T] = None
+    value: T | None = None
     message: str = ""
 
 
@@ -55,13 +59,13 @@ class NavigationLoadService:
         self,
         descriptor_registry: IDatabaseDescriptorRegistry,
         dispatcher: IThreadCallbackBridge,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._registry = descriptor_registry
         self._dispatcher = dispatcher
         self._logger = logger or logging.getLogger(__name__)
         self._lock = threading.RLock()
-        self._requests: queue.Queue[Optional[_NavigationReadRequest]] = queue.Queue(
+        self._requests: queue.Queue[_NavigationReadRequest | None] = queue.Queue(
             maxsize=1
         )
         self._generation = 0
@@ -156,10 +160,8 @@ class NavigationLoadService:
             self._active_bid_uid = ""
             self._state = NavigationLoadState.CANCELLED
             self._discard_queued_request()
-            try:
+            with contextlib.suppress(queue.Full):
                 self._requests.put_nowait(None)
-            except queue.Full:
-                pass
 
     def _discard_queued_request(self) -> None:
         try:

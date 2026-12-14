@@ -1,4 +1,5 @@
 from PySide6 import QtCore
+
 from ...application.dtos.snap_preferences_dto import SnapPreferencesDto
 from ...domain.aggregates.config_aggregate import ConfigAggregate
 from ..utils.annotation_defaults import apply_config_owned_annotation_defaults

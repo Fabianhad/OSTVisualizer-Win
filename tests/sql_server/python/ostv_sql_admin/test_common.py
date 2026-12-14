@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import contextlib
 import dataclasses
 import io
@@ -10,28 +11,29 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
 from sql_server.python.ostv_sql_admin import common
+from tests.helpers import skips
 from tests.paths import REPO_ROOT
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
     _environment_text as _environment_support__environment_text,
     windows_safe_replace,
 )
-from tests.helpers import skips
 
 SECRET_PASSWORD = "unique-test-password"
 
 
 def _secret(**overrides) -> common.ConnectionSecret:
-    values = dict(
-        server="sql.example.internal",
-        port=11433,
-        database="OSTVisualizer",
-        username="OSTV_CLIENT",
-        password=SECRET_PASSWORD,
-        encrypt=True,
-        trust_server_certificate=False,
-        ownership_marker="marker",
-    )
+    values = {
+        "server": "sql.example.internal",
+        "port": 11433,
+        "database": "OSTVisualizer",
+        "username": "OSTV_CLIENT",
+        "password": SECRET_PASSWORD,
+        "encrypt": True,
+        "trust_server_certificate": False,
+        "ownership_marker": "marker",
+    }
     values.update(overrides)
     return common.ConnectionSecret(**values)
 
@@ -90,11 +92,13 @@ class SqlAdminCommonTests(unittest.TestCase):
             env_path = state_root / ".env"
             env_path.write_text(text, encoding="utf-8")
             env_path.chmod(0o600)
-            with patch.object(common, "PRIVATE_STATE_ROOT", state_root):
-                with self.assertRaisesRegex(
+            with (
+                patch.object(common, "PRIVATE_STATE_ROOT", state_root),
+                self.assertRaisesRegex(
                     RuntimeError, "one or more unique global IPv4 /32"
-                ):
-                    common.load_environment()
+                ),
+            ):
+                common.load_environment()
             text = _environment_support__environment_text(state_root).replace(
                 "OSTV_SQL_ALLOWED_SOURCE_CIDR=9.9.9.9/32",
                 "OSTV_SQL_ALLOWED_SOURCE_CIDR=9.9.9.9/32,8.8.8.8/32",
@@ -146,11 +150,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
     def test_missing_private_configuration_fails_clearly(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing-state"
-            with patch.object(common, "PRIVATE_STATE_ROOT", missing):
-                with self.assertRaisesRegex(
-                    RuntimeError, "private state root is missing"
-                ):
-                    common.load_config()
+            with (
+                patch.object(common, "PRIVATE_STATE_ROOT", missing),
+                self.assertRaisesRegex(RuntimeError, "private state root is missing"),
+            ):
+                common.load_config()
 
     def test_missing_private_file_and_outside_paths_are_refused(self):
         with patch.object(common, "PRIVATE_STATE_ROOT", self.state_root):
@@ -175,11 +179,13 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
     def test_matching_marker_passes_and_blank_markers_are_refused(self):
         self.assertIsNone(common.require_marker("same", "same", "server"))
         for actual, expected in (("", ""), ("same", ""), ("", "same")):
-            with self.subTest(actual=actual, expected=expected):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(actual=actual, expected=expected),
+                self.assertRaisesRegex(
                     RuntimeError, "the server ownership marker does not match"
-                ):
-                    common.require_marker(actual, expected, "server")
+                ),
+            ):
+                common.require_marker(actual, expected, "server")
 
     def test_atomic_private_write_removes_temporary_after_success_and_failure(self):
         state_root = self.state_root
@@ -187,11 +193,13 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
         with patch.object(common, "PRIVATE_STATE_ROOT", state_root):
             common.atomic_write_private(target, "{}\n")
             self.assertEqual(target.read_text(encoding="utf-8"), "{}\n")
-            with patch.object(
-                common.os, "replace", side_effect=OSError("replace failed")
+            with (
+                patch.object(
+                    common.os, "replace", side_effect=OSError("replace failed")
+                ),
+                self.assertRaisesRegex(OSError, "replace failed"),
             ):
-                with self.assertRaisesRegex(OSError, "replace failed"):
-                    common.atomic_write_private(state_root / "failure.json", "{}\n")
+                common.atomic_write_private(state_root / "failure.json", "{}\n")
         self.assertEqual(list(state_root.glob(".*.tmp")), [])
         self.assertEqual(sorted(p.name for p in state_root.iterdir()), ["value.json"])
 
@@ -199,9 +207,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
         target = self.state_root / "value.json"
         with patch.object(common, "PRIVATE_STATE_ROOT", self.state_root):
             common.atomic_write_private(target, "original\n")
-            with patch.object(common.os, "fsync", side_effect=OSError("disk full")):
-                with self.assertRaisesRegex(OSError, "disk full"):
-                    common.atomic_write_private(target, "replacement\n")
+            with (
+                patch.object(common.os, "fsync", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                common.atomic_write_private(target, "replacement\n")
         self.assertEqual(target.read_text(encoding="utf-8"), "original\n")
         self.assertEqual(list(self.state_root.glob(".*.tmp")), [])
 
@@ -265,9 +275,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
         target = self.state_root / "value.json"
         planted = self.state_root / f".value.json.{os.getpid()}.tmp"
         planted.write_text("planted by someone else\n", encoding="utf-8")
-        with patch.object(common, "PRIVATE_STATE_ROOT", self.state_root):
-            with self.assertRaises(FileExistsError):
-                common.atomic_write_private(target, "{}\n")
+        with (
+            patch.object(common, "PRIVATE_STATE_ROOT", self.state_root),
+            self.assertRaises(FileExistsError),
+        ):
+            common.atomic_write_private(target, "{}\n")
         self.assertFalse(target.exists())
         self.assertEqual(
             planted.read_text(encoding="utf-8"), "planted by someone else\n"
@@ -287,15 +299,16 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             closed.append(descriptor)
             if descriptor in opened:
                 return real_close(descriptor)
+            return None
 
         with (
             patch.object(common, "PRIVATE_STATE_ROOT", self.state_root),
             patch.object(os, "open", spy_open),
             patch.object(os, "close", spy_close),
             patch.object(os, "fdopen", side_effect=OSError("no stream")),
+            self.assertRaisesRegex(OSError, "no stream"),
         ):
-            with self.assertRaisesRegex(OSError, "no stream"):
-                common.atomic_write_private(target, "{}\n")
+            common.atomic_write_private(target, "{}\n")
         self.assertEqual(len(opened), 1)
         self.assertEqual(closed, opened)
         self.assertEqual(list(self.state_root.iterdir()), [])
@@ -309,9 +322,9 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             patch.object(os, "open", return_value=0),
             patch.object(os, "fdopen", side_effect=OSError("no stream")),
             patch.object(os, "close", side_effect=closed.append),
+            self.assertRaisesRegex(OSError, "no stream"),
         ):
-            with self.assertRaisesRegex(OSError, "no stream"):
-                common.atomic_write_private(self.state_root / "value.json", "{}\n")
+            common.atomic_write_private(self.state_root / "value.json", "{}\n")
         self.assertEqual(closed, [0])
 
     def test_secret_and_configuration_records_are_immutable(self):
@@ -330,9 +343,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             container_name="n",
         )
         for record, field in ((_secret(), "password"), (config, "database")):
-            with self.subTest(type=type(record).__name__):
-                with self.assertRaises(dataclasses.FrozenInstanceError):
-                    setattr(record, field, "changed")
+            with (
+                self.subTest(type=type(record).__name__),
+                self.assertRaises(dataclasses.FrozenInstanceError),
+            ):
+                setattr(record, field, "changed")
 
     def test_repository_root_is_the_checkout_that_holds_the_application(self):
         self.assertTrue(common.REPOSITORY_ROOT.samefile(REPO_ROOT))
@@ -346,9 +361,9 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
                 common, "require_private_file", side_effect=RuntimeError("not private")
             ) as check,
             patch.object(Path, "read_text") as read,
+            self.assertRaisesRegex(RuntimeError, "not private"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "not private"):
-                common.read_secret(path)
+            common.read_secret(path)
         check.assert_called_once_with(path)
         read.assert_not_called()
 
@@ -455,11 +470,13 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             "no marker": _secret(ownership_marker=""),
         }
         for label, secret in mismatches.items():
-            with self.subTest(label):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(
                     RuntimeError, "client credential does not match"
-                ):
-                    common.verify_secret_matches(secret, config, role="client")
+                ),
+            ):
+                common.verify_secret_matches(secret, config, role="client")
         with self.assertRaisesRegex(RuntimeError, "admin credential does not match"):
             common.verify_secret_matches(_secret(), config, role="admin")
 
@@ -477,9 +494,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             "a" * 129,
             "a\n",
         ):
-            with self.subTest(unsafe=unsafe):
-                with self.assertRaisesRegex(RuntimeError, "unsafe SQL identifier"):
-                    common.quote_identifier(unsafe)
+            with (
+                self.subTest(unsafe=unsafe),
+                self.assertRaisesRegex(RuntimeError, "unsafe SQL identifier"),
+            ):
+                common.quote_identifier(unsafe)
 
     def test_brace_escapes_closing_braces_and_rejects_null_bytes(self):
         self.assertEqual(common._brace("p}a;ss"), "{p}}a;ss}")
@@ -494,11 +513,13 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             self.assertEqual(common.config_value("OSTV_SQL_DATABASE"), "Db")
             load.reset_mock()
             for key in ("OSTV_SA_PASSWORD", "UNKNOWN_KEY", ""):
-                with self.subTest(key=key):
-                    with self.assertRaisesRegex(
+                with (
+                    self.subTest(key=key),
+                    self.assertRaisesRegex(
                         RuntimeError, "not available to shell callers"
-                    ):
-                        common.config_value(key)
+                    ),
+                ):
+                    common.config_value(key)
             load.assert_not_called()
         self.assertNotIn("OSTV_SA_PASSWORD", common.NON_SECRET_ENVIRONMENT_KEYS)
         self.assertEqual(
@@ -522,9 +543,11 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
             self.assertNotIn(SECRET_PASSWORD, out.getvalue() + err.getvalue())
         for argv in (["get"], ["validate", "OSTV_SQL_DATABASE"], ["unknown"]):
             with self.subTest(argv=argv):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    with self.assertRaises(SystemExit) as raised:
-                        common.main(argv)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    common.main(argv)
                 self.assertEqual(raised.exception.code, 2)
 
     def test_cli_validate_loads_the_configuration(self):
@@ -574,36 +597,44 @@ class SqlAdminPrivatePathCheckTests(unittest.TestCase):
 
     def test_every_other_file_mode_is_refused(self):
         for mode in (0o400, 0o440, 0o601, 0o640, 0o644, 0o666, 0o700, 0o000):
-            with self.subTest(mode=oct(mode)):
-                with self.scripted(_stat_result(stat.S_IFREG | mode)):
-                    with self.assertRaisesRegex(
-                        RuntimeError,
-                        "credential file permissions must be 0600: secret.json",
-                    ):
-                        common.require_private_file(self.file)
+            with (
+                self.subTest(mode=oct(mode)),
+                self.scripted(_stat_result(stat.S_IFREG | mode)),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    "credential file permissions must be 0600: secret.json",
+                ),
+            ):
+                common.require_private_file(self.file)
 
     def test_a_file_must_be_regular_and_owned_by_root(self):
-        with self.scripted(_stat_result(stat.S_IFDIR | 0o600)):
-            with self.assertRaisesRegex(RuntimeError, "must be 0600"):
-                common.require_private_file(self.file)
+        with (
+            self.scripted(_stat_result(stat.S_IFDIR | 0o600)),
+            self.assertRaisesRegex(RuntimeError, "must be 0600"),
+        ):
+            common.require_private_file(self.file)
         for uid in (1, 1000):
-            with self.subTest(uid=uid):
-                with self.scripted(_stat_result(stat.S_IFREG | 0o600, uid)):
-                    with self.assertRaisesRegex(
-                        RuntimeError,
-                        "credential file must be owned by root: secret.json",
-                    ):
-                        common.require_private_file(self.file)
+            with (
+                self.subTest(uid=uid),
+                self.scripted(_stat_result(stat.S_IFREG | 0o600, uid)),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    "credential file must be owned by root: secret.json",
+                ),
+            ):
+                common.require_private_file(self.file)
 
     def test_the_label_names_the_kind_of_file_in_every_message(self):
-        with self.scripted(_stat_result(stat.S_IFREG | 0o644)):
-            with self.assertRaisesRegex(RuntimeError, "The WireGuard key permissions"):
-                common.require_private_file(self.file, label="WireGuard key")
-        with self.scripted(_stat_result(stat.S_IFREG | 0o600, 5)):
-            with self.assertRaisesRegex(
-                RuntimeError, "The WireGuard key must be owned"
-            ):
-                common.require_private_file(self.file, label="WireGuard key")
+        with (
+            self.scripted(_stat_result(stat.S_IFREG | 0o644)),
+            self.assertRaisesRegex(RuntimeError, "The WireGuard key permissions"),
+        ):
+            common.require_private_file(self.file, label="WireGuard key")
+        with (
+            self.scripted(_stat_result(stat.S_IFREG | 0o600, 5)),
+            self.assertRaisesRegex(RuntimeError, "The WireGuard key must be owned"),
+        ):
+            common.require_private_file(self.file, label="WireGuard key")
         with self.assertRaisesRegex(RuntimeError, "Required WireGuard key is missing"):
             common.require_private_file(
                 self.state_root / "absent.json", label="WireGuard key"
@@ -636,22 +667,26 @@ class SqlAdminPrivatePathCheckTests(unittest.TestCase):
                 common.require_private_directory(self.directory, label="secrets")
             )
         for mode in (0o500, 0o600, 0o701, 0o750, 0o755, 0o777):
-            with self.subTest(mode=oct(mode)):
-                with self.scripted(_stat_result(stat.S_IFDIR | mode)):
-                    with self.assertRaisesRegex(
-                        RuntimeError, "The secrets permissions must be 0700: secrets"
-                    ):
-                        common.require_private_directory(
-                            self.directory, label="secrets"
-                        )
-        with self.scripted(_stat_result(stat.S_IFREG | 0o700)):
-            with self.assertRaisesRegex(RuntimeError, "must be 0700"):
-                common.require_private_directory(self.directory, label="secrets")
-        with self.scripted(_stat_result(stat.S_IFDIR | 0o700, 1000)):
-            with self.assertRaisesRegex(
-                RuntimeError, "The secrets must be owned by root: secrets"
+            with (
+                self.subTest(mode=oct(mode)),
+                self.scripted(_stat_result(stat.S_IFDIR | mode)),
+                self.assertRaisesRegex(
+                    RuntimeError, "The secrets permissions must be 0700: secrets"
+                ),
             ):
                 common.require_private_directory(self.directory, label="secrets")
+        with (
+            self.scripted(_stat_result(stat.S_IFREG | 0o700)),
+            self.assertRaisesRegex(RuntimeError, "must be 0700"),
+        ):
+            common.require_private_directory(self.directory, label="secrets")
+        with (
+            self.scripted(_stat_result(stat.S_IFDIR | 0o700, 1000)),
+            self.assertRaisesRegex(
+                RuntimeError, "The secrets must be owned by root: secrets"
+            ),
+        ):
+            common.require_private_directory(self.directory, label="secrets")
         with self.assertRaisesRegex(RuntimeError, "Required secrets is missing"):
             common.require_private_directory(
                 self.state_root / "absent", label="secrets"
@@ -661,21 +696,27 @@ class SqlAdminPrivatePathCheckTests(unittest.TestCase):
         with self.scripted(_stat_result(stat.S_IFDIR | 0o700)):
             self.assertIsNone(common._require_private_root())
         for mode in (0o500, 0o600, 0o750, 0o755):
-            with self.subTest(mode=oct(mode)):
-                with self.scripted(_stat_result(stat.S_IFDIR | mode)):
-                    with self.assertRaisesRegex(
-                        RuntimeError, "must be a mode-0700 directory"
-                    ):
-                        common._require_private_root()
-        with self.scripted(_stat_result(stat.S_IFREG | 0o700)):
-            with self.assertRaisesRegex(RuntimeError, "mode-0700 directory"):
+            with (
+                self.subTest(mode=oct(mode)),
+                self.scripted(_stat_result(stat.S_IFDIR | mode)),
+                self.assertRaisesRegex(RuntimeError, "must be a mode-0700 directory"),
+            ):
                 common._require_private_root()
-        with self.scripted(_stat_result(stat.S_IFDIR | 0o700, 1000)):
-            with self.assertRaisesRegex(RuntimeError, "must be owned by root"):
-                common._require_private_root()
-        with patch.object(Path, "is_symlink", return_value=True):
-            with self.assertRaisesRegex(RuntimeError, "must not be a symbolic link"):
-                common._require_private_root()
+        with (
+            self.scripted(_stat_result(stat.S_IFREG | 0o700)),
+            self.assertRaisesRegex(RuntimeError, "mode-0700 directory"),
+        ):
+            common._require_private_root()
+        with (
+            self.scripted(_stat_result(stat.S_IFDIR | 0o700, 1000)),
+            self.assertRaisesRegex(RuntimeError, "must be owned by root"),
+        ):
+            common._require_private_root()
+        with (
+            patch.object(Path, "is_symlink", return_value=True),
+            self.assertRaisesRegex(RuntimeError, "must not be a symbolic link"),
+        ):
+            common._require_private_root()
 
     def test_loading_the_environment_checks_the_root_and_the_file_before_reading(self):
         (self.state_root / ".env").write_text(
@@ -713,9 +754,9 @@ class SqlAdminPrivatePathCheckTests(unittest.TestCase):
                     patch.object(common, "require_private_file"),
                     patch.object(common, failing, side_effect=RuntimeError("refused")),
                     patch.object(common, "_read_env_file") as read,
+                    self.assertRaisesRegex(RuntimeError, "refused"),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, "refused"):
-                        common.load_environment()
+                    common.load_environment()
                 read.assert_not_called()
 
 
@@ -828,9 +869,11 @@ class SqlAdminConnectTests(unittest.TestCase):
 
     def test_connection_is_closed_when_the_block_fails(self):
         connection = self.patched_pyodbc()
-        with self.assertRaisesRegex(ValueError, "boom"):
-            with common.connect(_secret(), autocommit=False, app="Custom App"):
-                raise ValueError("boom")
+        with (
+            self.assertRaisesRegex(ValueError, "boom"),
+            common.connect(_secret(), autocommit=False, app="Custom App"),
+        ):
+            raise ValueError("boom")
         connection.close.assert_called_once_with()
         self.assertEqual(self.connect_mock.call_args.kwargs["autocommit"], False)
         self.assertIn("APP={Custom App};", self.connect_mock.call_args.args[0])
@@ -838,27 +881,31 @@ class SqlAdminConnectTests(unittest.TestCase):
     def test_unsafe_database_identifiers_never_reach_the_driver(self):
         self.patched_pyodbc()
         for database in ("x]; DROP DATABASE y;--", "", "1db"):
-            with self.subTest(database=database):
-                with self.assertRaisesRegex(
-                    RuntimeError, "unsafe SQL database identifier"
-                ):
-                    with common.connect(_secret(), database=database):
-                        self.fail("connection must not open")
+            with (
+                self.subTest(database=database),
+                self.assertRaisesRegex(RuntimeError, "unsafe SQL database identifier"),
+                common.connect(_secret(), database=database),
+            ):
+                self.fail("connection must not open")
         self.connect_mock.assert_not_called()
 
     def test_null_byte_in_a_credential_is_refused_without_echoing_it(self):
         self.patched_pyodbc()
-        with self.assertRaisesRegex(RuntimeError, "null byte") as raised:
-            with common.connect(_secret(password="bad\x00pass")):
-                self.fail("connection must not open")
+        with (
+            self.assertRaisesRegex(RuntimeError, "null byte") as raised,
+            common.connect(_secret(password="bad\x00pass")),
+        ):
+            self.fail("connection must not open")
         self.assertNotIn("bad", str(raised.exception))
         self.connect_mock.assert_not_called()
 
     def test_missing_odbc_driver_is_refused_before_connecting(self):
         self.patched_pyodbc(drivers=["Other Driver"])
-        with self.assertRaisesRegex(RuntimeError, "ODBC Driver 18"):
-            with common.connect(_secret()):
-                self.fail("connection must not open")
+        with (
+            self.assertRaisesRegex(RuntimeError, "ODBC Driver 18"),
+            common.connect(_secret()),
+        ):
+            self.fail("connection must not open")
         self.connect_mock.assert_not_called()
 
     def test_pooling_is_disabled_so_closed_contexts_close_the_session(self):

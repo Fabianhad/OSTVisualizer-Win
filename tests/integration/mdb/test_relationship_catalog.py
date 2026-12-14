@@ -1,10 +1,10 @@
 import unittest
+
 from ost_visualizer.infrastructure.mdb.components.constants import (
     LAYER_REFERENCE_TABLES,
     PAGE_DELETE_CHILD_TABLES,
 )
 from ost_visualizer.infrastructure.mdb.database_creator import (
-    DatabaseCreator,
     get_reference_schema_model,
 )
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS

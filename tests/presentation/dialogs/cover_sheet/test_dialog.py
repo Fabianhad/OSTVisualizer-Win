@@ -1,62 +1,37 @@
-from tests.presentation.dialogs.cover_sheet.path_support import (
-    CoverSheetDialog as _path_support_CoverSheetDialog,
-    _FakeIconProvider as _path_support__FakeIconProvider,
-    _FakeMouseEvent as _path_support__FakeMouseEvent,
-    _FakeWorkspaceStateModel as _path_support__FakeWorkspaceStateModel,
-    _ManualRunnablePool as _path_support__ManualRunnablePool,
-    _app as _path_support__app,
-    _child_labels as _path_support__child_labels,
-    _combo_editor as _path_support__combo_editor,
-    _cover_sheet_data as _path_support__cover_sheet_data,
-    _cover_sheet_data_with_pages as _path_support__cover_sheet_data_with_pages,
-    _first_page_update as _path_support__first_page_update,
-    _index_combo as _path_support__index_combo,
-    _path_buttons as _path_support__path_buttons,
-    _path_editor as _path_support__path_editor,
-    _select_combo as _path_support__select_combo,
-    _top_level_labels as _path_support__top_level_labels,
-)
-from tests.helpers.workspace_state import (
-    make_workspace_state_model,
-    with_workspace_state,
-)
-from shiboken6 import delete
+import datetime
+import json
+import os
+import tempfile
+import threading
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from typing import ClassVar
+from unittest import mock
+from unittest.mock import Mock, patch
+
 from PySide6 import QtCore, QtGui, QtWidgets
-from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
-from ost_visualizer.presentation.dtos.picker_dialog_result_dto import PickerDialogResult
-from ost_visualizer.presentation.dialogs.cover_sheet.pdf_metadata_loader import (
-    PdfMetadataSnapshot,
-)
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
-from ost_visualizer.domain.entities.workspace_state import (
-    HeaderLayoutState,
-    WorkspaceState,
-)
-from ost_visualizer.domain.entities.employee import Employee
+from shiboken6 import delete
+
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
     CoverSheetFolder,
     CoverSheetPage,
     JobStatus,
 )
-from unittest import mock
-from pathlib import Path
-from copy import deepcopy
-import datetime
-import json
-from ost_visualizer.presentation.utils.theme import get_app_error_text_color
-import unittest
-import time
-import threading
-import tempfile
-import os
-from unittest.mock import Mock, patch
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee, PayClass
+from ost_visualizer.domain.entities.workspace_state import (
+    HeaderLayoutState,
+    WorkspaceState,
+)
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from PySide6 import QtWidgets
-from tests.helpers.workspace_state import make_workspace_state_model
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.pdf_metadata_loader import (
+    PdfMetadataSnapshot,
+)
+from ost_visualizer.presentation.dtos.picker_dialog_result_dto import PickerDialogResult
+from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 from ost_visualizer.presentation.texts import (
     COVER_SHEET_DIALOG_LABEL_COPY_OF,
     COVER_SHEET_DIALOG_LABEL_INCHES,
@@ -66,9 +41,31 @@ from ost_visualizer.presentation.texts import (
     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
     UTILS_DIALOG_BUTTON_NEW,
 )
-from tests.helpers.raised import Raised
+from ost_visualizer.presentation.utils.theme import get_app_error_text_color
 from ost_visualizer.shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+)
+from tests.helpers.raised import Raised
+from tests.helpers.workspace_state import (
+    make_workspace_state_model,
+)
+from tests.presentation.dialogs.cover_sheet.path_support import (
+    CoverSheetDialog as _path_support_CoverSheetDialog,
+    _app as _path_support__app,
+    _child_labels as _path_support__child_labels,
+    _combo_editor as _path_support__combo_editor,
+    _cover_sheet_data as _path_support__cover_sheet_data,
+    _cover_sheet_data_with_pages as _path_support__cover_sheet_data_with_pages,
+    _FakeIconProvider as _path_support__FakeIconProvider,
+    _FakeMouseEvent as _path_support__FakeMouseEvent,
+    _FakeWorkspaceStateModel as _path_support__FakeWorkspaceStateModel,
+    _first_page_update as _path_support__first_page_update,
+    _index_combo as _path_support__index_combo,
+    _ManualRunnablePool as _path_support__ManualRunnablePool,
+    _path_buttons as _path_support__path_buttons,
+    _path_editor as _path_support__path_editor,
+    _select_combo as _path_support__select_combo,
+    _top_level_labels as _path_support__top_level_labels,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -155,7 +152,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             )
             try:
                 item = dialog.plan_tree.topLevelItem(0)
-                combo = _path_support__select_combo(dialog, item, 6, 2)
+                _path_support__select_combo(dialog, item, 6, 2)
                 QtWidgets.QApplication.processEvents()
                 page = _path_support__first_page_update(dialog)
                 self.assertEqual(page["index"], 3)
@@ -181,11 +178,13 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                     page_index=1,
                     multi_page_count=2,
                 ),
-                pdf_page_sizes_fn=lambda path: calls.append(path)
-                or [
-                    (24.0, 36.0, "Cover"),
-                    (30.0, 42.0, "Plan"),
-                ],
+                pdf_page_sizes_fn=lambda path: (
+                    calls.append(path)
+                    or [
+                        (24.0, 36.0, "Cover"),
+                        (30.0, 42.0, "Plan"),
+                    ]
+                ),
                 pdf_metadata_pool=pool,
                 workspace_state_model=workspace,
             )
@@ -490,8 +489,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda path: calls.append(path)
-                or [(42.0, 30.0, "One"), (42.0, 30.0, "Two")],
+                pdf_page_sizes_fn=lambda path: (
+                    calls.append(path) or [(42.0, 30.0, "One"), (42.0, 30.0, "Two")]
+                ),
                 pdf_metadata_pool=pool,
             )
             try:
@@ -615,8 +615,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 data,
-                pdf_page_sizes_fn=lambda path: calls.append(path)
-                or [(42.0, 30.0, "Current")],
+                pdf_page_sizes_fn=lambda path: (
+                    calls.append(path) or [(42.0, 30.0, "Current")]
+                ),
                 pdf_metadata_pool=pool,
             )
             try:
@@ -661,8 +662,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 _path_support__FakeIconProvider(),
                 None,
                 _path_support__cover_sheet_data(image_path=pdf_path),
-                pdf_page_sizes_fn=lambda path: calls.append(path)
-                or [(42.0, 30.0, "Current")],
+                pdf_page_sizes_fn=lambda path: (
+                    calls.append(path) or [(42.0, 30.0, "Current")]
+                ),
                 pdf_metadata_pool=pool,
             )
             try:
@@ -1977,7 +1979,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                     )
                     saves, reloads, errors = [], [], []
 
-                    def save(changes):
+                    def save(
+                        changes, *, authoritative=authoritative, kind=kind, saves=saves
+                    ):
                         saves.append(changes)
                         authoritative[:] = [
                             row
@@ -1999,13 +2003,18 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                         data,
                         save_employees_fn=save,
                         save_job_statuses_fn=save,
-                        reload_employees_fn=lambda: reloads.append(kind)
-                        or (list(authoritative), data.pay_classes),
-                        reload_job_statuses_fn=lambda: reloads.append(kind)
-                        or list(authoritative),
+                        reload_employees_fn=lambda *, authoritative=authoritative, data=data, kind=kind, reloads=reloads: (
+                            reloads.append(kind)
+                            or (list(authoritative), data.pay_classes)
+                        ),
+                        reload_job_statuses_fn=lambda *, authoritative=authoritative, kind=kind, reloads=reloads: (
+                            reloads.append(kind) or list(authoritative)
+                        ),
                     )
 
-                    def edit_nested():
+                    def edit_nested(
+                        *, dialog=dialog, errors=errors, kind=kind, operation=operation
+                    ):
                         child = dialog._active_sub_dialog
                         try:
                             if operation == "rename":
@@ -2082,7 +2091,9 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                         expected_label = (
                             "Renamed"
                             if operation == "rename"
-                            else "Same" if expected_uid else ""
+                            else "Same"
+                            if expected_uid
+                            else ""
                         )
                         self.assertEqual(combo.currentData() or "", expected_uid)
                         self.assertEqual(combo.currentText(), expected_label)
@@ -2129,14 +2140,17 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                         _path_support__FakeIconProvider(),
                         None,
                         data,
-                        reload_employees_fn=lambda: reloads.append("employee")
-                        or (list(data.employees), data.pay_classes),
-                        reload_job_statuses_fn=lambda: reloads.append("job_status")
-                        or list(data.job_statuses),
+                        reload_employees_fn=lambda *, data=data, reloads=reloads: (
+                            reloads.append("employee")
+                            or (list(data.employees), data.pay_classes)
+                        ),
+                        reload_job_statuses_fn=lambda *, data=data, reloads=reloads: (
+                            reloads.append("job_status") or list(data.job_statuses)
+                        ),
                     )
                     errors = []
 
-                    def cancel_nested():
+                    def cancel_nested(*, dialog=dialog, errors=errors):
                         child = dialog._active_sub_dialog
                         try:
                             child.tree.setCurrentItem(child.tree.topLevelItem(0))
@@ -2823,7 +2837,9 @@ class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
     def _names(dialog):
         return [page["name"] for page in dialog.get_updates()["pages"]]
 
-    LABELLED = [("C:/Plans/A102.pdf", [(42.0, 30.0, "S-1"), (42.0, 30.0, "S-2")])]
+    LABELLED: ClassVar[list] = [
+        ("C:/Plans/A102.pdf", [(42.0, 30.0, "S-1"), (42.0, 30.0, "S-2")])
+    ]
 
     def test_the_default_keeps_the_extracted_page_names(self):
         dialog = self._dialog()
@@ -2833,7 +2849,7 @@ class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
     def test_file_name_mode_names_pages_after_the_file(self):
         dialog = self._dialog(["file_name"])
         dialog._populate_imported_pages(
-            self.LABELLED + [("C:/Plans/B.png", [(42.0, 30.0, "")])]
+            [*self.LABELLED, ("C:/Plans/B.png", [(42.0, 30.0, "")])]
         )
         self.assertEqual(self._names(dialog)[-3:], ["A102 (1)", "A102 (2)", "B"])
 
@@ -3109,7 +3125,7 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=lambda: [],
+            reload_bid_areas_fn=list,
             save_bid_areas_fn=lambda _changes: {},
             get_used_area_uids_fn=lambda: set(),
             refresh_fn=lambda: refresh_calls.append("refresh") or True,
@@ -3186,7 +3202,7 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=lambda: [],
+            reload_bid_areas_fn=list,
             save_bid_areas_async_fn=lambda _changes, _completed: True,
             get_used_area_uids_fn=lambda: set(),
             refresh_fn=lambda: refresh_calls.append("refresh") or True,
@@ -3239,8 +3255,10 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
                 [
                     (
                         COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE,
-                        "The bid areas could not be loaded. Close and reopen the "
-                        "database, then try again.",
+                        (
+                            "The bid areas could not be loaded. Close and reopen the "
+                            "database, then try again."
+                        ),
                     )
                 ],
             )
@@ -3259,7 +3277,7 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             _path_support__cover_sheet_data(),
-            reload_bid_areas_fn=lambda: [],
+            reload_bid_areas_fn=list,
             save_bid_areas_fn=lambda _changes: {},
             refresh_fn=lambda: refresh_calls.append("refresh") or refresh_result,
         )
@@ -3271,8 +3289,8 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
                 mock.patch.object(
                     module,
                     "show_warning",
-                    side_effect=lambda _parent, title, message, *_details, **_options: warnings.append(
-                        (title, message)
+                    side_effect=lambda _parent, title, message, *_details, **_options: (
+                        warnings.append((title, message))
                     ),
                 ),
             ):
@@ -3299,8 +3317,10 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             [
                 (
                     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
-                    "The bid area changes were saved, but the area list could not be "
-                    "refreshed. Reopen the database to see the latest bid areas.",
+                    (
+                        "The bid area changes were saved, but the area list could not be "
+                        "refreshed. Reopen the database to see the latest bid areas."
+                    ),
                 )
             ],
         )
@@ -3427,8 +3447,9 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
             _path_support__FakeIconProvider(),
             None,
             data,
-            reload_employees_fn=lambda: reloads.append(True)
-            or (list(data.employees), data.pay_classes),
+            reload_employees_fn=lambda: (
+                reloads.append(True) or (list(data.employees), data.pay_classes)
+            ),
         )
         from ost_visualizer.presentation.dialogs.cover_sheet import dialog as module
 
@@ -4021,8 +4042,10 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
                 self.assertEqual(
                     logs.output,
                     [
-                        f"WARNING:{self.PROBE_LOGGER}:Cannot access {self.SHARE_PDF} "
-                        f"(WinError {winerror}): Cannot access the file: {reason}"
+                        (
+                            f"WARNING:{self.PROBE_LOGGER}:Cannot access {self.SHARE_PDF} "
+                            f"(WinError {winerror}): Cannot access the file: {reason}"
+                        )
                     ],
                 )
 

@@ -1,8 +1,12 @@
+import contextlib
 import logging
 import os
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QObject, QThread, Signal
+
 from ..config import RELAXED_MARGINS, RELAXED_SPACING
 from ..texts import (
     PROGRESS_DIALOG_LABEL_PROCESSING,
@@ -34,7 +38,7 @@ class _WorkerThread(QThread):
         self._fn = fn
 
     def run(self) -> None:
-        error: Optional[Exception] = None
+        error: Exception | None = None
         try:
             result = self._fn()
         except Exception as exc:
@@ -119,17 +123,17 @@ class ProgressDialog(QtWidgets.QDialog):
         self,
         filename: str,
         task_fn: Callable[[], Any],
-        parent: Optional[QtWidgets.QWidget] = None,
-        reporter: Optional[ProgressReporter] = None,
+        parent: QtWidgets.QWidget | None = None,
+        reporter: ProgressReporter | None = None,
         label_text: str = PROGRESS_DIALOG_LABEL_PROCESSING,
     ) -> None:
         super().__init__(parent)
         self._task_fn = task_fn
-        self._thread: Optional[_WorkerThread] = None
+        self._thread: _WorkerThread | None = None
         self._reporter = reporter
         self._label_text = label_text
         self._result: Any = None
-        self._error: Optional[Exception] = None
+        self._error: Exception | None = None
         self._cleaned_up = False
         self._cleanup_complete = False
         self._started = False
@@ -187,7 +191,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self._label.setText(self._label_text.format(name=description))
         self._apply_fixed_size()
 
-    def _on_finished(self, result: Any, error: Optional[Exception]) -> None:
+    def _on_finished(self, result: Any, error: Exception | None) -> None:
         if self._cleaned_up:
             return
         self._result = result
@@ -210,7 +214,7 @@ class ProgressDialog(QtWidgets.QDialog):
         return self._result
 
     @property
-    def error(self) -> Optional[Exception]:
+    def error(self) -> Exception | None:
         return self._error
 
     def cleanup(self) -> None:
@@ -223,15 +227,11 @@ class ProgressDialog(QtWidgets.QDialog):
                 logger.warning("Progress worker did not stop during dialog cleanup")
                 return
         if self._thread:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError, SystemError):
                 self._thread.finished.disconnect(self._finish_if_ready)
-            except (TypeError, RuntimeError, SystemError):
-                pass
         if self._reporter:
-            try:
+            with contextlib.suppress(TypeError, RuntimeError, SystemError):
                 self._reporter.progress.disconnect(self._on_progress)
-            except (TypeError, RuntimeError, SystemError):
-                pass
         if isinstance(self._progress, _CenteredBusyProgressBar):
             self._progress.stop_animation()
         self._task_fn = None

@@ -1,47 +1,16 @@
-import logging
+import contextlib
 import sqlite3
 import unittest
-from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
+
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     DuplicateBidOwnedUidError,
 )
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from tests.helpers import skips
 from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
     _SqliteDuplicateOps,
     _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
 )
-from tests.helpers import skips
+from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
 
 
 class ProjectOperationsPersistenceTests(unittest.TestCase):
@@ -268,10 +237,8 @@ def _project_db(
         "INSERT INTO Bids (UID) VALUES (11)",
         *extra,
     ):
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             conn.execute(statement)
-        except sqlite3.OperationalError:
-            pass
     return conn
 
 
@@ -446,7 +413,7 @@ class ProjectOperationContractTests(unittest.TestCase):
                 with self.assertLogs("test", "ERROR"):
                     result = call(RealContractOps(conn))
                 self.assertIs(result, expected)
-                with self.assertRaises(Exception):
+                with self.assertRaises(RuntimeError):
                     call(_StrictPolicyOps(conn))
 
     def test_a_missing_destination_project_blocks_the_move(self):
@@ -673,6 +640,7 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
     def _exercise_real_access():
         import tempfile
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
@@ -816,8 +784,10 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
                     path,
                     [
                         (
-                            "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID], "
-                            "[OrigBidProjectUID]) VALUES (?, 'multi', ?, ?)",
+                            (
+                                "INSERT INTO [Bids] ([UID], [JobName], [BidProjectUID], "
+                                "[OrigBidProjectUID]) VALUES (?, 'multi', ?, ?)"
+                            ),
                             uid,
                             project,
                             orig,
@@ -904,7 +874,7 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
     def test_project_writes_scope_their_rows_and_roll_back_on_real_access(self):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -918,6 +888,7 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

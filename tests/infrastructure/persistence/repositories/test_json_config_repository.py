@@ -3,16 +3,16 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from PySide6 import QtGui, QtWidgets
+
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.infrastructure.persistence.repositories.json_config_repository import (
     JsonConfigRepository,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
-    apply_config_owned_annotation_defaults,
-    build_placed_annotation_spec,
     set_annotation_styles_by_tool,
 )
-from PySide6 import QtCore, QtGui, QtWidgets
 
 
 class ConfigRepositoryFontColorTests(unittest.TestCase):

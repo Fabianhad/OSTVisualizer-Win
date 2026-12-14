@@ -1,112 +1,24 @@
 import contextlib
 import json
-import logging
 import os
-import unittest
 import uuid
-from dataclasses import replace
-from pathlib import Path
-from tests.paths import REPO_ROOT
-from types import SimpleNamespace
-from unittest.mock import patch
-import pyodbc
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.dtos.collaboration_dtos import (
-    ChangeOperation,
     CollaborationMutationType,
-    ConcurrencyToken,
-)
-from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationRequest as _DatabaseMutationRequest,
 )
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    ExpectedResourceVersion,
-    MutationOutcomeStatus,
-    ResourceRef,
-    SynchronizationConflictKind,
-)
-from ost_visualizer.application.dtos.create_condition_spec_dto import (
-    CreateConditionSpec,
-)
-from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
-    InsertAnnotationSpec,
-)
-from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.application.services.database_session_registry import (
-    DatabaseSessionRegistry,
-)
-from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-    credential_target_for,
-)
-from ost_visualizer.domain.entities.file_state import FileEntry
-from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
 from ost_visualizer.infrastructure.database.connection_wrapper import ConnectionWrapper
-from ost_visualizer.infrastructure.database.descriptor_registry import (
-    DatabaseDescriptorRegistry,
-)
-from ost_visualizer.infrastructure.database.reader_router import DatabaseProjectReader
-from ost_visualizer.infrastructure.database.settings_cardinality import (
-    GlobalSettingsCardinalityError,
-)
-from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    ACCESS_BULK_CHUNK_SIZE,
-)
-from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
-from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
-from ost_visualizer.infrastructure.providers import RepositoryProvider
 from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
     SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
 )
-from ost_visualizer.infrastructure.sql.connection_manager import (
-    SqlConnectionLease,
-    SqlConnectionManager,
-    SqlConnectionRequest,
-)
-from ost_visualizer.infrastructure.sql.database_creator import (
-    SqlDatabaseCreator,
-    _add_exception_note,
-)
-from ost_visualizer.infrastructure.sql.errors import (
-    SqlErrorCode,
-    SqlErrorDetails,
-    SqlInfrastructureError,
-)
-from ost_visualizer.infrastructure.sql.permissions import SqlDatabasePermissionProbe
-from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import (
-    SqlSchemaInspector,
     SqlSchemaInventory,
-)
-from ost_visualizer.infrastructure.sql.schema_validator import (
-    SqlSchemaValidationReport,
-    SqlSchemaValidator,
-)
-from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
-from ost_visualizer.infrastructure.sql.writer import (
-    SqlProjectWriter,
-    _OptimisticConflict,
-    _RecordedMutation,
-    _SqlMutationState,
-)
-from ost_visualizer.presentation.dialogs.sql_connection_dialog import (
-    SqlConnectionDialog,
 )
 from ost_visualizer.presentation.handlers.file_operation_handler import (
     FileOperationHandler,
 )
-from PySide6 import QtWidgets
 from tests.helpers.workspace_state import with_workspace_state
 
 FileOperationHandler = with_workspace_state(FileOperationHandler)
@@ -236,9 +148,8 @@ class _InspectionCursor:
     def execute(self, sql, *_params):
         self._last_sql = sql
         self.executed.append(sql)
-        if "SELECT s.name, t.name, i.name" in sql:
-            if "FROM sys.indexes i" not in sql:
-                raise AssertionError("index inventory query has no FROM sys.indexes")
+        if "SELECT s.name, t.name, i.name" in sql and "FROM sys.indexes i" not in sql:
+            raise AssertionError("index inventory query has no FROM sys.indexes")
         return self
 
     def __enter__(self):

@@ -1,7 +1,9 @@
 import base64
-from typing import List, Sequence
+from collections.abc import Sequence
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPolygonF
+
 from ...application.dtos.ai_takeoff_dtos import (
     COORDINATE_SPACE_KEY,
     render_3d_coordinate_space,
@@ -16,12 +18,15 @@ _HIGH_COLOR = (240, 120, 40)
 def _color(z: float, z_min: float, z_max: float) -> QColor:
     t = 0.0 if z_max <= z_min else (z - z_min) / (z_max - z_min)
     return QColor(
-        *(round(low + (high - low) * t) for low, high in zip(_LOW_COLOR, _HIGH_COLOR))
+        *(
+            round(low + (high - low) * t)
+            for low, high in zip(_LOW_COLOR, _HIGH_COLOR, strict=False)
+        )
     )
 
 
 def render_top_view(meshes: Sequence) -> dict:
-    triangles: List[tuple] = []
+    triangles: list[tuple] = []
     used = 0
     for mesh in meshes:
         if not mesh:

@@ -1,6 +1,17 @@
+import os
+import tempfile
+import threading
+import unittest
 from collections import OrderedDict
+from pathlib import Path
 from unittest.mock import patch
+
 from PySide6.QtGui import QImage
+
+from ost_visualizer.application.render_quality import (
+    CONSTRAINED_RENDER_SCALE_FLOOR,
+    INTERACTIVE_PDF_RENDER_SCALE,
+)
 from ost_visualizer.presentation.visualization.pdf import (
     page_cache as page_cache_module,
 )
@@ -8,22 +19,15 @@ from ost_visualizer.presentation.visualization.pdf.page_cache import (
     PageCache,
     scoped_pdf_render_cancellation_token,
 )
-from ost_visualizer.application.render_quality import (
-    CONSTRAINED_RENDER_SCALE_FLOOR,
-    INTERACTIVE_PDF_RENDER_SCALE,
-)
-import unittest
-import threading
-import tempfile
-import os
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import functools
+
 from PySide6 import QtGui
+
 from ost_visualizer.presentation.visualization.utils.source_signature import (
     invalidate_source_files,
 )
-import functools
 
 
 def _fail_instead_of_hanging(seconds=20.0):
@@ -209,8 +213,8 @@ class PageCacheLifecycleTests(unittest.TestCase):
             int(3024.0 * scale + 0.999999) * int(2160.0 * scale + 0.999999),
             PageCache.BASE_RASTER_MAX_PIXELS,
         )
-        # The 20M-pixel base raster cap binds before the byte cap:
-        # floor(sqrt(20_000_000 / (3024 * 2160)) * 1000) / 1000.
+        # The 20M-pixel base raster cap binds before the byte cap: the scale is the
+        # square root of 20,000,000 / (3024 * 2160), floored to three decimals.
         self.assertEqual(scale, 1.749)
 
     def test_cacheable_render_scale_without_pixel_cap_is_limited_by_image_bytes(self):
@@ -372,8 +376,8 @@ class PageCacheLifecycleTests(unittest.TestCase):
         renderer = _RecordingPageRenderer()
         cache = PageCache()
         cache._get_renderer = lambda: renderer
-        cache._image_size_bytes = (
-            lambda _image: PageCache.REPRESENTATIVE_PLAN_SHEET_BYTES
+        cache._image_size_bytes = lambda _image: (
+            PageCache.REPRESENTATIVE_PLAN_SHEET_BYTES
         )
         for index in range(PageCache.MAX_ENTRIES):
             cache.get_page(f"page-{index}.pdf", 0, 2.0, 0)
@@ -667,9 +671,11 @@ class PageCacheLifecycleTests(unittest.TestCase):
                 worker.start()
                 worker.join(timeout=2.0)
             cache.get_page("outer.pdf", 0, 1.0, 0)
-            with self.assertRaisesRegex(RuntimeError, "scope failure"):
-                with scoped_pdf_render_cancellation_token(inner):
-                    raise RuntimeError("scope failure")
+            with (
+                self.assertRaisesRegex(RuntimeError, "scope failure"),
+                scoped_pdf_render_cancellation_token(inner),
+            ):
+                raise RuntimeError("scope failure")
             cache.get_page("after-error.pdf", 0, 1.0, 0)
         cache.get_page("unscoped.pdf", 0, 1.0, 0)
         self.assertEqual(
@@ -804,7 +810,6 @@ class PageCacheLifecycleTests(unittest.TestCase):
                 self, file_path, page_index, scale, rotation, native_cancel_token=None
             ):
                 self.calls += 1
-                return None
 
         renderer = NullRenderer()
         cache = PageCache()
@@ -949,8 +954,10 @@ class PageCacheEvictionTests(unittest.TestCase):
             target=lambda: results.append(
                 cache.get_composite(
                     ("c",),
-                    lambda: renders.append(1)
-                    or (QImage(4, 4, QImage.Format.Format_ARGB32), True),
+                    lambda: (
+                        renders.append(1)
+                        or (QImage(4, 4, QImage.Format.Format_ARGB32), True)
+                    ),
                     is_current=lambda: True,
                 )
             ),
@@ -968,7 +975,7 @@ class PageCacheEvictionTests(unittest.TestCase):
 
     def test_a_composite_request_that_may_not_wait_renders_for_itself(self):
         cache = PageCache()
-        owner, release, owned = self.start_composite_owner(cache)
+        owner, release, _owned = self.start_composite_owner(cache)
         own = QImage(4, 4, QImage.Format.Format_ARGB32)
         result = cache.get_composite(
             ("c",),
@@ -991,17 +998,21 @@ class PageCacheEvictionTests(unittest.TestCase):
                 polled = threading.Event()
                 results = []
 
-                def is_current():
+                def is_current(*, polled=polled, state=state):
                     polled.set()
                     return state["current"]
 
                 waiter = threading.Thread(
-                    target=lambda: results.append(
-                        cache.get_composite(
-                            ("c",),
-                            lambda: (None, False),
-                            cancelled_check=lambda: state["cancelled"],
-                            is_current=is_current,
+                    target=lambda *, cache=cache, results=results, state=state: (
+                        results.append(
+                            cache.get_composite(
+                                ("c",),
+                                lambda: (None, False),
+                                cancelled_check=lambda *, state=state: state[
+                                    "cancelled"
+                                ],
+                                is_current=is_current,
+                            )
                         )
                     ),
                     daemon=True,
@@ -1040,15 +1051,17 @@ class PageCacheEvictionTests(unittest.TestCase):
         self.assertEqual(PageCache._image_size_bytes(image), size)
 
     def test_prefetch_admission_uses_the_matching_single_image_limit(self):
-        with patch.object(page_cache_module, "_PAGE_CACHE_MAX_SINGLE_IMAGE_BYTES", 400):
-            with patch.object(
+        with (
+            patch.object(page_cache_module, "_PAGE_CACHE_MAX_SINGLE_IMAGE_BYTES", 400),
+            patch.object(
                 page_cache_module, "_TINTED_CACHE_MAX_SINGLE_IMAGE_BYTES", 399
-            ):
-                cache = PageCache()
-                self.assertTrue(cache.can_accept_prefetch_render(10.0, 10.0, 1.0))
-                self.assertFalse(
-                    cache.can_accept_prefetch_render(10.0, 10.0, 1.0, tinted=True)
-                )
+            ),
+        ):
+            cache = PageCache()
+            self.assertTrue(cache.can_accept_prefetch_render(10.0, 10.0, 1.0))
+            self.assertFalse(
+                cache.can_accept_prefetch_render(10.0, 10.0, 1.0, tinted=True)
+            )
         with patch.object(page_cache_module, "_PAGE_CACHE_MAX_SINGLE_IMAGE_BYTES", 399):
             self.assertFalse(PageCache().can_accept_prefetch_render(10.0, 10.0, 1.0))
 
@@ -1058,11 +1071,13 @@ class PageCacheEvictionTests(unittest.TestCase):
         cache = PageCache()
         cache._cache["held"] = cached
         for budget, expected in ((2 * size - 1, False), (2 * size, True)):
-            with self.subTest(budget=budget):
-                with patch.object(page_cache_module, "_PAGE_CACHE_MAX_BYTES", budget):
-                    self.assertEqual(
-                        cache.can_accept_prefetch_render(16.0, 16.0, 1.0), expected
-                    )
+            with (
+                self.subTest(budget=budget),
+                patch.object(page_cache_module, "_PAGE_CACHE_MAX_BYTES", budget),
+            ):
+                self.assertEqual(
+                    cache.can_accept_prefetch_render(16.0, 16.0, 1.0), expected
+                )
 
     def test_clear_also_drops_the_cached_page_counts(self):
         renderer = _FakeRenderer()
@@ -1388,7 +1403,7 @@ class PageCacheConcurrencyTests(unittest.TestCase):
                 cache = PageCache()
                 state = {"cancelled": False, "current": True}
 
-                def render():
+                def render(*, reason=reason, state=state):
                     if reason == "cancelled":
                         state["cancelled"] = True
                     else:
@@ -1398,8 +1413,8 @@ class PageCacheConcurrencyTests(unittest.TestCase):
                 result = cache.get_composite(
                     ("c",),
                     render,
-                    cancelled_check=lambda: state["cancelled"],
-                    is_current=lambda: state["current"],
+                    cancelled_check=lambda *, state=state: state["cancelled"],
+                    is_current=lambda *, state=state: state["current"],
                 )
                 self.assertIsNone(result)
                 self.assertEqual(len(cache._composite_cache), 0)

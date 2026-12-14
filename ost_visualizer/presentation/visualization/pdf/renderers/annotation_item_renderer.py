@@ -1,5 +1,6 @@
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsTextItem,
 )
+
 from .....application.dtos.hotlink_dto import HotlinkDto
 from .....application.interfaces.i_coordinate_transformer import ICoordinateTransformer
 from .....domain.entities.annotation import (
@@ -54,15 +56,15 @@ from .annotation_renderer import (
     create_cloud_path_points,
 )
 
-AnnotationItemResult = Tuple[QGraphicsItem, Optional[HotlinkDto]]
-AnnotationItemsResult = Tuple[
-    "List[AnnotationItemResult]", "Dict[str, List[QGraphicsItem]]"
+AnnotationItemResult = tuple[QGraphicsItem, HotlinkDto | None]
+AnnotationItemsResult = tuple[
+    "list[AnnotationItemResult]", "dict[str, list[QGraphicsItem]]"
 ]
 DIMENSION_FONT_SIZE_ADJUSTMENT = 0.75
 NAMED_VIEW_FONT_SIZE_ADJUSTMENT = 0.75
 
 
-def build_highlight_path(points: List[Tuple[float, float]]) -> QPainterPath:
+def build_highlight_path(points: list[tuple[float, float]]) -> QPainterPath:
     path = QPainterPath()
     for top_left, top_right, bottom_left, bottom_right in canonical_highlight_quads(
         points
@@ -96,7 +98,7 @@ def create_named_view_label_font(coord_system) -> QFont:
     return font
 
 
-def build_dimension_path(dimension: Dict, coord_system) -> QPainterPath:
+def build_dimension_path(dimension: dict, coord_system) -> QPainterPath:
     x1 = dimension["x1"]
     y1 = dimension["y1"]
     x2 = dimension["x2"]
@@ -113,7 +115,7 @@ def build_dimension_path(dimension: Dict, coord_system) -> QPainterPath:
 
 def update_dimension_text_item(
     text_item: QGraphicsTextItem,
-    dimension: Dict,
+    dimension: dict,
     color: str,
     coord_system,
     font_size_adjustment: float,
@@ -163,11 +165,11 @@ def update_dimension_text_item(
 
 
 def create_dimension_text_item(
-    dimension: Dict,
+    dimension: dict,
     color: str,
     coord_system,
     font_size_adjustment: float,
-) -> Optional[QGraphicsTextItem]:
+) -> QGraphicsTextItem | None:
     text_item = QGraphicsTextItem()
     if not update_dimension_text_item(
         text_item, dimension, color, coord_system, font_size_adjustment
@@ -186,19 +188,19 @@ class AnnotationItemRenderer:
     def coordinate_system(self) -> ICoordinateTransformer:
         return self._cs
 
-    def set_page_info(self, page_info: Dict[str, Any]) -> None:
+    def set_page_info(self, page_info: dict[str, Any]) -> None:
         self._cs.update_page_info(page_info)
 
     def create_all_annotation_items(
         self,
-        annotations: List[Tuple[str, BidAnnotation]],
-        page_info: Optional[Dict[str, Any]] = None,
-        bid_page_uid: Optional[str] = None,
+        annotations: list[tuple[str, BidAnnotation]],
+        page_info: dict[str, Any] | None = None,
+        bid_page_uid: str | None = None,
     ) -> AnnotationItemsResult:
         if page_info:
             self.set_page_info(page_info)
-        results: List[AnnotationItemResult] = []
-        uid_to_items: Dict[str, List[QGraphicsItem]] = {}
+        results: list[AnnotationItemResult] = []
+        uid_to_items: dict[str, list[QGraphicsItem]] = {}
         for key, annotation in annotations:
             geom = calculate_annotation_geometry(
                 annotation, self._cs.transform_vertices_to_2d
@@ -213,44 +215,44 @@ class AnnotationItemRenderer:
         return results, uid_to_items
 
     def _create_items_from_geometry(
-        self, geom: Dict, bid_page_uid: Optional[str]
-    ) -> List[AnnotationItemResult]:
+        self, geom: dict, bid_page_uid: str | None
+    ) -> list[AnnotationItemResult]:
         anno_type = geom["type"]
         color = geom["color"]
         width = geom["width"]
         if anno_type == ANNOTATION_TYPE_TEXT and "text" in geom:
             return self._render_text(geom["text"], color)
-        elif (
+        if (
             anno_type
             in (ANNOTATION_TYPE_CLOUD, ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_INK)
             and "points" in geom
         ):
             return self._render_path(anno_type, geom["points"], color, width)
-        elif anno_type == ANNOTATION_TYPE_OVAL and "oval" in geom:
+        if anno_type == ANNOTATION_TYPE_OVAL and "oval" in geom:
             return self._render_oval(geom["oval"], color, width)
-        elif anno_type == ANNOTATION_TYPE_HIGHLIGHT and "highlight" in geom:
+        if anno_type == ANNOTATION_TYPE_HIGHLIGHT and "highlight" in geom:
             return self._render_highlight(geom["highlight"]["points"], color)
-        elif anno_type == ANNOTATION_TYPE_RECT and "shape" in geom:
+        if anno_type == ANNOTATION_TYPE_RECT and "shape" in geom:
             return self._render_rotated_shape(anno_type, geom["shape"], color, width)
-        elif (
+        if (
             anno_type in (ANNOTATION_TYPE_OVAL, ANNOTATION_TYPE_RECT)
             and "bounds" in geom
         ):
             return self._render_shape(anno_type, geom["bounds"], color, width)
-        elif (
+        if (
             anno_type in (ANNOTATION_TYPE_LINE, ANNOTATION_TYPE_ARROW)
             and "line" in geom
         ):
             return self._render_line(anno_type, geom["line"], color, width)
-        elif anno_type == ANNOTATION_TYPE_DIMENSION and "dimension" in geom:
+        if anno_type == ANNOTATION_TYPE_DIMENSION and "dimension" in geom:
             return self._render_dimension(geom["dimension"], color, width)
-        elif anno_type == ANNOTATION_TYPE_NAMED_VIEW and "namedview" in geom:
+        if anno_type == ANNOTATION_TYPE_NAMED_VIEW and "namedview" in geom:
             return self._render_namedview(geom["namedview"])
-        elif anno_type == ANNOTATION_TYPE_HOTLINK and "hotlink" in geom:
+        if anno_type == ANNOTATION_TYPE_HOTLINK and "hotlink" in geom:
             return self._render_hotlink(geom["hotlink"], color, width, bid_page_uid)
         return []
 
-    def _render_text(self, text_info: Dict, color: str) -> List[AnnotationItemResult]:
+    def _render_text(self, text_info: dict, color: str) -> list[AnnotationItemResult]:
         content = text_info.get("content", "")
         center_x = text_info["center_x"]
         center_y = text_info["center_y"]
@@ -299,16 +301,16 @@ class AnnotationItemRenderer:
     def _render_path(
         self,
         anno_type: str,
-        points: List[Tuple[float, float]],
+        points: list[tuple[float, float]],
         color: str,
         width: float,
-    ) -> List[AnnotationItemResult]:
+    ) -> list[AnnotationItemResult]:
         if len(points) < 2:
             return []
         path = QPainterPath()
         if anno_type == ANNOTATION_TYPE_CLOUD:
             segments = create_cloud_path_points(points)
-            for idx, (start, cp1, cp2, end) in enumerate(segments):
+            for idx, (_start, cp1, cp2, end) in enumerate(segments):
                 if idx == 0:
                     path.moveTo(points[0][0], points[0][1])
                 path.cubicTo(cp1[0], cp1[1], cp2[0], cp2[1], end[0], end[1])
@@ -325,8 +327,8 @@ class AnnotationItemRenderer:
         return [(item, None)]
 
     def _render_oval(
-        self, oval_info: Dict, color: str, width: float
-    ) -> List[AnnotationItemResult]:
+        self, oval_info: dict, color: str, width: float
+    ) -> list[AnnotationItemResult]:
         cx = oval_info["cx"]
         cy = oval_info["cy"]
         w = oval_info["w"]
@@ -344,8 +346,8 @@ class AnnotationItemRenderer:
         return [(item, None)]
 
     def _render_rotated_shape(
-        self, anno_type: str, shape: Dict, color: str, width: float
-    ) -> List[AnnotationItemResult]:
+        self, anno_type: str, shape: dict, color: str, width: float
+    ) -> list[AnnotationItemResult]:
         corners = shape["corners"]
         ordered = [corners[0], corners[3], corners[1], corners[2]]
         path = QPainterPath()
@@ -359,8 +361,8 @@ class AnnotationItemRenderer:
         return [(item, None)]
 
     def _render_shape(
-        self, anno_type: str, bounds: Dict, color: str, width: float
-    ) -> List[AnnotationItemResult]:
+        self, anno_type: str, bounds: dict, color: str, width: float
+    ) -> list[AnnotationItemResult]:
         min_x = bounds["min_x"]
         max_x = bounds["max_x"]
         min_y = bounds["min_y"]
@@ -377,8 +379,8 @@ class AnnotationItemRenderer:
         return [(item, None)]
 
     def _render_line(
-        self, anno_type: str, line: Dict, color: str, width: float
-    ) -> List[AnnotationItemResult]:
+        self, anno_type: str, line: dict, color: str, width: float
+    ) -> list[AnnotationItemResult]:
         x1, y1 = line["x1"], line["y1"]
         x2, y2 = line["x2"], line["y2"]
         path = QPainterPath()
@@ -400,19 +402,19 @@ class AnnotationItemRenderer:
             return []
         return [(item, None)]
 
-    def _build_dimension_path(self, dimension: Dict) -> QPainterPath:
+    def _build_dimension_path(self, dimension: dict) -> QPainterPath:
         return build_dimension_path(dimension, self._cs)
 
     def _render_dimension(
-        self, dimension: Dict, color: str, width: float
-    ) -> List[AnnotationItemResult]:
+        self, dimension: dict, color: str, width: float
+    ) -> list[AnnotationItemResult]:
         path = self._build_dimension_path(dimension)
         if path.isEmpty():
             return []
         path_item = self._create_path_item(path, color, width)
         if path_item is None:
             return []
-        results: List[AnnotationItemResult] = [(path_item, None)]
+        results: list[AnnotationItemResult] = [(path_item, None)]
         label = dimension.get("label", "")
         if label:
             text_item = create_dimension_text_item(
@@ -425,8 +427,8 @@ class AnnotationItemRenderer:
         return results
 
     def _render_highlight(
-        self, points: List[Tuple[float, float]], color: str
-    ) -> List[AnnotationItemResult]:
+        self, points: list[tuple[float, float]], color: str
+    ) -> list[AnnotationItemResult]:
         path = build_highlight_path(points)
         if path.isEmpty():
             return []
@@ -438,7 +440,7 @@ class AnnotationItemRenderer:
         item.setZValue(PAPER_HIGHLIGHT_Z)
         return [(item, None)]
 
-    def _render_namedview(self, view_info: Dict) -> List[AnnotationItemResult]:
+    def _render_namedview(self, view_info: dict) -> list[AnnotationItemResult]:
         min_x = view_info["min_x"]
         min_y = view_info["min_y"]
         max_x = view_info["max_x"]
@@ -453,7 +455,7 @@ class AnnotationItemRenderer:
         pen.setCosmetic(True)
         rect_item.setPen(pen)
         rect_item.setZValue(ANNOTATION_BODY_Z)
-        results: List[AnnotationItemResult] = [(rect_item, None)]
+        results: list[AnnotationItemResult] = [(rect_item, None)]
         if content:
             font = create_named_view_label_font(self._cs)
             metrics = QFontMetrics(font)
@@ -485,11 +487,11 @@ class AnnotationItemRenderer:
 
     def _render_hotlink(
         self,
-        link_info: Dict,
+        link_info: dict,
         color: str,
         width: float,
-        bid_page_uid: Optional[str],
-    ) -> List[AnnotationItemResult]:
+        bid_page_uid: str | None,
+    ) -> list[AnnotationItemResult]:
         center_x = link_info["center_x"]
         center_y = link_info["center_y"]
         radius = self._cs.pdf_points_to_screen_pixels(15.0)
@@ -529,7 +531,7 @@ class AnnotationItemRenderer:
     @staticmethod
     def _create_path_item(
         path: QPainterPath, color: str, width: float
-    ) -> Optional[QGraphicsPathItem]:
+    ) -> QGraphicsPathItem | None:
         if path.isEmpty():
             return None
         item = QGraphicsPathItem(path)

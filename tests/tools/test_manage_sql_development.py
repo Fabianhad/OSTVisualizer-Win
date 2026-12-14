@@ -10,11 +10,10 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, call, patch
+from typing import ClassVar
+from unittest.mock import MagicMock, call, patch
+
 import tools.manage_sql_development as sql_development
-from tests.sql_server.python.ostv_sql_admin.environment_support import (
-    windows_safe_replace,
-)
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_PROTECTED_OSTV_TABLES,
 )
@@ -22,6 +21,9 @@ from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlErrorDetails,
     SqlInfrastructureError,
+)
+from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    windows_safe_replace,
 )
 from tools.manage_sql_development import (
     CLIENT_CREDENTIAL_TARGET,
@@ -44,18 +46,18 @@ MARKER = "b264d6f1-c518-4898-9a34-e124159195cb"
 
 
 def _secrets(password: str, **overrides) -> SqlDevelopmentSecrets:
-    values = dict(
-        server=SERVER_HOST,
-        port=SERVER_PORT,
-        database=CLIENT_DATABASE,
-        authentication_mode="sql",
-        username=CLIENT_LOGIN,
-        password=password,
-        credential_target=CLIENT_CREDENTIAL_TARGET,
-        encrypt=True,
-        trust_server_certificate=False,
-        ownership_marker=MARKER,
-    )
+    values = {
+        "server": SERVER_HOST,
+        "port": SERVER_PORT,
+        "database": CLIENT_DATABASE,
+        "authentication_mode": "sql",
+        "username": CLIENT_LOGIN,
+        "password": password,
+        "credential_target": CLIENT_CREDENTIAL_TARGET,
+        "encrypt": True,
+        "trust_server_certificate": False,
+        "ownership_marker": MARKER,
+    }
     values.update(overrides)
     return SqlDevelopmentSecrets(**values)
 
@@ -215,22 +217,22 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "nested" / "sql-development.json"
             write_secrets_atomic(path, original)
-            with patch.object(
-                sql_development.os, "fsync", side_effect=OSError("disk full")
+            with (
+                patch.object(
+                    sql_development.os, "fsync", side_effect=OSError("disk full")
+                ),
+                self.assertRaisesRegex(OSError, "disk full"),
             ):
-                with self.assertRaisesRegex(OSError, "disk full"):
-                    write_secrets_atomic(
-                        path, self._secrets("replacement-runtime-value")
-                    )
+                write_secrets_atomic(path, self._secrets("replacement-runtime-value"))
             self.assertEqual(read_secrets(path), original)
             self.assertEqual(tuple(path.parent.glob(".*.tmp")), ())
-            with patch.object(
-                sql_development.os, "replace", side_effect=OSError("locked")
+            with (
+                patch.object(
+                    sql_development.os, "replace", side_effect=OSError("locked")
+                ),
+                self.assertRaisesRegex(OSError, "locked"),
             ):
-                with self.assertRaisesRegex(OSError, "locked"):
-                    write_secrets_atomic(
-                        path, self._secrets("replacement-runtime-value")
-                    )
+                write_secrets_atomic(path, self._secrets("replacement-runtime-value"))
             self.assertEqual(read_secrets(path), original)
             self.assertEqual(tuple(path.parent.glob(".*.tmp")), ())
 
@@ -382,13 +384,15 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             expected_marker="owned-marker",
         )
         for actual in ("", "different-marker"):
-            with self.subTest(actual=actual):
-                with self.assertRaisesRegex(RuntimeError, "ownership marker"):
-                    validate_database_ownership(
-                        database_exists=True,
-                        actual_marker=actual,
-                        expected_marker="owned-marker",
-                    )
+            with (
+                self.subTest(actual=actual),
+                self.assertRaisesRegex(RuntimeError, "ownership marker"),
+            ):
+                validate_database_ownership(
+                    database_exists=True,
+                    actual_marker=actual,
+                    expected_marker="owned-marker",
+                )
         with self.assertRaisesRegex(RuntimeError, "ownership marker"):
             validate_database_ownership(
                 database_exists=True, actual_marker="", expected_marker=""
@@ -422,9 +426,11 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             ),
         )
         for inventory, message in inventories:
-            with self.subTest(inventory=inventory):
-                with self.assertRaisesRegex(RuntimeError, message):
-                    validate_teardown_inventory(inventory)
+            with (
+                self.subTest(inventory=inventory),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                validate_teardown_inventory(inventory)
 
     def test_installer_principal_needs_domain_and_user(self):
         with patch.dict(os.environ, {"USERDOMAIN": " CORP ", "USERNAME": " dev "}):
@@ -433,10 +439,12 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             {"USERDOMAIN": "", "USERNAME": "dev"},
             {"USERDOMAIN": "CORP", "USERNAME": " "},
         ):
-            with self.subTest(env=env):
-                with patch.dict(os.environ, env):
-                    with self.assertRaisesRegex(RuntimeError, "setup identity"):
-                        sql_development._installer_principal()
+            with (
+                self.subTest(env=env),
+                patch.dict(os.environ, env),
+                self.assertRaisesRegex(RuntimeError, "setup identity"),
+            ):
+                sql_development._installer_principal()
 
     def test_windows_connection_is_encrypted_verified_and_integrated(self):
         self.assertEqual(
@@ -485,9 +493,11 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             ),
             ("environment", sql_development._remove_user_environment),
         ):
-            with self.subTest(label):
-                with self.assertRaisesRegex(AssertionError, "real registry access"):
-                    access()
+            with (
+                self.subTest(label),
+                self.assertRaisesRegex(AssertionError, "real registry access"),
+            ):
+                access()
 
     @staticmethod
     def _secrets(password: str) -> SqlDevelopmentSecrets:
@@ -837,11 +847,9 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
                         sql_development, "_registry_value", return_value=registry_marker
                     ),
                     patch.object(sql_development, "_set_server_property") as persist,
+                    self.assertRaisesRegex(RuntimeError, message),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, message):
-                        sql_development._resolve_ownership_marker(
-                            object(), secrets_value
-                        )
+                    sql_development._resolve_ownership_marker(object(), secrets_value)
                 persist.assert_not_called()
 
     def test_blank_client_databases_are_initialized_and_foreign_schemas_are_not(self):
@@ -855,7 +863,7 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         location = sql_development._windows_location(CLIENT_DATABASE)
 
         class Inspector:
-            inventories = []
+            inventories: ClassVar[list] = []
 
             def inspect(self, _location):
                 return Inspector.inventories.pop(0)
@@ -910,8 +918,10 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
             self.assertEqual(
                 target.statements(),
                 [
-                    f"IF USER_ID(N'{CLIENT_LOGIN}') IS NULL "
-                    f"CREATE USER [{CLIENT_LOGIN}] FOR LOGIN [{CLIENT_LOGIN}]"
+                    (
+                        f"IF USER_ID(N'{CLIENT_LOGIN}') IS NULL "
+                        f"CREATE USER [{CLIENT_LOGIN}] FOR LOGIN [{CLIENT_LOGIN}]"
+                    )
                 ],
             )
             self.assertTrue(all(cursor.closed for cursor in target.cursors))
@@ -930,8 +940,10 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         self.assertEqual(
             connection.statements(),
             [
-                f"ALTER LOGIN [{CLIENT_LOGIN}] ENABLE; "
-                f"ALTER LOGIN [{CLIENT_LOGIN}] WITH DEFAULT_DATABASE=[{CLIENT_DATABASE}]"
+                (
+                    f"ALTER LOGIN [{CLIENT_LOGIN}] ENABLE; "
+                    f"ALTER LOGIN [{CLIENT_LOGIN}] WITH DEFAULT_DATABASE=[{CLIENT_DATABASE}]"
+                )
             ]
             * 2,
         )
@@ -949,11 +961,11 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
                 "_verify_client_permissions",
                 side_effect=RuntimeError("roles were not applied"),
             ),
+            self.assertRaisesRegex(RuntimeError, "roles were not applied"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "roles were not applied"):
-                sql_development._configure_client_login_and_permissions(
-                    connection, "runtime-only-test-value", update_password=False
-                )
+            sql_development._configure_client_login_and_permissions(
+                connection, "runtime-only-test-value", update_password=False
+            )
         self.assertFalse(target.committed)
         self.assertTrue(target.rolled_back)
         self.assertTrue(target.closed)
@@ -1011,9 +1023,11 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
             ("other", MARKER),
             (MARKER, "other"),
         ):
-            with self.subTest(actual=actual, expected=expected):
-                with self.assertRaisesRegex(RuntimeError, "server ownership marker"):
-                    sql_development._require_server_marker(server(actual), expected)
+            with (
+                self.subTest(actual=actual, expected=expected),
+                self.assertRaisesRegex(RuntimeError, "server ownership marker"),
+            ):
+                sql_development._require_server_marker(server(actual), expected)
 
     def test_a_descriptor_numbered_zero_is_still_closed_when_no_stream_was_created(
         self,
@@ -1025,9 +1039,9 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
                 patch.object(os, "open", return_value=0),
                 patch.object(os, "fdopen", side_effect=OSError("no stream")),
                 patch.object(os, "close", side_effect=closed.append),
+                self.assertRaisesRegex(OSError, "no stream"),
             ):
-                with self.assertRaisesRegex(OSError, "no stream"):
-                    write_secrets_atomic(path, _secrets("runtime-only-test-value"))
+                write_secrets_atomic(path, _secrets("runtime-only-test-value"))
         self.assertEqual(closed, [0])
 
 
@@ -1158,9 +1172,9 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
             ),
             patch.object(sql_development, "read_secrets", return_value=changed),
             patch.object(sql_development, "_remove_user_environment") as environment,
+            self.assertRaisesRegex(RuntimeError, "marker changed during teardown"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "marker changed during teardown"):
-                sql_development._complete_teardown(self.secrets_path)
+            sql_development._complete_teardown(self.secrets_path)
         self.store.delete_password.assert_not_called()
         environment.assert_not_called()
         self.assertTrue(self.secrets_path.exists())
@@ -1189,12 +1203,14 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
             sql_development._required_owned_secrets(self.secrets_path)
         write_secrets_atomic(self.secrets_path, _secrets("runtime-only-test-value"))
         for registry_marker in ("", str(uuid.uuid4())):
-            with self.subTest(registry_marker=registry_marker):
-                with patch.object(
+            with (
+                self.subTest(registry_marker=registry_marker),
+                patch.object(
                     sql_development, "_registry_value", return_value=registry_marker
-                ):
-                    with self.assertRaisesRegex(RuntimeError, "markers do not agree"):
-                        sql_development._required_owned_secrets(self.secrets_path)
+                ),
+                self.assertRaisesRegex(RuntimeError, "markers do not agree"),
+            ):
+                sql_development._required_owned_secrets(self.secrets_path)
         with patch.object(sql_development, "_registry_value", return_value=MARKER):
             stored = sql_development._required_owned_secrets(self.secrets_path)
         self.assertEqual(stored.ownership_marker, MARKER)
@@ -1316,13 +1332,17 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
             ["--rotate-client-password", "--repo-root", str(repo)],
         ):
             with self.subTest(argv=argv):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    with self.assertRaises(SystemExit) as raised:
-                        self.run_main(argv)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    self.run_main(argv)
                 self.assertEqual(raised.exception.code, 2)
-        with patch.object(sql_development, "_provision") as route:
-            with self.assertRaisesRegex(ValueError, "does not identify OST Visualizer"):
-                self.run_main(["--provision", "--repo-root", str(repo)])
+        with (
+            patch.object(sql_development, "_provision") as route,
+            self.assertRaisesRegex(ValueError, "does not identify OST Visualizer"),
+        ):
+            self.run_main(["--provision", "--repo-root", str(repo)])
         route.assert_not_called()
 
     def provision_with(
@@ -1431,15 +1451,21 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
     def test_the_previous_login_password_is_restored_only_when_it_was_replaced(self):
         self.store.write_password.side_effect = OSError("store unavailable")
         scenarios = {
-            "login kept its working password": dict(
-                secrets_password="previous", login_exists=True, accepts=True
-            ),
-            "rotation without a previous password": dict(
-                registry=True, login_exists=True, rotate=True
-            ),
-            "login did not exist before": dict(
-                secrets_password="previous", login_exists=False, rotate=True
-            ),
+            "login kept its working password": {
+                "secrets_password": "previous",
+                "login_exists": True,
+                "accepts": True,
+            },
+            "rotation without a previous password": {
+                "registry": True,
+                "login_exists": True,
+                "rotate": True,
+            },
+            "login did not exist before": {
+                "secrets_password": "previous",
+                "login_exists": False,
+                "rotate": True,
+            },
         }
         for label, arguments in scenarios.items():
             with self.subTest(label):
@@ -1516,9 +1542,9 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
             ),
             patch.object(sql_development, "read_secrets", return_value=None),
             patch.object(sql_development, "_remove_user_environment") as environment,
+            self.assertRaisesRegex(RuntimeError, "marker changed during teardown"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "marker changed during teardown"):
-                sql_development._complete_teardown(self.secrets_path)
+            sql_development._complete_teardown(self.secrets_path)
         self.store.delete_password.assert_not_called()
         environment.assert_not_called()
         self.assertTrue(self.secrets_path.exists())
@@ -1687,7 +1713,7 @@ class SqlDevelopmentRegistryTests(unittest.TestCase):
         registry = self.use(
             machine=_owned_machine_values(),
             environment={
-                **{name: "x" for name in owned[:6]},
+                **dict.fromkeys(owned[:6], "x"),
                 "PATH": "keep",
                 "TEMP": "keep",
             },
@@ -1790,6 +1816,7 @@ class SqlDevelopmentPrimitiveTests(unittest.TestCase):
             closed.append(descriptor)
             if descriptor in opened:
                 return real_close(descriptor)
+            return None
 
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "sql-development.json"
@@ -1797,9 +1824,9 @@ class SqlDevelopmentPrimitiveTests(unittest.TestCase):
                 patch.object(os, "open", spy_open),
                 patch.object(os, "close", spy_close),
                 patch.object(os, "fdopen", side_effect=OSError("no stream")),
+                self.assertRaisesRegex(OSError, "no stream"),
             ):
-                with self.assertRaisesRegex(OSError, "no stream"):
-                    write_secrets_atomic(path, _secrets("runtime-only-test-value"))
+                write_secrets_atomic(path, _secrets("runtime-only-test-value"))
             self.assertEqual(list(Path(temporary).iterdir()), [])
         self.assertEqual(len(opened), 1)
         self.assertEqual(closed, opened)

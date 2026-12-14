@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData

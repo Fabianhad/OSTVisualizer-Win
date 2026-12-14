@@ -1,3 +1,4 @@
+import itertools
 import math
 
 DASH_PATTERN = (13.44, 4.56, 1.44, 4.56)
@@ -52,7 +53,7 @@ def _arc(cx, cy, radius, first_deg, pieces):
         )
         for i in range(pieces + 1)
     ]
-    return [a + b for a, b in zip(points, points[1:])]
+    return [a + b for a, b in itertools.pairwise(points)]
 
 
 def outline_segments(
@@ -87,7 +88,7 @@ def outline_segments(
 def rect_segments(rect):
     left, top, right, bottom = rect
     corners = [(left, top), (right, top), (right, bottom), (left, bottom)]
-    return [a + b for a, b in zip(corners, corners[1:] + corners[:1])]
+    return [a + b for a, b in zip(corners, corners[1:] + corners[:1], strict=False)]
 
 
 def wall_segments():

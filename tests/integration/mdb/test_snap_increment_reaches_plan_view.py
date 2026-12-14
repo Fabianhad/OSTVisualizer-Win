@@ -2,6 +2,7 @@ import os
 import sqlite3
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.domain.entities.project_factory import build_bid
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (

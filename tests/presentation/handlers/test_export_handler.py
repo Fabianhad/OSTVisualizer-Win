@@ -1,9 +1,13 @@
 import tempfile
 import unittest
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import ClassVar
 from unittest.mock import patch
+
+from PySide6 import QtWidgets
+from shiboken6 import delete, isValid
+
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryGrouping,
 )
@@ -19,13 +23,6 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.handlers import export_handler as export_handler_module
 from ost_visualizer.presentation.handlers.export_handler import ExportHandler
-from ost_visualizer.presentation.utils.image_show_mode import (
-    SHOW_BOTH,
-    SHOW_ORIGINAL,
-    SHOW_OVERLAY,
-)
-from PySide6 import QtWidgets
-from shiboken6 import delete, isValid
 from ost_visualizer.presentation.texts import (
     EXPORT_HANDLER_FILE_FILTER_CSV_FILES_CSV_ALL_FILES,
     EXPORT_HANDLER_FILE_FILTER_PDF_FILES_PDF_ALL_FILES,
@@ -40,6 +37,11 @@ from ost_visualizer.presentation.texts import (
     EXPORT_HANDLER_TITLE_NO_BID_SELECTED,
     EXPORT_HANDLER_TITLE_NO_DATA,
     EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+)
+from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_BOTH,
+    SHOW_ORIGINAL,
+    SHOW_OVERLAY,
 )
 from tests.helpers.raised import Raised
 
@@ -84,13 +86,17 @@ class _FakeProjectData:
 
 _CANCELLED_WARNING = (
     "Export Cancelled",
-    "The selected bid or page changed while the save dialog was open. "
-    "Please start the export again.",
+    (
+        "The selected bid or page changed while the save dialog was open. "
+        "Please start the export again."
+    ),
 )
 _INVALID_SAVE_LOCATION = (
     "Invalid Save Location",
-    "Cannot save over a selected base or overlay source file.\n"
-    "Please choose a different filename or location.",
+    (
+        "Cannot save over a selected base or overlay source file.\n"
+        "Please choose a different filename or location."
+    ),
 )
 
 
@@ -103,7 +109,7 @@ class _ImmediateProgressDialog:
     """Runs the worker eagerly; subclasses choose the dialog outcome."""
 
     outcome = export_handler_module.QtWidgets.QDialog.DialogCode.Accepted
-    label_texts = []
+    label_texts: ClassVar[list] = []
 
     def __init__(self, _filename, run, parent=None, reporter=None, label_text=None):
         self.label_texts.append(label_text)
@@ -233,8 +239,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 "OST",
                 "ost",
                 "Export",
-                lambda _raw, _filename, _name, _reporter: lambda: SimpleNamespace(
-                    success=True
+                lambda _raw, _filename, _name, _reporter: (
+                    lambda: SimpleNamespace(success=True)
                 ),
             )
         self.assertIsNotNone(app)
@@ -247,8 +253,9 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         bid = SimpleNamespace(name="Bid")
         raw_data = RawBidData()
         database_reader = SimpleNamespace(
-            get_raw_bid_data=lambda locator, bid_uid: calls.append((locator, bid_uid))
-            or raw_data
+            get_raw_bid_data=lambda locator, bid_uid: (
+                calls.append((locator, bid_uid)) or raw_data
+            )
         )
         handler = _make_export_handler(
             database_reader=database_reader,
@@ -261,8 +268,9 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         )
 
         def make_export(raw, filename, bid_name, _reporter):
-            return lambda: exported.append((raw, filename, bid_name)) or (
-                SimpleNamespace(success=True)
+            return lambda: (
+                exported.append((raw, filename, bid_name))
+                or (SimpleNamespace(success=True))
             )
 
         with (
@@ -436,8 +444,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 "OST",
                 "ost",
                 "Export",
-                lambda _raw, _filename, _name, _reporter: lambda: SimpleNamespace(
-                    success=True, error_message=None
+                lambda _raw, _filename, _name, _reporter: (
+                    lambda: SimpleNamespace(success=True, error_message=None)
                 ),
             )
         info.assert_not_called()
@@ -751,8 +759,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             [
                 (
                     EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
-                    "Successfully exported 2 pages to C:\\tmp\\out.pdf\n\n"
-                    "Page A1 was a picture.\n\nPage A2 was a picture.",
+                    (
+                        "Successfully exported 2 pages to C:\\tmp\\out.pdf\n\n"
+                        "Page A1 was a picture.\n\nPage A2 was a picture."
+                    ),
                 )
             ],
         )
@@ -769,9 +779,11 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             (
                 "unexpected error",
                 None,
-                "An unexpected error stopped the export of the PDF file. Please try "
-                "again or choose a different destination; if the problem continues, "
-                "contact support.",
+                (
+                    "An unexpected error stopped the export of the PDF file. Please try "
+                    "again or choose a different destination; if the problem continues, "
+                    "contact support."
+                ),
             ),
         ):
             with self.subTest(label):
@@ -780,7 +792,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     project_data.get_all_annotations = lambda: (_ for _ in ()).throw(
                         RuntimeError("annotation snapshot failed")
                     )
-                    export = lambda *_args, **_kwargs: self.fail("must not export")
+
+                    def export(*_args, **_kwargs):
+                        return self.fail("must not export")
+
                 handler = _make_export_handler(
                     config_model=SimpleNamespace(snapshot=Config),
                     project_data_service=project_data,
@@ -857,7 +872,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             inactive_object_color,
             page_area_selections,
             bid_annotations,
-            on_progress: Optional[ExportProgressCallback] = None,
+            on_progress: ExportProgressCallback | None = None,
         ):
             filenames.append(filename)
             calls.append(
@@ -961,7 +976,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             nonlocal dialog_count
             modes = transitions[dialog_count]
             dialog_count += 1
-            for page_uid, mode in zip(selected_page_uids, modes):
+            for page_uid, mode in zip(selected_page_uids, modes, strict=False):
                 project_data._pages[page_uid].image_show_mode = mode
             return rf"C:\tmp\latest-modes-{dialog_count}.pdf", ""
 
@@ -1073,8 +1088,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             patch.object(
                 export_handler_module,
                 "show_warning",
-                side_effect=lambda _window, title, message, *_details, **_options: warnings.append(
-                    (title, message)
+                side_effect=lambda _window, title, message, *_details, **_options: (
+                    warnings.append((title, message))
                 ),
             ),
             patch.object(export_handler_module, "show_info"),
@@ -1131,8 +1146,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             patch.object(
                 export_handler_module,
                 "show_warning",
-                side_effect=lambda _window, title, message, *_details, **_options: warnings.append(
-                    (title, message)
+                side_effect=lambda _window, title, message, *_details, **_options: (
+                    warnings.append((title, message))
                 ),
             ),
             patch.object(export_handler_module, "show_error"),
@@ -1177,8 +1192,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             config_model=SimpleNamespace(snapshot=Config),
             project_data_service=project_data,
             pdf_exporter=SimpleNamespace(
-                export=lambda *_args, **_kwargs: exports.append(True)
-                or ExportResultDto(success=True, format_name="PDF", page_count=1)
+                export=lambda *_args, **_kwargs: (
+                    exports.append(True)
+                    or ExportResultDto(success=True, format_name="PDF", page_count=1)
+                )
             ),
         )
         with (
@@ -1191,8 +1208,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             patch.object(
                 export_handler_module,
                 "show_warning",
-                side_effect=lambda _window, title, message, *_details, **_options: warnings.append(
-                    (title, message)
+                side_effect=lambda _window, title, message, *_details, **_options: (
+                    warnings.append((title, message))
                 ),
             ),
             patch.object(export_handler_module, "show_info"),
@@ -1214,8 +1231,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 export=lambda *_args, **_kwargs: exports.append("export")
             ),
         )
-        handler._build_pdf_export_snapshot = (
-            lambda _page_uids: exports.append("snapshot") or []
+        handler._build_pdf_export_snapshot = lambda _page_uids: (
+            exports.append("snapshot") or []
         )
 
         def close_window_while_dialog_is_open(*_args):
@@ -1251,7 +1268,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             )
             bid = SimpleNamespace(name="Bid")
             project_data = SimpleNamespace(
-                get_bid_conditions=lambda: {},
+                get_bid_conditions=dict,
                 get_page=lambda _uid: page,
                 get_page_takeoffs=lambda _uid: [],
                 get_current_bid=lambda: bid,
@@ -1289,8 +1306,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 patch.object(
                     export_handler_module,
                     "show_error",
-                    side_effect=lambda _window, title, message, *_details, **_options: errors.append(
-                        (title, message)
+                    side_effect=lambda _window, title, message, *_details, **_options: (
+                        errors.append((title, message))
                     ),
                 ),
             ):
@@ -1347,7 +1364,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             )
             bid = SimpleNamespace(name="Bid")
             project_data = SimpleNamespace(
-                get_bid_conditions=lambda: {},
+                get_bid_conditions=dict,
                 get_page=lambda _uid: page,
                 get_page_takeoffs=lambda _uid: [],
                 get_current_bid=lambda: bid,
@@ -1384,8 +1401,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 patch.object(
                     export_handler_module,
                     "show_error",
-                    side_effect=lambda _window, title, message, *_details, **_options: errors.append(
-                        (title, message)
+                    side_effect=lambda _window, title, message, *_details, **_options: (
+                        errors.append((title, message))
                     ),
                 ),
             ):
@@ -1462,8 +1479,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 extension="html",
                 valid_pages=["page-1"],
             ),
-            export=lambda _config, _request: export_calls.append(True)
-            or ExportResultDto(success=True, format_name="HTML", page_count=1),
+            export=lambda _config, _request: (
+                export_calls.append(True)
+                or ExportResultDto(success=True, format_name="HTML", page_count=1)
+            ),
         )
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
@@ -1483,8 +1502,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         with patch.object(
             export_handler_module,
             "show_warning",
-            side_effect=lambda _window, title, message, *_details, **_options: warnings.append(
-                (title, message)
+            side_effect=lambda _window, title, message, *_details, **_options: (
+                warnings.append((title, message))
             ),
         ):
             handler.export_format("html", ["page-1"])
@@ -1497,19 +1516,21 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         requests = []
         dialog_calls = []
         service = SimpleNamespace(
-            get_export_dialog_info=lambda pages, format_key: dialog_calls.append(
-                (pages, format_key)
-            )
-            or SimpleNamespace(
-                success=True,
-                dialog_title="Export",
-                default_filename="bid.html",
-                format_name="HTML",
-                extension="html",
-                valid_pages=["page-1"],
+            get_export_dialog_info=lambda pages, format_key: (
+                dialog_calls.append((pages, format_key))
+                or SimpleNamespace(
+                    success=True,
+                    dialog_title="Export",
+                    default_filename="bid.html",
+                    format_name="HTML",
+                    extension="html",
+                    valid_pages=["page-1"],
+                )
             ),
-            export=lambda _config, request: requests.append(request)
-            or ExportResultDto(success=True, format_name="HTML", page_count=1),
+            export=lambda _config, request: (
+                requests.append(request)
+                or ExportResultDto(success=True, format_name="HTML", page_count=1)
+            ),
         )
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
@@ -1568,16 +1589,16 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         )
 
         def dialog_info(**overrides):
-            values = dict(
-                success=True,
-                dialog_title="Export",
-                default_filename="bid.html",
-                format_name="HTML",
-                extension="html",
-                valid_pages=["page-1"],
-                error=None,
-                error_code=None,
-            )
+            values = {
+                "success": True,
+                "dialog_title": "Export",
+                "default_filename": "bid.html",
+                "format_name": "HTML",
+                "extension": "html",
+                "valid_pages": ["page-1"],
+                "error": None,
+                "error_code": None,
+            }
             values.update(overrides)
             return SimpleNamespace(**values)
 
@@ -1618,7 +1639,9 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     config_model=SimpleNamespace(snapshot=Config),
                     export_service=SimpleNamespace(
                         get_export_dialog_info=lambda _pages, _format, info=info: info,
-                        export=lambda _config, _request: export_calls.append(True),
+                        export=lambda _config, _request, *, export_calls=export_calls: (
+                            export_calls.append(True)
+                        ),
                     ),
                     project_data_service=project_data,
                 )
@@ -1686,8 +1709,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 extension="html",
                 valid_pages=["page-1"],
             ),
-            export=lambda _config, _request: export_calls.append(True)
-            or ExportResultDto(success=True, format_name="HTML", page_count=1),
+            export=lambda _config, _request: (
+                export_calls.append(True)
+                or ExportResultDto(success=True, format_name="HTML", page_count=1)
+            ),
         )
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
@@ -1708,8 +1733,8 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             patch.object(
                 export_handler_module,
                 "show_warning",
-                side_effect=lambda _window, title, message, *_details, **_options: warnings.append(
-                    (title, message)
+                side_effect=lambda _window, title, message, *_details, **_options: (
+                    warnings.append((title, message))
                 ),
             ),
             patch.object(export_handler_module, "show_info"),
@@ -1733,8 +1758,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 extension="html",
                 valid_pages=["page-1"],
             ),
-            export=lambda _config, request: requests.append(request)
-            or ExportResultDto(success=True, format_name="HTML", page_count=1),
+            export=lambda _config, request: (
+                requests.append(request)
+                or ExportResultDto(success=True, format_name="HTML", page_count=1)
+            ),
         )
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
@@ -1780,10 +1807,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         try:
             service = SimpleNamespace(
                 default_filename=lambda: "Bid Summary.csv",
-                export_current_summary=lambda used_grouping, filename, **_options: calls.append(
-                    (used_grouping, filename)
-                )
-                or ExportResultDto(success=True, format_name="Summary CSV"),
+                export_current_summary=lambda used_grouping, filename, **_options: (
+                    calls.append((used_grouping, filename))
+                    or ExportResultDto(success=True, format_name="Summary CSV")
+                ),
             )
             handler = _make_export_handler(
                 window=SimpleNamespace(get_summary_grouping=lambda: grouping),
@@ -1829,11 +1856,13 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         try:
             service = SimpleNamespace(
                 default_filename=lambda: "Bid Summary.csv",
-                export_current_summary=lambda _grouping, _filename, **_options: ExportResultDto(
-                    success=False,
-                    format_name="Summary CSV",
-                    error_message="No summary rows are available to export.",
-                    error_code=ExportErrorCode.NO_DATA,
+                export_current_summary=lambda _grouping, _filename, **_options: (
+                    ExportResultDto(
+                        success=False,
+                        format_name="Summary CSV",
+                        error_message="No summary rows are available to export.",
+                        error_code=ExportErrorCode.NO_DATA,
+                    )
                 ),
             )
             handler = _make_export_handler(
@@ -1881,10 +1910,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             ),
             summary_csv_export_service=SimpleNamespace(
                 default_filename=lambda: "Bid Summary.csv",
-                export_current_summary=lambda _grouping, _filename, **_options: calls.append(
-                    True
-                )
-                or ExportResultDto(success=True, format_name="Summary CSV"),
+                export_current_summary=lambda _grouping, _filename, **_options: (
+                    calls.append(True)
+                    or ExportResultDto(success=True, format_name="Summary CSV")
+                ),
             ),
         )
         with (
@@ -1931,10 +1960,10 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     ),
                     summary_csv_export_service=SimpleNamespace(
                         default_filename=lambda name=default_name: name,
-                        export_current_summary=lambda _grouping, filename, **_options: calls.append(
-                            filename
-                        )
-                        or ExportResultDto(success=True, format_name="Summary CSV"),
+                        export_current_summary=lambda _grouping, filename, *, _calls=calls, **_options: (
+                            _calls.append(filename)
+                            or ExportResultDto(success=True, format_name="Summary CSV")
+                        ),
                     ),
                 )
                 with (
@@ -1963,10 +1992,9 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 ),
                 summary_csv_export_service=SimpleNamespace(
                     default_filename=lambda: "Bid Summary.csv",
-                    export_current_summary=lambda _grouping, _filename, **_options: calls.append(
-                        True
-                    )
-                    or result,
+                    export_current_summary=lambda _grouping, _filename, **_options: (
+                        calls.append(True) or result
+                    ),
                 ),
             )
 
@@ -2041,10 +2069,9 @@ class ConditionElevationOstOspExportTests(unittest.TestCase):
         bid = SimpleNamespace(name="Bid")
         reader_calls = []
         database_reader = SimpleNamespace(
-            get_raw_bid_data=lambda file_path, bid_uid: reader_calls.append(
-                (file_path, bid_uid)
+            get_raw_bid_data=lambda file_path, bid_uid: (
+                reader_calls.append((file_path, bid_uid)) or raw_data
             )
-            or raw_data
         )
 
         class _Exporter:
@@ -2244,7 +2271,7 @@ class ConditionElevationOstOspExportTests(unittest.TestCase):
         self.assertIn("became identical", info.call_args.args[2])
 
     def test_condition_rows_without_a_name_do_not_break_the_export(self):
-        rows = _condition_rows() + [{"UID": "9", "Type": "0"}]
+        rows = [*_condition_rows(), {"UID": "9", "Type": "0"}]
         config = Config(ost_osp_export_drop_condition_elevation=True)
         seen, info, _calls = self.run_export(
             "export_as_ost", config=config, raw_data=_raw_with(rows)
@@ -2302,10 +2329,9 @@ class ConditionElevationSummaryCsvHandlerTests(unittest.TestCase):
             ),
             summary_csv_export_service=SimpleNamespace(
                 default_filename=lambda: "Bid Summary.csv",
-                export_current_summary=lambda grouping, filename, **options: calls.append(
-                    (grouping, filename, options)
-                )
-                or result,
+                export_current_summary=lambda grouping, filename, **options: (
+                    calls.append((grouping, filename, options)) or result
+                ),
             ),
             project_data_service=SimpleNamespace(
                 get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),

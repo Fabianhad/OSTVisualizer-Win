@@ -1,4 +1,5 @@
-from typing import Collection, Dict, List
+from collections.abc import Collection
+
 from ...domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,
     AnnotationCaptionId,
@@ -21,17 +22,17 @@ from ...domain.services.uom_service import (
     UOM_LINEAR_FEET,
     UOM_SQUARE_FEET,
 )
+from ...shared.texts import (
+    ANNOTATION_CAPTION_RESOLVER_LABEL_CU_YD,
+    ANNOTATION_CAPTION_RESOLVER_LABEL_MM,
+    ANNOTATION_CAPTION_RESOLVER_LABEL_PITCH,
+)
 from ..dtos.annotation_caption_dto import (
     ANNOTATION_CAPTION_SPECS,
     AnnotationCaptionSettingsDto,
     ResolvedAnnotationCaptionDto,
 )
 from ..interfaces.i_uom_service import IUOMService
-from ...shared.texts import (
-    ANNOTATION_CAPTION_RESOLVER_LABEL_CU_YD,
-    ANNOTATION_CAPTION_RESOLVER_LABEL_MM,
-    ANNOTATION_CAPTION_RESOLVER_LABEL_PITCH,
-)
 
 
 class AnnotationCaptionResolver:
@@ -42,7 +43,7 @@ class AnnotationCaptionResolver:
         self,
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
+        hole_positions: list[list[float]],
         settings: AnnotationCaptionSettingsDto,
         label: str,
     ) -> ResolvedAnnotationCaptionDto:
@@ -77,9 +78,7 @@ class AnnotationCaptionResolver:
         for caption_id in applicable_caption_ids:
             spec = ANNOTATION_CAPTION_SPECS[caption_id]
             value = values[caption_id]
-            if caption_id == AnnotationCaptionId.LABEL:
-                text = value
-            elif (
+            if caption_id == AnnotationCaptionId.LABEL or (
                 caption_id == AnnotationCaptionId.AREA
                 and expected_measurement_lines <= 1
             ):
@@ -101,11 +100,11 @@ class AnnotationCaptionResolver:
         self,
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
+        hole_positions: list[list[float]],
         selected: Collection[AnnotationCaptionId],
         label: str,
-    ) -> Dict[AnnotationCaptionId, str]:
-        values: Dict[AnnotationCaptionId, str] = {}
+    ) -> dict[AnnotationCaptionId, str]:
+        values: dict[AnnotationCaptionId, str] = {}
         if AnnotationCaptionId.LABEL in selected and label:
             values[AnnotationCaptionId.LABEL] = label
         if condition.is_area:
@@ -121,10 +120,10 @@ class AnnotationCaptionResolver:
 
     def _resolve_area_values(
         self,
-        values: Dict[AnnotationCaptionId, str],
+        values: dict[AnnotationCaptionId, str],
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
+        hole_positions: list[list[float]],
         selected: Collection[AnnotationCaptionId],
     ) -> None:
         depth_inches = max(condition.thickness, 0.0)
@@ -190,7 +189,7 @@ class AnnotationCaptionResolver:
 
     def _resolve_linear_values(
         self,
-        values: Dict[AnnotationCaptionId, str],
+        values: dict[AnnotationCaptionId, str],
         condition: Condition,
         takeoff: Takeoff,
         selected: Collection[AnnotationCaptionId],
@@ -264,7 +263,7 @@ class AnnotationCaptionResolver:
 
     def _resolve_count_values(
         self,
-        values: Dict[AnnotationCaptionId, str],
+        values: dict[AnnotationCaptionId, str],
         condition: Condition,
         takeoff: Takeoff,
         selected: Collection[AnnotationCaptionId],
@@ -318,9 +317,9 @@ class AnnotationCaptionResolver:
         self,
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
-        requests: List[tuple[AnnotationCaptionId, int, int]],
-    ) -> Dict[AnnotationCaptionId, float]:
+        hole_positions: list[list[float]],
+        requests: list[tuple[AnnotationCaptionId, int, int]],
+    ) -> dict[AnnotationCaptionId, float]:
         if not requests:
             return {}
         calculation_requests = [
@@ -342,7 +341,7 @@ class AnnotationCaptionResolver:
         self,
         condition: Condition,
         takeoff: Takeoff,
-        hole_positions: List[List[float]],
+        hole_positions: list[list[float]],
         calc_types: tuple[int, int, int],
         uoms: tuple[int, int, int],
     ) -> tuple[float, float, float]:
@@ -372,7 +371,7 @@ class AnnotationCaptionResolver:
 
     @staticmethod
     def _resolve_slope(
-        values: Dict[AnnotationCaptionId, str],
+        values: dict[AnnotationCaptionId, str],
         condition: Condition,
         selected: Collection[AnnotationCaptionId],
     ) -> None:

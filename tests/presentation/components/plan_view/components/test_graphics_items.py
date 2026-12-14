@@ -1,52 +1,31 @@
-from PySide6.QtWidgets import (
-    QApplication,
-    QColorDialog,
-    QGraphicsItem,
-    QGraphicsPathItem,
-    QGraphicsPixmapItem,
-    QGraphicsPolygonItem,
-    QGraphicsRectItem,
-    QGraphicsTextItem,
-    QStyleOptionGraphicsItem,
-)
+import os
+import unittest
+from pathlib import Path
+
+from PySide6 import QtCore, QtTest, QtWidgets
 from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
     QColor,
     QFont,
     QImage,
-    QKeyEvent,
-    QMouseEvent,
     QPainter,
-    QPainterPath,
-    QPixmap,
-    QTextCursor,
-    QTextOption,
-    QTransform,
 )
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6.QtWidgets import (
+    QApplication,
+    QStyleOptionGraphicsItem,
+)
+
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    DIMENSION_LABEL_ITEM_KIND,
-    NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
-    NAMED_VIEW_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
     ImageBackgroundItem,
     TileGraphicsItem,
 )
-import unittest
-import os
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
-    ImageBackgroundItem,
-    TileGraphicsItem,
-)
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtGui
+
 from tests.presentation.dialogs.options.preference_support import (
-    _FakePaintDevice as _preferences_support__FakePaintDevice,
-    _FakePainter as _preferences_support__FakePainter,
     _app as _preferences_support__app,
+    _FakePainter as _preferences_support__FakePainter,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -307,7 +286,7 @@ class GraphicsItemsGeometryAndPaintTests(unittest.TestCase):
             self.assertLessEqual(
                 abs(getattr(actual, channel)() - getattr(expected, channel)()),
                 tolerance,
-                msg="%s: %s vs %s" % (channel, actual.getRgb(), expected.getRgb()),
+                msg=f"{channel}: {actual.getRgb()} vs {expected.getRgb()}",
             )
 
     @staticmethod

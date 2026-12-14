@@ -1,53 +1,43 @@
-from tests.helpers.sql.strict_sql_fakes import StrictLeaseProxy, strict_manager
 import contextlib
 import logging
 import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
 import pyodbc
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
-    credential_target_for,
 )
 from ost_visualizer.domain.entities.hierarchy_data import HierarchyFileEntry
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.sql.client_permissions import (
-    SQL_CLIENT_DATABASE_ROLES,
-    SQL_CLIENT_DIRECT_WRITE_TABLES,
-    _sql_integer_values_match,
-    apply_sql_client_permissions,
-)
 from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
 )
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,
 )
 from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
-from ost_visualizer.infrastructure.sql.schema_inspector import (
-    SqlSchemaInspector,
-    SqlSchemaInventory,
-)
 from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 from tests.helpers.sql.cleanup_support import (
     _CredentialStore as _cleanup_support__CredentialStore,
-    _InspectionCursor as _cleanup_support__InspectionCursor,
-    _InspectionLease as _cleanup_support__InspectionLease,
     _InspectionManager as _cleanup_support__InspectionManager,
-    _canonical_writer_permission_snapshot as _cleanup_support__canonical_writer_permission_snapshot,
-    _empty_inventory as _cleanup_support__empty_inventory,
+)
+from tests.helpers.sql.strict_sql_fakes import (
+    Reply,
+    StrictSqlServer,
+    snapshot_transaction_rules,
+    sql_server_error,
+    strict_manager,
 )
 from tests.infrastructure.mdb.components.takeoff_hydration_support import (
-    _Connection as _takeoff_hydration_support__Connection,
-    _Cursor as _takeoff_hydration_support__Cursor,
-    _Schema as _takeoff_hydration_support__Schema,
     _hydrate as _takeoff_hydration_support__hydrate,
 )
 
@@ -450,14 +440,6 @@ class TakeoffHydrationContractTests(unittest.TestCase):
         self.assertFalse(hasattr(takeoff, "layer_uid"))
 
 
-from tests.helpers.sql.strict_sql_fakes import (  # noqa: E402
-    Reply,
-    StrictSqlServer,
-    snapshot_transaction_rules,
-    sql_server_error,
-)
-
-
 class ReaderStrictSnapshotTests(unittest.TestCase):
     """SqlProjectReader's snapshot transaction against the strict pyodbc model."""
 
@@ -490,9 +472,11 @@ class ReaderStrictSnapshotTests(unittest.TestCase):
                 cursor.execute("SELECT 1")
                 return cursor.fetchone()
 
-        with server.patched():
-            with reader._connection(descriptor.database_id) as lease:
-                self.assertEqual(work(lease), (1,))
+        with (
+            server.patched(),
+            reader._connection(descriptor.database_id) as lease,
+        ):
+            self.assertEqual(work(lease), (1,))
         raw = server.connections[0]
         self.assertFalse(server.connect_calls[0]["autocommit"])
         self.assertIn(
@@ -534,10 +518,12 @@ class ReaderStrictSnapshotTests(unittest.TestCase):
                 server = self._server()
                 prepare(server)
                 reader, descriptor = self._reader(server)
-                with server.patched():
-                    with self.assertRaisesRegex(RuntimeError, "body failed"):
-                        with reader._connection(descriptor.database_id):
-                            raise RuntimeError("body failed")
+                with (
+                    server.patched(),
+                    self.assertRaisesRegex(RuntimeError, "body failed"),
+                    reader._connection(descriptor.database_id),
+                ):
+                    raise RuntimeError("body failed")
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (1, 1))
                 server.assert_everything_closed()
@@ -551,10 +537,12 @@ class ReaderStrictSnapshotTests(unittest.TestCase):
             skip=1,
         )
         reader, descriptor = self._reader(server)
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError) as raised:
-                with reader._connection(descriptor.database_id):
-                    pass
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError) as raised,
+            reader._connection(descriptor.database_id),
+        ):
+            pass
         self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (2, 1))
@@ -567,11 +555,13 @@ class ReaderStrictSnapshotTests(unittest.TestCase):
         snapshot_transaction_rules(server)
         server.on("SELECT 1", Reply.rows((1,)))
         reader, descriptor = self._reader(server)
-        with server.patched():
-            with self.assertRaises(SqlInfrastructureError):
-                with reader._connection(descriptor.database_id) as lease:
-                    with lease.cursor() as cursor:
-                        cursor.execute("SELECT 1")
+        with (
+            server.patched(),
+            self.assertRaises(SqlInfrastructureError),
+            reader._connection(descriptor.database_id) as lease,
+            lease.cursor() as cursor,
+        ):
+            cursor.execute("SELECT 1")
         raw = server.connections[0]
         self.assertEqual(raw.rollbacks, 1)
         server.assert_everything_closed()
@@ -641,8 +631,9 @@ class ReaderConstructionAndContractTests(unittest.TestCase):
             patch.object(
                 reader,
                 "_parse_hierarchy",
-                side_effect=lambda *args: calls.append(("hierarchy", args))
-                or hierarchy,
+                side_effect=lambda *args: (
+                    calls.append(("hierarchy", args)) or hierarchy
+                ),
             ),
             patch.object(
                 reader,
@@ -667,7 +658,7 @@ class ReaderConstructionAndContractTests(unittest.TestCase):
     def test_unregistered_descriptor_after_validation_is_a_lookup_error_not_a_partial_result(
         self,
     ):
-        reader, descriptor = self._reader()
+        reader, _descriptor = self._reader()
         reader._validator.validate = lambda _inventory: SimpleNamespace(is_valid=True)
         reader._inspector.inspect_connection = lambda _connection: None
         with (

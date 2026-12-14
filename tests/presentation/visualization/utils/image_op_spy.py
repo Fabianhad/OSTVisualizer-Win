@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from unittest import mock
+
 from PySide6.QtGui import QImage, QPainter
 
 from ost_visualizer.presentation.visualization.utils import ost_image
@@ -48,14 +49,12 @@ def recorded_image_operations():
         operations.append(("tint_grayscale", width * height))
         return originals["tint_grayscale"](data, width, height, *args, **kwargs)
 
-    with mock.patch.object(
-        QImage, "convertToFormat", convert_to_format
-    ), mock.patch.object(QImage, "copy", copy), mock.patch.object(
-        QImage, "invertPixels", invert_pixels
-    ), mock.patch.object(
-        QPainter, "fillRect", fill_rect
-    ), mock.patch.object(
-        ost_image, "tint_grayscale", tint_grayscale
+    with (
+        mock.patch.object(QImage, "convertToFormat", convert_to_format),
+        mock.patch.object(QImage, "copy", copy),
+        mock.patch.object(QImage, "invertPixels", invert_pixels),
+        mock.patch.object(QPainter, "fillRect", fill_rect),
+        mock.patch.object(ost_image, "tint_grayscale", tint_grayscale),
     ):
         yield operations
 

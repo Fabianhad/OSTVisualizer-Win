@@ -1,6 +1,9 @@
 import math
 import unittest
+from typing import ClassVar
+
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.services import uom_service as uom
 from ost_visualizer.domain.services.uom_service import (
     CALC_LINEAR_LENGTH,
     UOM_INCHES,
@@ -15,9 +18,9 @@ from ost_visualizer.shared.texts import (
     UOM_SERVICE_LABEL_PERIMETER_PLUS_ATTACHMENTS_PERIMETER,
     UOM_SERVICE_LABEL_PERIMETER_WITHOUT_BACKOUT_PERIMETERS,
     UOM_SERVICE_LABEL_SEGMENT_COUNT,
+    UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDE_DUCT,
     UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDES,
     UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDES_TOP_AND,
-    UOM_SERVICE_LABEL_SURFACE_AREA_ALL_SIDE_DUCT,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_ENDS,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_SIDES,
     UOM_SERVICE_LABEL_SURFACE_AREA_BOTH_WIDTH_SIDES,
@@ -109,23 +112,20 @@ class AreaSlopeBehaviorTests(unittest.TestCase):
         self.assertAlmostEqual(q1, 125.0)
 
 
-from ost_visualizer.domain.services import uom_service as uom
-
-
 def _quantities(condition_type, calc_type, uom_code=0, **kwargs):
-    values = dict(
-        condition_type=condition_type,
-        calc_type1=calc_type,
-        calc_type2=0,
-        calc_type3=0,
-        uom1=uom_code,
-        uom2=0,
-        uom3=0,
-        width=0.0,
-        height=0.0,
-        depth=0.0,
-        thickness=0.0,
-    )
+    values = {
+        "condition_type": condition_type,
+        "calc_type1": calc_type,
+        "calc_type2": 0,
+        "calc_type3": 0,
+        "uom1": uom_code,
+        "uom2": 0,
+        "uom3": 0,
+        "width": 0.0,
+        "height": 0.0,
+        "depth": 0.0,
+        "thickness": 0.0,
+    }
     values.update(kwargs)
     return uom.calculate_condition_quantities(**values)
 
@@ -206,7 +206,7 @@ class UomCodeTableTests(unittest.TestCase):
             self.assertEqual(uom.get_uom_label(code), "")
 
     def test_only_the_millimetre_and_metre_families_are_metric(self):
-        for code in range(0, 20):
+        for code in range(20):
             self.assertIs(uom.is_metric_uom(code), code in (11, 12, 13, 14, 15, 16))
 
     def test_quantity_option_lists_are_the_dialog_contract(self):
@@ -322,13 +322,13 @@ class UomCodeTableTests(unittest.TestCase):
 
 
 class UomValidUnitTests(unittest.TestCase):
-    COUNT = [(0, "EA")]
-    LENGTH = [(2, "LF"), (3, "LY"), (1, "IN")]
-    AREA = [(5, "SF"), (6, "SY"), (7, "SQ"), (4, "IN²")]
-    VOLUME = [(8, "CF"), (9, "CY")]
-    LENGTH_M = [(13, "m"), (11, "mm")]
-    AREA_M = [(14, "m²"), (12, "mm²")]
-    VOLUME_M = [(16, "m³"), (15, "mm³")]
+    COUNT: ClassVar[list] = [(0, "EA")]
+    LENGTH: ClassVar[list] = [(2, "LF"), (3, "LY"), (1, "IN")]
+    AREA: ClassVar[list] = [(5, "SF"), (6, "SY"), (7, "SQ"), (4, "IN²")]
+    VOLUME: ClassVar[list] = [(8, "CF"), (9, "CY")]
+    LENGTH_M: ClassVar[list] = [(13, "m"), (11, "mm")]
+    AREA_M: ClassVar[list] = [(14, "m²"), (12, "mm²")]
+    VOLUME_M: ClassVar[list] = [(16, "m³"), (15, "mm³")]
 
     def test_every_calculation_code_selects_its_unit_family_in_both_systems(self):
         families = {}
@@ -553,7 +553,7 @@ class UomGeometryHelperTests(unittest.TestCase):
 
 class UomCountQuantityTests(unittest.TestCase):
     def test_every_count_calculation_uses_the_condition_dimensions(self):
-        dims = dict(width=3.0, height=7.0, depth=5.0)
+        dims = {"width": 3.0, "height": 7.0, "depth": 5.0}
         table = {
             0: 0.0,
             uom.CALC_COUNT: 1.0,
@@ -658,9 +658,9 @@ class UomLinearQuantityTests(unittest.TestCase):
         self.assertEqual(uom._calc_linear_length([0, 0, 3, 4, 1, 2], curve=-1), 5.0)
 
     def test_slope_scales_linear_length_but_negative_rise_is_not_a_slope(self):
-        base = dict(position=[0, 0, 12, 0], rise=3, run=4)
+        base = {"position": [0, 0, 12, 0], "rise": 3, "run": 4}
         self.assertEqual(_quantities(Condition.TYPE_LINEAR, 1, **base)[0], 15.0)
-        flat = dict(position=[0, 0, 12, 0], rise=-3, run=4)
+        flat = {"position": [0, 0, 12, 0], "rise": -3, "run": 4}
         self.assertEqual(_quantities(Condition.TYPE_LINEAR, 1, **flat)[0], 12.0)
 
     def test_linear_quantity_converts_to_the_requested_unit(self):
@@ -765,16 +765,16 @@ class UomLinearQuantityTests(unittest.TestCase):
 
 class UomAreaQuantityTests(unittest.TestCase):
     def area(self, calc_type, uom_code=0, **kwargs):
-        values = dict(
-            position=SQUARE_12,
-            hole_positions=[HOLE_6],
-            thickness=2.0,
-            attachment_footprint=10.0,
-            attachment_perimeter=14.0,
-            grid_size1=3.0,
-            grid_size2=4.0,
-            gap=1.0,
-        )
+        values = {
+            "position": SQUARE_12,
+            "hole_positions": [HOLE_6],
+            "thickness": 2.0,
+            "attachment_footprint": 10.0,
+            "attachment_perimeter": 14.0,
+            "grid_size1": 3.0,
+            "grid_size2": 4.0,
+            "gap": 1.0,
+        }
         values.update(kwargs)
         return _quantities(Condition.TYPE_AREA, calc_type, uom_code, **values)[0]
 
@@ -813,10 +813,10 @@ class UomAreaQuantityTests(unittest.TestCase):
     def test_grid_calculations_return_zero_when_a_cell_has_no_positive_size(self):
         for calc_type in (16, 17, 18):
             for overrides in (
-                dict(grid_size1=0.0, grid_size2=0.0, gap=0.0),
-                dict(grid_size1=-1.0, gap=1.0),
-                dict(grid_size2=-1.0, gap=1.0),
-                dict(grid_size1=0.0, gap=0.0),
+                {"grid_size1": 0.0, "grid_size2": 0.0, "gap": 0.0},
+                {"grid_size1": -1.0, "gap": 1.0},
+                {"grid_size2": -1.0, "gap": 1.0},
+                {"grid_size1": 0.0, "gap": 0.0},
             ):
                 with self.subTest(calc_type=calc_type, overrides=overrides):
                     self.assertEqual(self.area(calc_type, **overrides), 0.0)
@@ -1048,7 +1048,7 @@ class UomDefaultArgumentTests(unittest.TestCase):
         self.assertEqual(rounded_by_default[0], 13.5)
 
     def test_unit_size_and_sub_unit_grid_cells_are_valid_cells(self):
-        base = dict(position=[0, 0, 12, 0, 12, 12, 0, 12], hole_positions=None)
+        base = {"position": [0, 0, 12, 0, 12, 12, 0, 12], "hole_positions": None}
         one = _quantities(
             Condition.TYPE_AREA, 17, grid_size1=0.5, grid_size2=0.5, gap=0.5, **base
         )
@@ -1275,23 +1275,23 @@ class UomSecondReviewGapTests(unittest.TestCase):
     """Cases that need inputs the first tests never used (non-divisible, asymmetric,
     one-sided or numerically degenerate), found by the independent verifier."""
 
-    SQUARE = [0, 0, 12, 0, 12, 12, 0, 12]
+    SQUARE: ClassVar[list] = [0, 0, 12, 0, 12, 12, 0, 12]
 
     @staticmethod
     def quantity(condition_type, calc_type, uom_code=0, **kwargs):
-        values = dict(
-            condition_type=condition_type,
-            calc_type1=calc_type,
-            calc_type2=0,
-            calc_type3=0,
-            uom1=uom_code,
-            uom2=0,
-            uom3=0,
-            width=0.0,
-            height=0.0,
-            depth=0.0,
-            thickness=0.0,
-        )
+        values = {
+            "condition_type": condition_type,
+            "calc_type1": calc_type,
+            "calc_type2": 0,
+            "calc_type3": 0,
+            "uom1": uom_code,
+            "uom2": 0,
+            "uom3": 0,
+            "width": 0.0,
+            "height": 0.0,
+            "depth": 0.0,
+            "thickness": 0.0,
+        }
         values.update(kwargs)
         return uom.calculate_condition_quantities(**values)
 
@@ -1336,7 +1336,7 @@ class UomSecondReviewGapTests(unittest.TestCase):
         # 1.0 / 0.1 is 10.0 in floating point but 1.0 // 0.1 is 9.0: the counts must
         # come from true division (10 cells per side, 100 tiles).
         square = [0, 0, 1, 0, 1, 1, 0, 1]
-        cells = dict(position=square, grid_size1=0.1, grid_size2=0.1)
+        cells = {"position": square, "grid_size1": 0.1, "grid_size2": 0.1}
         self.assertAlmostEqual(self.quantity(Condition.TYPE_AREA, 16, **cells)[0], 20.0)
         self.assertAlmostEqual(
             self.quantity(Condition.TYPE_AREA, 18, **cells)[0], 100.0
@@ -1576,7 +1576,7 @@ class UomArcSideAndStraightChordTests(unittest.TestCase):
     @staticmethod
     def legacy_sweep_is_counter_clockwise(center, p1, pc, p2):
         # The pre-fix rule, evaluated around the true centre: counter-clockwise unless
-        # (cross1 + cross2) < 0.
+        # the sum of cross1 and cross2 is negative.
         cross1 = (p1[0] - center[0]) * (pc[1] - center[1]) - (p1[1] - center[1]) * (
             pc[0] - center[0]
         )
@@ -1785,7 +1785,7 @@ class UomArcOrientationRegressionTests(unittest.TestCase):
         ):
             with self.subTest(arc=(radius, start, through, end)):
 
-                def at(degrees):
+                def at(degrees, *, center=center, radius=radius):
                     angle = math.radians(degrees)
                     return (
                         center[0] + radius * math.cos(angle),
@@ -1987,7 +1987,7 @@ class UomWaveThreeArcOracleTests(unittest.TestCase):
 
 
 class UomWaveThreeSlopeAndGridDefaultTests(unittest.TestCase):
-    SQUARE = [0, 0, 12, 0, 12, 12, 0, 12]
+    SQUARE: ClassVar[list] = [0, 0, 12, 0, 12, 12, 0, 12]
 
     def test_a_small_negative_rise_or_run_is_not_a_slope(self):
         # Only strictly positive rise and run form a slope (a zero run would divide
@@ -2036,9 +2036,9 @@ class UomWaveThreeSlopeAndGridDefaultTests(unittest.TestCase):
         # both sizes, so revisit them if that default is ever changed on purpose.
         cases = (
             # (kwargs, tile average, grid length, visible tiles)
-            (dict(grid_size1=3.0, grid_size2=4.0), 144 / 12, 4 * 12 + 3 * 12, 4 * 3),
-            (dict(grid_size2=3.0, gap=1.0), 144 / 4, 12 * 12 + 3 * 12, 12 * 3),
-            (dict(grid_size1=3.0, gap=1.0), 144 / 4, 3 * 12 + 12 * 12, 3 * 12),
+            ({"grid_size1": 3.0, "grid_size2": 4.0}, 144 / 12, 4 * 12 + 3 * 12, 4 * 3),
+            ({"grid_size2": 3.0, "gap": 1.0}, 144 / 4, 12 * 12 + 3 * 12, 12 * 3),
+            ({"grid_size1": 3.0, "gap": 1.0}, 144 / 4, 3 * 12 + 12 * 12, 3 * 12),
         )
         for kwargs, average, length, visible in cases:
             with self.subTest(kwargs=kwargs):
@@ -2067,7 +2067,7 @@ class UomWaveThreeSlopeAndGridDefaultTests(unittest.TestCase):
 
 
 class UomWaveThreeReworkTests(unittest.TestCase):
-    RECTANGLE = [0, 0, 20, 0, 20, 10, 0, 10]  # 20 wide, 10 high
+    RECTANGLE: ClassVar[list] = [0, 0, 20, 0, 20, 10, 0, 10]  # 20 wide, 10 high
 
     def test_a_huge_circle_keeps_the_short_sweep_when_control_and_end_angles_tie(self):
         # Control 1.5e-7 short of the end (outside the 1e-9 * chord straight band) and

@@ -87,11 +87,14 @@ class _Pixels:
         radius = int(16 * _SCALE)
         for py in range(int(cy * _SCALE) - radius, int(cy * _SCALE) + radius):
             for px in range(int(cx * _SCALE) - radius, int(cx * _SCALE) + radius):
-                if 0 <= px < self.width and 0 <= py < self.height:
-                    if self._pixel(px, py)[channel] < 128:
-                        total_x += px + 0.5
-                        total_y += py + 0.5
-                        count += 1
+                if (
+                    0 <= px < self.width
+                    and 0 <= py < self.height
+                    and self._pixel(px, py)[channel] < 128
+                ):
+                    total_x += px + 0.5
+                    total_y += py + 0.5
+                    count += 1
         if not count:
             return None
         return (total_x / count / _SCALE, total_y / count / _SCALE)
@@ -158,7 +161,7 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         start = page_overlay_placement(self.page)
         result = solve_overlay_alignment(
             start,
-            list(zip(_overlay_marks(), _MARKS)),
+            list(zip(_overlay_marks(), _MARKS, strict=False)),
             (0.0, 0.0, _WIDTH, _HEIGHT),
         )
         self.assertLess(result.max_error, 1e-6)
@@ -238,7 +241,7 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         self.assertTrue(page.overlay_resized)
         self.assertAlmostEqual(page.overlay_rotation, math.radians(2.0), places=9)
         expected = (14.0, -9.0, 384.0, 291.0)
-        for actual, value in zip(page.overlay_rect, expected):
+        for actual, value in zip(page.overlay_rect, expected, strict=False):
             self.assertAlmostEqual(actual, value, places=6)
 
 

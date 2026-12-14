@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
@@ -475,9 +476,11 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             "file_state.json",
             {"file_entries": [{"file_path": "C:/odd/path.mdb", "is_checked": True}]},
         )
-        with patch.object(Path, "resolve", side_effect=OSError("bad path")):
-            with self.assertLogs(self.logger, level="WARNING") as logged:
-                registry = self.registry()
+        with (
+            patch.object(Path, "resolve", side_effect=OSError("bad path")),
+            self.assertLogs(self.logger, level="WARNING") as logged,
+        ):
+            registry = self.registry()
         self.assertEqual(registry.databases, [])
         self.assertEqual(
             [record.getMessage() for record in logged.records],
@@ -580,9 +583,11 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_a_home_relative_path_that_cannot_be_expanded_is_logged_and_ignored(self):
         self.write_legacy_entries("~/demo.mdb")
-        with patch.object(Path, "expanduser", side_effect=RuntimeError("no home")):
-            with self.assertLogs(self.logger, level="WARNING") as logged:
-                registry = self.registry()
+        with (
+            patch.object(Path, "expanduser", side_effect=RuntimeError("no home")),
+            self.assertLogs(self.logger, level="WARNING") as logged,
+        ):
+            registry = self.registry()
         self.assertEqual(registry.databases, [])
         self.assertEqual(
             [record.getMessage() for record in logged.records],
@@ -803,10 +808,12 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             KeyboardInterrupt(),
             SystemExit(1),
         ):
-            with self.subTest(error=type(error).__name__):
-                with patch("json.load", side_effect=error):
-                    with self.assertRaises(type(error)):
-                        DatabaseRegistry._read_json(state)
+            with (
+                self.subTest(error=type(error).__name__),
+                patch("json.load", side_effect=error),
+                self.assertRaises(type(error)),
+            ):
+                DatabaseRegistry._read_json(state)
 
     def test_a_configured_path_longer_than_windows_allows_is_ignored(self):
         self.write_legacy_entries("a" * 40000 + ".mdb")
@@ -823,19 +830,23 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         self.write_legacy_entries(db)
         for error in (OSError("os"), RuntimeError("rt"), ValueError("val")):
             with self.subTest(error=type(error).__name__):
-                with patch.object(Path, "resolve", side_effect=error):
-                    with self.assertLogs(self.logger, level="WARNING") as logged:
-                        registry = self.registry()
+                with (
+                    patch.object(Path, "resolve", side_effect=error),
+                    self.assertLogs(self.logger, level="WARNING") as logged,
+                ):
+                    registry = self.registry()
                 self.assertEqual(registry.databases, [])
                 self.assertEqual(
                     [record.getMessage() for record in logged.records],
                     ["Ignoring invalid configured database path"],
                 )
         for error in (KeyError("k"), KeyboardInterrupt(), SystemExit(1)):
-            with self.subTest(propagates=type(error).__name__):
-                with patch.object(Path, "resolve", side_effect=error):
-                    with self.assertRaises(type(error)):
-                        self.registry()
+            with (
+                self.subTest(propagates=type(error).__name__),
+                patch.object(Path, "resolve", side_effect=error),
+                self.assertRaises(type(error)),
+            ):
+                self.registry()
 
     def test_only_type_and_value_errors_make_a_descriptor_invalid(self):
         db = self.make_db()
@@ -844,14 +855,18 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         )
         target = "ost_visualizer.mcp_server.registry.DatabaseDescriptor.from_dict"
         for error in (TypeError("t"), ValueError("v")):
-            with self.subTest(error=type(error).__name__):
-                with patch(target, side_effect=error):
-                    self.assertEqual(self.registry().databases, [])
+            with (
+                self.subTest(error=type(error).__name__),
+                patch(target, side_effect=error),
+            ):
+                self.assertEqual(self.registry().databases, [])
         for error in (KeyError("k"), KeyboardInterrupt()):
-            with self.subTest(propagates=type(error).__name__):
-                with patch(target, side_effect=error):
-                    with self.assertRaises(type(error)):
-                        self.registry()
+            with (
+                self.subTest(propagates=type(error).__name__),
+                patch(target, side_effect=error),
+                self.assertRaises(type(error)),
+            ):
+                self.registry()
 
 
 if __name__ == "__main__":

@@ -2,15 +2,10 @@ import math
 import random
 import unittest
 from dataclasses import FrozenInstanceError
+
 from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     LINE_KIND_NAMES,
     SYMBOL_MAX_PTS_DEFAULT,
-)
-from tests.helpers.ai_wall_width_page import (
-    HEAVY_WIDTH,
-    THIN_WIDTH,
-    WALL_WIDTH,
-    wall_width_page,
 )
 from ost_visualizer.domain.services.ai_linework import (
     DASH_GAP_MAX_PTS,
@@ -25,10 +20,6 @@ from ost_visualizer.domain.services.ai_linework import (
     KIND_WALL,
     LINE_KINDS,
     SYMBOL_MAX_PTS,
-    LineSegment,
-    SegmentGrid,
-    classify_linework,
-    heavy_width_threshold,
     WIDTH_HEAVY_PENS_TOO_RARE,
     WIDTH_LIGHT_PENS_TOO_RARE,
     WIDTH_NO_CLEAR_PEN_STEP,
@@ -36,12 +27,22 @@ from ost_visualizer.domain.services.ai_linework import (
     WIDTH_SINGLE_PEN,
     WIDTH_SUGGESTED,
     WIDTH_TOO_FEW_HEAVY_LINES,
-    suggested_min_width,
-    width_suggestion,
+    LineSegment,
+    SegmentGrid,
+    classify_linework,
+    heavy_width_threshold,
     is_symbol_box,
     rgba_hex,
+    suggested_min_width,
     symbol_groups,
     uncovered_runs,
+    width_suggestion,
+)
+from tests.helpers.ai_wall_width_page import (
+    HEAVY_WIDTH,
+    THIN_WIDTH,
+    WALL_WIDTH,
+    wall_width_page,
 )
 
 
@@ -52,7 +53,7 @@ def _line(x1, y1, x2, y2, **kwargs):
 def _closed(points, group, **kwargs):
     return [
         _line(*a, *b, closed=True, group=group, **kwargs)
-        for a, b in zip(points, points[1:] + points[:1])
+        for a, b in zip(points, points[1:] + points[:1], strict=False)
     ]
 
 
@@ -149,8 +150,8 @@ class ClassificationTests(unittest.TestCase):
             [
                 _line(0, 0, 300, 0, width=3.0, dash=(6.0, 3.0)),
                 _line(0, 10, 300, 10, width=3.0, dash=(0.0, 0.0)),
+                *context,
             ]
-            + context
         )
         self.assertEqual(kinds, [KIND_DASHED, KIND_WALL] + [KIND_THIN] * 3)
 
@@ -198,10 +199,10 @@ class ClassificationTests(unittest.TestCase):
     def test_a_cross_tick_on_the_line_does_not_extend_a_chain(self):
         dashes = _exploded(0, 0, 2, width=0.5)
         tick = _line(20.0, -0.4, 20.0, 0.4, width=0.5)
-        self.assertEqual(classify_linework(dashes + [tick]), [KIND_THIN] * 3)
+        self.assertEqual(classify_linework([*dashes, tick]), [KIND_THIN] * 3)
 
     def test_two_pieces_are_not_a_dash_line_even_with_other_short_pieces(self):
-        pieces = _exploded(0, 0, 2, width=0.5) + [_line(500, 500, 505, 505, width=0.5)]
+        pieces = [*_exploded(0, 0, 2, width=0.5), _line(500, 500, 505, 505, width=0.5)]
         self.assertEqual(classify_linework(pieces), [KIND_THIN] * 3)
 
     def test_edges_of_closed_shapes_never_form_dashes(self):
@@ -304,7 +305,7 @@ class ClassificationTests(unittest.TestCase):
         bubble = _square(200, 200, 20, "o9:0", width=0.5)
         stray = _line(205, 205, 210, 205, group="o9:0", width=0.5)
         self.assertEqual(
-            classify_linework(bubble + [stray]), [KIND_SYMBOL] * 4 + [KIND_THIN]
+            classify_linework([*bubble, stray]), [KIND_SYMBOL] * 4 + [KIND_THIN]
         )
 
     def test_the_heavy_threshold_ignores_fills_and_has_a_floor(self):
@@ -345,16 +346,16 @@ class SuggestedMinWidthTests(unittest.TestCase):
     def page(self, widths):
         segments = []
         for width, count in widths:
-            for index in range(count):
-                segments.append(
-                    _line(
-                        0,
-                        index * 3.0 + width * 1000,
-                        100,
-                        index * 3.0 + width * 1000,
-                        width=width,
-                    )
+            segments.extend(
+                _line(
+                    0,
+                    index * 3.0 + width * 1000,
+                    100,
+                    index * 3.0 + width * 1000,
+                    width=width,
                 )
+                for index in range(count)
+            )
         return segments
 
     def test_the_lightest_pen_above_the_light_bulk_is_suggested(self):
@@ -483,7 +484,7 @@ class WidthSuggestionTests(unittest.TestCase):
         lines = _styled_lines(wall_width_page())
         kinds = classify_linework(lines)
         by_width = {}
-        for line, kind in zip(lines, kinds):
+        for line, kind in zip(lines, kinds, strict=False):
             by_width.setdefault(line.width, set()).add(kind)
         self.assertEqual(
             by_width,
@@ -501,7 +502,7 @@ class WidthSuggestionTests(unittest.TestCase):
         self.assertEqual(width_suggestion(lines).reason, WIDTH_TOO_FEW_HEAVY_LINES)
         kinds = classify_linework(lines)
         self.assertEqual(
-            {line.width: kind for line, kind in zip(lines, kinds)},
+            {line.width: kind for line, kind in zip(lines, kinds, strict=False)},
             {0.25: KIND_THIN, 0.6: KIND_WALL},
         )
 
@@ -509,7 +510,7 @@ class WidthSuggestionTests(unittest.TestCase):
         lines = _styled_lines(wall_width_page())
         swing = _line(100.0, 100.0, 130.0, 130.0, width=WALL_WIDTH, curve=True)
         heavy_arc = _line(100.0, 140.0, 130.0, 170.0, width=3.0, curve=True)
-        kinds = classify_linework(lines + [swing, heavy_arc])
+        kinds = classify_linework([*lines, swing, heavy_arc])
         self.assertEqual(kinds[-2:], [KIND_THIN, KIND_WALL])
         self.assertEqual(kinds[: len(lines)], classify_linework(lines))
 
@@ -622,7 +623,7 @@ class UncoveredRunTests(unittest.TestCase):
         ]
         ring = ((0.0, 0.0), (200.0, 0.0), (200.0, 100.0), (0.0, 100.0))
         self.assertEqual(uncovered_runs(ring, SegmentGrid(walls), 1.0, 48.0), [])
-        wider = [(0.0, 0.0, 40.0, 0.0), (45.0, 0.0, 200.0, 0.0)] + walls[2:]
+        wider = [(0.0, 0.0, 40.0, 0.0), (45.0, 0.0, 200.0, 0.0), *walls[2:]]
         self.assertEqual(len(uncovered_runs(ring, SegmentGrid(wider), 1.0, 48.0)), 1)
 
     def test_runs_longer_than_the_closing_distance_are_dropped(self):
@@ -676,7 +677,7 @@ class HairlinePenTests(unittest.TestCase):
         segments = _hairline_page(0.0)
         kinds = classify_linework(segments, 0.0)
         by_width = {}
-        for segment, kind in zip(segments, kinds):
+        for segment, kind in zip(segments, kinds, strict=False):
             by_width.setdefault(segment.width, set()).add(kind)
         self.assertEqual(
             by_width,

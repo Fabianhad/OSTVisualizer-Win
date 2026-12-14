@@ -7,12 +7,14 @@ import zlib
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import contextlib
+
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from tests.paths import REPO_ROOT
+from tests.helpers import skips
 from tests.integration.rendering.pdf_geometry_support import (
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
-from tests.helpers import skips
+from tests.paths import REPO_ROOT
 
 
 class NativePdfOvalAppearanceTests(unittest.TestCase):
@@ -74,10 +76,8 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         match = re.search(r"stream\r?\n(.*?)\r?\n?endstream", block, re.DOTALL)
         self.assertIsNotNone(match)
         data = match.group(1).encode("latin-1")
-        try:
+        with contextlib.suppress(zlib.error):
             data = zlib.decompress(data)
-        except zlib.error:
-            pass
         return data.decode("latin-1", errors="ignore")
 
     @staticmethod
@@ -122,7 +122,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
             (oval.center_x - oval.y_axis_dx, oval.center_y - oval.y_axis_dy),
             (oval.center_x + oval.x_axis_dx, oval.center_y + oval.x_axis_dy),
         )
-        for segment, endpoint in zip(segments, expected_endpoints):
+        for segment, endpoint in zip(segments, expected_endpoints, strict=False):
             self.assertAlmostEqual(segment[4], endpoint[0], places=3)
             self.assertAlmostEqual(segment[5], endpoint[1], places=3)
         self.assertRegex(commands, r"c h S\s*$")
@@ -138,9 +138,9 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         thick_rect = self._array(thick_annotation, "Rect")
         thin_bbox = self._array(thin_appearance, "BBox")
         thick_bbox = self._array(thick_appearance, "BBox")
-        for rect_value, bbox_value in zip(thin_rect, thin_bbox):
+        for rect_value, bbox_value in zip(thin_rect, thin_bbox, strict=False):
             self.assertAlmostEqual(rect_value, bbox_value, places=3)
-        for rect_value, bbox_value in zip(thick_rect, thick_bbox):
+        for rect_value, bbox_value in zip(thick_rect, thick_bbox, strict=False):
             self.assertAlmostEqual(rect_value, bbox_value, places=3)
         for low_index, high_index in ((0, 2), (1, 3)):
             self.assertAlmostEqual(
@@ -157,7 +157,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
             thick.center_x + x_extent + 6.0,
             thick.center_y + y_extent + 6.0,
         ]
-        for actual, expected in zip(thick_rect, expected_thick_rect):
+        for actual, expected in zip(thick_rect, expected_thick_rect, strict=False):
             self.assertAlmostEqual(actual, expected, places=4)
         self.assertAlmostEqual(self._border_width(thick_annotation), 12.0)
         self.assertIn("/RD [ 6 6 6 6 ]", thick_annotation)
@@ -205,6 +205,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
                 1_000_000.0 + large_x_extent + 1.0,
                 -1_000_000.0 + large_y_extent + 1.0,
             ],
+            strict=False,
         ):
             self.assertAlmostEqual(actual, expected, places=2)
         normal = self._native_oval(stroke_width=2.0)
@@ -220,6 +221,7 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
         for normal_value, reversed_value in zip(
             self._array(normal_annotation, "Rect"),
             self._array(reversed_annotation, "Rect"),
+            strict=False,
         ):
             self.assertAlmostEqual(normal_value, reversed_value, places=4)
 

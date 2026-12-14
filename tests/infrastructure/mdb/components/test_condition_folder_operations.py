@@ -1,54 +1,24 @@
-import logging
 import sqlite3
 import unittest
+
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    IncoherentBidOwnedScopeError,
+    MissingBidOwnedUidError,
+)
+from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
+    ACCESS_BULK_CHUNK_SIZE,
+)
+from tests.helpers import skips
+from tests.helpers.mdb.operations import (
+    _SqliteDuplicateOps,
+    _SqliteMdbOps,
+)
 from tests.helpers.mdb.real_write_contract import (
     ListParamConnection,
     ListParamCursor,
     RealContractOps,
     contract_db,
 )
-from ost_visualizer.infrastructure.database.bid_owned_identity import (
-    IncoherentBidOwnedScopeError,
-    MissingBidOwnedUidError,
-)
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    ACCESS_BULK_CHUNK_SIZE,
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteDuplicateOps,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
-)
-from tests.helpers import skips
 
 
 class ConditionFolderOperationsPersistenceTests(unittest.TestCase):
@@ -239,7 +209,7 @@ class ConditionFolderOperationsPersistenceTests(unittest.TestCase):
         )
         self.assertEqual(
             conn.execute(
-                "SELECT UID, BidUID, ParentUID FROM BidConditionFolders " "WHERE UID=8"
+                "SELECT UID, BidUID, ParentUID FROM BidConditionFolders WHERE UID=8"
             ).fetchone(),
             (8, 1, 7),
         )
@@ -860,6 +830,7 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
     def _exercise_real_access():
         import tempfile
         from pathlib import Path
+
         import tests.helpers.mdb.schema_support as access
         from ost_visualizer.infrastructure.mdb.connection_manager import (
             MdbConnectionManager,
@@ -945,9 +916,11 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                         path,
                         [
                             (
-                                "INSERT INTO [BidConditions] "
-                                "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
-                                "VALUES (?, ?, ?, 'cond')",
+                                (
+                                    "INSERT INTO [BidConditions] "
+                                    "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
+                                    "VALUES (?, ?, ?, 'cond')"
+                                ),
                                 uid,
                                 owner,
                                 home,
@@ -1006,8 +979,10 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     path,
                     [
                         (
-                            "UPDATE [BidConditions] SET [BidConditionFolderUID] = NULL "
-                            "WHERE [UID] = 301",
+                            (
+                                "UPDATE [BidConditions] SET [BidConditionFolderUID] = NULL "
+                                "WHERE [UID] = 301"
+                            ),
                         )
                     ],
                 )
@@ -1033,8 +1008,10 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     path,
                     [
                         (
-                            "INSERT INTO [BidConditionFolders] "
-                            "([UID], [BidUID], [Name]) VALUES (?, 201, 'bulk')",
+                            (
+                                "INSERT INTO [BidConditionFolders] "
+                                "([UID], [BidUID], [Name]) VALUES (?, 201, 'bulk')"
+                            ),
                             uid,
                         )
                         for uid in bulk
@@ -1045,9 +1022,11 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     path,
                     [
                         (
-                            "INSERT INTO [BidConditionFolders] "
-                            "([UID], [BidUID], [ParentUID], [Name]) "
-                            "VALUES (?, 201, ?, 'child')",
+                            (
+                                "INSERT INTO [BidConditionFolders] "
+                                "([UID], [BidUID], [ParentUID], [Name]) "
+                                "VALUES (?, 201, ?, 'child')"
+                            ),
                             child,
                             parent,
                         )
@@ -1060,9 +1039,11 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                         path,
                         [
                             (
-                                "INSERT INTO [BidConditions] "
-                                "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
-                                "VALUES (399, 201, ?, 'late')",
+                                (
+                                    "INSERT INTO [BidConditions] "
+                                    "([UID], [BidUID], [BidConditionFolderUID], [Name]) "
+                                    "VALUES (399, 201, ?, 'late')"
+                                ),
                                 position,
                             )
                         ],
@@ -1075,7 +1056,7 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
                     kept = read()[0]
                     expect(
                         sorted(u for u in kept if u >= 5000),
-                        bulk + [6000, 6001],
+                        [*bulk, 6000, 6001],
                         f"bulk kept in use at {position}",
                     )
                     expect(
@@ -1103,7 +1084,7 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
     def test_folder_writes_scope_their_rows_and_roll_back_on_real_access(self):
         import subprocess
         import sys
-        from tests.helpers.mdb.schema_support import _access_available
+
         from tests.paths import REPO_ROOT
 
         code = (
@@ -1117,5 +1098,6 @@ class ConditionFolderOperationsRealAccessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

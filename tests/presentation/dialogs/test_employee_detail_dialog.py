@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from ost_visualizer.domain.entities.employee import Employee, PayClass
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.domain.entities.employee import PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
@@ -11,19 +14,16 @@ from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
 from ost_visualizer.presentation.dtos.picker_dialog_result_dto import (
     PickerDialogResult,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
+from ost_visualizer.presentation.texts import (
+    COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM,
+    EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
+)
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
-    with_workspace_state,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     _app as _master_data_support__app,
-)
-from ost_visualizer.presentation.texts import (
-    COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM,
-    EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
 )
 
 
@@ -166,11 +166,14 @@ class EmployeeDetailValidationTests(unittest.TestCase):
             self.assertEqual(dialog._current_index, 0)
             self.assertEqual(dialog.get_results()[0].pay_class_uid, "pay-1")
             confirm.assert_called_once_with(dialog, "Unknown")
-            with patch(
-                "ost_visualizer.presentation.dialogs.employee_detail_dialog."
-                "confirm_not_found",
-                return_value=True,
-            ), patch.object(dialog, "_open_payroll_class_dialog") as open_picker:
+            with (
+                patch(
+                    "ost_visualizer.presentation.dialogs.employee_detail_dialog."
+                    "confirm_not_found",
+                    return_value=True,
+                ),
+                patch.object(dialog, "_open_payroll_class_dialog") as open_picker,
+            ):
                 dialog._on_next()
             open_picker.assert_called_once_with(initial_name="Unknown")
             self.assertEqual(dialog._current_index, 0)

@@ -1,5 +1,6 @@
 import copy
 from dataclasses import dataclass
+
 from ..application.dtos.ai_takeoff_dtos import (
     COMMAND_APPLY_CHANGESET,
     COMMAND_DISCARD_CHANGESET,
@@ -19,11 +20,11 @@ from ..application.dtos.ai_takeoff_dtos import (
     LINE_KIND_NAMES,
     MAX_LIMIT,
     MAX_REGIONS_PER_PAGE,
-    SYMBOL_MAX_PTS_DEFAULT,
     OVERLAY_NOT_SUPPORTED_UNTIL_M1B,
     RENDER_DEFAULT_DPI,
     RENDER_MAX_DPI,
     RENDER_MAX_LONG_SIDE_PX,
+    SYMBOL_MAX_PTS_DEFAULT,
 )
 
 UNTRUSTED_NOTE = (

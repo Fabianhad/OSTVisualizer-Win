@@ -1,5 +1,7 @@
 from collections.abc import Callable
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from .mesh_view import OpenGLViewer
 from .plan_view.view import TakeoffPlanView
 from .popup_tracking_combo import update_zoom_combo

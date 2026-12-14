@@ -10,6 +10,7 @@ raises, like ``MdbWriter._connection`` does for a top-level transaction.
 
 import logging
 import sqlite3
+
 from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
     AnnotationOperationsMixin,
 )

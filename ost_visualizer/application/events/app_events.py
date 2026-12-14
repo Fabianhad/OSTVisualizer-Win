@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any
+
 from ..dtos.collaboration_dtos import EditLeaseLoss
 from ..dtos.mesh_geometry_dto import MeshGeometry, MeshSceneIdentity
 from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
@@ -204,8 +205,8 @@ class FileUnloadedEvent:
 
 @dataclass
 class FileSelectedEvent:
-    file_path: Optional[str] = None
-    project_uid: Optional[str] = None
+    file_path: str | None = None
+    project_uid: str | None = None
     is_database_root: bool = False
 
 
@@ -217,7 +218,7 @@ class AppConfigUpdatedEvent:
 
 @dataclass
 class NativeSceneUpdatedEvent:
-    geometries: List[MeshGeometry]
+    geometries: list[MeshGeometry]
     scene_identity: MeshSceneIdentity
     scene_failed: bool
 
@@ -239,14 +240,14 @@ class LicenseStatusChangedEvent:
 
 @dataclass
 class LicenseExpiredEvent:
-    message: Optional[str] = None
+    message: str | None = None
 
 
 @dataclass
 class HotlinkClickedEvent:
     hotlink_uid: str
     bid_page_uid: str
-    target_view_uid: Optional[str] = None
+    target_view_uid: str | None = None
     position_x: float = 0.0
     position_y: float = 0.0
 

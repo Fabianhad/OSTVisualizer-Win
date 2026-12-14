@@ -1,15 +1,19 @@
 from __future__ import annotations
-from typing import Dict, Iterable, List, Optional, Set
+
+import contextlib
+from collections.abc import Iterable
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ...domain.entities.bid import Bid
 from ...domain.entities.folder import Folder
 from ...domain.entities.page import Page
 from ..config import VIEWER_PAGE_COMBO_MIN_WIDTH
 from ..managers.icon_manager import IconId, IconManager
+from ..texts import PAGE_COMBO_LABEL_PAGES
 from ..utils.theme import get_app_disabled_text_color
 from .page_tree_expansion import PageTreeExpansionMixin
 from .tree_popup_combo import TreePopupComboBoxBase
-from ..texts import PAGE_COMBO_LABEL_PAGES
 
 _ITEM_ROLE_KIND = QtCore.Qt.ItemDataRole.UserRole
 _ITEM_ROLE_UID = QtCore.Qt.ItemDataRole.UserRole + 1
@@ -88,8 +92,8 @@ class _PageComboItemDelegate(QtWidgets.QStyledItemDelegate):
         )
 
 
-def _walk_page_uids(root: QtGui.QStandardItem) -> List[str]:
-    result: List[str] = []
+def _walk_page_uids(root: QtGui.QStandardItem) -> list[str]:
+    result: list[str] = []
 
     def _walk(parent: QtGui.QStandardItem) -> None:
         for row in range(parent.rowCount()):
@@ -152,16 +156,16 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             IconId.PAGE_TAKEOFF_INDICATOR,
             _TAKEOFF_INDICATOR_ACTIVE_COLOR,
         )
-        self._page_items: Dict[str, QtGui.QStandardItem] = {}
-        self._pages_with_takeoffs: Set[str] = set()
-        self._selected_uids: List[str] = []
-        self._active_uid: Optional[str] = None
-        self._bid_uid: Optional[str] = None
+        self._page_items: dict[str, QtGui.QStandardItem] = {}
+        self._pages_with_takeoffs: set[str] = set()
+        self._selected_uids: list[str] = []
+        self._active_uid: str | None = None
+        self._bid_uid: str | None = None
         self._block_signals: bool = False
         self._show_page_index: bool = False
         self._show_sheet_number: bool = False
         self._model_revision: int = 0
-        self._page_pointer_owner: Optional[tuple[int, str, bool]] = None
+        self._page_pointer_owner: tuple[int, str, bool] | None = None
         self._page_delegate = _PageComboItemDelegate(self._tree)
         self._tree.setItemDelegate(self._page_delegate)
         self._model.itemChanged.connect(self._on_item_changed)
@@ -169,12 +173,10 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self._tree.viewport().installEventFilter(self)
         self._init_page_tree_expansion(_ITEM_ROLE_KIND, _ITEM_ROLE_UID)
 
-    def _expansion_selected_page_uid(self) -> Optional[str]:
+    def _expansion_selected_page_uid(self) -> str | None:
         return self._active_uid
 
-    def load_bid(
-        self, bid: Bid, pages_with_takeoffs: Optional[Set[str]] = None
-    ) -> None:
+    def load_bid(self, bid: Bid, pages_with_takeoffs: set[str] | None = None) -> None:
         self._model_revision += 1
         self._page_pointer_owner = None
         bid_uid = str(bid.uid)
@@ -220,7 +222,7 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             icon = self._draft_icon_default
         self._page_items[page_uid].setData(icon, _ITEM_ROLE_PRECHECK_ICON)
 
-    def set_pages_with_takeoffs(self, page_uids: Optional[Set[str]]) -> None:
+    def set_pages_with_takeoffs(self, page_uids: set[str] | None) -> None:
         target = set(page_uids or ())
         for uid, item in self._page_items.items():
             item.setData(
@@ -412,7 +414,7 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         )
         return check_rect.adjusted(-4, 0, 4, 0).contains(pos)
 
-    def _set_active(self, uid: Optional[str]) -> None:
+    def _set_active(self, uid: str | None) -> None:
         prev = self._active_uid
         self._active_uid = uid
         self._expansion.observe_selection(uid)
@@ -422,7 +424,7 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         if uid != prev:
             self.active_page_changed.emit(uid)
 
-    def _update_bold(self, uid: Optional[str]) -> None:
+    def _update_bold(self, uid: str | None) -> None:
         if not uid or uid not in self._page_items:
             return
         item = self._page_items[uid]
@@ -448,7 +450,7 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             self.setEditText("")
 
     def restore_selection(
-        self, page_uids: List[str], active_uid: Optional[str] = None
+        self, page_uids: list[str], active_uid: str | None = None
     ) -> bool:
         old_selected = list(self._selected_uids)
         old_active = self._active_uid
@@ -478,17 +480,17 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             self.active_page_changed.emit(self._active_uid)
         return active_changed
 
-    def get_selected_page_uids(self) -> List[str]:
+    def get_selected_page_uids(self) -> list[str]:
         return list(self._selected_uids)
 
-    def get_first_page_uid(self) -> Optional[str]:
+    def get_first_page_uid(self) -> str | None:
         order = self.get_page_order()
         return order[0] if order else None
 
-    def get_active_page_uid(self) -> Optional[str]:
+    def get_active_page_uid(self) -> str | None:
         return self._active_uid
 
-    def get_page_order(self) -> List[str]:
+    def get_page_order(self) -> list[str]:
         return _walk_page_uids(self._model.invisibleRootItem())
 
     def _go(self, direction: int) -> None:
@@ -527,14 +529,10 @@ class PageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
     def cleanup(self) -> None:
         if self._page_items is None:
             return
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self._model.itemChanged.disconnect(self._on_item_changed)
-        except (TypeError, RuntimeError):
-            pass
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self._model.dataChanged.disconnect(self._on_model_data_changed)
-        except (TypeError, RuntimeError):
-            pass
         if self._tree is not None:
             self._tree.viewport().removeEventFilter(self)
         self._model.clear()
@@ -564,10 +562,10 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             IconId.PAGE_TAKEOFF_INDICATOR,
             _TAKEOFF_INDICATOR_ACTIVE_COLOR,
         )
-        self._page_items: Dict[str, QtGui.QStandardItem] = {}
-        self._pages_with_takeoffs: Set[str] = set()
+        self._page_items: dict[str, QtGui.QStandardItem] = {}
+        self._pages_with_takeoffs: set[str] = set()
         self._selected_uid: str = ""
-        self._bid_uid: Optional[str] = None
+        self._bid_uid: str | None = None
         self._block_signals: bool = False
         self._show_page_index: bool = False
         self._show_sheet_number: bool = False
@@ -576,12 +574,10 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         self._tree.clicked.connect(self._on_tree_clicked)
         self._init_page_tree_expansion(_ITEM_ROLE_KIND, _ITEM_ROLE_UID)
 
-    def _expansion_selected_page_uid(self) -> Optional[str]:
+    def _expansion_selected_page_uid(self) -> str | None:
         return self._selected_uid or None
 
-    def load_bid(
-        self, bid: Bid, pages_with_takeoffs: Optional[Set[str]] = None
-    ) -> None:
+    def load_bid(self, bid: Bid, pages_with_takeoffs: set[str] | None = None) -> None:
         previous_uid = self._selected_uid
         same_bid = self._bid_uid == str(bid.uid)
         self._bid_uid = str(bid.uid)
@@ -673,7 +669,7 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
             icon = self._draft_icon_default
         self._page_items[page_uid].setData(icon, _ITEM_ROLE_PRECHECK_ICON)
 
-    def set_pages_with_takeoffs(self, page_uids: Optional[Set[str]]) -> None:
+    def set_pages_with_takeoffs(self, page_uids: set[str] | None) -> None:
         target = set(page_uids or ())
         for uid, item in self._page_items.items():
             item.setData(
@@ -705,13 +701,13 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
         item = self._page_items.get(self._selected_uid)
         self.setEditText(item.text() if item else "")
 
-    def set_current_page_uid(self, uid: Optional[str]) -> None:
+    def set_current_page_uid(self, uid: str | None) -> None:
         target = uid or ""
         if target not in self._page_items:
             target = ""
         self._select_uid(target, emit=False)
 
-    def get_page_order(self) -> List[str]:
+    def get_page_order(self) -> list[str]:
         return _walk_page_uids(self._model.invisibleRootItem())
 
     def clear(self) -> None:
@@ -728,10 +724,8 @@ class SinglePageComboBox(PageTreeExpansionMixin, TreePopupComboBoxBase):
     def cleanup(self) -> None:
         if self._page_items is None:
             return
-        try:
+        with contextlib.suppress(TypeError, RuntimeError):
             self._tree.clicked.disconnect(self._on_tree_clicked)
-        except (TypeError, RuntimeError):
-            pass
         self._model.clear()
         self._page_items.clear()
         self._pages_with_takeoffs.clear()

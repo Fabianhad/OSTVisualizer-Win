@@ -1,10 +1,11 @@
 import json
 import re
 import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any
 
 DEFAULT_INLINE_MAX_CHARS = 12000
 DEFAULT_PREVIEW_MAX_CHARS = 3000
@@ -32,8 +33,8 @@ class McpFormattedOutput:
     text: str
     structured_content: Any
     inline_truncated: bool = False
-    artifact: Optional[McpOutputArtifact] = None
-    save_error: Optional[str] = None
+    artifact: McpOutputArtifact | None = None
+    save_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -215,8 +216,8 @@ class McpOutputFormatter:
         preview: str,
         inline_char_count: int,
         output_format: str,
-        artifact: Optional[McpOutputArtifact],
-        save_error: Optional[str],
+        artifact: McpOutputArtifact | None,
+        save_error: str | None,
     ) -> dict:
         summary = {
             "inline_truncated": True,

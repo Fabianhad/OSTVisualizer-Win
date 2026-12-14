@@ -1,15 +1,16 @@
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional
+
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
-from ...domain.entities.identity_refs import BidRef
 from ...application.events.app_events import AppEvents
+from ...domain.entities.identity_refs import BidRef
 from ..texts import (
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE,
@@ -61,7 +62,7 @@ class MutationHistoryEntry:
     undo_action: Callable[[Callable[[QueuedMutationResult], None]], None]
     redo_action: Callable[[Callable[[QueuedMutationResult], None]], None]
     state: MutationHistoryState = MutationHistoryState.READY
-    forward_sequence: Optional[int] = None
+    forward_sequence: int | None = None
     takeoff_targets: tuple[TakeoffHistoryTarget, ...] = ()
     annotation_targets: tuple[AnnotationHistoryTarget, ...] = ()
     label: str = ""
@@ -79,7 +80,7 @@ class UndoRedoService:
     def __init__(
         self,
         max_size: int = 50,
-        logger: Optional[logging.Logger] = None,
+        logger: logging.Logger | None = None,
         *,
         event_bus=None,
     ) -> None:
@@ -88,10 +89,10 @@ class UndoRedoService:
         self._undo_stack: list[MutationHistoryEntry] = []
         self._redo_stack: list[MutationHistoryEntry] = []
         self._max_size = max_size
-        self._active_bid_ref: Optional[BidRef] = None
-        self._is_write_allowed: Optional[Callable[[], bool]] = None
+        self._active_bid_ref: BidRef | None = None
+        self._is_write_allowed: Callable[[], bool] | None = None
         self._dialog_parent = None
-        self._on_change: Optional[Callable[[], None]] = None
+        self._on_change: Callable[[], None] | None = None
         self._history_transition_pending = False
         self._forward_mutations: dict[str, ForwardMutationToken] = {}
         self._next_forward_sequence = 1
@@ -104,10 +105,10 @@ class UndoRedoService:
     def set_dialog_parent(self, parent) -> None:
         self._dialog_parent = parent
 
-    def set_change_callback(self, callback: Optional[Callable[[], None]]) -> None:
+    def set_change_callback(self, callback: Callable[[], None] | None) -> None:
         self._on_change = callback
 
-    def set_active_bid(self, bid_ref: Optional[BidRef]) -> None:
+    def set_active_bid(self, bid_ref: BidRef | None) -> None:
         if bid_ref != self._active_bid_ref:
             self.clear()
             self._active_bid_ref = bid_ref
@@ -163,7 +164,7 @@ class UndoRedoService:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
-    ) -> Optional[MutationHistoryEntry]:
+    ) -> MutationHistoryEntry | None:
         if bid_ref != self._active_bid_ref:
             return None
         return self._push_entry(
@@ -399,7 +400,7 @@ class UndoRedoService:
             target.uid = uid
             target.available = True
 
-    def begin_forward_mutation(self, bid_ref: BidRef) -> Optional[ForwardMutationToken]:
+    def begin_forward_mutation(self, bid_ref: BidRef) -> ForwardMutationToken | None:
         if bid_ref != self._active_bid_ref:
             return None
         token = ForwardMutationToken(
@@ -414,7 +415,7 @@ class UndoRedoService:
         return token
 
     def bind_latest_history_to_forward_mutation(
-        self, token: Optional[ForwardMutationToken]
+        self, token: ForwardMutationToken | None
     ) -> None:
         if not self.is_forward_mutation_current(token):
             return
@@ -436,16 +437,14 @@ class UndoRedoService:
         )
         self._undo_stack.insert(insert_at, entry)
 
-    def is_forward_mutation_current(
-        self, token: Optional[ForwardMutationToken]
-    ) -> bool:
+    def is_forward_mutation_current(self, token: ForwardMutationToken | None) -> bool:
         return bool(
             token is not None
             and token.history_generation == self._history_generation
             and self._forward_mutations.get(token.token_id) == token
         )
 
-    def finish_forward_mutation(self, token: Optional[ForwardMutationToken]) -> None:
+    def finish_forward_mutation(self, token: ForwardMutationToken | None) -> None:
         if token is None:
             return
         current = self._forward_mutations.get(token.token_id)

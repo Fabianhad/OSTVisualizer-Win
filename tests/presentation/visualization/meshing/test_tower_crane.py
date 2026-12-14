@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
     INCHES_PER_METRE,
     TowerCranePlacement,
@@ -15,18 +16,18 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
 from ost_visualizer.infrastructure.visualization_provider import _MeshGeneratorAdapter
-from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
-    point_takeoff_vertical_extent,
-)
-from ost_visualizer.presentation.visualization.factories.coordinate_transformer_factory import (
-    CoordinateTransformerFactory,
-)
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     native_instance_corners,
 )
 from ost_visualizer.presentation.visualization.assets.tower_crane_models import (
     tower_crane_catalog,
     tower_crane_kit,
+)
+from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
+    point_takeoff_vertical_extent,
+)
+from ost_visualizer.presentation.visualization.factories.coordinate_transformer_factory import (
+    CoordinateTransformerFactory,
 )
 from ost_visualizer.presentation.visualization.meshing.mesh_factory import MeshFactory
 from ost_visualizer.presentation.visualization.meshing.tower_crane import (
@@ -36,21 +37,21 @@ from ost_visualizer.presentation.visualization.utils.mesh import meshes_to_geome
 from tests.presentation.visualization.assets.glb_positions import mast_anchor_bounds
 from tests.presentation.visualization.meshing.page_flip_support import (
     _ColorService,
-    _TakeoffService,
     _page_info,
+    _TakeoffService,
 )
 
 
 def _crane_condition(**overrides):
-    values = dict(
-        uid="footing",
-        name="Crane footing",
-        condition_type=Condition.TYPE_COUNT,
-        width=240.0,
-        depth=240.0,
-        height=48.0,
-        notes="Tower crane base [crane]",
-    )
+    values = {
+        "uid": "footing",
+        "name": "Crane footing",
+        "condition_type": Condition.TYPE_COUNT,
+        "width": 240.0,
+        "depth": 240.0,
+        "height": 48.0,
+        "notes": "Tower crane base [crane]",
+    }
     values.update(overrides)
     return Condition(**values)
 

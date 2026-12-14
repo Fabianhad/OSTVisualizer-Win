@@ -1,4 +1,5 @@
-from typing import Dict, List, Optional, Protocol
+from typing import Protocol
+
 from ...domain.entities.annotation import BidAnnotation
 from ...domain.entities.config import Config
 from ...domain.entities.elevation_callout import (
@@ -13,7 +14,7 @@ from ..dtos.page_export_data_dto import PageExportData
 class IPDFExporter(Protocol):
     def export(
         self,
-        pages_data: List[PageExportData],
+        pages_data: list[PageExportData],
         output_path: str,
         display_mode: str,
         grayscale_enabled: bool,
@@ -25,7 +26,7 @@ class IPDFExporter(Protocol):
         elevation_callout_color: str = Config.DEFAULT_ELEVATION_CALLOUT_COLOR,
         *,
         inactive_object_color: str,
-        page_area_selections: Optional[Dict[str, Optional[str]]] = None,
-        bid_annotations: Optional[List[BidAnnotation]] = None,
-        on_progress: Optional[ExportProgressCallback] = None,
+        page_area_selections: dict[str, str | None] | None = None,
+        bid_annotations: list[BidAnnotation] | None = None,
+        on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto: ...

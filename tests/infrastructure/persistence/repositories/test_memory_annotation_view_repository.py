@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.persistence.repositories.memory_annotation_view_repository import (
     MemoryAnnotationViewRepository,

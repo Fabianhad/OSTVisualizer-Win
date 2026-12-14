@@ -1,6 +1,4 @@
-from typing import List, Tuple
-
-BID_SECTIONS: List[str] = [
+BID_SECTIONS: list[str] = [
     "BidPlanRooms",
     "BidAreas",
     "BidTypAreas",
@@ -17,7 +15,7 @@ BID_SECTIONS: List[str] = [
     "BidTypGroupViews",
     "OCRProps",
 ]
-PAGE_SECTIONS: List[str] = [
+PAGE_SECTIONS: list[str] = [
     "BidTakeoffs",
     "BidHighlights",
     "BidTexts",
@@ -36,16 +34,16 @@ PAGE_SECTIONS: List[str] = [
     "BidMarkedPages",
     "BidComments",
 ]
-BID_TAIL_SECTIONS: List[str] = ["BidNamedViews", "BidHotLinks"]
-GLOBAL_SECTIONS: List[str] = [
+BID_TAIL_SECTIONS: list[str] = ["BidNamedViews", "BidHotLinks"]
+GLOBAL_SECTIONS: list[str] = [
     "Employees",
     "PayClasses",
     "AccessLevels",
     "CdnTypes",
     "JobStatuses",
 ]
-RAW_BID_TABLES: List[str] = BID_SECTIONS + ["BidPages"] + BID_TAIL_SECTIONS
-RAW_GLOBAL_TABLES: List[str] = [
+RAW_BID_TABLES: list[str] = [*BID_SECTIONS, "BidPages", *BID_TAIL_SECTIONS]
+RAW_GLOBAL_TABLES: list[str] = [
     "Employees",
     "PayClasses",
     "AccessLevels",
@@ -56,7 +54,7 @@ _SINGULAR_OVERRIDES = {
     "JobStatuses": "JobStatuse",
     "PayClasses": "PayClass",
 }
-DEFAULT_LAYER_ROWS: Tuple[Tuple[str, bool, bool, int], ...] = (
+DEFAULT_LAYER_ROWS: tuple[tuple[str, bool, bool, int], ...] = (
     ("Default", True, True, 2),
     ("Annotation", True, True, 1),
     ("Image", True, True, 0),

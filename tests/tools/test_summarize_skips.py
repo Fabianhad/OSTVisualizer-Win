@@ -3,6 +3,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+
 from tools import summarize_skips
 
 LOG = """\
@@ -26,7 +27,10 @@ class SkippedTestsTests(unittest.TestCase):
             [
                 ("tests.m.T.test_b", "Requires Windows: run it on Windows."),
                 ("tests.m.Native.setUpClass", "Requires Qt: set it."),
-                ("tests.m.T.test_c", "Requires a slot: 'Too many client tasks'; again."),
+                (
+                    "tests.m.T.test_c",
+                    "Requires a slot: 'Too many client tasks'; again.",
+                ),
                 ("tests.n.U.test_e", "Requires Windows: run it on Windows."),
                 ("tests.n.U.test_f", "Requires Qt: set it."),
             ],

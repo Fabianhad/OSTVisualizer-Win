@@ -1,4 +1,5 @@
 from copy import deepcopy
+
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
 )

@@ -3,11 +3,10 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+
 from ost_visualizer.mcp_server.internal_server import OstMcpServer
 from ost_visualizer.mcp_server.output_artifacts import (
-    JSON_OUTPUT_SUFFIX,
     MCP_OUTPUT_DIR_NAME,
-    TEXT_OUTPUT_SUFFIX,
     McpOutputFormatter,
 )
 

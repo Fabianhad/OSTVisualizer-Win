@@ -1,12 +1,13 @@
 from PySide6 import QtCore, QtWidgets
+
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
 from ..config import RELAXED_MARGINS, RELAXED_SPACING
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     CREATE_DATABASE_DIALOG_BUTTON_CREATE_A_DATABASE_FOR_ME,
     CREATE_DATABASE_DIALOG_LABEL_CLICK_HERE_IF_YOU_WOULD_LIKE,
     CREATE_DATABASE_DIALOG_TITLE_CREATE_A_DATABASE_FOR_ME,
 )
+from ..utils.windows import remove_minimize_maximize
 
 
 class CreateDatabaseDialog(QtWidgets.QDialog):

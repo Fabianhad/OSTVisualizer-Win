@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 import math
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Mapping, Optional, Sequence
+
 from PySide6 import QtGui
+
 from ...application.dtos.mesh_geometry_dto import normalize_scene_page_uids
 from ...application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
@@ -58,7 +61,7 @@ class NativePageImagePlaneProvider:
         self,
         scene_page_uids: Sequence[str],
         page_floor_elevations: Mapping[str, float],
-    ) -> Optional[NativePageImagePlaneData]:
+    ) -> NativePageImagePlaneData | None:
         rendered_page_uid = self._rendered_page_uid(scene_page_uids)
         if rendered_page_uid not in page_floor_elevations:
             return None
@@ -69,7 +72,9 @@ class NativePageImagePlaneProvider:
         source_path = (
             page.image_path
             if show_original and page.image_path
-            else page.overlay_image_path if show_overlay else None
+            else page.overlay_image_path
+            if show_overlay
+            else None
         )
         if not source_path or not os.path.isfile(source_path):
             return None
@@ -168,8 +173,8 @@ def native_plan_texture_render_scale(
 
 
 def qimage_to_rgba_bytes(
-    image: Optional[QtGui.QImage],
-) -> Optional[tuple[bytes, int, int]]:
+    image: QtGui.QImage | None,
+) -> tuple[bytes, int, int] | None:
     if image is None or image.isNull():
         return None
     rgba_image = image.convertToFormat(QtGui.QImage.Format.Format_RGBA8888).copy()

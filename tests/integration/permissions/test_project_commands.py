@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
@@ -10,8 +11,6 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import (
-    _DATABASE_EDIT_FEATURES,
-    MAIN_PLAN_SURFACE_ID,
     Feature,
     UIAccessManager,
 )
@@ -21,9 +20,9 @@ from ost_visualizer.presentation.services.bid_clipboard_service import (
 from tests.application.services.write_permission_support import (
     _DatabaseCapability as _permissions__DatabaseCapability,
     _EventBus as _permissions__EventBus,
+    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
     _ProjectData as _permissions__ProjectData,
     _TransactionMonitor as _permissions__TransactionMonitor,
-    _hierarchy_with_bids as _permissions__hierarchy_with_bids,
 )
 from tests.presentation.managers.permission_support import (
     _FakeAccess as _permissions__FakeAccess,
@@ -311,10 +310,12 @@ class BidLockPermissionTests(unittest.TestCase):
         refresh_calls = []
         window.handlers = SimpleNamespace(
             delete=SimpleNamespace(
-                paste_bids=lambda refs, project_uid, is_cut=False: paste_calls.append(
-                    ([ref.bid_uid for ref in refs], project_uid, is_cut)
+                paste_bids=lambda refs, project_uid, is_cut=False: (
+                    paste_calls.append(
+                        ([ref.bid_uid for ref in refs], project_uid, is_cut)
+                    )
+                    or True
                 )
-                or True
             ),
             ui_event=SimpleNamespace(
                 refresh_toolbar=lambda: refresh_calls.append(True)

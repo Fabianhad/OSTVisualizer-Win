@@ -3,6 +3,7 @@ import gc
 import threading
 import unittest
 import weakref
+
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
     RemoteProjectionToken,
@@ -237,7 +238,8 @@ class RemoteProjectionBarrierContractTests(unittest.TestCase):
             with self.subTest(current=current):
                 results = []
                 barrier = _barrier(
-                    results.append, current=lambda _database, _generation: current
+                    results.append,
+                    current=lambda _database, _generation, *, current=current: current,
                 )
                 barrier.seal()
                 self.assertEqual(results, [expected])
@@ -322,7 +324,7 @@ class RemoteProjectionBarrierContractTests(unittest.TestCase):
                 barrier.seal()
                 start = threading.Barrier(len(surfaces))
 
-                def finish(surface, outcome):
+                def finish(surface, outcome, *, start=start):
                     start.wait(10.0)
                     surface.complete(outcome)
                     surface.complete(not outcome)

@@ -1,6 +1,8 @@
-from typing import Callable, Optional
+from collections.abc import Callable
+
 from PySide6 import QtGui, QtWidgets
 from PySide6.QtCore import Qt
+
 from ...domain.entities.config import Config
 from ..config import (
     DIALOG_HEADER_FONT_SIZE,
@@ -75,7 +77,7 @@ def _get_window_color_from_palette(widget: QtWidgets.QWidget) -> QtGui.QColor:
     return widget.palette().color(QtGui.QPalette.ColorRole.Window)
 
 
-def _get_palette() -> Optional[QtGui.QPalette]:
+def _get_palette() -> QtGui.QPalette | None:
     app = QtWidgets.QApplication.instance()
     return app.palette() if app else None
 
@@ -108,7 +110,7 @@ _ERROR_TEXT_ON_DARK = QtGui.QColor(255, 138, 128)
 
 
 def get_app_error_text_color(
-    background: Optional[QtGui.QColor] = None,
+    background: QtGui.QColor | None = None,
 ) -> QtGui.QColor:
     if background is None:
         palette = _get_palette()

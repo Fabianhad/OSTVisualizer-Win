@@ -1,49 +1,16 @@
-from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
-    HierarchyReaderMixin,
-)
-from collections import namedtuple
-import unittest
 import sqlite3
-import logging
-from ost_visualizer.infrastructure.mdb.components.bid_operations import (
-    BidOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.bulk_write_helpers import (
-    AccessBulkWriteMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_folder_operations import (
-    ConditionFolderOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.condition_operations import (
-    ConditionOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.layer_operations import (
-    LayerOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.page_operations import (
-    PageOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.project_operations import (
-    ProjectOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.settings_operations import (
-    SettingsOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.components.takeoff_operations import (
-    TakeoffOperationsMixin,
-)
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+import unittest
+from collections import namedtuple
+
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyPageInfo,
 )
-from tests.helpers.mdb.operations import (
-    _SqliteConnectionWrapper,
-    _SqliteCursorWrapper,
-    _SqliteMdbOps,
-    _SqliteRow,
-    _SqliteSchema,
+from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
+    HierarchyReaderMixin,
 )
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from tests.helpers.mdb.operations import _SqliteConnectionWrapper, _SqliteMdbOps
 
 _PageRow = namedtuple(
     "_PageRow",
@@ -119,7 +86,7 @@ class _Reader(HierarchyReaderMixin):
 class _SqliteRow:
     def __init__(self, columns, values):
         self._values = tuple(values)
-        self._by_name = dict(zip(columns, values))
+        self._by_name = dict(zip(columns, values, strict=False))
 
     def __getitem__(self, index):
         return self._values[index]
@@ -147,8 +114,7 @@ class _SqliteCursor:
         return self
 
     def fetchone(self):
-        row = self._cursor.fetchone()
-        return row
+        return self._cursor.fetchone()
 
     def fetchall(self):
         rows = self._cursor.fetchall()
@@ -325,14 +291,16 @@ class HierarchyReaderTests(unittest.TestCase):
             ),
         )
         for folder_rows, message in fixtures:
-            with self.subTest(folder_rows=folder_rows):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(folder_rows=folder_rows),
+                self.assertRaisesRegex(
                     RuntimeError,
                     rf"BidPageFolders\.{message} participates in a ParentUID cycle",
-                ):
-                    _Reader()._get_bid_folder_page_structure(
-                        _Connection(folder_rows, []), "1", _Schema()
-                    )
+                ),
+            ):
+                _Reader()._get_bid_folder_page_structure(
+                    _Connection(folder_rows, []), "1", _Schema()
+                )
 
     def test_page_hierarchy_accepts_valid_multi_level_folder_chain(self):
         page = _PageRow(

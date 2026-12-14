@@ -1,19 +1,20 @@
-import math
-import unittest
-from unittest.mock import patch
 from types import SimpleNamespace
-from ost_visualizer.application.dtos.render_result_dto import RenderResult
-from ost_visualizer.domain.entities import shape as shapes
-from ost_visualizer.domain.entities.config import Config
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainterPath
+from typing import ClassVar
+
+from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsPathItem
+
+from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.components.plan_view.components import placement_mode
 
 SCREEN_PX_PER_OST = 8.0
 
 
 class FakeSnapIndex:
-    instances = []
+    instances: ClassVar[list] = []
     query_result = None
 
     def __init__(self):
@@ -68,11 +69,11 @@ class DeferredJobService(InlineJobService):
 
 class FakePDFRenderer:
     open_calls = 0
-    open_paths = []
+    open_paths: ClassVar[list] = []
     extract_calls = 0
     page_info_calls = 0
     open_ok = True
-    raw_segments = [(1.0, 2.0, 3.0, 4.0)]
+    raw_segments: ClassVar[list] = [(1.0, 2.0, 3.0, 4.0)]
     page_width = 200.0
     page_height = 100.0
     media_width = 200.0
@@ -109,16 +110,10 @@ class FakePDFRenderer:
         pass
 
 
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.presentation.components.plan_view.components import placement_mode
-
-
 class FakeCoordinateSystem:
     scale_ratio = 144.0
     view_scale = 1.0
-    page_info = {"view_scale": 1.0}
+    page_info: ClassVar[dict] = {"view_scale": 1.0}
 
     def transform_vertices_to_2d(self, vertices):
         return list(vertices)
@@ -255,9 +250,9 @@ class PreviewHarness(PlacementHarness):
         self._place_area_rect_dragging = False
         self._backout_last_valid_ost = None
         self._uid_to_items = {}
-        self._current_color_map = {
-            uid: ("#808080", 1.0) for uid in ("linear", "area", "count")
-        }
+        self._current_color_map = dict.fromkeys(
+            ("linear", "area", "count"), ("#808080", 1.0)
+        )
         self._color_service = FakeColorService()
         self.handle_points = []
         self.pattern_angles = []

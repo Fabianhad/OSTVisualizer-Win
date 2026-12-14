@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtWidgets
+
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.components.edges_toggle import EdgesToggle
@@ -17,7 +19,6 @@ from ost_visualizer.presentation.texts import (
     OPTIONS_LABEL_EDGES,
     OPTIONS_TOOLTIP_EDGES,
 )
-from PySide6 import QtWidgets
 from tests.presentation.components.mesh_support import FakeMeshRenderer, FakeMeshScene
 
 BID = BidRef("a.mdb", "bid-1")
@@ -112,9 +113,10 @@ class EdgesWithoutRebuildTests(_ViewerCase):
         content_changes = []
         self.viewer.scene_content_changed.connect(lambda: content_changes.append(1))
         toggle = self.widget(EdgesToggle(self.viewer))
-        with patch.object(self.viewer, "update") as update, patch.object(
-            self.viewer, "_do_apply_mesh_data"
-        ) as rebuild:
+        with (
+            patch.object(self.viewer, "update") as update,
+            patch.object(self.viewer, "_do_apply_mesh_data") as rebuild,
+        ):
             toggle.click()
             toggle.click()
         self.assertEqual(self.renderer.edges_visible_calls, [True, False])

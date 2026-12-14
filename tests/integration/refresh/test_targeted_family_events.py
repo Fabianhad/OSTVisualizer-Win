@@ -1,31 +1,33 @@
 import unittest
-from unittest.mock import Mock, patch, MagicMock
-from types import SimpleNamespace
 from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pyodbc
+
+import tests.integration.refresh.test_local_family_ownership as scope_fixture
+from ost_visualizer.application.dtos.collaboration_dtos import ChangeOperation
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.application.dtos.collaboration_dtos import ChangeOperation
-from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-    UIEventCoordinator,
-)
-from ost_visualizer.presentation.managers.detached_page_view_manager import (
-    DetachedPageViewManager,
-)
 from ost_visualizer.presentation.components.page_combo import PageComboBox
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
 )
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
 from ost_visualizer.presentation.coordinators.viewer_sync_coordinator import (
     ViewerSyncCoordinator,
+)
+from ost_visualizer.presentation.managers.detached_page_view_manager import (
+    DetachedPageViewManager,
 )
 from ost_visualizer.presentation.windows.components.window import (
     DetachedPageViewWindow,
 )
-import tests.integration.refresh.test_local_family_ownership as scope_fixture
 
 
 class TargetedRefreshOwnershipTests(unittest.TestCase):
@@ -44,7 +46,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
                 fixture = self.case.fixture
                 replacement = Page("42", "New incarnation", scale_factor2=96)
 
-                def persist(*_args):
+                def persist(*_args, fixture=fixture, replacement=replacement):
                     fixture.model.set_pages({"42": replacement})
                     return True
 
@@ -68,7 +70,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
                 fixture = self.case.fixture
                 page = fixture.original
 
-                def persist(*_args):
+                def persist(*_args, fixture=fixture):
                     # The same Page object stays loaded, but another Bid became
                     # current while the write was in flight.
                     fixture.model.current_bid_ref = BidRef("test.mdb", "8")
@@ -251,7 +253,7 @@ class TargetedRefreshOwnershipTests(unittest.TestCase):
                         )
                         detached._window = Mock(spec=DetachedPageViewWindow)
                         detached.repository = SimpleNamespace(
-                            get_active_view=lambda: SimpleNamespace(
+                            get_active_view=lambda *, fixture=fixture: SimpleNamespace(
                                 bid_ref=fixture.bid_ref, target_page_uid="42"
                             )
                         )

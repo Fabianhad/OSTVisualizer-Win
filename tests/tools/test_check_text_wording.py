@@ -5,6 +5,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from tools import check_text_wording as wording
 
 
@@ -188,22 +189,32 @@ class ReloadTermTests(unittest.TestCase):
         for text in (
             "The login failed.",
             "Open the catalog to see the logo.",
-            "Failed to create the database. Please try again; if the problem "
-            "continues, contact support.",
+            (
+                "Failed to create the database. Please try again; if the problem "
+                "continues, contact support."
+            ),
         ):
             with self.subTest(text=text):
                 self.assertNotIn(problem, wording.mechanical_problems(text))
 
     def test_refresh_for_a_list_tree_view_or_projection_is_allowed(self):
         for text in (
-            "The condition was moved, but the conditions list could not be "
-            "refreshed. Reopen the database to see the latest conditions.",
-            "The bid was deleted, but the project tree could not be refreshed. "
-            "Reopen the database to see the change.",
-            'Successfully imported "{filename}", but the database view could not '
-            "be refreshed.",
-            "The deletion committed, but the local database projection could not "
-            "be refreshed.",
+            (
+                "The condition was moved, but the conditions list could not be "
+                "refreshed. Reopen the database to see the latest conditions."
+            ),
+            (
+                "The bid was deleted, but the project tree could not be refreshed. "
+                "Reopen the database to see the change."
+            ),
+            (
+                'Successfully imported "{filename}", but the database view could not '
+                "be refreshed."
+            ),
+            (
+                "The deletion committed, but the local database projection could not "
+                "be refreshed."
+            ),
             "The areas were saved, but could not be refreshed. Reopen the bid.",
         ):
             with self.subTest(text=text):
@@ -241,8 +252,10 @@ class ProgressStepTests(unittest.TestCase):
                 (
                     "STEP_A",
                     "database file",
-                    "progress step starts with a lowercase letter "
-                    "(use a sentence-case phrase such as 'Creating database')",
+                    (
+                        "progress step starts with a lowercase letter "
+                        "(use a sentence-case phrase such as 'Creating database')"
+                    ),
                 )
             ],
         )

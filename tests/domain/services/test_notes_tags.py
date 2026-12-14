@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.domain.services.notes_tags import (
     FEET_PER_METRE,
     KeySpec,
@@ -230,18 +231,24 @@ class TagWarningTests(unittest.TestCase):
         cases = (
             (
                 "[gate leaves=two]",
-                "[gate]: leaves=two is not a whole number of sections, or a length "
-                "with ft or m; using 2.",
+                (
+                    "[gate]: leaves=two is not a whole number of sections, or a length "
+                    "with ft or m; using 2."
+                ),
             ),
             (
                 "[gate swing=half]",
-                "[gate]: swing=half is not a percentage, or a distance in feet (a "
-                "plain number, or a number with ft or m); using 50%.",
+                (
+                    "[gate]: swing=half is not a percentage, or a distance in feet (a "
+                    "plain number, or a number with ft or m); using 50%."
+                ),
             ),
             (
                 "[gate height=tall]",
-                "[gate]: height=tall is not a length in feet (a plain number, or a "
-                "number with ft or m); using 6 ft.",
+                (
+                    "[gate]: height=tall is not a length in feet (a plain number, or a "
+                    "number with ft or m); using 6 ft."
+                ),
             ),
             (
                 "[gate leaves=5]",

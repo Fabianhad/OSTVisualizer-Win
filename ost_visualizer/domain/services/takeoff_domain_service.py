@@ -1,4 +1,5 @@
-from typing import Dict, Iterable, List, Tuple
+from collections.abc import Iterable
+
 from ..entities.condition import Condition
 from ..entities.takeoff import Takeoff
 
@@ -19,7 +20,7 @@ def expand_takeoff_uids_with_descendants(
     return expanded
 
 
-def is_takeoff_visible(takeoff: Takeoff, bid_conditions: Dict[str, Condition]) -> bool:
+def is_takeoff_visible(takeoff: Takeoff, bid_conditions: dict[str, Condition]) -> bool:
     return takeoff.is_visible(bid_conditions)
 
 
@@ -35,7 +36,7 @@ def has_renderable_takeoff_position(takeoff: Takeoff, condition: Condition) -> b
 
 
 def is_takeoff_relevant_for_area_usage(
-    takeoff: Takeoff, bid_conditions: Dict[str, Condition]
+    takeoff: Takeoff, bid_conditions: dict[str, Condition]
 ) -> bool:
     condition = takeoff.get_condition(bid_conditions)
     if condition is None:
@@ -48,9 +49,9 @@ def is_takeoff_relevant_for_area_usage(
 
 
 def group_takeoffs_by_type(
-    bid_conditions: Dict[str, Condition], bid_takeoffs: List[Takeoff]
-) -> Dict[int, List[Takeoff]]:
-    takeoffs_by_type: Dict[int, List[Takeoff]] = {0: [], 1: [], 2: [], 3: []}
+    bid_conditions: dict[str, Condition], bid_takeoffs: list[Takeoff]
+) -> dict[int, list[Takeoff]]:
+    takeoffs_by_type: dict[int, list[Takeoff]] = {0: [], 1: [], 2: [], 3: []}
     for takeoff in bid_takeoffs:
         condition = takeoff.get_condition(bid_conditions)
         if not condition:
@@ -61,8 +62,8 @@ def group_takeoffs_by_type(
 
 
 def group_area_takeoffs_with_holes(
-    bid_takeoffs: List[Takeoff], bid_conditions: Dict[str, Condition]
-) -> Tuple[List[Takeoff], Dict[str, List[Takeoff]]]:
+    bid_takeoffs: list[Takeoff], bid_conditions: dict[str, Condition]
+) -> tuple[list[Takeoff], dict[str, list[Takeoff]]]:
     area_takeoffs = []
     non_area_takeoffs = []
     for t in bid_takeoffs:
@@ -74,7 +75,7 @@ def group_area_takeoffs_with_holes(
     if not area_takeoffs:
         return bid_takeoffs, {}
     takeoff_map = {t.uid: t for t in area_takeoffs}
-    holes_map: Dict[str, List[Takeoff]] = {}
+    holes_map: dict[str, list[Takeoff]] = {}
     child_uids: set = set()
     for takeoff in area_takeoffs:
         if takeoff.is_hole:

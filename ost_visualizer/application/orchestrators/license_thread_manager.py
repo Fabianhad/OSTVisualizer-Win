@@ -1,6 +1,8 @@
 import logging
 import threading
-from typing import Any, Callable, List
+from collections.abc import Callable
+from typing import Any
+
 from ...shared.texts import (
     LICENSE_THREAD_MANAGER_LOG_ERROR_JOINING_A_LICENSE_WORKER_DURING,
     LICENSE_THREAD_MANAGER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
@@ -11,7 +13,7 @@ class LicenseThreadManager:
     def __init__(self, logger: logging.Logger) -> None:
         self._logger = logger
         self._lock = threading.RLock()
-        self._active_threads: List[threading.Thread] = []
+        self._active_threads: list[threading.Thread] = []
         self._closed = False
 
     def spawn_with_bridge(

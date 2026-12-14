@@ -1,6 +1,7 @@
 import unittest
-from itertools import permutations
 from dataclasses import replace
+from itertools import permutations
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import (
     Takeoff,
@@ -60,7 +61,7 @@ class TakeoffHydrationContractTests(unittest.TestCase):
 
 class TakeoffEntityContractTests(unittest.TestCase):
     def valid(self, **changes):
-        base = dict(uid="1", condition_uid="c", page_uid="p")
+        base = {"uid": "1", "condition_uid": "c", "page_uid": "p"}
         base.update(changes)
         return Takeoff(**base)
 
@@ -165,7 +166,7 @@ class TakeoffEntityContractTests(unittest.TestCase):
         self.assertTrue(
             self.valid(position=[1, 2.0, 3, 4], rotation=1).has_valid_contract()
         )
-        for bad in (Decimal("1"), Fraction(1, 2), complex(1, 0)):
+        for bad in (Decimal(1), Fraction(1, 2), complex(1, 0)):
             with self.subTest(bad=bad):
                 self.assertFalse(
                     self.valid(position=[bad, 2, 3, 4]).has_valid_contract()

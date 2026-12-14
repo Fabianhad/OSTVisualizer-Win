@@ -1,18 +1,18 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
+
 from ..config import ADJUST_IMAGES_WINDOW_WIDTH, COMPACT_MARGINS, COMPACT_SPACING
-from ..utils.messagebox import show_warning
-from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 from ..texts import (
     ADJUST_IMAGES_DIALOG_BUTTON_APPLY,
     ADJUST_IMAGES_DIALOG_BUTTON_CANCEL,
     ADJUST_IMAGES_DIALOG_BUTTON_OK,
     ADJUST_IMAGES_DIALOG_GROUP_ORIENTATION,
     ADJUST_IMAGES_DIALOG_GROUP_VISUALIZATION,
-    ADJUST_IMAGES_DIALOG_ITEM_270_90_CLOCKWISE,
     ADJUST_IMAGES_DIALOG_ITEM_90_COUNTERCLOCKWISE,
+    ADJUST_IMAGES_DIALOG_ITEM_270_90_CLOCKWISE,
     ADJUST_IMAGES_DIALOG_ITEM_ORIGINAL_ROTATION,
     ADJUST_IMAGES_DIALOG_MESSAGE_FAILED_TO_SAVE_IMAGE_ADJUSTMENTS,
     ADJUST_IMAGES_DIALOG_OPTION_APPLY_TO_ALL_PAGES,
@@ -23,6 +23,8 @@ from ..texts import (
     ADJUST_IMAGES_DIALOG_TITLE_ADJUST_IMAGES,
     ADJUST_IMAGES_DIALOG_TITLE_SAVE_FAILED,
 )
+from ..utils.messagebox import show_warning
+from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 _ROTATION_OPTIONS = (
     (0, ADJUST_IMAGES_DIALOG_ITEM_ORIGINAL_ROTATION),
@@ -46,7 +48,7 @@ class AdjustImagesDialog(QtWidgets.QDialog):
     def __init__(
         self,
         icon_provider,
-        parent: Optional[QtWidgets.QWidget],
+        parent: QtWidgets.QWidget | None,
         rotation: int,
         flip_x: bool,
         flip_y: bool,

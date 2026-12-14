@@ -4,6 +4,7 @@ import threading
 import unittest
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
+
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadResult,
     NavigationLoadService,
@@ -447,7 +448,7 @@ class NavigationLoadServiceBoundaryTests(_NavigationFixture):
         completed = []
 
         def fail():
-            raise RuntimeError()
+            raise RuntimeError
 
         with self.assertLogs(
             "ost_visualizer.application.services.navigation_load_service",

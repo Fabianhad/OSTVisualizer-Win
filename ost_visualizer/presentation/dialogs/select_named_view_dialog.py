@@ -1,22 +1,25 @@
 from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Optional, Tuple
+
 from PySide6 import QtCore, QtWidgets
+
 from ..config import (
     COMPACT_MARGINS,
     COMPACT_SPACING,
     SELECT_NAMED_VIEW_WINDOW_HEIGHT,
     SELECT_NAMED_VIEW_WINDOW_WIDTH,
 )
-from ..utils.windows import remove_minimize_maximize
 from ..texts import (
     SELECT_NAMED_VIEW_DIALOG_LABEL_CONNECT_HOTLINK,
     SELECT_NAMED_VIEW_DIALOG_OPTION_CREATE_A_NEW_NAMED_VIEW,
     SELECT_NAMED_VIEW_DIALOG_OPTION_TO_AN_EXISTING_NAMED_VIEW,
     SELECT_NAMED_VIEW_DIALOG_TITLE_SELECT_NAMED_VIEW,
 )
+from ..utils.windows import remove_minimize_maximize
 
-NamedViewChoice = Tuple[str, str, str, str]
+NamedViewChoice = tuple[str, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -29,7 +32,7 @@ class SelectNamedViewDialog(QtWidgets.QDialog):
     def __init__(
         self,
         named_views: Iterable[NamedViewChoice],
-        parent: Optional[QtWidgets.QWidget] = None,
+        parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(SELECT_NAMED_VIEW_DIALOG_TITLE_SELECT_NAMED_VIEW)
@@ -183,7 +186,7 @@ class SelectNamedViewDialog(QtWidgets.QDialog):
         )
         super().accept()
 
-    def _selected_named_view_uid(self) -> Optional[str]:
+    def _selected_named_view_uid(self) -> str | None:
         current_text = self._named_view_combo.currentText().strip()
         for index in range(self._named_view_combo.count()):
             if (

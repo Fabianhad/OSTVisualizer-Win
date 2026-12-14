@@ -1,19 +1,11 @@
 import logging
-import sqlite3
-import unittest
 from collections import namedtuple
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.takeoff import Takeoff
+
 from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
 )
-from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
-    UIEventCoordinator,
-)
-from ost_visualizer.presentation.handlers.cover_sheet_handler import CoverSheetHandler
 
 
 class _Schema:

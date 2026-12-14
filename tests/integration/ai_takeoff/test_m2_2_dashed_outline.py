@@ -6,15 +6,15 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
     PageCachePdfSource,
 )
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
-from tests.helpers import ai_mat_outline as mat
+from tests.helpers import ai_mat_outline as mat, skips
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.integration.ai_takeoff.test_m2_s101_golden import _services
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
-from tests.helpers import skips
 
 AREA_TOLERANCE = 0.005
 PAGE_HEIGHT = 792.0
@@ -212,7 +212,7 @@ class RealS100Tests(unittest.TestCase):
             float(v) for v in os.environ.get("OSTV_S100_HAND_SF", "").split(";") if v
         ]
         self.assertEqual(len(seeds), len(hands), "one hand area per seed")
-        for seed, hand in zip(seeds, hands):
+        for seed, hand in zip(seeds, hands, strict=False):
             (region,) = self.proposal.find_regions(
                 self.snapshot,
                 self.whole,

@@ -1,17 +1,20 @@
+import contextlib
 import logging
 import queue
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Optional, Tuple
+
 from PySide6.QtCore import QObject, Signal
+
 from .....application.dtos.render_result_dto import RenderResult
 from .....domain.entities.identity_refs import BidRef
 from .....domain.entities.page import Page
 from ...utils.image_effects import apply_page_image_effects, tint_image
 from .. import ost_pdf
-from ..pdf_visible_origin import read_visible_box_origin
 from ..page_cache import PageCache, scoped_pdf_render_cancellation_token
+from ..pdf_visible_origin import read_visible_box_origin
 from .composite_renderer import CompositeRenderer
 
 logger = logging.getLogger(__name__)
@@ -33,12 +36,12 @@ class RenderRequest:
     page_index: int
     scale: float
     rotation: int
-    tint_rgb: Optional[Tuple[int, int, int]]
+    tint_rgb: tuple[int, int, int] | None
     invert: bool
     bitonal: bool
     priority: int
-    page_entity: Optional[Page]
-    bid_ref: Optional[BidRef]
+    page_entity: Page | None
+    bid_ref: BidRef | None
     callback: Callable[[RenderResult], None]
     cancelled: threading.Event = field(default_factory=threading.Event)
     native_cancel_token: ost_pdf.RenderCancelToken = field(
@@ -115,10 +118,8 @@ class RenderBridge(QObject):
     def cleanup(self) -> None:
         self._closed.set()
         self._request_finished = None
-        try:
+        with contextlib.suppress(RuntimeError, TypeError):
             self.result_ready.disconnect(self._dispatch_result)
-        except (RuntimeError, TypeError):
-            pass
 
 
 class PDFRenderingService:
@@ -126,8 +127,8 @@ class PDFRenderingService:
         self._page_cache = page_cache
         self._composite_renderer = CompositeRenderer(page_cache)
         self._request_queue: queue.PriorityQueue = queue.PriorityQueue()
-        self._active_requests: Dict[str, _QueuedRequest] = {}
-        self._worker_threads: List[threading.Thread] = []
+        self._active_requests: dict[str, _QueuedRequest] = {}
+        self._worker_threads: list[threading.Thread] = []
         self._shutdown_event = threading.Event()
         self._lock = threading.Lock()
         self._request_counter = 0
@@ -154,7 +155,7 @@ class PDFRenderingService:
         priority: int = 0,
         invert: bool = False,
         bitonal: bool = False,
-        tint_rgb: Optional[tuple[int, int, int]] = None,
+        tint_rgb: tuple[int, int, int] | None = None,
         apply_invert_effect: bool = True,
         apply_bitonal_effect: bool = True,
     ) -> str:
@@ -191,7 +192,7 @@ class PDFRenderingService:
         priority: int = 1,
         invert: bool = False,
         bitonal: bool = False,
-        tint_rgb: Optional[tuple[int, int, int]] = None,
+        tint_rgb: tuple[int, int, int] | None = None,
     ) -> str:
         request = RenderRequest(
             request_id=str(uuid.uuid4()),
@@ -217,7 +218,7 @@ class PDFRenderingService:
     def render_composite_async(
         self,
         page: Page,
-        bid_ref: Optional[BidRef],
+        bid_ref: BidRef | None,
         render_scale: float,
         rotation: int,
         callback: Callable[[RenderResult], None],
@@ -274,7 +275,7 @@ class PDFRenderingService:
     def render_composite_frame_async(
         self,
         page: Page,
-        bid_ref: Optional[BidRef],
+        bid_ref: BidRef | None,
         scale: float,
         rotation: int,
         frame_x_pts: float,
@@ -381,23 +382,22 @@ class PDFRenderingService:
                 return RenderResult(request.request_id, True, request.job(), None)
             if request.request_type == "page":
                 return self._execute_page_render(request)
-            elif request.request_type == "tinted_page":
+            if request.request_type == "tinted_page":
                 return self._execute_tinted_render(request)
-            elif request.request_type == "composite":
+            if request.request_type == "composite":
                 return self._execute_composite(request)
-            elif request.request_type == "overlay":
+            if request.request_type == "overlay":
                 return self._execute_overlay(request)
-            elif request.request_type == "frame":
+            if request.request_type == "frame":
                 return self._execute_frame_render(request)
-            elif request.request_type == "composite_frame":
+            if request.request_type == "composite_frame":
                 return self._execute_composite_frame(request)
-            else:
-                return RenderResult(
-                    request.request_id,
-                    False,
-                    None,
-                    f"Unknown request type: {request.request_type}",
-                )
+            return RenderResult(
+                request.request_id,
+                False,
+                None,
+                f"Unknown request type: {request.request_type}",
+            )
         except Exception as exc:
             logger.exception("Render error: %s", exc)
             return RenderResult(request.request_id, False, None, str(exc))

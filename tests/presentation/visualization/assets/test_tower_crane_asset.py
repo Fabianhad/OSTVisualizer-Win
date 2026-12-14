@@ -3,20 +3,12 @@ import math
 import struct
 import unittest
 from pathlib import Path
+
 from ost_visualizer.domain.dtos.tower_crane_placement_dto import INCHES_PER_METRE
 from ost_visualizer.domain.entities.tower_crane_spec import (
     TowerCraneModel,
     default_tower_crane_spec,
     resolve_tower_crane,
-)
-from tests.presentation.visualization.assets.glb_positions import (
-    brace_slopes,
-    distance_to_edges,
-    glb_triangles,
-    open_edges,
-    bounds_of,
-    glb_positions,
-    mast_anchor_bounds,
 )
 from ost_visualizer.presentation.visualization.assets.tower_crane_asset import (
     TOWER_CRANE_KIT_VERSION,
@@ -32,6 +24,15 @@ from ost_visualizer.presentation.visualization.assets.tower_crane_models import 
     tower_crane_catalog,
     tower_crane_kit,
     tower_crane_layout,
+)
+from tests.presentation.visualization.assets.glb_positions import (
+    bounds_of,
+    brace_slopes,
+    distance_to_edges,
+    glb_positions,
+    glb_triangles,
+    mast_anchor_bounds,
+    open_edges,
 )
 
 REPO = Path(__file__).resolve().parents[4]
@@ -247,7 +248,7 @@ class _ShippedKitChecks:
         for name, (low, high) in positions.items():
             with self.subTest(part=name):
                 box = self.kit["parts"][name]
-                for got, want in zip(box["min"] + box["max"], low + high):
+                for got, want in zip(box["min"] + box["max"], low + high, strict=False):
                     self.assertAlmostEqual(got, want, delta=0.001)
 
     def test_repeated_parts_are_one_pitch_long_between_their_cut_planes(self):
@@ -348,7 +349,7 @@ class ClassicKitTests(_ShippedKitChecks, unittest.TestCase):
 
     def test_each_tip_brace_slopes_against_the_bay_before_it(self):
         jib = self.kit["jib"]
-        for bay, tip in zip(jib["cycle"], jib["tip_cycle"]):
+        for bay, tip in zip(jib["cycle"], jib["tip_cycle"], strict=False):
             bay_slopes = brace_slopes(glb_triangles(self.data, bay))
             tip_slopes = brace_slopes(glb_triangles(self.data, tip))
             with self.subTest(bay=bay, tip=tip):
@@ -537,9 +538,11 @@ class TowerCraneKitMetadataTests(unittest.TestCase):
     def test_unreadable_or_mismatched_kits_are_refused(self):
         plain_model = _json_glb({"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}]})
         for data in (b"", b"not a glb", b"glTF" + bytes(20), plain_model):
-            with self.subTest(data=data[:8]):
-                with self.assertRaisesRegex(ValueError, "tower crane kit"):
-                    tower_crane_kit_metadata(data)
+            with (
+                self.subTest(data=data[:8]),
+                self.assertRaisesRegex(ValueError, "tower crane kit"),
+            ):
+                tower_crane_kit_metadata(data)
         document = _glb_json(self.data)
         document["asset"]["extras"]["kit"]["version"] = 1
         with self.assertRaisesRegex(ValueError, "version 1 is not 2"):

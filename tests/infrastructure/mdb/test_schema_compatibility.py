@@ -2,14 +2,15 @@ import logging
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 import pyodbc
+
 from ost_visualizer.infrastructure.mdb.schema_compatibility import (
     MdbSchemaInspector,
     UnsupportedMdbSchemaError,
 )
 from tests.helpers.mdb.schema_support import (
     _FakeConnection as _schema_support__FakeConnection,
-    _FakeCursor as _schema_support__FakeCursor,
     _FakeResult as _schema_support__FakeResult,
 )
 

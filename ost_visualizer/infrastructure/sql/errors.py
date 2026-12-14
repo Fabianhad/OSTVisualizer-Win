@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+
 from ...application.interfaces.i_database_catalog import DatabaseCatalogError
 from ...shared.texts import (
     SQL_ERRORS_MESSAGE_SQL_SERVER_PRESENTED_A_CERTIFICATE_THAT,
@@ -37,7 +38,7 @@ class SqlErrorDetails:
     code: SqlErrorCode
     user_message: str
     sql_state: str = ""
-    native_code: Optional[int] = None
+    native_code: int | None = None
 
 
 class SqlInfrastructureError(DatabaseCatalogError):
@@ -125,7 +126,7 @@ def classify_pyodbc_error(exc: BaseException) -> SqlErrorDetails:
     )
 
 
-def _database_missing(sql_state: str, native_code: Optional[int]) -> SqlErrorDetails:
+def _database_missing(sql_state: str, native_code: int | None) -> SqlErrorDetails:
     return SqlErrorDetails(
         SqlErrorCode.DATABASE_MISSING,
         SQL_ERRORS_MESSAGE_THE_SQL_SERVER_IS_AVAILABLE_BUT,
@@ -134,7 +135,7 @@ def _database_missing(sql_state: str, native_code: Optional[int]) -> SqlErrorDet
     )
 
 
-def _permission_denied(sql_state: str, native_code: Optional[int]) -> SqlErrorDetails:
+def _permission_denied(sql_state: str, native_code: int | None) -> SqlErrorDetails:
     return SqlErrorDetails(
         SqlErrorCode.PERMISSION_DENIED,
         SQL_ERRORS_MESSAGE_THE_SQL_LOGIN_DOES_NOT_HAVE,
@@ -143,7 +144,7 @@ def _permission_denied(sql_state: str, native_code: Optional[int]) -> SqlErrorDe
     )
 
 
-def _timeout(sql_state: str, native_code: Optional[int]) -> SqlErrorDetails:
+def _timeout(sql_state: str, native_code: int | None) -> SqlErrorDetails:
     return SqlErrorDetails(
         SqlErrorCode.TIMEOUT,
         SQL_ERRORS_MESSAGE_THE_SQL_SERVER_CONNECTION_TIMED_OUT,
@@ -158,7 +159,7 @@ _DIAGNOSTIC_NUMBER = re.compile(
 )
 
 
-def _native_code(text: str) -> Optional[int]:
+def _native_code(text: str) -> int | None:
     reported = {int(number) for number in _DIAGNOSTIC_NUMBER.findall(text)}
     if reported:
         for code in _KNOWN_NATIVE_CODES:
@@ -185,7 +186,7 @@ _RECORD_SEPARATOR = re.compile(r";\s*(?=\[\w{5}\]\s*\[)")
 _DRIVER_PREFIX = re.compile(r"(?:\[[^\]]*\]\s*)+")
 
 
-def _fallback_messages(text: str, native_code: Optional[int]) -> list[str]:
+def _fallback_messages(text: str, native_code: int | None) -> list[str]:
     reported = bool(_reported_numbers(text))
     if not reported and native_code is not None:
         return []

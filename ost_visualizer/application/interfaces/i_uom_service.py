@@ -1,14 +1,14 @@
-from typing import List, Optional, Protocol, Tuple
+from typing import Protocol
 
 
 class IUOMService(Protocol):
     def calculate_bounding_box_inches(
-        self, position: List[float]
-    ) -> Tuple[float, float]: ...
+        self, position: list[float]
+    ) -> tuple[float, float]: ...
     def calculate_net_area_sf(
         self,
-        position: List[float],
-        hole_positions: Optional[List[List[float]]] = None,
+        position: list[float],
+        hole_positions: list[list[float]] | None = None,
     ) -> float: ...
     def calculate_condition_quantities(
         self,
@@ -23,8 +23,8 @@ class IUOMService(Protocol):
         height: float,
         depth: float,
         thickness: float,
-        position: Optional[List[float]] = None,
-        hole_positions: Optional[List[List[float]]] = None,
+        position: list[float] | None = None,
+        hole_positions: list[list[float]] | None = None,
         attachment_footprint: float = 0.0,
         attachment_perimeter: float = 0.0,
         rise: float = 0.0,
@@ -35,4 +35,4 @@ class IUOMService(Protocol):
         curve: int = -1,
         round_quantity: bool = False,
         round_up: float = 0.0,
-    ) -> Tuple[float, float, float]: ...
+    ) -> tuple[float, float, float]: ...

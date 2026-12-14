@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from unittest.mock import create_autospec, patch
+
 from ost_visualizer.application.dtos.mcp_context_dtos import (
     MCP_BID_COMPARISON_DEFAULT_LIMIT,
     MCP_SUMMARY_DEFAULT_GROUP_BY_AREA,
@@ -755,12 +756,12 @@ class McpServerToolWiringTests(unittest.TestCase):
             ("get_selected_takeoffs_summary", "selected_takeoff_uids"),
             ("get_selected_pages_summary", "selected_page_uids"),
         ):
-            for label, context in (
+            for label, base_context in (
                 ("database only", {"selected_bid_ref": {"file_path": str(db_path)}}),
                 ("bid only", {"selected_bid_ref": {"bid_uid": "b1"}}),
             ):
                 with self.subTest(tool=tool, case=label):
-                    context = dict(context, **{key: ["x1"]})
+                    context = dict(base_context, **{key: ["x1"]})
                     data = self.call(tool, bridge=FakeBridge(context))[
                         "structuredContent"
                     ]["data"]
@@ -773,13 +774,13 @@ class McpServerToolWiringTests(unittest.TestCase):
         self.rebuild()
         self.read_service.resolve_area_name.return_value = "Slab area"
         full = {"file_path": str(db_path), "bid_uid": "b1"}
-        for label, context in (
+        for label, base_context in (
             ("no database", {"selected_bid_ref": {"bid_uid": "b1"}}),
             ("no bid", {"selected_bid_ref": {"file_path": str(db_path)}}),
         ):
             with self.subTest(case=label):
                 self.read_service.resolve_area_name.reset_mock()
-                context = dict(context, selected_area_uid="area-1")
+                context = dict(base_context, selected_area_uid="area-1")
                 data = self.call("get_current_context", bridge=FakeBridge(context))[
                     "structuredContent"
                 ]["data"]
@@ -842,14 +843,14 @@ class McpServerToolWiringTests(unittest.TestCase):
 
             return build
 
-        with patch.object(server_module, "MdbReader", recorder("reader")), patch.object(
-            server_module, "MdbFileParser", recorder("parser")
-        ), patch.object(
-            server_module, "FileProjectRepository", recorder("repository")
-        ), patch.object(
-            server_module, "NativePdfMetadataProvider", recorder("pdf")
-        ), patch.object(
-            server_module, "McpReadService", recorder("service")
+        with (
+            patch.object(server_module, "MdbReader", recorder("reader")),
+            patch.object(server_module, "MdbFileParser", recorder("parser")),
+            patch.object(
+                server_module, "FileProjectRepository", recorder("repository")
+            ),
+            patch.object(server_module, "NativePdfMetadataProvider", recorder("pdf")),
+            patch.object(server_module, "McpReadService", recorder("service")),
         ):
             server_module.create_read_service(registry, self.logger)
         names = {key: value.name for key, value in seen.items() if key != "service"}
@@ -1016,6 +1017,7 @@ class McpResultEnvelopeHelperTests(unittest.TestCase):
 class McpServerOutputRegressionTests(unittest.TestCase):
     def build_server(self, extra_pages=0):
         from copy import deepcopy
+
         from ost_visualizer.application.services.mcp_read_service import (
             McpDatabaseRef,
             McpReadService,
@@ -1360,7 +1362,9 @@ class ServerSurfaceGoldenTests(unittest.TestCase):
             [tool["name"] for tool in self.surface["tools"]],
             [tool["name"] for tool in self.golden["tools"]],
         )
-        for current, expected in zip(self.surface["tools"], self.golden["tools"]):
+        for current, expected in zip(
+            self.surface["tools"], self.golden["tools"], strict=False
+        ):
             with self.subTest(tool=expected["name"]):
                 self.assertEqual(current, expected)
 

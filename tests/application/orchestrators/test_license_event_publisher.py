@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import Mock, call
+
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.orchestrators.license_event_publisher import (
     LicenseEventPublisher,
@@ -163,11 +164,20 @@ class LicenseEventPublisherReentrancyTests(unittest.TestCase):
                 holder = []
 
                 class Bus:
-                    def publish(self, event, **kwargs):
-                        published.append((event, kwargs))
-                        if len(published) == 1:
-                            nested.append(
-                                holder[0].publish_invalidated("second", status)
+                    def publish(
+                        self,
+                        event,
+                        *,
+                        _holder=holder,
+                        _nested=nested,
+                        _published=published,
+                        _status=status,
+                        **kwargs,
+                    ):
+                        _published.append((event, kwargs))
+                        if len(_published) == 1:
+                            _nested.append(
+                                _holder[0].publish_invalidated("second", _status)
                             )
 
                 logger = self._Logger()

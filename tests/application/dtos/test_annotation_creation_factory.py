@@ -1,4 +1,5 @@
 import unittest
+
 from ost_visualizer.application.dtos.annotation_creation_factory import (
     AnnotationCreationFactory,
 )

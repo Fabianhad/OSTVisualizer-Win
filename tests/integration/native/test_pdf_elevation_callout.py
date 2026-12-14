@@ -1,17 +1,17 @@
+import contextlib
 import re
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
 )
 from ost_visualizer.application.services.annotation_caption_resolver import (
     AnnotationCaptionResolver,
 )
-from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
-from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
@@ -75,12 +75,10 @@ class PdfElevationCalloutTests(unittest.TestCase):
             pdf_bytes = Path(output_path).read_bytes()
         self.assertIn(b"/Subtype /FreeText", pdf_bytes)
         appearance_streams = []
-        for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.S):
+        for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
             stream = match.group(1)
-            try:
+            with contextlib.suppress(zlib.error):
                 stream = zlib.decompress(stream)
-            except zlib.error:
-                pass
             if b"F9" in stream:
                 appearance_streams.append(stream)
         self.assertEqual(len(appearance_streams), 1)

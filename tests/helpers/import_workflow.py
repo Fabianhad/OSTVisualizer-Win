@@ -1,35 +1,16 @@
 import os
-import shutil
 import struct
-import tempfile
-import unittest
-import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
-from types import SimpleNamespace
-from unittest.mock import patch
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    MutationOutcomeStatus,
-    QueuedMutationResult,
-)
-from ost_visualizer.application.services.import_service import ImportService
+from typing import ClassVar
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
-from ost_visualizer.infrastructure.mdb.importers import (
-    osp_importer as osp_importer_module,
-)
-from ost_visualizer.infrastructure.mdb.importers.osp_importer import OspImporter
-from ost_visualizer.infrastructure.persistence.repositories.file_project_repository import (
-    FileProjectRepository,
-    _LoadedFileCache,
-)
-from ost_visualizer.presentation.handlers import import_handler as import_handler_module
-from ost_visualizer.presentation.handlers.import_handler import ImportHandler
-from PySide6 import QtWidgets
-from shiboken6 import delete
 
 
 class FakeImporter:
@@ -218,7 +199,7 @@ class FakeAccess:
 class FakeProgressDialog:
     error = None
     result_code = QtWidgets.QDialog.DialogCode.Accepted
-    instances = []
+    instances: ClassVar[list] = []
 
     def __init__(self, filename, task_fn, parent=None, label_text=None):
         self.filename = filename

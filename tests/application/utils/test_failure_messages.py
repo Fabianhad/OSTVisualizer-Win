@@ -1,5 +1,6 @@
 import errno
 import unittest
+
 from ost_visualizer.application.interfaces.i_database_maintenance import (
     DatabaseMaintenanceError,
 )
@@ -58,7 +59,9 @@ class MaintenanceFailureMessageTests(unittest.TestCase):
         self.assertFalse(issubclass(DatabaseMaintenanceError, RuntimeError))
         self.assertFalse(issubclass(RuntimeError, DatabaseMaintenanceError))
 
-    def test_a_runtime_error_with_a_safe_looking_text_still_shows_the_generic_text(self):
+    def test_a_runtime_error_with_a_safe_looking_text_still_shows_the_generic_text(
+        self,
+    ):
         error = RuntimeError(
             DATABASE_MAINTENANCE_MESSAGE_ACCESS_REPORTED_REPAIR_ERRORS_THE_ORIGINAL
         )

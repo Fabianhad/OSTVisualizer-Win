@@ -2,21 +2,24 @@ import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid
+
 from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
     SidecarContext,
 )
-from ost_visualizer.domain.entities.ai_takeoff import SidecarWriteRefused
+from ost_visualizer.domain.entities.ai_takeoff import (
+    SidecarWriteRefused,
+    ai_takeoff_bid_key,
+)
+from ost_visualizer.domain.entities.bid import Bid
+from ost_visualizer.domain.entities.database_descriptor import DatabaseBackend
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.services.ai_sidecar_rebind_prompt import (
     REBIND_PROMPT_TEXT,
     REBIND_PROMPT_TITLE,
     AiSidecarRebindPrompt,
 )
-from ost_visualizer.domain.entities.ai_takeoff import ai_takeoff_bid_key
-from ost_visualizer.domain.entities.bid import Bid
-from ost_visualizer.domain.entities.database_descriptor import DatabaseBackend
-from ost_visualizer.domain.entities.identity_refs import BidRef
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import isValid
 from tests.application.services.test_ai_takeoff_read_service import ACCESS_PATH
 from tests.application.services.test_ai_takeoff_sidecar_service import (
     SidecarServiceTestCase,
@@ -134,8 +137,10 @@ class RebindPromptTests(unittest.TestCase):
         self.assertEqual(
             logs.output,
             [
-                "INFO:ost_visualizer.presentation.services.ai_sidecar_rebind_prompt:"
-                "AI sidecar rebind refused: fingerprint_mismatch"
+                (
+                    "INFO:ost_visualizer.presentation.services.ai_sidecar_rebind_prompt:"
+                    "AI sidecar rebind refused: fingerprint_mismatch"
+                )
             ],
         )
         notice = self.prompt.notice

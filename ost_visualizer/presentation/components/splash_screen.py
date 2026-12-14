@@ -1,7 +1,9 @@
 import logging
-from typing import Optional
+
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from ..config import SPLASH_MESSAGE_MARGIN, SPLASH_SCREEN_HEIGHT, SPLASH_SCREEN_WIDTH
+from ..texts import SPLASH_SCREEN_TITLE_OST_VISUALIZER
 from ..utils.theme import (
     get_app_mid_color,
     get_app_window_color,
@@ -9,13 +11,12 @@ from ..utils.theme import (
     get_splash_message_font,
     get_splash_title_font,
 )
-from ..texts import SPLASH_SCREEN_TITLE_OST_VISUALIZER
 
 logger = logging.getLogger(__name__)
 
 
 class SplashScreen(QtWidgets.QSplashScreen):
-    def __init__(self, parent: Optional[QtWidgets.QWidget] = None) -> None:
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         pixmap = QtGui.QPixmap(SPLASH_SCREEN_WIDTH, SPLASH_SCREEN_HEIGHT)
         pixmap.fill(get_app_window_color())
         super().__init__(pixmap, QtCore.Qt.WindowType.WindowStaysOnTopHint)

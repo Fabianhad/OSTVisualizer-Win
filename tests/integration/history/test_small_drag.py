@@ -1,16 +1,18 @@
 import unittest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from ost_visualizer.domain.entities.condition import Condition
-from ost_visualizer.domain.entities.takeoff import Takeoff
+
+from PySide6.QtCore import QPointF, Qt
+
+import tests.presentation.components.plan_view.components.test_input_handler as fixtures
+import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
     DragHandlerMixin,
 )
-import tests.presentation.components.plan_view.components.test_input_handler as fixtures
-import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
 
 
 class SmallSnappedDragTests(unittest.TestCase):
@@ -36,8 +38,8 @@ class SmallSnappedDragTests(unittest.TestCase):
         view.ost_to_scene_delta = lambda dx, dy: DragHandlerMixin.ost_to_scene_delta(
             view, dx, dy
         )
-        view.update_drag_handle_positions = (
-            lambda *args: DragHandlerMixin.update_drag_handle_positions(view, *args)
+        view.update_drag_handle_positions = lambda *args: (
+            DragHandlerMixin.update_drag_handle_positions(view, *args)
         )
         return view
 

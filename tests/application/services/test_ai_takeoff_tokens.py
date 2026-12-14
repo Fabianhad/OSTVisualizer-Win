@@ -3,6 +3,7 @@ import json
 import unittest
 from dataclasses import asdict, replace
 from pathlib import PurePosixPath
+
 from ost_visualizer.application.services.ai_takeoff_tokens import ProjectDataTokenReader
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -152,11 +153,11 @@ class ProjectDataTokenReaderTests(unittest.TestCase):
     ):
         wanted = set(self.RESOURCES)
         self.project.bid_ref = None
-        self.assertEqual(self.read(), {name: "closed" for name in wanted})
+        self.assertEqual(self.read(), dict.fromkeys(wanted, "closed"))
         self.project.bid_ref = BidRef("C:/jobs/other.mdb", "7")
-        self.assertEqual(self.read(), {name: "closed" for name in wanted})
+        self.assertEqual(self.read(), dict.fromkeys(wanted, "closed"))
         self.project.bid_ref = BidRef("C:/jobs/a.mdb", "8")
-        self.assertEqual(self.read(), {name: "closed" for name in wanted})
+        self.assertEqual(self.read(), dict.fromkeys(wanted, "closed"))
         self.project.bid_ref = BidRef("C:/jobs/a.mdb", "7")
         self.assertNotIn("closed", set(self.read().values()))
 

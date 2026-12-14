@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import fields
+
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.tower_crane_spec import (
     NOT_A_COUNT_CONDITION_WARNING,

@@ -1,5 +1,7 @@
 import ctypes
+
 from PySide6 import QtCore, QtWidgets
+
 from ...domain.aggregates.workspace_state_aggregate import WorkspaceStateAggregate
 
 _GWL_STYLE = -16

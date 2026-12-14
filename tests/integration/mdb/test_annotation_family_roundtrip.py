@@ -1,9 +1,9 @@
-import math
 import unittest
+
+from tests.helpers import skips
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
 )
-from tests.helpers import skips
 
 
 class AnnotationFamilyAccessTests(unittest.TestCase):
@@ -30,11 +30,13 @@ class AnnotationFamilyAccessTests(unittest.TestCase):
                 text=True,
                 timeout=120,
                 env=environment,
+                check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return
         import tempfile
         from pathlib import Path
+
         import tests.integration.mdb.text_style_support as fixtures
         from ost_visualizer.domain.entities.named_view import (
             normalize_named_view_position,

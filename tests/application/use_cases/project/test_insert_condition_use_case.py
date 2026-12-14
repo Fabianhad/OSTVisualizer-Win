@@ -1,5 +1,6 @@
 import math
 import unittest
+
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
     InvalidConditionSpecError,

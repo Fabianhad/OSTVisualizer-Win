@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional
+
 from ..application.app_controller import AppControllerBuilder
 from ..application.dtos.ai_takeoff_dtos import (
     AI_TAKEOFF_DIR_NAME,
@@ -10,10 +10,6 @@ from ..application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
 )
-from ..domain.aggregates.config_aggregate import ConfigAggregate
-from ..domain.entities.ai_changeset import apply_block_for
-from ..domain.entities.config import Config
-from ..domain.repositories.i_config_repository import IConfigRepository
 from ..application.services.ai_takeoff_proposal_service import (
     AiTakeoffProposalService,
 )
@@ -35,6 +31,10 @@ from ..application.services.sql_collaboration_coordinator import (
     SqlCollaborationCoordinator,
 )
 from ..application.services.sql_workspace_state_service import SqlWorkspaceStateService
+from ..domain.aggregates.config_aggregate import ConfigAggregate
+from ..domain.entities.ai_changeset import apply_block_for
+from ..domain.entities.config import Config
+from ..domain.repositories.i_config_repository import IConfigRepository
 from ..infrastructure.app_paths import get_app_data_dir
 from ..infrastructure.database.descriptor_registry import DatabaseDescriptorRegistry
 from ..infrastructure.database.entity_version_reader import DatabaseEntityVersionReader
@@ -69,16 +69,16 @@ from ..presentation.managers.main_hotlink_view_manager import QtMainHotlinkViewM
 from ..presentation.managers.view_window_manager import QtViewWindowManager
 from ..presentation.services.ai_region_raster import raster_fill_region
 from ..presentation.services.ai_takeoff_pdf_source import PageCachePdfSource
-from ..presentation.utils.scales import ALL_SCALES
 from ..presentation.services.qt_scene_notifier import QtSceneNotifier
-from ..presentation.visualization.pdf.page_cache import PageCache
 from ..presentation.utils.qt_callback_bridge import OstSignaler, QtCallbackBridge
 from ..presentation.utils.qt_message_notifier import QtMessageNotifier
 from ..presentation.utils.qt_window_icon_provider import QtWindowIconProvider
+from ..presentation.utils.scales import ALL_SCALES
+from ..presentation.visualization.pdf.page_cache import PageCache
 
 
 def read_startup_theme_choice(
-    repository: Optional[IConfigRepository] = None,
+    repository: IConfigRepository | None = None,
 ) -> str:
     try:
         theme = (repository or JsonConfigRepository()).load().theme
@@ -89,7 +89,7 @@ def read_startup_theme_choice(
     return Config.THEME_SYSTEM
 
 
-def configure_application(log_dir: Optional[Path] = None) -> ServiceContainer:
+def configure_application(log_dir: Path | None = None) -> ServiceContainer:
     container = ServiceContainer()
     if log_dir is None:
         log_dir = get_app_data_dir()
@@ -283,8 +283,10 @@ def configure_application(log_dir: Optional[Path] = None) -> ServiceContainer:
     )
     container.register_singleton(
         "ai_takeoff_apply_gate",
-        lambda: lambda database_id: apply_block_for(
-            descriptor_registry.resolve, database_id
+        lambda: (
+            lambda database_id: apply_block_for(
+                descriptor_registry.resolve, database_id
+            )
         ),
     )
     container.register_singleton(

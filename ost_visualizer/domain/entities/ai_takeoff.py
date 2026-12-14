@@ -1,8 +1,10 @@
 import hashlib
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any
+
 from .database_descriptor import DatabaseBackend
 
 SIDECAR_SCHEMA_VERSION = 1
@@ -27,8 +29,8 @@ _SIDECAR_KEYS = {
 
 
 def ai_takeoff_bid_key(
-    backend: DatabaseBackend, bid_uid: str, database_guid: Optional[str] = ""
-) -> Optional[str]:
+    backend: DatabaseBackend, bid_uid: str, database_guid: str | None = ""
+) -> str | None:
     bid = str(bid_uid or "").strip()
     if not bid:
         return None
@@ -224,7 +226,7 @@ class AiTakeoffSidecar:
 @dataclass(frozen=True)
 class SidecarLoad:
     state: str
-    sidecar: Optional[AiTakeoffSidecar] = None
+    sidecar: AiTakeoffSidecar | None = None
 
 
 def _exact(data: Any, keys: set, label: str) -> Mapping:

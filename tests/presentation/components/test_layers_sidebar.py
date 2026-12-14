@@ -1,18 +1,24 @@
 import os
 import unittest
 from unittest.mock import patch
-from ost_visualizer.domain.entities.layer import BidLayer
-from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
+from ost_visualizer.presentation.texts import (
+    LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS,
+)
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtTest import QTest
-from tests.presentation.dialogs.master_data_support import (
-    _app as _master_data_support__app,
-)
+
 from ost_visualizer.presentation.texts import (
     LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER,
+)
+from tests.presentation.dialogs.master_data_support import (
+    _app as _master_data_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -112,11 +118,11 @@ class LayersSidebarReactivationTests(unittest.TestCase):
             sidebar.hide()
             sidebar.set_pending_selection("new")
             sidebar.load_layers(
-                layers
-                + [
+                [
+                    *layers,
                     BidLayer(
                         uid="new", bid_uid="bid", name="New", show=True, sequence=80
-                    )
+                    ),
                 ]
             )
             self.app.processEvents()
@@ -480,11 +486,6 @@ class LayersSidebarCommentsNameTests(unittest.TestCase):
             sidebar._on_delete_clicked()
         confirm.assert_not_called()
         self.assertEqual(deleted, [])
-
-
-from ost_visualizer.presentation.texts import (
-    LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS,
-)
 
 
 class LayersSidebarMultiSelectDeleteTests(unittest.TestCase):

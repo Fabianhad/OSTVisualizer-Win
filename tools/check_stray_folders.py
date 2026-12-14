@@ -33,6 +33,7 @@ replace them (the unit tests use sandboxed folders).
 """
 
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json

@@ -1,31 +1,13 @@
-import logging
-import tempfile
-import threading
-import unittest
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
-from ost_visualizer.application.app_controller import AppController
-from ost_visualizer.application.use_cases.project.load_file_use_case import (
-    LoadFileUseCase,
-)
-from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
-from ost_visualizer.domain.entities.database_descriptor import (
-    DatabaseBackend,
-    DatabaseDescriptor,
-    SqlServerDatabaseLocation,
-)
-from ost_visualizer.domain.entities.file_results import FileLoadResult
-from ost_visualizer.domain.entities.file_state import FileEntry, FileState
-from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+
+from PySide6 import QtWidgets
+
 from ost_visualizer.presentation.dialogs.open_files_dialog import (
     OpenFilesDialog as StartupOpenFilesDialog,
 )
 from ost_visualizer.presentation.handlers.file_operation_handler import (
     FileOperationHandler as StartupFileOperationHandler,
 )
-from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
 from tests.helpers.workspace_state import with_workspace_state
 
 StartupFileOperationHandler = with_workspace_state(StartupFileOperationHandler)

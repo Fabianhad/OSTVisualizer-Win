@@ -1,5 +1,6 @@
 import json
 import unittest
+
 from ost_visualizer.infrastructure.mdb import reference_schema_metadata as metadata
 from ost_visualizer.infrastructure.mdb.database_creator import (
     get_reference_schema_model,
@@ -72,7 +73,7 @@ class ReferenceSchemaMetadataFixtureTests(unittest.TestCase):
         self.assertEqual(len(expected), 131)
         self.assertEqual(set(indexes), expected)
         self.assertEqual(len(set(indexes)), 131)
-        for table, name, unique, columns in indexes:
+        for _table, name, unique, columns in indexes:
             with self.subTest(index=name):
                 self.assertIs(type(unique), bool)
                 self.assertIsInstance(columns, tuple)

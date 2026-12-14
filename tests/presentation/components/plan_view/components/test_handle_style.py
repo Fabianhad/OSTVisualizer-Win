@@ -1,12 +1,14 @@
 import unittest
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QGraphicsRectItem
+
 from ost_visualizer.presentation.components.plan_view.components.handle_style import (
     TAKEOFF_HANDLE_FILL,
     TAKEOFF_HANDLE_OUTLINE,
     apply_takeoff_handle_style,
     handle_colors_for_background,
 )
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QGraphicsRectItem
 
 
 class PlanViewHandleStyleTests(unittest.TestCase):
