@@ -4,9 +4,10 @@ platform the normal test runs use."""
 
 import math
 import unittest
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
 from tests.integration.native.glb_support import cube_glb
 from tests.integration.native.test_renderer_section_cuts import _box
+from tests.helpers import skips
 
 UNITS_PER_METRE = 10.0
 RED_CUBE = ("red", 0.5, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 1.0), False)
@@ -70,14 +71,13 @@ def reference_bounds(matrices, half, units, x=0.0, y=0.0, z=0.0, rotation=0.0):
     )
 
 
+@skips.requires_native_windows_qt
 class NativeInstancedModelTests(unittest.TestCase):
     SIZE = 128
 
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        if QtGui.QGuiApplication.platformName() != "windows":
-            raise unittest.SkipTest("needs the native Windows Qt platform for OpenGL")
         from ost_visualizer.presentation.components import ost_renderer
 
         cls.r = ost_renderer

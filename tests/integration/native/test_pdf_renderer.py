@@ -7,6 +7,7 @@ from pathlib import Path
 from tests.paths import REPO_ROOT
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
+from tests.helpers import skips
 
 
 class PdfRendererNativeValidationTests(unittest.TestCase):
@@ -14,7 +15,7 @@ class PdfRendererNativeValidationTests(unittest.TestCase):
         source_path = REPO_ROOT / "cpp_extensions" / "src" / "pdf" / "pdf_renderer.cpp"
         binary_path = Path(ost_pdf.__file__)
         if source_path.stat().st_mtime > binary_path.stat().st_mtime:
-            self.skipTest("ost_pdf must be rebuilt for native source changes")
+            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
 
     def _create_blank_pdf(self, directory: str) -> Path:
         pdf_path = Path(directory) / "blank.pdf"

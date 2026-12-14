@@ -6,17 +6,17 @@ import tempfile
 import unittest
 from pathlib import Path
 from tests.paths import REPO_ROOT
+from tests.helpers import skips
 
 PROJECT_ROOT = REPO_ROOT
 
 
 class SetupReproducibilityTests(unittest.TestCase):
+    @skips.requires_powershell
     def _run_native_dependency_helper(
         self, command: str, **environment: str
     ) -> subprocess.CompletedProcess[str]:
         powershell = shutil.which("powershell.exe")
-        if powershell is None:
-            self.skipTest("Windows PowerShell is unavailable")
         process_environment = os.environ.copy()
         process_environment["OSTV_NATIVE_DEPENDENCY_MODULE"] = str(
             PROJECT_ROOT / "scripts" / "native-dependency-install.psm1"

@@ -28,6 +28,7 @@ from ost_visualizer.presentation.managers.app_config_presentation_manager import
 )
 from ost_visualizer.presentation.utils import theme
 from tests.paths import REPO_ROOT
+from tests.helpers import skips
 
 
 class _StyleHints:
@@ -339,7 +340,7 @@ class HtmlExportThemeTests(_Fixture):
                 self.assertEqual(self._start_script(), expected)
 
 
-@unittest.skipUnless(sys.platform == "win32", "needs the native Windows platform")
+@skips.requires_windows
 class NativeColorSchemeTests(unittest.TestCase):
     """Runs Qt's native Windows platform in a child process (no window is shown)
     and sends the WM_SETTINGCHANGE notification Windows sends on a theme change."""

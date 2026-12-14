@@ -1,7 +1,5 @@
 import ctypes
-import os
 import struct
-import sys
 import unittest
 import uuid
 from ctypes import wintypes
@@ -14,6 +12,7 @@ from ost_visualizer.infrastructure.hardware.smbios_system_uuid import (
     SmbiosSystemUuidReader,
     parse_smbios_system_uuid,
 )
+from tests.helpers import skips
 
 SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
 OTHER_SYSTEM_UUID = uuid.UUID("10213243-5465-7687-98A9-BACBDCEDFE0F")
@@ -178,11 +177,7 @@ class HwidV1Tests(unittest.TestCase):
         with self.assertRaisesRegex(HardwareIdentityError, "API is unavailable"):
             SmbiosSystemUuidReader(type("Kernel32", (), {})())
 
-    @unittest.skipUnless(
-        sys.platform == "win32"
-        and os.environ.get("OSTV_RUN_WINDOWS_FIRMWARE_INTEGRATION") == "1",
-        "set OSTV_RUN_WINDOWS_FIRMWARE_INTEGRATION=1 for the live firmware API test",
-    )
+    @skips.requires_windows
     def test_live_windows_firmware_api_returns_valid_system_uuid(self):
         reader = SmbiosSystemUuidReader()
         raw_smbios = reader._read_raw_smbios()

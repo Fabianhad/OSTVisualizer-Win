@@ -11,13 +11,6 @@ from tests.paths import REPO_ROOT
 from sql_server.python.ostv_sql_admin import admin, common, host_state
 
 SQL_SERVER_ROOT = REPO_ROOT / "sql_server"
-# The real permission checks (0600/0700 and st_uid == 0) need POSIX file modes AND a root
-# account: the deployment tooling runs as root. On a non-root POSIX account they do not
-# skip, they fail ("must be owned by root"), so the gate asks for the effective user too.
-RUNS_AS_POSIX_ROOT = os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0
-POSIX_ROOT_REASON = (
-    "needs POSIX file modes and a root account (the tooling runs as root)"
-)
 
 
 def _environment_text(state_root: Path) -> str:

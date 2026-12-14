@@ -11,11 +11,13 @@ from ost_visualizer.presentation.components.mesh_view import OpenGLViewer, ost_r
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_DEFAULT,
     CURSOR_MODE_PAN,
+    CURSOR_MODE_ZOOM,
 )
 from ost_visualizer.presentation.visualization.native_page_plane import (
     NativePageImagePlaneData,
 )
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
 from tests.presentation.components.mesh_support import (
     FailingInitializationRenderer as _mesh_support_FailingInitializationRenderer,
     FakeColorService as _mesh_support_FakeColorService,
@@ -2191,3 +2193,123 @@ class MeshViewNativeWindowTests(unittest.TestCase):
         self.assertGreaterEqual(len(created_menus), 1)
         self.assertIs(created_menus[0].parent(), window)
         self.assertTrue(created_menus[0].parentWidget().isWindow())
+
+
+class MeshViewLostReleaseTests(unittest.TestCase):
+    def _viewer(self, cursor_mode):
+        app = _app()
+        window = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(window)
+        viewer = OpenGLViewer(
+            window,
+            SimpleNamespace(get_rgb=lambda _color: (0, 0, 0)),
+        )
+        layout.addWidget(viewer)
+        window.resize(400, 300)
+        renderer_patch = patch.object(
+            OpenGLViewer, "_ensure_renderer", return_value=False
+        )
+        renderer_patch.start()
+        self.addCleanup(renderer_patch.stop)
+        window.show()
+        app.processEvents()
+        viewer._renderer = _mesh_support_FakeMeshRenderer(
+            _mesh_support_FakeMeshScene([])
+        )
+        viewer.set_zoom_cursor(QtGui.QCursor(QtCore.Qt.CursorShape.CrossCursor))
+        viewer.set_cursor_mode(cursor_mode)
+
+        def close():
+            viewer._renderer = None
+            viewer.cleanup()
+            window.close()
+            app.processEvents()
+
+        self.addCleanup(close)
+        return app, window, viewer
+
+    def _press_then_lose_release_to_a_modal_dialog(self, cursor_mode, button):
+        app, window, viewer = self._viewer(cursor_mode)
+        handle = viewer.windowHandle()
+        self.assertIsNotNone(handle)
+        point = QtCore.QPoint(100, 100)
+        QTest.mousePress(handle, button, QtCore.Qt.KeyboardModifier.NoModifier, point)
+        self.assertTrue(viewer._camera_moving)
+        if cursor_mode == CURSOR_MODE_PAN or button == QtCore.Qt.MouseButton.MiddleButton:
+            self.assertEqual(
+                viewer.cursor().shape(), QtCore.Qt.CursorShape.ClosedHandCursor
+            )
+        dialog = QtWidgets.QDialog(window)
+        dialog.setModal(True)
+        dialog.show()
+        app.processEvents()
+        QTest.mouseRelease(
+            handle, button, QtCore.Qt.KeyboardModifier.NoModifier, point
+        )
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+        QTest.mouseMove(handle, QtCore.QPoint(150, 120))
+        app.processEvents()
+        return viewer
+
+    def test_a_pan_drag_whose_release_a_modal_dialog_took_ends_with_the_open_hand(
+        self,
+    ):
+        viewer = self._press_then_lose_release_to_a_modal_dialog(
+            CURSOR_MODE_PAN, QtCore.Qt.MouseButton.LeftButton
+        )
+        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.OpenHandCursor)
+        self.assertFalse(viewer._camera_moving)
+        self.assertIsNone(viewer._last_mouse_pos)
+        self.assertFalse(viewer._animation_timer.isActive())
+
+    def test_a_zoom_mode_middle_drag_whose_release_was_lost_gets_the_zoom_cursor_back(
+        self,
+    ):
+        viewer = self._press_then_lose_release_to_a_modal_dialog(
+            CURSOR_MODE_ZOOM, QtCore.Qt.MouseButton.MiddleButton
+        )
+        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.CrossCursor)
+        self.assertFalse(viewer._camera_moving)
+        self.assertFalse(viewer._animation_timer.isActive())
+
+    def test_an_orbit_whose_release_was_lost_stops_the_camera_and_keeps_no_cursor(
+        self,
+    ):
+        viewer = self._press_then_lose_release_to_a_modal_dialog(
+            CURSOR_MODE_DEFAULT, QtCore.Qt.MouseButton.LeftButton
+        )
+        self.assertFalse(viewer.testAttribute(QtCore.Qt.WidgetAttribute.WA_SetCursor))
+        self.assertFalse(viewer._camera_moving)
+        self.assertFalse(viewer._animation_timer.isActive())
+
+    def test_a_lost_right_drag_does_not_swallow_the_next_context_menu(self):
+        hints = QtGui.QGuiApplication.styleHints()
+        trigger = hints.contextMenuTrigger()
+        hints.setContextMenuTrigger(QtCore.Qt.ContextMenuTrigger.Release)
+        self.addCleanup(hints.setContextMenuTrigger, trigger)
+        viewer = self._press_then_lose_release_to_a_modal_dialog(
+            CURSOR_MODE_PAN, QtCore.Qt.MouseButton.RightButton
+        )
+        self.assertIsNone(viewer._right_button_press_pos)
+        self.assertFalse(viewer._suppress_next_context_menu)
+        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.OpenHandCursor)
+
+    def test_a_view_hidden_during_a_pan_drag_shows_again_with_the_open_hand(self):
+        app, window, viewer = self._viewer(CURSOR_MODE_PAN)
+        handle = viewer.windowHandle()
+        point = QtCore.QPoint(100, 100)
+        QTest.mousePress(
+            handle,
+            QtCore.Qt.MouseButton.LeftButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.ClosedHandCursor)
+        viewer.hide()
+        app.processEvents()
+        viewer.show()
+        app.processEvents()
+        self.assertEqual(viewer.cursor().shape(), QtCore.Qt.CursorShape.OpenHandCursor)
+        self.assertFalse(viewer._camera_moving)

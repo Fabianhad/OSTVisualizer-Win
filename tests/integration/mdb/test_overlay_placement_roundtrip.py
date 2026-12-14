@@ -15,6 +15,7 @@ from ost_visualizer.domain.services.overlay_alignment import (
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 import tests.helpers.mdb.schema_support as access
+from tests.helpers import skips
 
 _RECT = (12.5, -7.25, 3010.0, 2155.5)
 _ROTATION = math.radians(1.75)
@@ -26,9 +27,8 @@ class OverlayPlacementMdbRoundTripTests(unittest.TestCase):
     reload and an .ost export and import, and an older placement saved before
     alignment existed loads unchanged."""
 
+    @skips.requires_access
     def run_in_child(self):
-        if not access._access_available():
-            self.skipTest("Access ODBC/ADOX unavailable")
         if os.environ.get("OSTV_OVERLAY_PLACEMENT_ACCESS_CHILD") != "1":
             result = subprocess.run(
                 [

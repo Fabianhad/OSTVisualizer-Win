@@ -22,6 +22,7 @@ from tests.helpers.import_workflow import (
 from ost_visualizer.shared.texts import (
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
 )
+from tests.helpers import skips
 
 
 class _StagedOstRecorder(_import_workflow_FakeImporter):
@@ -553,9 +554,8 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
         self.assertEqual(len(importer.calls), 1)
         self.assertEqual(importer.calls[0][0], "ost")
 
+    @skips.requires_windows
     def test_osp_import_uses_short_temp_root_for_long_archive_paths(self):
-        if osp_importer_module.os.name != "nt":
-            self.skipTest("Windows path length behavior only applies on Windows")
         base_dir = Path(tempfile.mkdtemp(prefix="ostv_test_osp_"))
         long_parent = base_dir / ("long_parent_" * 10)
         short_parent = base_dir / "s"
@@ -2537,7 +2537,7 @@ class OspImporterTrailingDotAndContainmentTests(unittest.TestCase):
         )
         self.assertEqual(list(outside.iterdir()), [])
 
-    @unittest.skipUnless(os.name == "nt", "directory junctions are Windows only")
+    @skips.requires_windows
     def test_a_junction_that_leads_outside_the_extraction_folder_is_refused(self):
         import _winapi
 

@@ -2729,6 +2729,20 @@
       "proof": "24 of 24 alignment subtests failed first (0.54 to 5.52 device px); unit tests failed first",
       "fix": "LoadStrategy carries overlay_pdf_width_pts/overlay_pdf_height_pts from the page-size provider; _overlay_pdf_raster_size swaps them on a quarter turn; the dead request-scale field was removed; nothing stored changed",
       "round": "2026-12-13 scanned align start and exact overlay frame size"
+    },
+    {
+      "file": "tools/check_stray_folders.py",
+      "defect": "a directory junction inside a stray folder was followed and fingerprinted as a folder, so changes behind it were attributed to the stray folder and a junction loop could be walked",
+      "proof": "test_links_are_recorded_and_not_followed, now using a junction on Windows, failed first with 8 != 7 entries; with _is_junction mutated to False it fails again",
+      "fix": "a junction (st_reparse_tag IO_REPARSE_TAG_MOUNT_POINT) is recorded as a link like a symbolic link",
+      "round": "2026-12-14 skip cleanup"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/mesh_view.py",
+      "defect": "a 3D view drag whose mouse release was lost (a modal dialog or popup opened mid-drag, or the view was hidden) kept the closed-hand cursor and _camera_moving, so the 0 ms frame timer kept redrawing until the next click",
+      "proof": "5 new MeshViewLostReleaseTests failed first; in-memory mutants 7 of 8 killed (restoring twice is equivalent)",
+      "fix": "focusOutEvent ends a drag in progress without arming the context-menu suppression and restores the mode cursor; hideEvent also restores it; _apply_cursor_mode_cursor is shared with set_cursor_mode",
+      "round": "2026-12-14 native cursor flake and 3D view lost release"
     }
   ],
   "removed_tests": [
@@ -2963,6 +2977,58 @@
     {
       "test": "tests/presentation/components/plan_view/test_view.py::TakeoffPlanViewOverlayMoveSweepTests.test_overlay_pdf_point_size_divides_the_pixel_size_by_any_positive_render_scale",
       "reason": "2026-12-13 scanned align start and exact overlay frame size: replaced by test_a_pdf_overlay_preview_keeps_the_exact_overlay_point_size; it pinned the inference that caused the frame shift."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::CanonicalExecutionPathTests.test_decision_ledger_is_complete_and_linked",
+      "reason": "2026-12-14 skip cleanup: obsolete; it validated a gitignored build/*.tsv ledger that was never committed and has no generator, so it always skipped."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::CanonicalExecutionPathTests.test_canonical_registry_has_unique_complete_active_paths",
+      "reason": "2026-12-14 skip cleanup: obsolete; it validated a gitignored build/*.tsv ledger that was never committed and has no generator, so it always skipped."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::CanonicalExecutionPathTests.test_event_matrix_has_one_canonical_row_per_event",
+      "reason": "2026-12-14 skip cleanup: obsolete; it validated a gitignored build/*.tsv ledger that was never committed and has no generator, so it always skipped."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_read_tsv_skips_absent_ledger_and_parses_present_one",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_decision_ledger_accepts_a_complete_linked_ledger",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_decision_ledger_reports_each_kind_of_defect",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_decision_ledger_rejects_wrong_columns_and_empty_ledger",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_registry_accepts_unique_complete_active_paths",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_registry_reports_each_kind_of_defect",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_event_matrix_accepts_one_canonical_row_per_event",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_event_matrix_reports_each_kind_of_defect",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/architecture/test_canonical_execution_paths.py::LedgerValidatorTests.test_structural_check_reports_short_and_surplus_rows",
+      "reason": "2026-12-14 skip cleanup: tested the validators of the removed ledger tests; removed with them."
+    },
+    {
+      "test": "tests/helpers/sql/test_integration_support.py::DisposableSqlConfigurationEnvironmentTests.test_every_missing_opt_in_skips_with_a_specific_reason",
+      "reason": "2026-12-14 skip cleanup: renamed to test_every_missing_opt_in_fails_with_a_specific_reason; the harness now fails instead of skipping."
     }
   ],
   "evidence": [
@@ -17264,7 +17330,10 @@
         "FileStateOwnershipTests.test_file_state_entries_are_defensive_copies": "Retained: mutation of returned entry cannot alter authoritative entry; not merely object identity.",
         "FileStateOwnershipTests.test_file_state_update_does_not_retain_caller_owned_entries": "Strengthened: exact persistence count/content and source path, in addition to caller-alias isolation.",
         "FileStateOwnershipTests.test_file_state_reload_failure_preserves_last_known_entries": "Retained: first real load succeeds, subsequent read raises, old authoritative content remains."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/domain/aggregates/test_license_aggregate.py": {
       "fixture_review": "Fixed UTC clock patched at aggregate and entity clock boundaries with automatic cleanup. Repository returns detached License values. Signature fake validates exact payload and signature instead of accepting anything; cryptography is outside this unit subject.",
@@ -17439,6 +17508,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/domain/entities/test_page.py": {
@@ -18085,7 +18157,10 @@
         "WorkingDirectoryServiceTests.test_discovery_and_merge_ignore_directories_with_database_extension": "Added production regression: literal folder.mdb was returned and merged into openable file state. Empty/missing directory, idempotent creation, unrelated suffix, sorted actual files and downstream merge all exercised.",
         "WorkingDirectoryServiceTests.test_merge_preserves_existing_state_and_does_not_mutate_input": "Added: case-normalized known path retained by exact identity and unchecked state; new file checked once, source list unchanged, repeat merge does not duplicate.",
         "WorkingDirectoryServiceTests.test_creation_collision_failure_and_progress_forwarding": "Added: existing bytes untouched and creator not called, creator rejection returns no path with exact progress forwarding, omitted-name path delegates generated name once."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/application/services/test_update_check_service.py": {
       "fixture_review": "Fresh explicit API Mock per test returns only typed success/response tuples; no network or wall-clock dependency. Instance-local version override, independent VersionInfo oracle and copied source changelog.",
@@ -20563,7 +20638,10 @@
         "HwidV1Tests.test_duplicate_identical_system_information_records_are_accepted": "Sound: duplicate identical UUIDs collapse to one.",
         "HwidV1Tests.test_malformed_smbios_is_an_explicit_failure": "Strengthened: each malformed table now asserts its specific failure message (previously a bare assertRaises(HardwareIdentityError) that would pass for any error). Added cases: truncated header, declared table length beyond the buffer, unterminated string table, truncated structure header, and a type-1 structure too short to hold the UUID, alongside the original four.",
         "HwidV1Tests.test_conflicting_system_information_records_are_rejected": "Sound: two different usable UUIDs raise 'conflicting'."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the live firmware test reads the firmware table read-only and now runs on every Windows run (requires_windows) instead of needing OSTV_RUN_WINDOWS_FIRMWARE_INTEGRATION."
+      ]
     },
     "tests/infrastructure/mdb/components/test_annotation_operations.py": {
       "status": "reviewed; final fresh pass pending",
@@ -20677,6 +20755,9 @@
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed.",
         "2026-11-26: iOS-port defect round (verified against HEAD 7f24e0f; conditions, layers, folders, pages and scale): new tests failed first unless their note says otherwise; existing tests changed only where they pinned a fixed defect (each named in the round's validation entry and in the scratch changes.md files) or to rename a faked service method. No assertion removed except the replaced pin test_a_failed_plain_duplicate_does_not_warn (owner request).",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_bid_operations.py": {
@@ -20766,6 +20847,9 @@
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed.",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_bulk_write_helpers.py": {
@@ -20778,7 +20862,10 @@
         "BulkWriteHelpersPersistenceTests.test_chunked_uid_update_and_delete_bind_every_uid_once_per_chunk": "NEW. Exact SQL/parameters for chunked UPDATE and DELETE (set params first, then chunk UIDs; final chunk uses '=').",
         "BulkWriteHelpersPersistenceTests.test_chunked_uid_update_and_delete_skip_empty_uids_and_reject_empty_values": "NEW. Empty UID lists issue nothing; empty set_values with UIDs raises ValueError without executing.",
         "BulkWriteHelpersPersistenceTests.test_correlation_uids_must_be_present_and_unique": "NEW. Unique int/str mix accepted; string-equal duplicates, None and empty correlation UIDs rejected."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/infrastructure/mdb/components/test_condition_folder_operations.py": {
       "status": "reviewed; final fresh pass pending",
@@ -20805,6 +20892,9 @@
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed.",
         "2026-11-26: iOS-port defect round (verified against HEAD 7f24e0f; conditions, layers, folders, pages and scale): new tests failed first unless their note says otherwise; existing tests changed only where they pinned a fixed defect (each named in the round's validation entry and in the scratch changes.md files) or to rename a faked service method. No assertion removed except the replaced pin test_a_failed_plain_duplicate_does_not_warn (owner request).",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_condition_operations.py": {
@@ -20848,6 +20938,9 @@
       "changes_2026-11-26": [
         "2026-11-26: iOS-port defect round (verified against HEAD 7f24e0f; conditions, layers, folders, pages and scale): new tests failed first unless their note says otherwise; existing tests changed only where they pinned a fixed defect (each named in the round's validation entry and in the scratch changes.md files) or to rename a faked service method. No assertion removed except the replaced pin test_a_failed_plain_duplicate_does_not_warn (owner request).",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_constants.py": {
@@ -20964,6 +21057,9 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: no existing assertion changed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/components/test_overlay_rect.py": {
@@ -21076,7 +21172,10 @@
         "ProjectOperationsPersistenceTests.test_move_bids_rejects_missing_batch_member_before_mutation": "Sound: all-or-nothing validation, existing member 11 not moved when 99 is missing.",
         "ProjectOperationsPersistenceTests.test_move_bids_assigns_project_and_restore_reference_to_every_batch_member": "ADDED success path for move_bids_to_project: both batch members move (third untouched), then a single-bid move with restore project sets OrigBidProjectUID.",
         "ProjectOperationsPersistenceTests.test_orphan_bids_clears_project_and_rejects_duplicate_bid_uid_before_mutation": "ADDED coverage for orphan_bids (previously untested): clears BidProjectUID only for listed bids, and a duplicate physical Bid UID is rejected with logged message and no mutation. Mutation removing the uniqueness check fails it."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/infrastructure/mdb/components/test_serialization.py": {
       "status": "reviewed; final fresh pass pending",
@@ -21402,6 +21501,9 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 round: Adjust Images OK, bulk delete, layer writer guard, theme-aware error colour, wording leftovers: assertIs(result, False) became assertFalse(result) because import_osp returns an ImportResult; an embedded corrupt OST in the queued import now raises the OSP damaged sentence instead of the raw ParseError."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/importers/test_ost_importer.py": {
@@ -21720,6 +21822,9 @@
       ],
       "changes_2026-12-01": [
         "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: nine tests that pinned one ODBC connection across the DAO step now expect two connections (schema, then seed) with the same stage order; two renamed tests are listed in removed_tests."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -21756,6 +21861,9 @@
       "changes_2026-12-12": [
         "2026-12-12 maintenance failure text and stored fallback names: the assertions for the backend and lease refusals expect DatabaseMaintenanceError instead of RuntimeError; they failed first.",
         "2026-12-12 DatabaseMaintenanceError derives from Exception: sixteen more backend refusals expect DatabaseMaintenanceError."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -27188,8 +27296,16 @@
         "TestMeshViewLifecycle.test_show_event_resumes_renderer_only_for_accepted_renderable_scene": "NEW. showEvent is the only resume point: pending refresh or empty scene stays suspended, accepted scene resumes and renders once (AGENTS.md hidden-surface invariant).",
         "MeshViewNativeSurfaceOwnerTests.test_native_surface_notifications_use_real_top_level_without_qt_warning": "Fixed order-dependence: test created QMainWindow without a QApplication and hard-crashed the interpreter when run alone or first; now creates the app and no longer imports a helper from an unrelated integration module. Asserts the surface window is the real top-level handle and no QWidgetWindow warning is emitted; killed by the top-level-visibility mutation.",
         "MeshViewNativeWindowTests.test_opengl_viewer_keeps_production_stack_and_splitter_ancestors_alien": "Real windows with _ensure_renderer patched; strengthened to assert the top-level and the viewer have native handles (distinct) while frame, stack, container and splitter stay alien.",
-        "MeshViewNativeWindowTests.test_opengl_context_menu_uses_a_real_top_level_window_owner": "Real context-menu event creates a menu parented to the top-level window (index 0 of tracked menus); weak assertGreaterEqual retained because submenus may also be created, with the first menu checked exactly."
-      }
+        "MeshViewNativeWindowTests.test_opengl_context_menu_uses_a_real_top_level_window_owner": "Real context-menu event creates a menu parented to the top-level window (index 0 of tracked menus); weak assertGreaterEqual retained because submenus may also be created, with the first menu checked exactly.",
+        "MeshViewLostReleaseTests.test_a_pan_drag_whose_release_a_modal_dialog_took_ends_with_the_open_hand": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 native cursor flake and 3D view lost release: failed first with ClosedHandCursor != OpenHandCursor.",
+        "MeshViewLostReleaseTests.test_a_zoom_mode_middle_drag_whose_release_was_lost_gets_the_zoom_cursor_back": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 native cursor flake and 3D view lost release: failed first with ClosedHandCursor != CrossCursor.",
+        "MeshViewLostReleaseTests.test_an_orbit_whose_release_was_lost_stops_the_camera_and_keeps_no_cursor": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 native cursor flake and 3D view lost release: failed first: _camera_moving stayed True and the 0 ms frame timer kept running.",
+        "MeshViewLostReleaseTests.test_a_lost_right_drag_does_not_swallow_the_next_context_menu": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 native cursor flake and 3D view lost release: failed first: the right-press position stayed set; sets the Release context-menu trigger as on Windows (offscreen opens menus on press); kills the mutant that arms the suppression on focus out.",
+        "MeshViewLostReleaseTests.test_a_view_hidden_during_a_pan_drag_shows_again_with_the_open_hand": "ADDED 2026-12-14 (author note; not independently reviewed): 2026-12-14 native cursor flake and 3D view lost release: failed first with ClosedHandCursor != OpenHandCursor."
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 native cursor flake and 3D view lost release: MeshViewLostReleaseTests added: a real OpenGLViewer driven through its QWindow (Qt's modal blocking drops the release) for pan, zoom-mode middle drag, orbit and right drag whose release a modal dialog took, and a view hidden during a pan drag; 5 failed first (closed hand kept, camera still moving, frame timer running)."
+      ]
     },
     "tests/presentation/components/test_page_combo.py": {
       "status": "reviewed; final fresh pass pending",
@@ -35585,7 +35701,10 @@
         "WindowButtonQtHintTests.test_remove_minimize_maximize_sets_customized_close_only_hints": "Platform independent: before show windowFlags carries Customize, Title, SystemMenu, Close and neither min nor max, with no QWindow created. Killed by dropping the base hints.",
         "WindowButtonQtHintTests.test_remove_minimize_sets_customized_hints_with_maximize_kept": "Platform independent: same base hints with maximize true and minimize false. Killed by a variant that drops maximize.",
         "WindowButtonQtHintTests.test_hints_are_left_alone_on_a_visible_widget": "Already-visible widget keeps its flags and gets no show filter (early return preserved)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/presentation/utils/test_zoom_debouncer.py": {
       "status": "reviewed; final fresh pass pending",
@@ -36239,7 +36358,10 @@
         "LedgerValidatorTests.test_event_matrix_accepts_one_canonical_row_per_event": "Added: valid event matrix yields no problems.",
         "LedgerValidatorTests.test_event_matrix_reports_each_kind_of_defect": "Added: duplicate Event, blank cell, Canonical != YES, empty matrix and reordered columns reported. Mutants (column order, Canonical) killed.",
         "LedgerValidatorTests.test_structural_check_reports_short_and_surplus_rows": "Added: a short row (missing cell) and a row with surplus cells are both reported (None-key detection mutant killed)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: removed the three ledger tests and LedgerValidatorTests (12 tests, _read_tsv and the validators): the build/*.tsv ledgers are gitignored, were never committed and have no generator, so the tests could only skip."
+      ]
     },
     "tests/architecture/test_empty_construct_conventions.py": {
       "status": "reviewed; final fresh pass pending",
@@ -36441,6 +36563,9 @@
       "changes_2026-11-26": [
         "2026-11-26: wording consistency round: hard-coded texts that changed wording now use the texts.py constant (or the new wording where the production text is still a literal); asserted behaviour unchanged, no assertion removed.",
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_two_d_takeoff_processor.py": {
@@ -37358,7 +37483,10 @@
       "fixture_review": "Read the module and its production targets (osp_importer.ost_cab.list_cab, NativePdfMetadataProvider.get_page_info). The skip gate is legitimate: tests/presentation_corpus is an optional local corpus (not committed, not ignored) selected by OSTV_PRESENTATION_CORPUS_DIR; the test skips only when the directory is missing or has no supported file. Proved the test detects corruption by building a synthetic temp corpus (script b37_corpus.py in scratch: good .ost XML, valid .osp CAB with an inner .ost made with ost_cab.create_cab_with_names, valid box PDF, non-empty .mdb) and running the real test through the env var: good corpus passes; malformed .ost XML errors; corrupt PDF fails; empty .mdb fails; OSP without .ost member fails; OSP with a '..\\\\evil.ost' member fails; non-CAB .osp fails; a nested bad .ost under a subdirectory is found by rglob and fails; empty dir and dir with only .txt skip. Limitation: the .mdb check is only 'size > 0' (no Jet header check); left as is because the corpus is a basic-integrity gate.",
       "reviewed_tests": {
         "PresentationCorpusConventionTests.test_optional_local_corpus_files_have_basic_integrity": "Retained: skipped here because no local corpus exists (legitimate optional gate, see fixture_review). Verified with a synthetic corpus via OSTV_PRESENTATION_CORPUS_DIR that a valid corpus passes (positive control) and that each corruption class (bad XML, bad PDF, empty MDB, OSP with no .ost, OSP with a path-traversal member, non-CAB OSP, nested bad file) makes it fail/error; empty or foreign-only directories skip. No code change."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: test_a_generated_corpus_has_basic_integrity and test_damaged_corpus_files_are_each_reported build a small corpus (.ost, .osp CAB, nested PDF, .mdb, an ignored .txt; broken XML, bad PDF, empty mdb, OSP without .ost, OSP with ../escape.ost) and always run; the local-corpus test stays gated (PRESENTATION_CORPUS) and asserts the corpus is not empty instead of skipping."
+      ]
     },
     "tests/integration/cover_sheet/test_image_mode.py": {
       "status": "reviewed; final fresh pass pending",
@@ -37382,7 +37510,11 @@
         "DialogCursorOwnershipTests.test_failed_cover_sheet_initialization_does_not_change_cursor_ownership": "Retained: real ProjectView host, real CoverSheetDialog whose PersistentDialogWindowState._bounded_size is made to fail after remove_minimize has run; asserts no widget got WA_NativeWindow and no override cursor. Mutant killed: reverting windows._remove_windows_style_bits to int(widget.winId()) (the original defect) fails it offscreen.",
         "DialogCursorOwnershipTests.test_pending_metadata_after_navigation_close_or_destruction_keeps_ownership": "Retained: three endings (close, destroy, injected metadata failure) with a manual runnable pool so the delayed PDF metadata completes after tab navigation and dialog end; asserts no native promotion and no override cursor afterwards. Mutant killed (all three subtests): the winId() regression in windows.py. No wall-clock sleeps.",
         "DialogCursorOwnershipTests.test_native_cursor_recovers_after_delayed_cover_sheet_cycles": "Retained: skip gate is legitimate (needs the Windows platform plugin and real HCURSOR handles). Run natively with QT_QPA_PLATFORM=windows (3 styles x 3 cycles): PASSED on an unlocked desktop, and FAILED 12 subtests when the winId() regression was injected in-process, so it is a genuine native positive/negative pair. On a locked desktop it fails (cursor APIs denied); not changed. Uses a 25 ms sleep and 100 ms qWait for hover settling by design (timing boundary of the historical bug)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 native cursor flake and 3D view lost release: the native test failed when another process's window covered the test window: GetCursor() is this thread's cursor, a new GUI thread starts with the wait cursor (65543) and Windows changes it only while one of our windows is under the mouse, so 65543 != 65541 was the untouched wait cursor, not an app cursor. Reproduced 2 of 2 under a covering window, 0 of 36 uncovered. The host window is now kept on top under the windows platform, hover uses NativeCursor (bounded wait for a cursor stable 100 ms that matches, a separate check naming any covering process) and the 150 ms and 30 ms fixed waits became bounded condition waits; after: 50 of 50 isolated runs, 3 of 3 back to back and 2 of 2 under a covering window passed."
+      ]
     },
     "tests/integration/cursor/test_hotlink_lifecycle.py": {
       "status": "reviewed; final fresh pass pending",
@@ -37394,7 +37526,11 @@
         "HotlinkCursorLifecycleTests.test_initialization_exception_leaves_selection_mode_and_no_native_promotion": "Retained: _build_ui forced to raise inside the real dialog; asserts the exception propagates, the plan is back in selection mode with no pending annotation type, no write/undo and no promotion. Killed by removing cancel_place_mode.",
         "HotlinkCursorLifecycleTests.test_native_current_picker_does_not_leak": "Retained: native-only (skip gate legitimate). Passed natively on an unlocked desktop (fusion/windowsvista/windows11, cancel/save cycles) and failed natively when the winId() regression was injected into windows.py in-process (killed with the dialog test). Fails when the desktop is locked or the window is occluded (environmental).",
         "HotlinkCursorLifecycleTests.test_native_legacy_helper_reproduces_despite_placement_cancellation": "Retained: native-only (skip gate legitimate); runs the deliberately corrupting legacy helper in a subprocess and asserts the I-beam leak plus WA_NativeWindow, proving the native assertions can fail. Passed natively (twice standalone, once in the full run); failed once with widgetAt()==None while the desktop was locked/occluded. Subprocess failure output is empty on failure of cleanups, so a locked desktop shows only '1 != 0'. Not changed."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed.",
+        "2026-12-14 native cursor flake and 3D view lost release: the native cycles use NativeCursor (same reason); the legacy reconstruction still reads the stuck I-beam, so the bounded wait still detects a real stuck cursor."
+      ]
     },
     "tests/integration/database/test_maintenance_ui.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38142,7 +38278,10 @@
           "SqlAdminEnvironmentValidationTests.test_standard_public_sql_port_is_supported": "Second pass: genuine ungated twin; also checks load_config().port. Agrees with the first pass.",
           "SqlAdminEnvironmentValidationTests.test_legacy_config_override_is_ignored": "Second pass: genuine: a legacy variable pointing at a missing file changes neither load result. Agrees with the first pass."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/sql_server/python/ostv_sql_admin/test_host_state.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38228,7 +38367,10 @@
           "SqlAdminHostStatePrivateFileTests.test_peer_creation_fails_loudly_on_a_malformed_existing_record": "Added (decision R6a): create_wireguard_peer now validates every existing peer record with the SAME helper render_wireguard_config uses. For 15 malformed or conflicting records (not json, list, list of field names, missing field, extra field, numeric name, name mismatch, numeric public key, short public key, bad address, outside subnet, server address, broadcast address, network address, address of another peer) it asserts create raises RuntimeError whose text equals render_wireguard_config's text and names beta.json, that the malformed file is byte-identical afterwards, that the peers directory holds only alpha.json and beta.json, that the temporary directory holds only the two key files (no client config, no new record), and that creation succeeds once the bad record is removed. Failing before the fix (14 subtests created the peer silently; see SCRATCH dec9_r6a_fail.txt). Killed: dropping the validation call in create, swallowing RuntimeError per record, removing the duplicate-address clause of the helper.",
           "SqlAdminHostStatePrivateFileTests.test_peer_creation_never_replaces_a_malformed_record_of_the_same_name": "Added (decision R6a): a malformed client-one.json already on disk makes create_wireguard_peer('client-one') raise 'already exists' without regenerating or overwriting it (content unchanged) and without writing a client configuration."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/tools/test_inspect_sql_schema.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38530,7 +38672,10 @@
           "DisposableSqlDatabaseContractTests.test_test_roles_are_created_only_after_marker_checks_and_committed": "Second pass (independent read before the first-pass note; no disagreement unless stated): roles created after both marker checks and committed; a foreign marker blocks every CREATE ROLE.",
           "DisposableSqlDatabaseContractTests.test_failed_role_creation_rolls_back": "Second pass (independent read before the first-pass note; no disagreement unless stated): failure at CREATE ROLE rolls back and never commits; swallowing of a failing rollback (pyodbc.Error) is not covered."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: an opted-in run with a missing or invalid variable now raises RuntimeError instead of skipping (renamed test_every_missing_opt_in_fails_with_a_specific_reason; under the HEAD harness 21 safety subtests silently skipped); new test_drop_fails_when_the_database_is_still_there_afterwards pins the verification query after the drop."
+      ]
     },
     "tests/helpers/sql/test_two_client_support.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38682,6 +38827,9 @@
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/integration/native/test_pdf_annotation_output.py": {
@@ -38726,7 +38874,10 @@
       "reviewed_tests": {
         "PdfRendererNativeValidationTests.test_render_rejects_invalid_scales_and_frame_values": "Retained: zero, negative, NaN, inf and 1e30 scales and non-finite frame values return None, with the valid 0.25 render as the positive control (18x18, stride 72). Native only.",
         "PdfRendererNativeValidationTests.test_pdfium_can_reinitialize_after_explicit_shutdown": "Retained: child process opens, closes, shuts down and re-initialises PDFium, then reopens and reads page_count()==1; asserts returncode 0 with stderr shown on failure. Process-level native lifecycle, not mutable."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/native/test_pdf_writer.py": {
       "status": "reviewed; final fresh pass pending",
@@ -38744,7 +38895,10 @@
         "PdfWriterAnnotationValidationTests.test_highlight_contract_rejects_empty_or_nonfinite_data": "Retained: empty paths, NaN coordinate and NaN opacity each rejected with their message; the valid highlight is written successfully in test_pdf_annotation_output.",
         "NativePdfPageGeometryTests.test_native_geometry_rejects_invalid_rotation_and_user_unit": "Retained: rotation 45, user unit 0 and a degenerate crop box produce an empty geometry list and the specific error, using real PDFs written by tests.integration.rendering.pdf_geometry_support.",
         "NativePdfPageGeometryTests.test_native_geometry_accepts_valid_boundary_and_normalized_values": "Retained: positive control for the previous test: rotations -90/450 normalise to 270/90, user unit at the 75000 limit, partly-outside and reversed crop boxes yield literal visible boxes."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/native/test_qt_window_ownership.py": {
       "status": "reviewed; final fresh pass pending",
@@ -39056,6 +39210,9 @@
       "changes_2026-11-26": [
         "2026-11-26: error-reporting migration: helper calls now carry the caught exception and the folded developer context; tests assert them exactly (tests.helpers.raised.Raised compares type name and text), tests that mock QMessageBox also check the matching log record, and lambdas standing in for the helpers accept the new arguments. No assertion removed.",
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/integration/areas/test_page_picker_wiring.py": {
@@ -39089,7 +39246,10 @@
         "SetupReproducibilityTests.test_staged_dependency_failing_validation_is_never_committed": "Added: staged validation failure must abort before commit and clean staging. Killed: staged ValidateDirectory call removed.",
         "SetupReproducibilityTests.test_preparation_cannot_return_a_directory_outside_its_staging_area": "Added: preparation returning the parent directory is rejected. Killed: escape check removed.",
         "SetupReproducibilityTests.test_native_extractor_failure_is_not_reported_as_success": "Retained: tar -> $LASTEXITCODE check -> success text order in setup-cpp.ps1 (text contract only)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/build/test_file_associations.py": {
       "status": "reviewed; final fresh pass pending",
@@ -39098,7 +39258,10 @@
         "InstalledFileAssociationTests.test_msi_config_contains_installed_file_associations": "Strengthened: also asserts the installer's ProgID class descriptions equal ASSOCIATIONS' runtime descriptions. Killed: ProgID value changed, shell command argument dropped, OSP description changed, ASSOCIATIONS ProgID renamed.",
         "InstalledFileAssociationTests.test_external_msi_config_matches_checked_in_source_when_available": "Retained: external builder JSON registry entries equal the repo's. Killed: any registry value changed in the repo copy. Skip only if msicreator-master is absent (present).",
         "InstalledFileAssociationTests.test_msi_creator_omits_name_for_default_registry_value": "Strengthened: added positive control (a named value keeps its Name attribute) so the omission is specific to the default value. Tests third-party createmsi.py, not repo code."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/build/test_msi_version.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40103,14 +40266,20 @@
       "fixture_review": "Read AnnotationOperationsMixin.insert/save_annotation_positions/_require_unique_annotation_targets, ANNOTATION_POSITIONS and the MdbWriter/MdbReader/DatabaseCreator stack. REAL Access: ODBC driver + DAO create a temp .mdb; the test re-runs itself in a child process (Access client-task ceiling) so in-process mutation needs OSTV_ANNOTATION_ACCESS_CHILD=1. Skips only if the driver/DAO are missing.",
       "reviewed_tests": {
         "AnnotationFamilyAccessTests.test_all_families_real_access_save_reload_and_batch_rollback": "Strengthened: the position update used to rewrite the inserted values (assertion true before the action); every family is now moved by +5.5 (rounded), the reload must equal the moved positions (named view re-normalised), and the rejected mixed batch must leave the moved state. Mutants killed: UPDATE matches no row. The batch precheck is a pre-write validation, the real DB rollback is covered by test_text_annotation_roundtrip."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_compaction_acceptance.py": {
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Read MdbDatabaseMaintenance (capture_target/prepare/commit/_replace_file/_table_counts). REAL Access via DAO.DBEngine.120, ODBC and Win32 ACL APIs on a temp fixture created in the test (3 surviving rows + a MEMO payload, FK, unique index, GUID and binary column, explicit DACL); skips if DAO is unavailable. Expectations are literals (3 rows, payload, GUID, blob bytes).",
       "reviewed_tests": {
         "AccessCompactionAcceptanceTests.test_real_access_compaction_preserves_data_reclaims_space_and_reconnects": "Retained: independent literal data/ACL/size/metadata checks around a real compaction. Mutants killed: CompactDatabase replaced by a file copy (size not reclaimed). Surviving mutant: disabling the post-compaction table-count validation (the real engine never alters counts, so only a corrupted compaction could reach it; covered by the mocked validation-failure test in test_maintenance_workflow)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_connection_workflows.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40140,7 +40309,10 @@
           "MdbConnectionWorkflowTests.test_failed_export_preparation_releases_lease": "Second pass: Own verdict: sound. Agrees.",
           "RealAccessConnectionWorkflowTests.test_real_access_scenarios_run_in_an_isolated_process": "Second pass: Added (second pass, REAL ACCESS via DAO+ODBC in a child process): runs four scenarios that ran unskipped here: (1) a rolled-back mutation leaves no rows and the writer handle is reused (killed by removing MdbWriter's conn.rollback()); (2) IntegrityError 23000 on the second statement rolls back the first, ProgrammingError 42S02 on a read is a statement error, handles are reused (killed by making the replacement probe always True); (3) close_database(path.upper()) closes both real handles and data is still readable (killed by closing only the read pool); (4) routed Access vs SQL UID allocation: real MAX([UID]) and inbound MasterPageUID scan give 8 / 13 / [13,14,15] with one scan per batch, SQL scope on the same cursor issues no statement and returns deferred identities (killed by dispatching either branch to the wrong backend). The child process is required: ACE retains client tasks and fails with 08004/-1036 after ~60 connections per process, and the integration suite already sits at that ceiling (an in-process version made test_schema_acceptance fail at connection 61). Scenario methods are named scenario_* so discovery never runs them in-process; mutation checks ran them in-process via mutrun."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_import_acceptance.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40153,7 +40325,10 @@
         "ImportAcceptanceRelationshipTests.test_access_page_area_insert_uses_explicit_uid_after_imported_uid_gap": "Strengthened: the hard-coded UID 42 encoded importer allocation; now reads the imported settings UIDs, asserts they are a gapped run (the hazard) and that the explicit UID is max+1. Retained: raw insert without UID raises IntegrityError in real Access. Mutant killed: explicit UID off by one.",
         "ImportAcceptanceRelationshipTests.test_database_creator_does_not_add_non_ost_page_area_selection_uniqueness": "Strengthened: the single negative assertNotIn had no control; now asserts the BidPageSettings CREATE TABLE was recorded and no UNIQUE statement mentions BidPageSettings. Complemented by the new real-Access test.",
         "ImportAcceptanceRelationshipTests.test_database_creator_allows_duplicate_page_area_selection_rows_in_access": "Added: real-Access counterpart - two rows with the same (page, selected) values are accepted by a created database (no uniqueness index)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: four 'Could not create an Access test database' skips are now assertions; the driver check is requires_access_driver."
+      ]
     },
     "tests/integration/mdb/test_maintenance_workflow.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40205,7 +40380,10 @@
       "fixture_review": "Read page_operations scaling, TakeoffOperations/AnnotationOperations inserts, OstExporter/OstImporter and the quantity services. REAL Access (ODBC/ADOX via DatabaseCreator, MdbWriter, MdbReader) in a child process (OSTV_CROSS_SYSTEM_ACCESS_CHILD=1 runs it in-process for mutation). Snapshots compare reader output between stages, so literal checks were added for the first read-back to make the chain non-circular.",
       "reviewed_tests": {
         "CrossSystemMdbWorkflowTests.test_mixed_project_scale_edit_reload_export_import": "Strengthened: read-back after insertion is compared with the literal spec positions (5 takeoffs) and annotation texts ('Room caf\\u00e9 / \\u00c3\\u00a9\\n  end ', 'Entr\\u00e9e', None for others), and the edited condition notes are asserted literally; the later semantic-snapshot equalities (scale roundtrip, export/import) remain relative. Mutants killed: scale factor inverted, positions not rescaled. Equivalent: page-settings canonicalisation (single selected row)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_relationship_catalog.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40231,6 +40409,9 @@
       },
       "changes_2026-12-01": [
         "2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: the routed-writer duplicate test (a reader and a writer on one generated file) runs in its own Access child process; no assertion changed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: three tests read and wrote a copy of the real C:\\OCS Documents\\OST\\OST Projects.mdb when it existed; now test_real_mdb_key_schema_compatibility, test_page_area_writes_work_on_a_copy_of_the_reference_database and test_zz_employee_estimator_round_trip_on_a_copy_of_the_reference_database read OSTV_REFERENCE_MDB (a copy, copied again to temp) and are gated; the app-created halves always run; a failed create_database is an assertion, not a skip."
       ]
     },
     "tests/integration/mdb/test_takeoff_text_style_roundtrip.py": {
@@ -40238,14 +40419,20 @@
       "fixture_review": "Read takeoff_operations (_TAKEOFF_TEXT_PROPERTY_COLUMNS, save_takeoff_text_properties), annotation insert, reader BGR colour decoding and TakeoffRenderer label creation. REAL Access (ODBC + ADOX/DAO) in a child process (OSTV_LIVE_MDB_STYLE_CHILD=1 runs it in-process for mutation); expected colours are literal BGR ints (0x332211 for #112233) and Qt names (#aabbcc), independent of the code under test. Font point sizes are set values, not metrics.",
       "reviewed_tests": {
         "TakeoffTextStylePersistenceTests.test_live_mdb_creation_and_explicit_text_styles_survive_reload": "Retained: creation-time styles, edited explicit styles surviving reload (explicit values beat current config defaults), rendered label colours/sizes/bold/italic and unchanged Settings/BidSettings snapshots. Mutant killed: name font colour column mapped to the dimension colour."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/mdb/test_text_annotation_roundtrip.py": {
       "status": "reviewed; final fresh pass pending",
       "fixture_review": "Read AnnotationOperationsMixin text insert/save_annotation_text_properties and MdbWriter._connection rollback. REAL Access (ODBC/DAO) in a child process (OSTV_ANNOTATION_ACCESS_CHILD=1 for in-process mutation); the failing batch member is a non-BMP emoji Access cannot store, so a genuine database error forces a real transaction rollback after the first member was updated.",
       "reviewed_tests": {
         "TextAnnotationAccessRoundtripTests.test_create_edit_reload_precision_and_failed_batch_rollback": "Strengthened: after the rolled-back batch the retry is now read back: only the retried member changed ('Retry') and the other keeps its original text (previously only assertTrue on the save). Retained: literal precision/property round trip and rollback assertions. Mutant killed: rollback replaced by commit in MdbWriter._connection."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/sql/test_client_development_acceptance.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40269,7 +40456,10 @@
           "SqlClientDevelopmentIntegrationTests.test_client_permission_probe_accepts_the_canonical_role_model": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: probe.can_edit with in-memory credentials.",
           "SqlClientDevelopmentIntegrationTests.test_client_session_heartbeat_lock_and_rollback_cleanup": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: first-pass rowcount==1 positive control checked: CursorLease exposes rowcount and no SET NOCOUNT is applied by the connection manager, so the value is 1 on a default server (risk: a server-level nocount user option would make it -1); cleanup (release/close session) in finally; zero rows afterwards."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/sql/test_collaboration_acceptance.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40299,7 +40489,10 @@
           "SqlCollaborationIntegrationTests.test_mutation_presents_owned_lock_across_bid_context_variants": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: marker check precedes CREATE LOGIN; login dropped in finally. Retained.",
           "SqlCollaborationIntegrationTests.test_inverse_identity_commit_order_is_delivered_without_splitting": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: two real open transactions; checks delivery by commit order with page size 1 (no split), uncommitted/rolled back rows never delivered; leases closed by context managers."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/sql/test_collection_draft_conflicts.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40387,7 +40580,10 @@
         "reviewed_tests": {
           "SqlDevelopmentLifecycleIntegrationTests.test_idempotency_rotation_teardown_and_fresh_rebuild": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static (whole-instance destructive; three opt-ins + elevation). Second pass: environment_removed is now set BEFORE the removal command so a half-failed removal is rebuilt in finally (setup is idempotent); assertIsNone on the credential reads (echoed a leftover password) replaced by assertTrue(x is None, fixed message). Passwords only compared with compare_digest."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/sql/test_dialog_layout_contract.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40430,7 +40626,10 @@
           "SqlDevelopmentEnvironmentIntegrationTests.test_guarded_restore_preserves_data_and_database_marker": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: restore through guarded procs, marker compared with compare_digest, backup file removed in finally; restored database dropped only once its marker is proven (a failure between RESTORE and verification leaves OSTV_IT_RESTORE_*: reported).",
           "SqlDevelopmentEnvironmentIntegrationTests.test_temporary_reader_editor_and_admin_role_boundaries": "Second pass (independent read before the first-pass note; no disagreement unless stated): GATED, static: marker check first, then login creation inside try so the finally drops every login that exists (IF SUSER_ID ... DROP LOGIN); exact permission tuples per role from the server. Pooled ODBC connections of a dropped login are a possible environment risk (pre-existing)."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/sql/test_global_bid_family_scope.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40573,7 +40772,10 @@
         "LayersSidebarThemeTests.test_fusion_light_dialog_activation_and_indicator_states": "Retained: same checks under the light scheme; the activation-stability assertion would fail if the inactive brush leaked into the indicator.",
         "LayersSidebarThemeTests.test_windows_11_dark_preserves_standard_checkbox_rendering": "Retained: under the windows11 style the Layers checkbox must render exactly like an ordinary checkbox in every state. A mutant applying the Fusion policy to every style survived, because the Windows 11 style ignores the inactive Base brush (equivalent here).",
         "LayersSidebarThemeTests.test_windows_11_light_preserves_standard_checkbox_rendering": "Retained: light-scheme counterpart of the previous test; same limitation."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/theme/test_tree_indentation.py": {
       "status": "reviewed; final fresh pass pending",
@@ -40591,7 +40793,10 @@
         "WindowsThemeTests.test_explicit_platform_dark_mode_opt_out_is_respected": "Strengthened: requires 12 snapshots before the all() over dark_border in (None, False) so it cannot pass on an empty probe result.",
         "WindowsThemeTests.test_platform_without_windows_theme_api_keeps_its_style_without_crashing": "Strengthened: requires 12 snapshots before asserting every dark_border is None on the offscreen platform.",
         "WindowsThemeTests.test_checked_boxes_keep_their_accent_in_inactive_windows": "Added (checkbox, failing first under Fusion): real on-screen pixels of a checked box are the same in active and inactive windows, stable over a second dark pass, and differ between light and dark."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/visibility/test_deferred_layers.py": {
       "status": "reviewed; final fresh pass pending",
@@ -41266,7 +41471,10 @@
           "SqlBidLockEnforcementIntegrationTests.test_status_flip_inside_one_transaction_passes_and_the_next_write_is_refused": "Second pass: static verdict: genuine for the documented B1 'pre-state read' semantics (the flip happens in the same transaction after the check, the next write is refused, the 'bid'-only change unlocks). NOT EXECUTED.",
           "SqlBidLockEnforcementIntegrationTests.test_a_status_change_waits_for_an_in_flight_child_write_and_is_serialised": "Second pass: static verdict: genuine; B's 10 s Exclusive applock wait (schema_lock timeout) is shorter than A's 40 s hold, so B returns CONFLICT/LEASE while A is still in flight; A then commits against the state it validated and B's retry succeeds. The 30/40/60 s waits are generous relative to the 10 s lock timeout. NOT EXECUTED here."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/permissions/test_bid_locked_rejection.py": {
       "status": "reviewed; final fresh pass pending",
@@ -42508,6 +42716,9 @@
         "2026-11-26: AI changeset and lower-layer texts moved to presentation/texts.py and shared/texts.py; assertions compare the constants (singular and plural hole texts, per-status undo texts). No assertion removed.",
         "2026-11-26 text-placement round: assertions of moved texts import the constants (exact values, formatted texts through CONSTANT.format with the same arguments); no assertion removed or weakened.",
         "2026-11-26 wording round: assertions of changed or moved texts import the constants or carry the new wording (final periods, 'Slab 8 in', lazy log args now formatted with .format); guard tests extended; no assertion removed except the two spelling-exemption tests (listed in removed_tests)."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/application/services/test_ai_takeoff_sidecar_service.py": {
@@ -43097,7 +43308,10 @@
         "S101LikeGoldenTests.test_segment_kinds_widths_and_dashes": "Asserts the hand value 333.33 SF within 0.5 percent, the recorded 36 in high-impact door closure, exclusions and suppression counts, ordering, and that switching the M2 defaults off reproduces the S101 failures. Case: segment kinds widths and dashes.",
         "S101LikeGoldenTests.test_a_whole_sheet_call_stays_within_the_time_budget": "Asserts the hand value 333.33 SF within 0.5 percent, the recorded 36 in high-impact door closure, exclusions and suppression counts, ordering, and that switching the M2 defaults off reproduces the S101 failures. Case: a whole sheet call stays within the time budget.",
         "RealS101Tests.test_the_real_sheet_has_kinds_and_a_bounded_whole_building_call": "Asserts the hand value 333.33 SF within 0.5 percent, the recorded 36 in high-impact door closure, exclusions and suppression counts, ordering, and that switching the M2 defaults off reproduces the S101 failures. Case: the real sheet has kinds and a bounded whole building call."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/ai_takeoff/test_m2_linework_end_to_end.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43228,7 +43442,10 @@
           "CommandLineDefaultsTests.test_the_output_folder_is_created_when_it_is_missing": "Second pass (targeted, mutation-driven), added: the output folder is created when it is missing. Kills in-memory mutants of ai_takeoff_corpus.py the first-pass tests let survive.",
           "CommandLineDefaultsTests.test_sampling_prints_the_chosen_files_one_per_line": "Second pass (targeted, mutation-driven), added: sampling prints the chosen files one per line. Kills in-memory mutants of ai_takeoff_corpus.py the first-pass tests let survive."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/tools/test_ai_takeoff_corpus_worker.py": {
       "status": "reviewed; targeted second pass 2026-10-16 (round 2)",
@@ -43317,7 +43534,10 @@
           "WorkerProcessTests.test_the_hand_seed_error_is_reported_in_percent_of_the_expected_area": "Second pass (targeted, mutation-driven), added: the hand seed error is reported in percent of the expected area. Kills in-memory mutants of ai_takeoff_corpus_worker.py the first-pass tests let survive.",
           "WorkerProcessTests.test_main_reads_the_command_line_when_no_arguments_are_passed": "Second pass (targeted, mutation-driven), added: main reads the command line when no arguments are passed. Kills in-memory mutants of ai_takeoff_corpus_worker.py the first-pass tests let survive."
         }
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/placement/test_page_switch_tools.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43448,7 +43668,10 @@
         "RealS100Tests.test_a_seed_in_each_pit_returns_its_dashed_outline": "Added (M2.2 dashed boundaries and leak guard, synthetic fixtures only; failing first or written to kill a surviving in-memory mutant): a seed in each pit returns its dashed outline.",
         "RealS100Tests.test_the_leak_case_is_never_silently_merged": "Added (M2.2 dashed boundaries and leak guard, synthetic fixtures only; failing first or written to kill a surviving in-memory mutant): the leak case is never silently merged.",
         "TransformedMatOutlineTests.test_rotated_cropped_and_scaled_pages_keep_the_outline": "Added (M2.2 bug hunt, synthetic fixtures only; failing first or written to kill a surviving in-memory mutant): real ost_pdf extraction of the synthetic outline on /Rotate 90, /Rotate 270 with an offset CropBox, and a 0.5 transform keeps the hand area within 0.5%."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: a seed/hand-area count mismatch is an assertion, not a skip; the seeds and leak seed are separate gates."
+      ]
     },
     "tests/presentation/utils/test_theme.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43472,7 +43695,10 @@
       "reviewed_tests": {
         "AdversarialPdfTests.test_hostile_pdfs_never_crash_hang_blow_up_or_leak_instructions": "Added (pentest): injection text, a 20,000-entry dash array, extreme coordinates, 50,000 tiny objects, deep and self-referencing forms and five malformed files never crash, hang, exceed the peak memory limit or put drawing text in trusted fields.",
         "AdversarialPdfTests.test_drawing_text_from_a_hostile_pdf_stays_untrusted": "Added (pentest): sheet hints, view titles and text runs from a hostile PDF stay untrusted and never reach the tool catalog."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/integration/native/test_pdf_page_reuse.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43521,7 +43747,10 @@
         "PythonCallerLockTests.test_worker_page_cache_dropped_without_clear_releases_under_the_lock": "Added (failing first): a worker thread's thread-local renderer released at thread exit and a PageCache dropped without clear().",
         "PythonCallerLockTests.test_snap_vector_extraction_holds_the_lock": "Added: extract_pdf_snap_segments (already under pdfium_lock).",
         "PythonCallerLockTests.test_ai_takeoff_path_extraction_holds_the_lock": "Added: PageCachePdfSource path extraction and release (already under pdfium_lock)."
-      }
+      },
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
     },
     "tests/architecture/test_production_package_layout.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43988,6 +44217,9 @@
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/integration/pages/test_page_switch_takeoff_stability.py": {
@@ -44478,6 +44710,9 @@
       },
       "changes_2026-12-12": [
         "2026-12-12 overlay zoom painting and Reset Overlay Image: the deskew round trips, and a reset after reopening stores what adding the overlay stored."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/integration/sql/test_overlay_placement_collaboration.py": {
@@ -44488,6 +44723,9 @@
       },
       "changes_2026-12-12": [
         "2026-12-12 overlay zoom painting and Reset Overlay Image: the deskew is passed and asserted in the second session; skipped here (no SQL server)."
+      ],
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ]
     },
     "tests/integration/rendering/test_overlay_zoom_painting.py": {
@@ -44525,6 +44763,67 @@
         "InitialOverlayPlacementTests.test_the_sheet_size_is_used_as_given_in_any_calibration": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: initial_overlay_placement did not exist. Pins the page rect in overlay units, zero rotation, resize flag and deskew, and the rejected inputs moved from full_page_overlay_rect.",
         "InitialOverlayPlacementTests.test_bad_calibration_or_sheet_size_is_refused": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay zoom painting and Reset Overlay Image: Failed first: initial_overlay_placement did not exist. Pins the page rect in overlay units, zero rotation, resize flag and deskew, and the rejected inputs moved from full_page_overlay_rect."
       }
+    },
+    "tests/integration/native/test_renderer_section_cuts.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/integration/native/test_renderer_tower_crane.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/presentation/visualization/renderers/threejs/test_hover_text.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/presentation/visualization/renderers/threejs/test_tower_crane_scene.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/tools/test_check_stray_folders.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the link test uses a directory junction on Windows (it skipped there for lack of symlink rights) and now always runs; it failed first with 8 != 7 entries because the tool followed the junction."
+      ]
+    },
+    "tests/tools/test_prepare_tower_crane_asset.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: a skip inside the subTest loop dropped every remaining model; the source check is now a class-level gate."
+      ]
+    },
+    "tests/tools/test_tower_crane_classic.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/tools/test_tower_crane_liebherr.py": {
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ]
+    },
+    "tests/architecture/test_skip_rules.py": {
+      "status": "added 2026-12-14 (2026-12-14 skip cleanup); author notes, not independently reviewed",
+      "fixture_review": "Rejects unittest/pytest skip decorators, skipTest, SkipTest, expectedFailure and skips.unless/skip_now without a helper constant; checks every reason starts with Requires and says how to enable it.",
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: added."
+      ]
+    },
+    "tests/helpers/test_skips.py": {
+      "status": "added 2026-12-14 (2026-12-14 skip cleanup); author notes, not independently reviewed",
+      "fixture_review": "Mirror of tests/helpers/skips.py: boolean and lazy gates, class setup order, runtime reasons, reason catalog wording and switches.",
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: added."
+      ]
+    },
+    "tests/tools/test_summarize_skips.py": {
+      "status": "added 2026-12-14 (2026-12-14 skip cleanup); author notes, not independently reviewed",
+      "fixture_review": "Mirror of tools/summarize_skips.py: reads test, class setup and quoted reasons from a verbose log and groups them by count then text.",
+      "changes_2026-12-14": [
+        "2026-12-14 skip cleanup: added."
+      ]
     }
   },
   "subsystems": {
@@ -45452,6 +45751,33 @@
       },
       "real_files": "OST Projects.mdb and every file in .ost_visualizer hashed before and after the full suite: unchanged; the last app session in app.log (15:34:21-15:35:26) ended before the run (16:21:22-16:41:33)",
       "stray_folders": "check_stray_folders compare: no stray folders"
+    },
+    "round_2026-12-14_skip_cleanup": {
+      "date": "2026-12-14",
+      "scope": "Skips standardized through tests/helpers/skips.py (24 reason constants, named decorators, skips.unless and skip_now for 5 runtime reasons); tests/architecture/test_skip_rules.py; tools/summarize_skips.py groups the skips of a verbose log; 3 obsolete ledger tests and their validator tests removed; firmware, junction and generated-corpus tests always run; masking skips in body (Access create, tower crane loop, schema loop, SQL harness misconfiguration, S-100 seed count, empty corpus) became failures; real-database schema tests gated on OSTV_REFERENCE_MDB; SQL harness verifies the drop by query.",
+      "skips_before": "48 (2026-12-13 full suite): 20 SQL integration, 6 slow, 5 POSIX root, 3 build ledgers, 2 hotlink cursor, 2 OpenGL setUpClass, 2 S-100, 1 each corpus, dialog cursor, window style, SQL client, SQL lifecycle, firmware, S101, symlink",
+      "skips_after": "51 in the affected run: 20 SQL integration, 6 slow, 6 SQL client (the class gate now counts per test, was 1 setUpClass), 6 native Windows Qt, 5 POSIX root, 3 reference MDB (new: these tests used to open the real database), 2 S-100, 1 S101, 1 corpus, 1 SQL lifecycle",
+      "slow_tests": "OSTV_SLOW_TESTS=1 run once: 6 OK in 117.2 s (about 20 s each), kept gated",
+      "native_qt": "QT_QPA_PLATFORM=windows run twice over the OpenGL, window style and cursor modules (54 tests, about 30 s): run 1 failed 6 subtests of test_native_cursor_recovers_after_delayed_cover_sheet_cycles (GetCursor 65543 != 65541, desktop in use), run 2 OK; kept gated",
+      "affected_suites": "91 modules (every changed test module, the modules importing changed support files and the new modules): 2948 tests OK, 51 skipped (463 s)",
+      "architecture_tests": "124 OK (131 before: minus 3 ledger and 9 validator tests, plus 5 skip-rule tests; no skips left)",
+      "added_runtime": "about 4 s: the skip-rule scan about 3.8 s, the new always-run tests about 0.1 s",
+      "mutations": "in-memory only: HEAD harness (21 safety subtests skip, 2 drop tests fail), drop verification removed (2 fail), _is_junction False (1 fails), lazy unless ignored (2 fail), summary regex narrowed (3 fail), rule scanner on HEAD sources (116 findings)",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check: all pass; stray-folder compare: no stray folders; no control characters; no .pyc written",
+      "real_files": "real database and settings hashes unchanged",
+      "live_sql": "not run, by the task rule",
+      "full_suite": "not run, by rule"
+    },
+    "round_2026-12-14_native_cursor_and_3d_lost_release": {
+      "date": "2026-12-14",
+      "scope": "test_native_cursor_recovers_after_delayed_cover_sheet_cycles flake (test-side: covered window reads this thread's initial wait cursor) and a real 3D view stuck closed-hand cursor after a lost release",
+      "before": "36 native probe runs (30 isolated, 6 back to back) all passed with the window on top; 2 runs under a covering window: 1 failed with 65543 != 65541 at every fusion cycle (the other started after the cover closed); the thread cursor was WAIT at the start of all 32 fresh processes",
+      "after": "50 of 50 isolated native runs passed (7.8 to 8.1 s each), 3 of 3 back to back, 2 of 2 under a covering window; native cursor modules 9 of 9 OK",
+      "affected_suites": "36 modules (the mesh_view primary, import and integration references from the coverage map, every module referencing the viewer or the cursor support): 4132 tests OK, 7 skipped (native gates)",
+      "architecture_tests": "124 OK",
+      "mutations": "in-memory only: 3D view 7 of 8 killed (restore twice is equivalent); native: dropping the on-top pin under a covering window fails every subtest with 'another window covers the test window'",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, compileall (bytecode to scratch), git -c core.whitespace=cr-at-eol diff --check: all pass",
+      "full_suite": "not run, by rule"
     }
   },
   "skip_observations": [
@@ -45466,6 +45792,10 @@
     {
       "module": "tests/presentation/utils/test_windows.py",
       "classification": "One class-level skip (WindowButtonNativeStyleTests) because the application platform is offscreen; real native window styles need the Qt windows platform. Gate inspected; ran 17/17 OK natively."
+    },
+    {
+      "test": "all",
+      "classification": "2026-12-14 skip cleanup: superseded by tests/helpers/skips.py and tests/architecture/test_skip_rules.py; the skip inventory and the switches are in tests/README.md (Optional switches). The firmware gate and the symlink gate listed above no longer exist."
     }
   ],
   "reconciliation_2026-10-01": {

@@ -71,6 +71,7 @@ from tests.helpers.mdb.real_write_contract import (
     ListParamCursor,
     RealContractOps,
 )
+from tests.helpers import skips
 
 _SqliteMdbOps = RealContractOps
 _SqliteDuplicateOps = RealContractOps
@@ -2681,14 +2682,13 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
     def test_the_condition_number_limit_on_real_access(self):
         self._run_scenario("_limits_through_real_access")
 
+    @skips.requires_access
     def _run_scenario(self, scenario):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_condition_operations import "
             "ConditionNumberLimitRealAccessTests as Tests; "

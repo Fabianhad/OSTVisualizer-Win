@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 from datetime import datetime
@@ -9,6 +8,7 @@ from ost_visualizer.domain.entities.file_state import FileEntry
 from ost_visualizer.application.services.working_directory_service import (
     WorkingDirectoryService,
 )
+from tests.helpers import skips
 
 
 class _DatabaseCreator:
@@ -298,10 +298,7 @@ class WorkingDirectoryNameRuleTests(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(
-    sys.platform == "win32",
-    "production formats the default name with the Windows-only %#m/%#d/%#H/%#M/%#S strftime flags",
-)
+@skips.requires_windows
 class WorkingDirectoryDefaultNameFormatTests(unittest.TestCase):
     _CLOCK_TARGET = (
         "ost_visualizer.application.services.working_directory_service.datetime"

@@ -1,7 +1,6 @@
 import dataclasses
 import itertools
 import math
-import os
 import re
 import types
 import unittest
@@ -87,6 +86,7 @@ from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
 )
+from tests.helpers import skips
 
 PRESETS = [
     (0.125, 12.0, '1/8" = 1\' 0"'),
@@ -3752,10 +3752,7 @@ class SeededSegmentCapTests(ProposalTestCase):
         self.assertIs(closed["regions"][0]["leak_risk"], False)
 
 
-@unittest.skipUnless(
-    os.environ.get("OSTV_SLOW_TESTS"),
-    "set OSTV_SLOW_TESTS=1 to run the full-size segment-cap scenarios (minutes)",
-)
+@skips.requires_slow_tests
 class FullSizeSeededSegmentCapTests(SeededSegmentCapTests):
     CAP = 20000
     LOWER_THE_CAP = False

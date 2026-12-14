@@ -8,15 +8,14 @@ from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from tests.helpers.mdb.import_export_support import (
     _ACCESS_DRIVER as _import_export_support__ACCESS_DRIVER,
     _access_conn_str as _import_export_support__access_conn_str,
-    _access_driver_available as _import_export_support__access_driver_available,
     _connect_access_or_skip as _import_export_support__connect_access_or_skip,
 )
+from tests.helpers import skips
 
 
 class ImportAcceptanceRelationshipTests(unittest.TestCase):
+    @skips.requires_access_driver
     def test_access_import_clears_old_ost_missing_selected_page_reference(self):
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         xml = """
         <XML_ROOT>
           <Bid UID="757" JobName="Imported">
@@ -59,9 +58,8 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 cursor.close()
                 conn.close()
 
+    @skips.requires_access_driver
     def test_access_import_handles_new_ost_zero_bid_settings_uid(self):
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         xml = """
         <XML_ROOT>
           <Bid UID="1" JobName="Imported">
@@ -104,15 +102,13 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 cursor.close()
                 conn.close()
 
+    @skips.requires_access_driver
     def test_database_creator_enforces_nullable_bid_settings_page_relationship(self):
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "relationship.mdb"
-            if not database_creator.DatabaseCreator().create_database(
-                db_path, "Relationship"
-            ):
-                self.skipTest("Could not create an Access test database")
+            self.assertTrue(
+                database_creator.DatabaseCreator().create_database(db_path, "Relationship")
+            )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()
             try:
@@ -154,15 +150,13 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 cursor.close()
                 conn.close()
 
+    @skips.requires_access_driver
     def test_access_bid_delete_clears_cross_bid_selected_page_reference(self):
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "delete_cross_bid_selected_page.mdb"
-            if not database_creator.DatabaseCreator().create_database(
-                db_path, "Delete Relationship"
-            ):
-                self.skipTest("Could not create an Access test database")
+            self.assertTrue(
+                database_creator.DatabaseCreator().create_database(db_path, "Delete Relationship")
+            )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()
             try:
@@ -220,9 +214,8 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
                 cursor.close()
                 conn.close()
 
+    @skips.requires_access_driver
     def test_access_page_area_insert_uses_explicit_uid_after_imported_uid_gap(self):
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         settings = [
             (86, 451, 81),
             (87, 450, 82),
@@ -278,8 +271,9 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
             ost_path = temp_path / "mini.ost"
             db_path = temp_path / "mini.mdb"
             ost_path.write_text(xml, encoding="utf-8")
-            if not database_creator.DatabaseCreator().create_database(db_path, "Mini"):
-                self.skipTest("Could not create an Access test database")
+            self.assertTrue(
+                database_creator.DatabaseCreator().create_database(db_path, "Mini")
+            )
             writer = MdbWriter()
             try:
                 self.assertTrue(
@@ -403,19 +397,17 @@ class ImportAcceptanceRelationshipTests(unittest.TestCase):
             [],
         )
 
+    @skips.requires_access_driver
     def test_database_creator_allows_duplicate_page_area_selection_rows_in_access(
         self,
     ):
         # Real-Access counterpart of the statement check above: the created
         # database accepts two rows with the same (page, selected) values.
-        if not _import_export_support__access_driver_available():
-            self.skipTest("Microsoft Access ODBC driver is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "duplicates.mdb"
-            if not database_creator.DatabaseCreator().create_database(
-                db_path, "Duplicates"
-            ):
-                self.skipTest("Could not create an Access test database")
+            self.assertTrue(
+                database_creator.DatabaseCreator().create_database(db_path, "Duplicates")
+            )
             conn = _import_export_support__connect_access_or_skip(self, db_path)
             cursor = conn.cursor()
             try:

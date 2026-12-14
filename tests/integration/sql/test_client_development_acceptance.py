@@ -1,5 +1,4 @@
 import json
-import os
 import secrets
 import subprocess
 import unittest
@@ -28,6 +27,7 @@ from ost_visualizer.infrastructure.sql.remote_change_reader import SqlRemoteChan
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.infrastructure.sql.schema_inspector import SqlSchemaInspector
 from tools.manage_sql_development import DATABASE_MARKER_PROPERTY, read_secrets
+from tests.helpers import skips
 
 
 def _same_secret(actual, expected) -> bool:
@@ -60,21 +60,14 @@ class _RuntimeCredentialStore:
         self._password = ""
 
 
+@skips.requires_sql_client_integration
 class SqlClientDevelopmentIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if os.environ.get("OSTV_SQL_CLIENT_INTEGRATION") != "1":
-            raise unittest.SkipTest(
-                "Set OSTV_SQL_CLIENT_INTEGRATION=1 to run client environment tests."
-            )
-        if os.environ.get("OSTV_SQL_DESTRUCTIVE_TESTS") != "1":
-            raise unittest.SkipTest(
-                "Set OSTV_SQL_DESTRUCTIVE_TESTS=1 to authorize local SQL mutations."
-            )
         cls.secrets_path = REPO_ROOT / ".secrets" / "sql-development.json"
         cls.development = read_secrets(cls.secrets_path)
         if cls.development is None:
-            raise unittest.SkipTest("The SQL development secrets file is missing.")
+            raise RuntimeError("The SQL development secrets file is missing.")
         cls._require_owned_database()
 
     @classmethod

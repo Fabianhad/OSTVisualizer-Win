@@ -41,6 +41,7 @@ from tests.presentation.visualization.renderers.threejs.export_support import (
     _TakeoffService as _export_support__TakeoffService,
     _takeoff_2d_entry as _export_support__takeoff_2d_entry,
 )
+from tests.helpers import skips
 
 
 def _embedded_scene(rendered_html):
@@ -1227,7 +1228,7 @@ _MINIMAL_SCENE = {
 }
 
 
-@unittest.skipUnless(shutil.which("node"), "Node.js is required to execute viewer JS")
+@skips.requires_node
 class ThreejsViewerScriptTests(unittest.TestCase):
     """Executes viewer.html script text under Node (no DOM, no network)."""
 

@@ -1,5 +1,4 @@
 import json
-import os
 import unittest
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
@@ -9,6 +8,7 @@ from ost_visualizer.domain.entities.database_descriptor import (
     validate_sql_database_name,
 )
 from ost_visualizer.domain.entities.file_state import FileEntry
+from tests.helpers import skips
 
 SCHEMA_VERSION = 1
 
@@ -197,9 +197,7 @@ class DatabaseDescriptorAccessFactoryTests(unittest.TestCase):
             DatabaseDescriptor.for_access(r"C:\data\Other.mdb").database_id,
         )
 
-    @unittest.skipUnless(
-        os.name == "nt", "Access paths are normalised by the Windows path rules"
-    )
+    @skips.requires_windows
     def test_access_id_ignores_case_and_redundant_path_segments(self):
         spelled = DatabaseDescriptor.for_access(r"C:\Data\sub\..\Sample.MDB")
         canonical = DatabaseDescriptor.for_access(r"c:\data\sample.mdb")
@@ -306,9 +304,7 @@ class DatabaseDescriptorSqlFactoryTests(unittest.TestCase):
         ):
             DatabaseDescriptor.for_sql_server(_sql_location(), schema_version=-1)
 
-    @unittest.skipUnless(
-        os.name == "nt", "the pinned Access id is derived from a Windows path"
-    )
+    @skips.requires_windows
     def test_the_derived_access_id_is_pinned_because_saved_entries_are_matched_by_it(
         self,
     ):

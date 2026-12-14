@@ -22,6 +22,7 @@ from tests.helpers.startup_import import (
     OST_PROG_ID as _startup_import_OST_PROG_ID,
     REPO_MSI_CONFIG as _startup_import_REPO_MSI_CONFIG,
 )
+from tests.helpers import skips
 
 
 class InstalledFileAssociationTests(unittest.TestCase):
@@ -72,10 +73,9 @@ class InstalledFileAssociationTests(unittest.TestCase):
                 description,
             )
 
+    @skips.unless((_startup_import_MSI_CREATOR_ROOT / "ostvisualizer.json").is_file(), skips.MSI_CREATOR)
     def test_external_msi_config_matches_checked_in_source_when_available(self):
         external_config = _startup_import_MSI_CREATOR_ROOT / "ostvisualizer.json"
-        if not external_config.exists():
-            self.skipTest("msicreator-master checkout is not available")
         repo_config = json.loads(
             _startup_import_REPO_MSI_CONFIG.read_text(encoding="utf-8")
         )
@@ -84,10 +84,9 @@ class InstalledFileAssociationTests(unittest.TestCase):
             builder_config["registry_entries"], repo_config["registry_entries"]
         )
 
+    @skips.unless((_startup_import_MSI_CREATOR_ROOT / "createmsi.py").is_file(), skips.MSI_CREATOR)
     def test_msi_creator_omits_name_for_default_registry_value(self):
         module_path = _startup_import_MSI_CREATOR_ROOT / "createmsi.py"
-        if not module_path.exists():
-            self.skipTest("msicreator-master checkout is not available")
         spec = importlib.util.spec_from_file_location("createmsi_external", module_path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

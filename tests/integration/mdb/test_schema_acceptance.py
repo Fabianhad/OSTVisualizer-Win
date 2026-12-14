@@ -27,9 +27,7 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
 from tests.helpers.mdb.schema_support import (
     _ACCESS_DRIVER as _schema_support__ACCESS_DRIVER,
     _KEY_TABLES as _schema_support__KEY_TABLES,
-    _NEW_MDB_PATH as _schema_support__NEW_MDB_PATH,
     _REFERENCE_SCHEMA_FIXTURE as _schema_support__REFERENCE_SCHEMA_FIXTURE,
-    _access_available as _schema_support__access_available,
     _column_names as _schema_support__column_names,
     _connect_mdb as _schema_support__connect_mdb,
     _dao_created_schema_snapshot as _schema_support__dao_created_schema_snapshot,
@@ -44,13 +42,13 @@ from tests.helpers.mdb.schema_support import (
     _win32_client as _schema_support__win32_client,
 )
 from tests.integration.ai_takeoff.access_app_support import in_access_child
+from tests.helpers import skips
 
 
 class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
+    @skips.requires_access
     @in_access_child
     def test_routed_writer_duplicates_app_created_access_bid(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "routed_duplicate.mdb"
             self.assertTrue(DatabaseCreator().create_database(db_path, "Duplicate"))
@@ -121,9 +119,8 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 cursor.close()
                 connection.close()
 
+    @skips.requires_access
     def _run_duplicate_bid_round_trip_reference_graph(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "duplicate_graph.mdb"
             self.assertTrue(DatabaseCreator().create_database(db_path, "Duplicate"))
@@ -501,9 +498,8 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             self.assertEqual(len(conditions), 1)
             self.assertIsNone(next(iter(conditions.values())).layer_uid)
 
+    @skips.requires_access
     def test_zz_duplicate_bid_round_trip_owns_its_complete_reference_graph(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         code = (
             "from tests.integration.mdb.test_schema_acceptance import "
             "SchemaAcceptanceCompatibilityTests as Tests; "
@@ -518,12 +514,13 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @skips.requires_reference_mdb
+    @skips.requires_access
     def test_real_mdb_key_schema_compatibility(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
-        if not _schema_support__NEW_MDB_PATH.exists():
-            self.skipTest(f"MDB is not available at {_schema_support__NEW_MDB_PATH}")
-        metadata = _schema_support__extract_mdb_metadata(_schema_support__NEW_MDB_PATH)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            copy = Path(temp_dir) / "reference.mdb"
+            shutil.copy2(skips.reference_mdb_path(), copy)
+            metadata = _schema_support__extract_mdb_metadata(copy)
         self.assertEqual(len(metadata["tables"]), 64)
         for table_name in _schema_support__KEY_TABLES:
             self.assertIn(table_name, metadata["key_tables"])
@@ -563,9 +560,8 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             _schema_support__relationship_targets(bid_employees),
         )
 
+    @skips.requires_access
     def test_app_created_mdb_key_schema_compatibility(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "app_created.mdb"
             self.assertTrue(DatabaseCreator().create_database(db_path, "Compat"))
@@ -587,9 +583,8 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             {"Color", "Origin"}.issubset(_schema_support__column_names(bid_named_views))
         )
 
+    @skips.requires_access
     def test_app_created_mdb_cover_sheet_accepts_blank_optional_values_and_page(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "cover_sheet.mdb"
             self.assertTrue(DatabaseCreator().create_database(db_path, "Cover Sheet"))
@@ -656,9 +651,8 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
                 cursor.close()
                 connection.close()
 
+    @skips.requires_access
     def test_app_created_mdb_matches_reference_dao_schema_metadata(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         fixture = _schema_support__load_reference_schema_fixture()
         fixture["uid_required_tables"] = sorted(fixture["uid_required_tables"])
         fixture["field_defaults"] = sorted(
@@ -675,8 +669,9 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             db_path = Path(temp_dir) / "reference_shape.mdb"
-            if not DatabaseCreator().create_database(db_path, "Reference Shape"):
-                self.skipTest("Could not create an Access test database")
+            self.assertTrue(
+                DatabaseCreator().create_database(db_path, "Reference Shape")
+            )
             snapshot = _schema_support__dao_created_schema_snapshot(db_path)
         self.assertEqual(snapshot["table_count"], 64)
         self.assertEqual(snapshot["field_count"], 668)
@@ -716,109 +711,100 @@ class SchemaAcceptanceCompatibilityTests(unittest.TestCase):
             snapshot["relationships"],
         )
 
+    @skips.requires_access
     def test_page_area_and_employee_writes_work_on_supported_schema_versions(self):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
-            temp_path = Path(temp_dir)
-            app_path = temp_path / "app_created.mdb"
-            self.assertTrue(DatabaseCreator().create_database(app_path, "Compat"))
-            for label in ("new", "app"):
-                with self.subTest(database=label):
-                    if label == "new":
-                        # Machine-local reference OST database (not committed);
-                        # the app-created database is still exercised without it.
-                        if not _schema_support__NEW_MDB_PATH.exists():
-                            self.skipTest(
-                                f"MDB is not available at "
-                                f"{_schema_support__NEW_MDB_PATH}"
-                            )
-                        db_path = temp_path / "new.mdb"
-                        shutil.copy2(_schema_support__NEW_MDB_PATH, db_path)
-                    else:
-                        db_path = app_path
-                    connection = _schema_support__connect_mdb(db_path)
-                    cursor = connection.cursor()
-                    try:
-                        ids = _schema_support__seed_minimal_bid(cursor)
-                        connection.commit()
-                    finally:
-                        cursor.close()
-                        connection.close()
+            db_path = Path(temp_dir) / "app_created.mdb"
+            self.assertTrue(DatabaseCreator().create_database(db_path, "Compat"))
+            self._assert_page_area_writes(db_path)
 
-                    def page_settings():
-                        reader_connection = _schema_support__connect_mdb(db_path)
-                        reader_cursor = reader_connection.cursor()
-                        try:
-                            return _schema_support__fetch_dicts(
-                                reader_cursor,
-                                "SELECT [UID], [BidAreaUID], [BidAreaSelected] "
-                                "FROM [BidPageSettings] WHERE [BidPageUID]=?",
-                                ids["page_uid"],
-                            )
-                        finally:
-                            reader_connection.rollback()
-                            reader_cursor.close()
-                            reader_connection.close()
+    @skips.requires_reference_mdb
+    @skips.requires_access
+    def test_page_area_writes_work_on_a_copy_of_the_reference_database(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            db_path = Path(temp_dir) / "reference.mdb"
+            shutil.copy2(skips.reference_mdb_path(), db_path)
+            self._assert_page_area_writes(db_path)
 
-                    writer = MdbWriter()
-                    try:
-                        # Each save leaves exactly one selected row: first the
-                        # area, then the sibling area, then "unassigned" (area
-                        # NULL with selection value 1).
-                        for area_uid, expected_area, expected_selected in (
-                            (ids["area_uid"], ids["area_uid"], 2),
-                            (ids["area_uid"] + 1, ids["area_uid"] + 1, 2),
-                            (0, None, 1),
-                        ):
-                            self.assertTrue(
-                                writer.save_page_area(
-                                    str(db_path),
-                                    str(ids["page_uid"]),
-                                    str(area_uid),
-                                )
-                            )
-                            writer._conn_manager.close_database(str(db_path))
-                            rows = page_settings()
-                            self.assertEqual(len(rows), 1)
-                            self.assertEqual(rows[0]["BidAreaUID"], expected_area)
-                            self.assertEqual(
-                                rows[0]["BidAreaSelected"], expected_selected
-                            )
-                    finally:
-                        writer._conn_manager.close()
-                    self.assertGreater(rows[0]["UID"], ids["page_uid"])
+    def _assert_page_area_writes(self, db_path):
+        connection = _schema_support__connect_mdb(db_path)
+        cursor = connection.cursor()
+        try:
+            ids = _schema_support__seed_minimal_bid(cursor)
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
 
+        def page_settings():
+            reader_connection = _schema_support__connect_mdb(db_path)
+            reader_cursor = reader_connection.cursor()
+            try:
+                return _schema_support__fetch_dicts(
+                    reader_cursor,
+                    "SELECT [UID], [BidAreaUID], [BidAreaSelected] "
+                    "FROM [BidPageSettings] WHERE [BidPageUID]=?",
+                    ids["page_uid"],
+                )
+            finally:
+                reader_connection.rollback()
+                reader_cursor.close()
+                reader_connection.close()
+
+        writer = MdbWriter()
+        try:
+            # Each save leaves exactly one selected row: first the
+            # area, then the sibling area, then "unassigned" (area
+            # NULL with selection value 1).
+            for area_uid, expected_area, expected_selected in (
+                (ids["area_uid"], ids["area_uid"], 2),
+                (ids["area_uid"] + 1, ids["area_uid"] + 1, 2),
+                (0, None, 1),
+            ):
+                self.assertTrue(
+                    writer.save_page_area(
+                        str(db_path),
+                        str(ids["page_uid"]),
+                        str(area_uid),
+                    )
+                )
+                writer._conn_manager.close_database(str(db_path))
+                rows = page_settings()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["BidAreaUID"], expected_area)
+                self.assertEqual(
+                    rows[0]["BidAreaSelected"], expected_selected
+                )
+        finally:
+            writer._conn_manager.close()
+        self.assertGreater(rows[0]["UID"], ids["page_uid"])
+
+    @skips.requires_access
     def test_zz_employee_estimator_export_import_round_trip_on_supported_schema_versions(
         self,
     ):
-        if not _schema_support__access_available():
-            self.skipTest("Access ODBC/ADOX metadata is not available")
-        cases = (
-            ("new", _schema_support__NEW_MDB_PATH),
-            ("app", None),
+        self._assert_employee_estimator_round_trip("app", None)
+
+    @skips.requires_reference_mdb
+    @skips.requires_access
+    def test_zz_employee_estimator_round_trip_on_a_copy_of_the_reference_database(
+        self,
+    ):
+        self._assert_employee_estimator_round_trip(
+            "reference", str(skips.reference_mdb_path())
         )
-        for label, source_path in cases:
-            with self.subTest(database=label):
-                if source_path is not None and not source_path.exists():
-                    self.skipTest(f"{label} MDB is not available at {source_path}")
-                source_path_text = None
-                if source_path is not None:
-                    source_path_text = str(source_path)
-                code = (
-                    "from tests.helpers.mdb.schema_support import "
-                    "_run_employee_estimator_round_trip_for_label as run; "
-                    f"run({label!r}, {source_path_text!r})"
-                )
-                result = subprocess.run(
-                    [sys.executable, "-c", code],
-                    cwd=REPO_ROOT,
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                )
-                self.assertEqual(
-                    result.returncode,
-                    0,
-                    result.stdout + result.stderr,
-                )
+
+    def _assert_employee_estimator_round_trip(self, label, source_path_text):
+        code = (
+            "from tests.helpers.mdb.schema_support import "
+            "_run_employee_estimator_round_trip_for_label as run; "
+            f"run({label!r}, {source_path_text!r})"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

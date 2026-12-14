@@ -7,12 +7,11 @@ from unittest import mock
 from tools import prepare_tower_crane_asset as prepare
 from tools import tower_crane_kit as kit
 from tools import tower_crane_liebherr as liebherr
+from tests.helpers import skips
 
 UP = (0.0, 1.0, 0.0)
-# The source is not in git (see assets/models/README.md): tests that read it
-# skip when it has not been downloaded.
-NEEDS_SOURCE = unittest.skipIf(
-    prepare.missing_source("liebherr"), prepare.missing_source("liebherr")
+NEEDS_SOURCE = skips.unless(
+    not prepare.missing_source("liebherr"), skips.TOWER_CRANE_SOURCE
 )
 
 

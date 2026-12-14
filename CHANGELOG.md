@@ -55,3 +55,7 @@ Release-facing changes to OST Visualizer, newest first.
 - **No internal error text in Compact/Repair or AI apply.** When Compact/Repair
   or applying an AI takeoff changeset fails for an unexpected reason, the
   message is a general one and the technical details go to the log.
+- **The 3D view's hand cursor no longer sticks.** If a message opened, or
+  the view was hidden, while you were dragging in the 3D view, the closed
+  hand stayed on the cursor and the view kept redrawing until the next click.
+  The drag now ends and the cursor goes back to the tool's cursor.

@@ -16,6 +16,7 @@ from tools import ai_takeoff_corpus as corpus
 from tools import ai_takeoff_corpus_worker as worker
 from tools.ai_takeoff_corpus import RUN_COLUMNS, TextRun
 import tests.helpers.mdb.schema_support as access
+from tests.helpers import skips
 
 TITLE = (
     "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
@@ -583,13 +584,12 @@ class WorkerHelperTests(unittest.TestCase):
         self.assertLess(value, 100000.0)
 
 
+@skips.requires_access
 class WorkerProcessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # One prepared scratch bid of the standard synthetic plan, shared by the tests
         # that only read it (measure_page and sheets never write to the bid).
-        if not access._access_available():
-            raise unittest.SkipTest("Access ODBC/ADOX unavailable")
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         work = Path(directory.name)
@@ -617,8 +617,6 @@ class WorkerProcessTests(unittest.TestCase):
         cls.plan_uid = cls.plan["pages"][0]["uid"]
 
     def setUp(self):
-        if not access._access_available():
-            self.skipTest("Access ODBC/ADOX unavailable")
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
@@ -1382,6 +1380,7 @@ def _synthetic_texts(count):
     )
 
 
+@skips.requires_access
 class MeasurementBoundaryTests(unittest.TestCase):
     """One prepared bid with a page per boundary; measure_page runs in process."""
 
@@ -1409,8 +1408,6 @@ class MeasurementBoundaryTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not access._access_available():
-            raise unittest.SkipTest("Access ODBC/ADOX unavailable")
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         work = Path(directory.name)

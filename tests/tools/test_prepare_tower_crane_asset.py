@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 from tools import prepare_tower_crane_asset as prepare
 from tools import tower_crane_kit as kit
+from tests.helpers import skips
 
 
 def _metadata(data):
@@ -18,15 +19,16 @@ def _metadata(data):
 
 
 class KitBuildGuardTests(unittest.TestCase):
+    @skips.unless(
+        not any(prepare.missing_source(model) for model in prepare.PROFILES),
+        skips.TOWER_CRANE_SOURCE,
+    )
     def test_every_shipped_kit_is_exactly_what_the_tool_builds_from_its_source(self):
         # The shipped file was built in an earlier run, so matching it also
         # shows that the build gives the same bytes every time.
         self.assertEqual(sorted(prepare.PROFILES), ["classic", "liebherr"])
         for model, profile in sorted(prepare.PROFILES.items()):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as folder:
-                missing = prepare.missing_source(model)
-                if missing:
-                    self.skipTest(missing)
                 target = Path(folder) / "kit.glb"
                 report = prepare.build_kit(model, target=target)
                 self.assertEqual(target.read_bytes(), profile.TARGET.read_bytes())

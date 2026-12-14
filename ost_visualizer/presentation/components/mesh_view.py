@@ -446,8 +446,10 @@ class OpenGLViewer(QtWidgets.QWidget):
     def set_editing_enabled(self, enabled: bool) -> None:
         self._editing_enabled = bool(enabled)
 
-    def _cancel_scene_pointer_interaction(self) -> None:
-        if self._right_button_press_pos is not None:
+    def _cancel_scene_pointer_interaction(
+        self, suppress_context_menu: bool = True
+    ) -> None:
+        if suppress_context_menu and self._right_button_press_pos is not None:
             self._suppress_next_context_menu = True
         self._right_button_press_pos = None
         self._right_button_dragged = False
@@ -455,6 +457,16 @@ class OpenGLViewer(QtWidgets.QWidget):
         self._click_pos = None
         self._dragged = False
         self._camera_moving = False
+
+    def focusOutEvent(self, event: QtGui.QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        if (
+            self._last_mouse_pos is not None
+            or self._camera_moving
+            or self._right_button_press_pos is not None
+        ):
+            self._cancel_scene_pointer_interaction(suppress_context_menu=False)
+            self._apply_cursor_mode_cursor()
 
     def _stop_native_camera_inertia(self) -> None:
         if self._renderer and self._renderer.camera.has_velocity():
@@ -576,6 +588,10 @@ class OpenGLViewer(QtWidgets.QWidget):
 
     def set_cursor_mode(self, mode: str) -> None:
         self._cursor_mode = mode
+        self._apply_cursor_mode_cursor()
+
+    def _apply_cursor_mode_cursor(self) -> None:
+        mode = self._cursor_mode
         if mode == CURSOR_MODE_ZOOM and self._zoom_cursor:
             self.setCursor(self._zoom_cursor)
         elif mode == CURSOR_MODE_PAN:
@@ -1592,6 +1608,7 @@ class OpenGLViewer(QtWidgets.QWidget):
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         self._surface_hidden = True
         self._cancel_scene_pointer_interaction()
+        self._apply_cursor_mode_cursor()
         self._stop_native_camera_inertia()
         self.suspend_rendering()
         super().hideEvent(event)

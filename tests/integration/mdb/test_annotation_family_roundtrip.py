@@ -3,9 +3,11 @@ import unittest
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
 )
+from tests.helpers import skips
 
 
 class AnnotationFamilyAccessTests(unittest.TestCase):
+    @skips.requires_access
     def test_all_families_real_access_save_reload_and_batch_rollback(self):
         # Access has a process-wide client-task ceiling; follow the existing
         # live-MDB style test's isolated-process contract.
@@ -38,8 +40,6 @@ class AnnotationFamilyAccessTests(unittest.TestCase):
             normalize_named_view_position,
         )
 
-        if not fixtures._access_available():
-            self.skipTest("Access driver/DAO unavailable")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             path = Path(directory) / "annotation-families.mdb"
             self.assertTrue(

@@ -1,8 +1,8 @@
-import os
 import unittest
 from types import SimpleNamespace
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
+from tests.helpers import skips
 
 
 class FileStateOwnershipTests(unittest.TestCase):
@@ -165,9 +165,7 @@ class FileStateContainsPathAndSaveTests(unittest.TestCase):
         self.assertIs(aggregate.contains_path("C:/projects/Active.mdb"), True)
         self.assertIs(aggregate.contains_path("C:/projects/other.mdb"), False)
 
-    @unittest.skipUnless(
-        os.name == "nt", "path case and separators are normalised by the Windows rules"
-    )
+    @skips.requires_windows
     def test_contains_path_ignores_case_separators_and_dot_segments_on_windows(self):
         entry = FileEntry("C:/projects/Active.mdb")
         aggregate = FileStateAggregate(

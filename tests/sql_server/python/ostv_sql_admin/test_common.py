@@ -13,11 +13,10 @@ from unittest.mock import MagicMock, patch
 from sql_server.python.ostv_sql_admin import common
 from tests.paths import REPO_ROOT
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
-    POSIX_ROOT_REASON,
-    RUNS_AS_POSIX_ROOT,
     _environment_text as _environment_support__environment_text,
     windows_safe_replace,
 )
+from tests.helpers import skips
 
 SECRET_PASSWORD = "unique-test-password"
 
@@ -50,7 +49,7 @@ def _environment_with(state_root: Path, overrides: dict[str, str | None]) -> str
     return "".join(f"{key}={value}\n" for key, value in values.items())
 
 
-@unittest.skipUnless(RUNS_AS_POSIX_ROOT, POSIX_ROOT_REASON)
+@skips.requires_posix_root
 class SqlAdminCommonTests(unittest.TestCase):
     """Tests that exercise the real 0600/0700 root-owned permission checks.
     They need POSIX file modes and st_uid == 0 (the deployment tooling runs as

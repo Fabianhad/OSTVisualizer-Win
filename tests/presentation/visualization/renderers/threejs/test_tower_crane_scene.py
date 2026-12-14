@@ -1,7 +1,6 @@
 import base64
 import json
 import math
-import shutil
 import unittest
 from dataclasses import replace
 from unittest.mock import create_autospec, patch
@@ -49,6 +48,7 @@ from tests.presentation.visualization.renderers.threejs.test_threejs_renderer im
     _extract_js_function,
     _run_node,
 )
+from tests.helpers import skips
 
 _SCENE_MODULE = (
     "ost_visualizer.presentation.visualization.renderers.threejs.tower_crane_scene"
@@ -406,7 +406,7 @@ class TowerCraneTemplateTests(unittest.TestCase):
         self.assertNotIn("meshRecords", crane_code)
 
 
-@unittest.skipUnless(shutil.which("node"), "Node.js is required to execute viewer JS")
+@skips.requires_node
 class TowerCraneScriptTests(unittest.TestCase):
     def setUp(self):
         self.html = _generate_html(_MINIMAL_SCENE, "Viewer")

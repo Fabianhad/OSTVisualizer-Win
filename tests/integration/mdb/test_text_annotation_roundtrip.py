@@ -3,11 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 import tests.integration.mdb.text_style_support as access_fixtures
+from tests.helpers import skips
 
 
-@unittest.skipUnless(
-    access_fixtures._access_available(), "Access driver/DAO unavailable"
-)
+@skips.requires_access
 class TextAnnotationAccessRoundtripTests(unittest.TestCase):
     def test_create_edit_reload_precision_and_failed_batch_rollback(self):
         # Access has a process-wide client-task ceiling; follow the existing

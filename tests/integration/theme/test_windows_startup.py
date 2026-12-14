@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from tests.paths import REPO_ROOT
+from tests.helpers import skips
 
 _INDICATORS = (
     ("checkbox", "PE_IndicatorCheckBox"),
@@ -190,7 +191,7 @@ def _startup_probe(style, platform):
             pass
 
 
-@unittest.skipUnless(sys.platform == "win32", "Requires the native Windows Qt plugin")
+@skips.requires_windows
 class WindowsThemeTests(unittest.TestCase):
     def probe(self, style, platform="windows"):
         env = os.environ.copy()

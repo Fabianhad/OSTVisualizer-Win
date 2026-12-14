@@ -24,6 +24,46 @@ out under "Test runs and checks" in `AGENTS.md`.
 `-t .` is important: it keeps `tests.tools` and `tests.sql_server` distinct
 from the repository's production `tools` and `sql_server` namespaces and gives fixtures one canonical import identity.
 
+## Optional switches
+
+Every skip goes through `helpers/skips.py`: a named decorator such as
+`requires_sql_integration`, or `skips.unless(condition, skips.REASON)`, decided
+before the test body runs. Each reason starts with "Requires", names the
+variable or capability and says how to enable it. `skips.skip_now` is only for
+the few runtime reasons the helper lists (Access DAO or ODBC busy, the admin
+share, a stale native build). `architecture/test_skip_rules.py` rejects any
+other skip and any `expectedFailure`. A setup failure (Access could not create
+a database, an opted-in SQL run that is misconfigured) fails; it never skips.
+
+Group the skips of a verbose run by reason (`--names` lists the tests too):
+
+```powershell
+.\venv\Scripts\python.exe -B -m unittest discover -s tests -t . -v *> <scratch>\suite.log
+.\venv\Scripts\python.exe -B tools\summarize_skips.py <scratch>\suite.log
+```
+
+The switches below are off by default. None of them is needed for a normal
+run, and none may point a test at a real database, real settings or a shared
+SQL Server.
+
+| Switch | Runs | Safety | Command |
+| --- | --- | --- | --- |
+| `OSTV_SLOW_TESTS=1` | The six full-size 20,000-segment scenarios (`FullSizeSeededSegmentCapTests`), about 20 s each. | Generated data only. | `$env:OSTV_SLOW_TESTS="1"; .\venv\Scripts\python.exe -B -m unittest tests.application.services.test_ai_takeoff_proposal_service.FullSizeSeededSegmentCapTests` |
+| `OSTV_SQL_INTEGRATION=1` with `OSTV_SQL_DESTRUCTIVE_TESTS=1`, `OSTV_SQL_TEST_SERVER`, `OSTV_SQL_TEST_SERVER_MARKER`, `OSTV_SQL_TEST_AUTH` (`windows` or `sql`; `sql` also needs `OSTV_SQL_TEST_USER` and `OSTV_SQL_TEST_CREDENTIAL_TARGET`) | The live SQL tests: collaboration, two sessions, bid lock enforcement, overlay placement collaboration and the development environment checks. | Localhost only (`tcp:localhost` or `127.0.0.1`, optional port); the server must carry the marker. Each test creates its own database named `OSTV_IT_<time>_<pid>_<random>` with a per-run database marker, never touches another database, and drops it on exit or setup failure; the drop is verified by a query. Once opted in, a missing or invalid variable fails instead of skipping. | `.\venv\Scripts\python.exe -B -m unittest discover -s tests/integration/sql -t .` |
+| `OSTV_SQL_CLIENT_INTEGRATION=1` with `OSTV_SQL_DESTRUCTIVE_TESTS=1` and `.secrets/sql-development.json` | The client development environment tests. | Same disposable-database rules; a missing secrets file fails once opted in. | `.\venv\Scripts\python.exe -B -m unittest tests.integration.sql.test_client_development_acceptance` |
+| `OSTV_SQL_LIFECYCLE_TESTS=1` with `OSTV_SQL_DESTRUCTIVE_TESTS=1` and `OSTV_SQL_DISPOSABLE_MACHINE=1` | The whole-instance install and removal lifecycle. | Disposable Windows machine only, elevated shell; it changes the SQL Server instance. | `.\venv\Scripts\python.exe -B -m unittest tests.integration.sql.test_development_lifecycle_acceptance` |
+| `QT_QPA_PLATFORM=windows` | The native OpenGL renderer, native window style and native cursor tests (about 30 s). | Opens real windows and moves the mouse; leave the desktop alone while it runs. The cursor test can fail when the desktop is in use. | `$env:QT_QPA_PLATFORM="windows"; .\venv\Scripts\python.exe -B -m unittest tests.integration.native.test_renderer_section_cuts tests.integration.native.test_renderer_tower_crane tests.presentation.utils.test_windows tests.integration.cursor.test_dialog_cursor_ownership tests.integration.cursor.test_hotlink_lifecycle` |
+| `OSTV_REFERENCE_MDB` | The real-schema checks on a reference OST database. | Name a copy, never a database in use; the tests copy it again to a temp folder before reading or writing. | `$env:OSTV_REFERENCE_MDB="<copy>.mdb"; .\venv\Scripts\python.exe -B -m unittest tests.integration.mdb.test_schema_acceptance` |
+| `OSTV_S100_PDF`, `OSTV_S100_SCALE`, `OSTV_S100_PAGE`, `OSTV_S100_SEEDS`, `OSTV_S100_HAND_SF`, `OSTV_S100_LEAK_SEED` | The licensed S-100 sheet checks (synthetic counterparts always run). | Read-only; the PDF stays outside the repository. | `.\venv\Scripts\python.exe -B -m unittest tests.integration.ai_takeoff.test_m2_2_dashed_outline` |
+| `OSTV_S101_PDF`, `OSTV_S101_SCALE`, `OSTV_S101_PAGE`, `OSTV_S101_SEED`, `OSTV_S101_HAND_SF` | The licensed S101 golden check (the S101-like synthetic sheet always runs). | Read-only; the PDF stays outside the repository. | `.\venv\Scripts\python.exe -B -m unittest tests.integration.ai_takeoff.test_m2_s101_golden` |
+| `OSTV_PRESENTATION_CORPUS_DIR` (or `tests/presentation_corpus`) | Basic integrity of a local corpus (a generated corpus always runs). | Read-only. | `.\venv\Scripts\python.exe -B -m unittest tests.integration.corpus.test_file_integrity` |
+
+POSIX file modes with a root account (the Linux SQL admin tooling) have no
+Windows equivalent; their faked twins in `sql_server/python/ostv_sql_admin`
+always run. Machine capabilities (the Access driver, Node.js, PowerShell,
+Windows, the `msicreator-master` checkout, the tower crane source models) are
+detected, not switched.
+
 ## Broader subjects
 
 `integration/` retains workflows whose assertions cross real component

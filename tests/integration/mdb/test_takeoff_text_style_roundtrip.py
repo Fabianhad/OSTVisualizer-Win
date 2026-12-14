@@ -34,17 +34,14 @@ from PySide6.QtWidgets import QApplication, QGraphicsTextItem
 from tests.integration.mdb.text_style_support import (
     _ACCESS_DRIVER as _text_style_support__ACCESS_DRIVER,
     _IdentityCoordinateSystem as _text_style_support__IdentityCoordinateSystem,
-    _access_available as _text_style_support__access_available,
     _project_settings_snapshot as _text_style_support__project_settings_snapshot,
     _win32_client as _text_style_support__win32_client,
 )
+from tests.helpers import skips
 
 
 class TakeoffTextStylePersistenceTests(unittest.TestCase):
-    @unittest.skipUnless(
-        _text_style_support__access_available(),
-        "Microsoft Access ODBC and ADOX are required for the live MDB contract",
-    )
+    @skips.requires_access
     def test_live_mdb_creation_and_explicit_text_styles_survive_reload(self):
         # The Access ODBC driver has a process-wide client-task ceiling. Run this
         # end-to-end contract in a clean process so the complete suite cannot

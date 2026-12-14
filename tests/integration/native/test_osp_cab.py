@@ -1,4 +1,3 @@
-import os
 import shutil
 import struct
 import tempfile
@@ -16,6 +15,7 @@ from tests.helpers.import_workflow import (
     _write_legacy_ansi_cab as _import_workflow__write_legacy_ansi_cab,
     _write_osp_page_xml_text as _import_workflow__write_osp_page_xml_text,
 )
+from tests.helpers import skips
 
 _REAL_MKDIR = Path.mkdir
 _REAL_MKDTEMP = tempfile.mkdtemp
@@ -183,7 +183,7 @@ class OspNativeCabImportTests(unittest.TestCase):
                 b"%PDF-1.4 unicode",
             )
 
-    @unittest.skipUnless(os.name == "nt", "Windows CAB path behavior")
+    @skips.requires_windows
     def test_native_cab_resolves_identical_members_from_long_local_paths(self):
         member_names = ["Project name; 50% (CD).OST", "BidTrans.xml"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -221,7 +221,7 @@ class OspNativeCabImportTests(unittest.TestCase):
                     self.assertEqual(package, expected_package)
             self.assertEqual(local_osp.read_bytes(), extended_long_osp.read_bytes())
 
-    @unittest.skipUnless(os.name == "nt", "Windows UNC path behavior")
+    @skips.requires_windows
     def test_native_cab_resolves_and_extracts_identically_from_unc_forms(self):
         member_names = ["Project name; 50% (CD).ost", "BidTrans.xml"]
         ost_contents = b"<XML_ROOT />"
@@ -255,7 +255,7 @@ class OspNativeCabImportTests(unittest.TestCase):
 
             short_unc = as_unc(local_osp, extended=False)
             if not Path(short_unc).is_file():
-                self.skipTest("the local Windows administrative share is unavailable")
+                skips.skip_now(skips.ADMIN_SHARE)
             path_forms = (
                 str(local_osp),
                 short_unc,

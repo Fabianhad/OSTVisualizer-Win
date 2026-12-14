@@ -12,11 +12,10 @@ from pathlib import Path
 from unittest.mock import call, patch
 from sql_server.python.ostv_sql_admin import common, host_state
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
-    POSIX_ROOT_REASON,
-    RUNS_AS_POSIX_ROOT,
     _environment_text as _environment_support__environment_text,
     windows_safe_replace,
 )
+from tests.helpers import skips
 
 KEY_A = "A" * 43 + "="
 KEY_B = "B" * 43 + "="
@@ -48,7 +47,7 @@ def _secret(**overrides) -> common.ConnectionSecret:
     return common.ConnectionSecret(**values)
 
 
-@unittest.skipUnless(RUNS_AS_POSIX_ROOT, POSIX_ROOT_REASON)
+@skips.requires_posix_root
 class SqlAdminHostStateTests(unittest.TestCase):
     """Real 0600/0700 root-owned permission paths; POSIX with st_uid == 0 only.
     The same rollback logic is exercised without the permission checks by

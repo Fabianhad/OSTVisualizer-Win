@@ -17,6 +17,7 @@ from tests.helpers.sql.integration_support import (
     DisposableSqlDatabase,
     _require_test_database_name,
 )
+from tests.helpers import skips
 
 
 def _execute_batch(
@@ -46,6 +47,7 @@ def _require_marked_server(configuration: DisposableSqlConfiguration) -> None:
     DisposableSqlDatabase(configuration)._verify_server_marker()
 
 
+@skips.requires_sql_integration
 class SqlDevelopmentEnvironmentIntegrationTests(unittest.TestCase):
     def test_authentication_encryption_and_engine_capabilities(self):
         configuration = DisposableSqlConfiguration.from_environment()

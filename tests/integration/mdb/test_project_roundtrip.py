@@ -26,12 +26,12 @@ from ost_visualizer.domain.services import uom_service
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 import tests.helpers.mdb.schema_support as access
+from tests.helpers import skips
 
 
 class CrossSystemMdbWorkflowTests(unittest.TestCase):
+    @skips.requires_access
     def test_mixed_project_scale_edit_reload_export_import(self):
-        if not access._access_available():
-            self.skipTest("Access ODBC/ADOX unavailable")
         # Access's process-wide task ceiling requires isolation from other MDB tests.
         if os.environ.get("OSTV_CROSS_SYSTEM_ACCESS_CHILD") != "1":
             result = subprocess.run(

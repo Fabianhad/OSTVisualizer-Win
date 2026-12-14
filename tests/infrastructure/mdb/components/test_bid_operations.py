@@ -58,6 +58,7 @@ from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 import datetime
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
 from tests.helpers.mdb.real_write_contract import RealContractOps, contract_db
+from tests.helpers import skips
 
 
 class BidOperationsPersistenceTests(unittest.TestCase):
@@ -6111,14 +6112,13 @@ class DuplicateBidRealAccessNumericTextTests(unittest.TestCase):
                 if pages.get(uid) != 2:
                     raise AssertionError(f"pages per bid: {pages}")
 
+    @skips.requires_access
     def test_duplicate_bid_accepts_numeric_text_identifiers_on_real_access(self):
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
         import subprocess
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_bid_operations import "
             "DuplicateBidRealAccessNumericTextTests as Tests; "

@@ -1,10 +1,8 @@
-import ctypes
 import os
 import subprocess
 import sys
 import time
 import unittest
-from ctypes import wintypes
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -23,6 +21,8 @@ from ost_visualizer.presentation.utils import windows
 import tests.integration.cursor.test_dialog_cursor_ownership as cursor_fixture
 import tests.integration.placement.test_annotation_keyboard as plan_fixture
 import tests.presentation.handlers.test_plan_view_action_handler as action_fixture
+from tests.helpers import skips
+from tests.integration.cursor.cursor_trace_support import NativeCursor
 
 
 class HotlinkCursorLifecycleTests(unittest.TestCase):
@@ -243,12 +243,12 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         self.assertEqual(undo.count, 0)
         self.host_fixture._assert_no_promotion((*host, plan))
 
+    @skips.requires_native_windows_qt
     def test_native_current_picker_does_not_leak(self):
         self._native_cycles(reconstruct_legacy=False)
 
+    @skips.requires_native_windows_qt
     def test_native_legacy_helper_reproduces_despite_placement_cancellation(self):
-        if self.app.platformName() != "windows":
-            self.skipTest("Requires the Windows platform and native cursor handles")
         # Keep deliberate cursor corruption in its own process, separate from
         # current-workflow assertions and other Qt tests.
         result = subprocess.run(
@@ -268,23 +268,20 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def _native_cycles(self, *, reconstruct_legacy):
-        if self.app.platformName() != "windows":
-            self.skipTest("Requires the Windows platform and native cursor handles")
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.GetCursor.restype = wintypes.HANDLE
-        user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, ctypes.c_void_p)
-        user32.LoadCursorW.restype = wintypes.HANDLE
-        arrow = user32.LoadCursorW(None, 32512)
-        ibeam = user32.LoadCursorW(None, 32513)
+        native = NativeCursor()
+        arrow = native.arrow
+        ibeam = native.ibeam
 
-        def hover(widget):
+        def hover(widget, accept=lambda _handle: True):
             # A newly activated tab may still have its hidden-page geometry.
             self.app.processEvents()
-            QtGui.QCursor.setPos(widget.mapToGlobal(widget.rect().center()))
-            QTest.qWait(100)
+            handle = native.hover(widget, accept)
             self.host_fixture.trace.record(widget, "hotlink-native-hover")
+            self.assertIsNone(
+                native.covering_process(), "another window covers the test window"
+            )
             self.assertIsNone(self.app.overrideCursor())
-            return user32.GetCursor()
+            return handle
 
         safe_native_update = windows._remove_windows_style_bits
 
@@ -315,7 +312,7 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                         self.assertIsInstance(editor, QtWidgets.QLineEdit)
                         hover(button)
                         self.assertEqual(
-                            hover(editor),
+                            hover(editor, lambda handle: handle == ibeam),
                             ibeam,
                             (
                                 ending,
@@ -352,9 +349,10 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                         self.assertEqual(
                             button.cursor().shape(), QtCore.Qt.CursorShape.ArrowCursor
                         )
+                        expected = ibeam if legacy else arrow
                         self.assertEqual(
-                            hover(button),
-                            ibeam if legacy else arrow,
+                            hover(button, lambda handle: handle == expected),
+                            expected,
                             list(self.host_fixture.trace.records),
                         )
                         self.assertEqual(
@@ -364,14 +362,22 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                             legacy,
                         )
                         if not legacy:
-                            self.assertEqual(hover(projects.top_tree.viewport()), arrow)
-                            self.assertEqual(hover(tabs.tabBar()), arrow)
+                            is_arrow = lambda handle: handle == arrow
+                            self.assertEqual(
+                                hover(projects.top_tree.viewport(), is_arrow), arrow
+                            )
+                            self.assertEqual(hover(tabs.tabBar(), is_arrow), arrow)
                             tabs.setCurrentIndex(1)
-                            self.assertEqual(hover(text), ibeam)
+                            self.assertEqual(
+                                hover(text, lambda handle: handle == ibeam), ibeam
+                            )
                             button.setFocus()
-                            self.assertEqual(hover(button), arrow)
+                            self.assertEqual(hover(button, is_arrow), arrow)
                             tabs.setCurrentWidget(plan)
-                            self.assertNotEqual(hover(plan.viewport()), ibeam)
+                            self.assertNotEqual(
+                                hover(plan.viewport(), lambda handle: handle != ibeam),
+                                ibeam,
+                            )
                             # Saving enters Named View placement; cancelling returns to
                             # Hotlink placement. Either way the placement tool stays armed.
                             self.assertEqual(

@@ -17,6 +17,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from tools import check_stray_folders as stray
+from tests.helpers import skips
 
 _NS = 1_000_000_000
 
@@ -591,12 +592,16 @@ class FingerprintTests(_Case):
         target = os.path.join(self.base, "link_target")
         os.makedirs(os.path.join(target, "inner"))
         link = os.path.join(top, "link")
-        try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(target, link)
+        else:
             os.symlink(target, link, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            self.skipTest("symbolic links are not available")
+        self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, link)
         result = stray.fingerprint_tree(top)
         self.assertEqual(result["entries"], 7)
+        self.assertTrue(os.path.isdir(os.path.join(link, "inner")))
 
     def test_the_long_path_form_is_only_used_on_windows(self):
         self.assertEqual(
@@ -610,7 +615,7 @@ class FingerprintTests(_Case):
         )
         self.assertEqual(stray._long_path("/a/b", False), "/a/b")
 
-    @unittest.skipUnless(os.name == "nt", "the long path form is a Windows feature")
+    @skips.requires_windows
     def test_a_path_longer_than_the_classic_limit_is_walked(self):
         top = os.path.join(self.root, "T")
         deep = top
@@ -930,7 +935,7 @@ class StatePathTests(_Case):
                     f"drive root: {path}",
                 )
 
-    @unittest.skipUnless(os.name == "nt", "drive letters are a Windows feature")
+    @skips.requires_windows
     def test_a_state_at_the_top_of_another_drive_is_never_accepted(self):
         # The drive may or may not exist: either way the answer is a problem.
         problem = stray.state_path_problem("Z:\\x", self.root, self.repo, True)

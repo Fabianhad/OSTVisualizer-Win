@@ -41,6 +41,7 @@ from tests.helpers.mdb.operations import (
     _SqliteRow,
     _SqliteSchema,
 )
+from tests.helpers import skips
 
 
 class ProjectOperationsPersistenceTests(unittest.TestCase):
@@ -899,14 +900,13 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
             finally:
                 manager.close()
 
+    @skips.requires_access
     def test_project_writes_scope_their_rows_and_roll_back_on_real_access(self):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_project_operations "
             "import ProjectOperationsRealAccessTests as Tests; "

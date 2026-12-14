@@ -56,6 +56,7 @@ from PySide6 import QtCore, QtWidgets
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )
+from tests.helpers import skips
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -336,15 +337,11 @@ def _native_style(widget: QtWidgets.QWidget) -> int:
     return int(ctypes.windll.user32.GetWindowLongW(int(handle.winId()), _GWL_STYLE))
 
 
-@unittest.skipUnless(os.name == "nt", "Native window styles exist only on Windows")
+@skips.requires_native_windows_qt
 class WindowButtonNativeStyleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        if cls.app.platformName() != "windows":
-            raise unittest.SkipTest(
-                "Run with QT_QPA_PLATFORM=windows to inspect the real window style"
-            )
         cls._quit_on_last_window_closed = cls.app.quitOnLastWindowClosed()
         cls.app.setQuitOnLastWindowClosed(False)
 

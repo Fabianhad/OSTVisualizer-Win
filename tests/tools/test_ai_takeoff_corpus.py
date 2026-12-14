@@ -30,6 +30,7 @@ from tools.ai_takeoff_corpus import (
     sheet_number,
     text_lines,
 )
+from tests.helpers import skips
 
 NATIVE_CRASH = (
     "import ctypes; from ctypes import wintypes; k = ctypes.WinDLL('kernel32'); "
@@ -259,9 +260,8 @@ class SmallHelperTests(unittest.TestCase):
             name, corpus.local_name(_structural("2024", "Client Name", "S1.pdf"))
         )
 
+    @skips.requires_windows
     def test_long_paths(self):
-        if sys.platform != "win32":
-            self.skipTest("Windows paths")
         self.assertEqual(
             corpus.long_path(Path("\\\\server\\share\\a.pdf")),
             "\\\\?\\UNC\\server\\share\\a.pdf",
@@ -1016,13 +1016,12 @@ class PlanPageCapTests(unittest.TestCase):
 
 
 class RunEndToEndTests(unittest.TestCase):
+    @skips.requires_access
     def test_a_synthetic_sample_runs_end_to_end_with_a_hand_value(self):
         import tests.helpers.mdb.schema_support as access
         from tests.integration.ai_takeoff import s101_fixture as fx
         from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
-        if not access._access_available():
-            self.skipTest("Access ODBC/ADOX unavailable")
         title = (
             "BT /F1 14 Tf 450 60 Td (FOUNDATION PLAN) Tj ET\n"
             'BT /F1 9 Tf 450 45 Td (SCALE: 1/8" = 1\'-0") Tj ET\n'

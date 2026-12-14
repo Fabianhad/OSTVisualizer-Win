@@ -30,6 +30,7 @@ from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from tests.application.services.test_ai_takeoff_read_service import FakeProjectData
 from tests.integration.ai_takeoff import s101_fixture as fx
+from tests.helpers import skips
 
 ACCESS_PATH = "C:/bids/s101.mdb"
 AREA_TOLERANCE = 0.005
@@ -169,9 +170,7 @@ class S101LikeGoldenTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - started, 10.0)
 
 
-@unittest.skipUnless(
-    os.environ.get(S101_PDF_ENV), f"set {S101_PDF_ENV} to a licensed S101 PDF"
-)
+@skips.requires_s101_pdf
 class RealS101Tests(unittest.TestCase):
     def setUp(self):
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

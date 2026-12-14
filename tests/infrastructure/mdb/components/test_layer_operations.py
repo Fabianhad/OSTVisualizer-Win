@@ -56,6 +56,7 @@ from tests.helpers.mdb.real_write_contract import RealContractOps
 import logging
 from collections import namedtuple
 from contextlib import contextmanager
+from tests.helpers import skips
 
 
 class _StrictTestCase(unittest.TestCase):
@@ -2784,14 +2785,13 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                 "default layers after the custom deletes",
             )
 
+    @skips.requires_access
     def _run_in_child(self, scenario):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_layer_operations import "
             f"LayerOperationsRealAccessTests as Tests; Tests.{scenario}()"

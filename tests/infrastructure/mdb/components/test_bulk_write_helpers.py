@@ -18,6 +18,7 @@ from tests.helpers.mdb.operations import (
     _RecordingSchema,
     _RecordingTakeoffOps,
 )
+from tests.helpers import skips
 
 
 class BulkWriteHelpersPersistenceTests(unittest.TestCase):
@@ -360,14 +361,13 @@ class BulkWriteRealAccessTests(unittest.TestCase):
             finally:
                 connection.close()
 
+    @skips.requires_access
     def test_chunked_update_and_delete_run_on_real_access(self):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_bulk_write_helpers "
             "import BulkWriteRealAccessTests as Tests; "

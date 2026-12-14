@@ -55,6 +55,7 @@ from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
+from tests.helpers import skips
 
 
 def _require_marked_server(configuration: DisposableSqlConfiguration) -> None:
@@ -104,6 +105,7 @@ class _CommitResponseLostManager:
             yield _Lease()
 
 
+@skips.requires_sql_integration
 class SqlCollaborationIntegrationTests(unittest.TestCase):
     def test_two_users_store_independent_workspace_without_feed_records(self):
         configuration = DisposableSqlConfiguration.from_environment()

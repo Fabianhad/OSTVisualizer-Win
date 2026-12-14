@@ -35,6 +35,7 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
     FileProjectRepository,
     MdbFileParser,
 )
+from tests.helpers import skips
 
 
 class _LifecycleCounts:
@@ -468,13 +469,13 @@ except ImportError:  # pragma: no cover - pywin32 ships with the project venv
 def _create_real_access_database(test_case, directory, statements):
     """Create a real .mdb through DAO, or skip when Access DAO is unavailable."""
     if pythoncom is None:
-        test_case.skipTest("pywin32 is unavailable")
+        skips.skip_now(skips.ACCESS_DAO)
     pythoncom.CoInitialize()
     test_case.addCleanup(pythoncom.CoUninitialize)
     try:
         engine = win32com.client.Dispatch("DAO.DBEngine.120")
     except pythoncom.com_error as exc:
-        test_case.skipTest(f"Access DAO unavailable: {exc.hresult}")
+        skips.skip_now(skips.ACCESS_DAO)
     path = os.path.join(directory, "real.mdb")
     database = engine.CreateDatabase(path, ";LANGID=0x0409;CP=1252;COUNTRY=0", 64)
     try:
@@ -690,6 +691,4 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         for name in self.SCENARIOS:
             self.assertRegex(output, rf"{name} .*\.\.\. (ok|skipped)")
         if "skipped" in output:
-            self.skipTest(
-                "Access DAO unavailable in the child process: " + output[-300:]
-            )
+            skips.skip_now(skips.ACCESS_DAO)

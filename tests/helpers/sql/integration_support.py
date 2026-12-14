@@ -2,7 +2,6 @@ from __future__ import annotations
 import os
 import re
 import secrets
-import unittest
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -44,24 +43,24 @@ class DisposableSqlConfiguration:
     @classmethod
     def from_environment(cls) -> "DisposableSqlConfiguration":
         if os.environ.get("OSTV_SQL_INTEGRATION") != "1":
-            raise unittest.SkipTest(
+            raise RuntimeError(
                 "Set OSTV_SQL_INTEGRATION=1 to run disposable SQL integration tests."
             )
         if os.environ.get("OSTV_SQL_DESTRUCTIVE_TESTS") != "1":
-            raise unittest.SkipTest(
+            raise RuntimeError(
                 "Set OSTV_SQL_DESTRUCTIVE_TESTS=1 to authorize destructive "
                 "disposable SQL tests."
             )
         server = os.environ.get("OSTV_SQL_TEST_SERVER", "").strip()
         if not server:
-            raise unittest.SkipTest("OSTV_SQL_TEST_SERVER is not configured.")
+            raise RuntimeError("OSTV_SQL_TEST_SERVER is not configured.")
         _require_local_test_server(server)
         marker = os.environ.get("OSTV_SQL_TEST_SERVER_MARKER", "").strip()
         if not marker:
-            raise unittest.SkipTest("OSTV_SQL_TEST_SERVER_MARKER is not configured.")
+            raise RuntimeError("OSTV_SQL_TEST_SERVER_MARKER is not configured.")
         mode = os.environ.get("OSTV_SQL_TEST_AUTH", "windows").strip().casefold()
         if mode not in {"windows", "sql"}:
-            raise unittest.SkipTest("OSTV_SQL_TEST_AUTH must be 'windows' or 'sql'.")
+            raise RuntimeError("OSTV_SQL_TEST_AUTH must be 'windows' or 'sql'.")
         authentication = (
             SqlAuthenticationMode.SQL_SERVER
             if mode == "sql"
@@ -72,7 +71,7 @@ class DisposableSqlConfiguration:
         if authentication == SqlAuthenticationMode.SQL_SERVER and (
             not username or not password
         ):
-            raise unittest.SkipTest(
+            raise RuntimeError(
                 "SQL authentication requires OSTV_SQL_TEST_USER and "
                 "OSTV_SQL_TEST_CREDENTIAL_TARGET."
             )
@@ -171,6 +170,10 @@ class DisposableSqlDatabase(AbstractContextManager):
                     self.run_marker,
                     self.configuration.server_marker,
                 )
+        if self._database_exists():
+            raise RuntimeError(
+                "The disposable database still exists after the drop procedure ran."
+            )
 
     def _verify_server_marker(self) -> None:
         request = self._master_request(read_only=True)
@@ -280,10 +283,10 @@ def _require_local_test_server(server: str) -> None:
         server.strip(),
     )
     if match is None:
-        raise unittest.SkipTest(
+        raise RuntimeError(
             "The local SQL integration harness accepts only an explicit localhost "
             "TCP target."
         )
     port = match.group(2)
     if port is not None and not 1 <= int(port) <= 65535:
-        raise unittest.SkipTest("OSTV_SQL_TEST_SERVER contains an invalid TCP port.")
+        raise RuntimeError("OSTV_SQL_TEST_SERVER contains an invalid TCP port.")

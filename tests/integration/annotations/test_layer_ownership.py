@@ -73,6 +73,7 @@ from tests.integration.annotations.layer_ownership_support import (
     _RoutedAnnotationWriter as _layer_ownership_support__RoutedAnnotationWriter,
     _TransactionConnection as _layer_ownership_support__TransactionConnection,
 )
+from tests.helpers import skips
 
 
 class AnnotationLayerOwnershipTests(unittest.TestCase):
@@ -378,7 +379,7 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
         try:
             engine = win32com.client.Dispatch("DAO.DBEngine.120")
         except pythoncom.com_error as exc:
-            self.skipTest(f"Access DAO unavailable: {exc.hresult}")
+            skips.skip_now(skips.ACCESS_DAO)
         folder = tempfile.TemporaryDirectory(prefix="ostv_annotation_acceptance_")
         self.addCleanup(folder.cleanup)
         path = str(Path(folder.name) / "annotations.mdb")

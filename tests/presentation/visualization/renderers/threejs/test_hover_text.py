@@ -1,5 +1,4 @@
 import json
-import shutil
 import unittest
 from ost_visualizer.domain.services.elevation import format_structural_elevation
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
@@ -22,6 +21,7 @@ from tests.presentation.visualization.renderers.threejs.test_threejs_renderer im
     _extract_js_function,
     _run_node,
 )
+from tests.helpers import skips
 
 HINT = "Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to pan."
 _HOVER_FUNCTIONS = (
@@ -146,7 +146,7 @@ function box(x0, x1, y0, z0, z1, yTop, dropFace) {
 """
 
 
-@unittest.skipUnless(shutil.which("node"), "Node.js is required to execute viewer JS")
+@skips.requires_node
 class HoverTipScriptTests(unittest.TestCase):
     def setUp(self):
         self.html = _generate_html(_MINIMAL_SCENE, "Viewer")

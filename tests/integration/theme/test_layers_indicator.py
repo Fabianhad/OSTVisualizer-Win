@@ -4,6 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 from tests.paths import REPO_ROOT
+from tests.helpers import skips
 
 
 def _check_native_layers(style, dark):
@@ -151,7 +152,7 @@ def _check_native_layers(style, dark):
         delete(window)
 
 
-@unittest.skipUnless(sys.platform == "win32", "Requires native Windows palettes")
+@skips.requires_windows
 class LayersSidebarThemeTests(unittest.TestCase):
     def run_native_check(self, style, dark):
         env = os.environ.copy()

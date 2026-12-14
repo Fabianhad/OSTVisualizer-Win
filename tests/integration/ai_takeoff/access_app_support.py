@@ -16,6 +16,7 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEET
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 import tests.helpers.mdb.schema_support as access
+from tests.helpers import skips
 
 CHILD_ENV = "OSTV_AI_TAKEOFF_ACCESS_CHILD"
 DUMP_TABLES = (
@@ -27,9 +28,8 @@ DUMP_TABLES = (
 )
 
 
+@skips.requires_access
 def run_in_access_child(testcase) -> bool:
-    if not access._access_available():
-        testcase.skipTest("Access ODBC/ADOX unavailable")
     if os.environ.get(CHILD_ENV) == "1":
         return False
     result = subprocess.run(

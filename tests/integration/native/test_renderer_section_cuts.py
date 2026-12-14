@@ -2,7 +2,8 @@
 so they skip under the offscreen Qt platform the normal test runs use."""
 
 import unittest
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
+from tests.helpers import skips
 
 
 def _box(low, high):
@@ -74,14 +75,13 @@ def _box(low, high):
     return vertices, faces
 
 
+@skips.requires_native_windows_qt
 class NativeSectionCutTests(unittest.TestCase):
     SIZE = 64
 
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        if QtGui.QGuiApplication.platformName() != "windows":
-            raise unittest.SkipTest("needs the native Windows Qt platform for OpenGL")
         from ost_visualizer.presentation.components import ost_renderer
 
         cls.ost_renderer = ost_renderer

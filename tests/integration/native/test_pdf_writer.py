@@ -12,6 +12,7 @@ from tests.paths import REPO_ROOT
 from tests.integration.rendering.pdf_geometry_support import (
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
+from tests.helpers import skips
 
 
 class NativePdfOvalAppearanceTests(unittest.TestCase):
@@ -256,7 +257,7 @@ class PdfWriterAnnotationValidationTests(unittest.TestCase):
         if any(
             path.stat().st_mtime > binary_path.stat().st_mtime for path in source_paths
         ):
-            self.skipTest("ost_pdf_writer must be rebuilt for native source changes")
+            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
 
     def test_empty_polygon_returns_failure_instead_of_accessing_missing_vertex(self):
         with tempfile.TemporaryDirectory() as temp_dir:

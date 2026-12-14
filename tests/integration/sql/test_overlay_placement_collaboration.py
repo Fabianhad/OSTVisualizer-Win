@@ -21,12 +21,14 @@ from tests.helpers.sql.integration_support import (
     DisposableSqlConfiguration,
     DisposableSqlDatabase,
 )
+from tests.helpers import skips
 
 _RECT = (12.5, -7.25, 610.0, 455.5)
 _ROTATION = math.radians(1.75)
 _DESKEW = -0.004
 
 
+@skips.requires_sql_integration
 class OverlayPlacementCollaborationTests(unittest.TestCase):
     """An overlay alignment saved by one SQL session reaches the other session
     through the change feed with the rect, rotation and size flag intact."""

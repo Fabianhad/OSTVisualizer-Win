@@ -8,6 +8,7 @@ from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock, call, patch
 from ost_visualizer.infrastructure.mdb import database_creator
 from ost_visualizer.infrastructure.mdb.schema_contract import DEFAULT_LAYER_ROWS
+from tests.helpers import skips
 
 
 class DatabaseCreatorPersistenceTests(unittest.TestCase):
@@ -1477,13 +1478,12 @@ class DatabaseCreatorRealAccessInterruptTests(unittest.TestCase):
             if not database_creator.DatabaseCreator().create_database(good_path, "Ok"):
                 raise AssertionError("creation after an interrupt failed")
 
+    @skips.requires_access
     def test_interrupted_creations_remove_the_file_and_release_its_locks(self):
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
             "DatabaseCreatorRealAccessInterruptTests as Tests; "
@@ -1739,13 +1739,12 @@ class DatabaseCreatorRealAccessCreationRaceTests(unittest.TestCase):
                     raise AssertionError(f"round {index}: {results} {outputs}")
                 cls._assert_valid_database(db_path)
 
+    @skips.requires_access
     def _run_in_child(self, call, timeout):
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
             f"DatabaseCreatorRealAccessCreationRaceTests as Tests; Tests.{call}"
@@ -1914,13 +1913,12 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
             finally:
                 connection.close()
 
+    @skips.requires_access
     def test_a_created_database_stores_exactly_the_documented_seed_rows(self):
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
             "DatabaseCreatorRealAccessSeedTests as Tests; "
@@ -2554,13 +2552,12 @@ class DatabaseCreatorRealAccessClientTaskTests(unittest.TestCase):
                     finally:
                         connection.close()
 
+    @skips.requires_access
     def test_many_creations_in_one_process_never_exhaust_client_tasks(self):
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC/ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_creator import "
             "DatabaseCreatorRealAccessClientTaskTests as Tests; "

@@ -15,6 +15,7 @@ from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionMa
 from ost_visualizer.infrastructure.mdb.database_maintenance import (
     MdbDatabaseMaintenance,
 )
+from tests.helpers import skips
 
 
 class AccessCompactionAcceptanceTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class AccessCompactionAcceptanceTests(unittest.TestCase):
             try:
                 engine = win32com.client.Dispatch("DAO.DBEngine.120")
             except pythoncom.com_error as exc:
-                self.skipTest(f"Access DAO unavailable: {exc.hresult}")
+                skips.skip_now(skips.ACCESS_DAO)
             with tempfile.TemporaryDirectory() as folder:
                 source = Path(folder) / "fixture.mdb"
                 database = engine.CreateDatabase(

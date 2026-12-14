@@ -9,6 +9,7 @@ from pathlib import Path
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
+from tests.helpers import skips
 
 _CONTENT = (
     "0 0 0 RG 1 w 10 10 m 190 90 l S\n"
@@ -32,7 +33,7 @@ class _PdfiumLockCase(unittest.TestCase):
     def setUp(self):
         source_path = REPO_ROOT / "cpp_extensions" / "src" / "pdf" / "pdf_renderer.cpp"
         if source_path.stat().st_mtime > Path(ost_pdf.__file__).stat().st_mtime:
-            self.skipTest("ost_pdf must be rebuilt for native source changes")
+            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.pdf_path = str(

@@ -48,6 +48,7 @@ from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
 from ost_visualizer.presentation.visualization.exporters import ost_cab
 from ost_visualizer.presentation.visualization.exporters.osp_exporter import OspExporter
+from tests.helpers import skips
 
 _ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"
 
@@ -61,13 +62,11 @@ def _access_conn_str(db_path: Path) -> str:
 
 
 def _connect_access_or_skip(testcase: unittest.TestCase, db_path: Path):
-    if not _access_driver_available():
-        testcase.skipTest("Microsoft Access ODBC driver is not available")
     try:
         return pyodbc.connect(_access_conn_str(db_path), autocommit=False)
     except pyodbc.OperationalError as exc:
         if "Too many client tasks" in str(exc):
-            testcase.skipTest(f"Access ODBC driver is temporarily unavailable: {exc}")
+            skips.skip_now(skips.ACCESS_BUSY)
         raise
 
 

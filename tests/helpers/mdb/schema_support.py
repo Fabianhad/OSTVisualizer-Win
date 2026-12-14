@@ -54,7 +54,6 @@ try:
 except ImportError:
     _win32_client = None
 _ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"
-_NEW_MDB_PATH = Path(r"C:\OCS Documents\OST\OST Projects.mdb")
 _REFERENCE_SCHEMA_FIXTURE = FIXTURES_ROOT / "reference_mdb_schema.json"
 _KEY_TABLES = (
     "Bids",

@@ -181,7 +181,7 @@ def fingerprint_tree(path, limit=MAX_FINGERPRINT_ENTRIES, windows=None):
                 # lstat, not the cached DirEntry data: on NTFS the directory
                 # listing can hold a stale mtime for a folder that just changed.
                 info = os.lstat(child.path)
-                if child.is_symlink():
+                if child.is_symlink() or _is_junction(info):
                     kind = "link"
                 elif child.is_dir(follow_symlinks=False):
                     kind = "folder"
@@ -194,6 +194,10 @@ def fingerprint_tree(path, limit=MAX_FINGERPRINT_ENTRIES, windows=None):
                 record(name, "unreadable", 0, 0)
         pending.extend(reversed(subfolders))
     return {"entries": count, "truncated": truncated, "digest": digest.hexdigest()}
+
+
+def _is_junction(info):
+    return getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
 
 
 def take_snapshot(root, temp):

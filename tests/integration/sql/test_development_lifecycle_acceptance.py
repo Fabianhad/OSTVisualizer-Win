@@ -1,12 +1,12 @@
 from __future__ import annotations
 import ctypes
 import json
-import os
 import secrets
 import subprocess
 import unittest
 from pathlib import Path
 from tests.paths import REPO_ROOT
+from tests.helpers import skips
 
 
 def _same_secret(actual: str, expected: str) -> bool:
@@ -14,13 +14,12 @@ def _same_secret(actual: str, expected: str) -> bool:
     return secrets.compare_digest(actual.encode(), expected.encode())
 
 
+@skips.requires_sql_lifecycle
 class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
     """Destructive whole-instance coverage for a dedicated disposable machine."""
 
     @classmethod
     def setUpClass(cls):
-        if os.name != "nt":
-            raise unittest.SkipTest("SQL lifecycle integration tests require Windows.")
         from ost_visualizer.infrastructure.sql.credential_store import (
             WindowsCredentialStore,
         )
@@ -29,17 +28,8 @@ class SqlDevelopmentLifecycleIntegrationTests(unittest.TestCase):
             INTEGRATION_CREDENTIAL_TARGET,
         )
 
-        required = (
-            "OSTV_SQL_LIFECYCLE_TESTS",
-            "OSTV_SQL_DESTRUCTIVE_TESTS",
-            "OSTV_SQL_DISPOSABLE_MACHINE",
-        )
-        if any(os.environ.get(name) != "1" for name in required):
-            raise unittest.SkipTest(
-                "Whole-instance SQL lifecycle tests require all three explicit opt-ins."
-            )
         if not bool(ctypes.windll.shell32.IsUserAnAdmin()):
-            raise unittest.SkipTest(
+            raise RuntimeError(
                 "Whole-instance SQL lifecycle tests require elevation."
             )
         cls.repo_root = REPO_ROOT

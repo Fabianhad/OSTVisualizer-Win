@@ -32,6 +32,7 @@ from ost_visualizer.shared.texts import (
     DATABASE_MAINTENANCE_MESSAGE_THE_SOURCE_DATABASE_CHANGED_DURING_MAINTENANCE,
     DATABASE_MAINTENANCE_MESSAGE_THIS_MAINTENANCE_RESULT_IS_NO_LONGER,
 )
+from tests.helpers import skips
 
 
 class AccessMaintenanceOwnershipTests(unittest.TestCase):
@@ -1341,14 +1342,13 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
                 raise AssertionError(f"unexpected row {value}")
         pythoncom.CoUninitialize()
 
+    @skips.requires_access
     def _run_real_dao_child(self, function_name):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC driver or win32com is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_maintenance "
             "import MdbDatabaseMaintenanceRealDaoTests as Tests; "
@@ -1366,14 +1366,13 @@ class MdbDatabaseMaintenanceRealDaoTests(unittest.TestCase):
         result = self._run_real_dao_child("_exercise_compact_on_the_main_thread")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @skips.requires_access
     def test_table_counts_and_compact_run_on_a_real_access_database(self):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Access ODBC driver or win32com is not available")
         code = (
             "from tests.infrastructure.mdb.test_database_maintenance "
             "import MdbDatabaseMaintenanceRealDaoTests as Tests; "

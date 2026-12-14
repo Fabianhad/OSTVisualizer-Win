@@ -24,9 +24,9 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "OSTV_SQL_TEST_SERVER": "tcp:localhost",
         }
         with patch.dict(os.environ, environment, clear=True):
-            with self.assertRaises(unittest.SkipTest) as skipped:
+            with self.assertRaises(RuntimeError) as refused:
                 DisposableSqlConfiguration.from_environment()
-        self.assertIn("destructive", str(skipped.exception).casefold())
+        self.assertIn("destructive", str(refused.exception).casefold())
 
     def test_nonlocal_server_is_never_accepted_by_the_local_harness(self):
         environment = {
@@ -36,9 +36,9 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
             "OSTV_SQL_TEST_SERVER_MARKER": "test-marker",
         }
         with patch.dict(os.environ, environment, clear=True):
-            with self.assertRaises(unittest.SkipTest) as skipped:
+            with self.assertRaises(RuntimeError) as refused:
                 DisposableSqlConfiguration.from_environment()
-        self.assertIn("local", str(skipped.exception).casefold())
+        self.assertIn("local", str(refused.exception).casefold())
 
     def test_local_harness_accepts_an_explicit_nondefault_fixed_port(self):
         environment = {
@@ -63,7 +63,7 @@ class DisposableSqlConfigurationSafetyTests(unittest.TestCase):
                 self.subTest(server=server),
                 patch.dict(os.environ, environment, clear=True),
             ):
-                with self.assertRaises(unittest.SkipTest):
+                with self.assertRaises(RuntimeError):
                     DisposableSqlConfiguration.from_environment()
 
     def test_database_name_guard_accepts_only_the_disposable_prefix(self):
@@ -231,14 +231,18 @@ class FakeConnections:
 SERVER_MARKER = "server-marker"
 
 
-def _marker_rows(server=SERVER_MARKER, run=None, exists=True):
+def _marker_rows(server=SERVER_MARKER, run=None, exists=True, survives_drop=False):
+    state = {"exists": exists}
+
     def rows(sql, params):
         if "extended_properties" in sql:
             if params[0] == "OSTVisualizerDisposableTestServer":
                 return [] if server is None else [(server,)]
             return [] if run is None else [(run,)]
+        if "DropDatabase" in sql and not survives_drop:
+            state["exists"] = False
         if "DB_ID" in sql:
-            return [(7 if exists else None,)]
+            return [(7 if state["exists"] else None,)]
         return []
 
     return rows
@@ -258,37 +262,37 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
         with patch.dict(os.environ, environment, clear=True):
             return DisposableSqlConfiguration.from_environment()
 
-    def skip_message(self, **changes):
-        with self.assertRaises(unittest.SkipTest) as skipped:
+    def failure_message(self, **changes):
+        with self.assertRaises(RuntimeError) as refused:
             self.configuration(**changes)
-        return str(skipped.exception)
+        return str(refused.exception)
 
-    def test_every_missing_opt_in_skips_with_a_specific_reason(self):
+    def test_every_missing_opt_in_fails_with_a_specific_reason(self):
         self.assertIn(
-            "OSTV_SQL_INTEGRATION=1", self.skip_message(OSTV_SQL_INTEGRATION=None)
+            "OSTV_SQL_INTEGRATION=1", self.failure_message(OSTV_SQL_INTEGRATION=None)
         )
         self.assertIn(
-            "OSTV_SQL_INTEGRATION=1", self.skip_message(OSTV_SQL_INTEGRATION="0")
-        )
-        self.assertIn(
-            "OSTV_SQL_DESTRUCTIVE_TESTS=1",
-            self.skip_message(OSTV_SQL_DESTRUCTIVE_TESTS=None),
+            "OSTV_SQL_INTEGRATION=1", self.failure_message(OSTV_SQL_INTEGRATION="0")
         )
         self.assertIn(
             "OSTV_SQL_DESTRUCTIVE_TESTS=1",
-            self.skip_message(OSTV_SQL_DESTRUCTIVE_TESTS="true"),
+            self.failure_message(OSTV_SQL_DESTRUCTIVE_TESTS=None),
+        )
+        self.assertIn(
+            "OSTV_SQL_DESTRUCTIVE_TESTS=1",
+            self.failure_message(OSTV_SQL_DESTRUCTIVE_TESTS="true"),
         )
         self.assertIn(
             "OSTV_SQL_TEST_SERVER is not configured",
-            self.skip_message(OSTV_SQL_TEST_SERVER="  "),
+            self.failure_message(OSTV_SQL_TEST_SERVER="  "),
         )
         self.assertIn(
             "OSTV_SQL_TEST_SERVER_MARKER is not configured",
-            self.skip_message(OSTV_SQL_TEST_SERVER_MARKER=" "),
+            self.failure_message(OSTV_SQL_TEST_SERVER_MARKER=" "),
         )
         self.assertIn(
             "must be 'windows' or 'sql'",
-            self.skip_message(OSTV_SQL_TEST_AUTH="kerberos"),
+            self.failure_message(OSTV_SQL_TEST_AUTH="kerberos"),
         )
 
     def test_windows_authentication_builds_an_encrypted_verified_master_location(self):
@@ -307,14 +311,14 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
         sql_auth = {"OSTV_SQL_TEST_AUTH": "SQL"}
         self.assertIn(
             "requires OSTV_SQL_TEST_USER",
-            self.skip_message(**sql_auth, OSTV_SQL_TEST_USER="tester"),
+            self.failure_message(**sql_auth, OSTV_SQL_TEST_USER="tester"),
         )
         store = MagicMock()
         store.return_value.read_password.return_value = "stored-test-password"
         with patch.object(integration_support, "WindowsCredentialStore", store):
             self.assertIn(
                 "requires OSTV_SQL_TEST_USER",
-                self.skip_message(**sql_auth, OSTV_SQL_TEST_CREDENTIAL_TARGET="target"),
+                self.failure_message(**sql_auth, OSTV_SQL_TEST_CREDENTIAL_TARGET="target"),
             )
             configuration = self.configuration(
                 **sql_auth,
@@ -332,7 +336,7 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
             store.return_value.read_password.return_value = None
             self.assertIn(
                 "requires OSTV_SQL_TEST_USER",
-                self.skip_message(
+                self.failure_message(
                     **sql_auth,
                     OSTV_SQL_TEST_USER="tester",
                     OSTV_SQL_TEST_CREDENTIAL_TARGET="target",
@@ -373,7 +377,7 @@ class DisposableSqlConfigurationEnvironmentTests(unittest.TestCase):
         )
         for server in rejected:
             with self.subTest(rejected=server):
-                with self.assertRaises(unittest.SkipTest):
+                with self.assertRaises(RuntimeError):
                     self.configuration(OSTV_SQL_TEST_SERVER=server)
 
     def test_configuration_repr_is_exactly_redacted(self):
@@ -519,7 +523,8 @@ class DisposableSqlDatabaseContractTests(unittest.TestCase):
             ],
             [(True, "OSTVisualizerDisposableTestServer")],
         )
-        drop_sql, drop_params = statements[-1]
+        drop_sql, drop_params = statements[-2]
+        self.assertIn("DB_ID", statements[-1][0])
         self.assertEqual(
             drop_sql,
             "EXEC [ostv_it].[DropDatabase] @DatabaseName=?, @RunMarker=?, "
@@ -529,6 +534,17 @@ class DisposableSqlDatabaseContractTests(unittest.TestCase):
             drop_params, (database.database_name, database.run_marker, SERVER_MARKER)
         )
         self.assertFalse(any("DROP DATABASE" in s.upper() for s, _ in statements))
+
+    def test_drop_fails_when_the_database_is_still_there_afterwards(self):
+        database = self.database()
+        database.connections.rows = _marker_rows(
+            run=database.run_marker, survives_drop=True
+        )
+        with self.assertRaisesRegex(RuntimeError, "still exists after the drop"):
+            database.drop()
+        statements = [sql for sql, _ in database.connections.executed]
+        self.assertIn("DropDatabase", statements[-2])
+        self.assertIn("DB_ID", statements[-1])
 
     def test_drop_refuses_a_database_owned_by_another_run(self):
         database = self.database(_marker_rows(run="another-run"))

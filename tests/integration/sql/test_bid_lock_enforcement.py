@@ -37,6 +37,7 @@ from tests.helpers.sql.integration_support import (
 # the module, not its TestCase class: importing the class here would make test
 # discovery run the acceptance tests of that module a second time
 import tests.integration.sql.test_collaboration_acceptance as _acceptance
+from tests.helpers import skips
 
 
 class _Client:
@@ -114,6 +115,7 @@ class _Client:
         return self.writer.execute(request, operation), request, executed
 
 
+@skips.requires_sql_integration
 class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
     def _scenario(self):
         configuration = DisposableSqlConfiguration.from_environment()
@@ -236,7 +238,7 @@ class SqlBidLockEnforcementIntegrationTests(unittest.TestCase):
                     try:
                         bid = self._bid(cursor, 987654)
                     except pyodbc.IntegrityError as exc:  # a foreign key forbids it
-                        self.skipTest(f"the schema forbids a dangling status: {exc}")
+                        skips.skip_now(skips.SQL_DANGLING_STATUS_FORBIDDEN)
             result, _request, executed = client.write(
                 [ResourceRef("takeoff", "1", bid)]
             )

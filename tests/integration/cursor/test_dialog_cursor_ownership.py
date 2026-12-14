@@ -1,10 +1,8 @@
-import ctypes
 import os
 import tempfile
 import time
 import unittest
 from collections import deque
-from ctypes import wintypes
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,8 +21,10 @@ from tests.presentation.dialogs.cover_sheet.path_support import (
 )
 import tests.presentation.components.test_project_tree_view as project_fixture
 from tests.integration.cursor.cursor_trace_support import (
+    NativeCursor,
     _CursorTrace as _cursor_trace_support__CursorTrace,
 )
+from tests.helpers import skips
 
 
 class DialogCursorOwnershipTests(unittest.TestCase):
@@ -55,6 +55,8 @@ class DialogCursorOwnershipTests(unittest.TestCase):
 
     def _host(self):
         window = QtWidgets.QWidget()
+        if self.app.platformName() == "windows":
+            window.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
         self.windows.append(window)
         layout = QtWidgets.QVBoxLayout(window)
         tabs = QtWidgets.QTabWidget()
@@ -154,21 +156,21 @@ class DialogCursorOwnershipTests(unittest.TestCase):
                 self.app.processEvents()
                 self._assert_no_promotion((window, tabs, projects, text, button))
 
+    @skips.requires_native_windows_qt
     def test_native_cursor_recovers_after_delayed_cover_sheet_cycles(self):
-        if self.app.platformName() != "windows":
-            self.skipTest("Run with QT_QPA_PLATFORM=windows to inspect the real cursor")
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.GetCursor.restype = wintypes.HANDLE
-        user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, ctypes.c_void_p)
-        user32.LoadCursorW.restype = wintypes.HANDLE
-        arrow = user32.LoadCursorW(None, 32512)
-        ibeam = user32.LoadCursorW(None, 32513)
+        native = NativeCursor()
+        arrow = native.arrow
+        ibeam = native.ibeam
 
         def hover(widget, expected):
-            QtGui.QCursor.setPos(widget.mapToGlobal(widget.rect().center()))
-            QTest.qWait(100)
+            handle = native.hover(widget, lambda current: current == expected)
             self.trace.record(widget, "native-hover-settled")
-            self.assertEqual(user32.GetCursor(), expected, list(self.trace.records))
+            self.assertIsNone(
+                native.covering_process(), "another window covers the test window"
+            )
+            self.assertEqual(
+                native.name(handle), native.name(expected), list(self.trace.records)
+            )
             self.assertIsNone(self.app.overrideCursor())
 
         available = {name.lower(): name for name in QtWidgets.QStyleFactory.keys()}
@@ -188,11 +190,16 @@ class DialogCursorOwnershipTests(unittest.TestCase):
             ):
                 widget.installEventFilter(self.trace)
                 self.traced_widgets.append(widget)
-            QTest.qWait(150)
+            self.assertTrue(QTest.qWaitForWindowExposed(window))
             for cycle in range(3):
                 with self.subTest(style=style, cycle=cycle):
                     projects.schedule_rename("project-1", "C:/jobs/test.mdb")
-                    QTest.qWait(30)
+                    deadline = time.perf_counter() + 2.0
+                    while not isinstance(
+                        projects.top_tree.viewport().focusWidget(),
+                        QtWidgets.QLineEdit,
+                    ) and time.perf_counter() < deadline:
+                        QTest.qWait(10)
                     editor = projects.top_tree.viewport().focusWidget()
                     self.assertIsInstance(editor, QtWidgets.QLineEdit)
                     hover(editor, ibeam)

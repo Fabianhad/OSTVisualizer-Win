@@ -158,6 +158,7 @@ from tests.integration.geometry.overlay_calibration_support import (
 from tests.infrastructure.mdb.components.bid_reader_support import (
     _owner_validation_reader,
 )
+from tests.helpers import skips
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -6442,14 +6443,13 @@ class RealAccessReaderTests(unittest.TestCase):
     errors it raises, so each scenario runs in a child process on a real file.
     """
 
+    @skips.requires_access
     def _run_scenario(self, name):
         import subprocess
         import sys
         from tests.helpers.mdb.schema_support import _access_available
         from tests.paths import REPO_ROOT
 
-        if not _access_available():
-            self.skipTest("Microsoft Access ODBC driver (ACE) or ADOX is not available")
         code = (
             "from tests.infrastructure.mdb.components.test_bid_data_reader "
             "import RealAccessReaderScenarios as Scenarios; "

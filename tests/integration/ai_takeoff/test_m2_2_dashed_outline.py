@@ -14,6 +14,7 @@ from tests.helpers import ai_mat_outline as mat
 from tests.integration.ai_takeoff import s101_fixture as fx
 from tests.integration.ai_takeoff.test_m2_s101_golden import _services
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
+from tests.helpers import skips
 
 AREA_TOLERANCE = 0.005
 PAGE_HEIGHT = 792.0
@@ -183,9 +184,7 @@ def _pairs(name: str):
     ]
 
 
-@unittest.skipUnless(
-    os.environ.get(S100_PDF_ENV), f"set {S100_PDF_ENV} to a licensed S-100 PDF"
-)
+@skips.requires_s100_pdf
 class RealS100Tests(unittest.TestCase):
     def setUp(self):
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -206,13 +205,13 @@ class RealS100Tests(unittest.TestCase):
         self.snapshot = self.read.page_snapshot("p1")
         self.whole = [0.0, 0.0, self.snapshot.width_pts, self.snapshot.height_pts]
 
+    @skips.requires_s100_seeds
     def test_a_seed_in_each_pit_returns_its_dashed_outline(self):
         seeds = _pairs("OSTV_S100_SEEDS")
         hands = [
             float(v) for v in os.environ.get("OSTV_S100_HAND_SF", "").split(";") if v
         ]
-        if not seeds or len(seeds) != len(hands):
-            self.skipTest("set OSTV_S100_SEEDS and OSTV_S100_HAND_SF")
+        self.assertEqual(len(seeds), len(hands), "one hand area per seed")
         for seed, hand in zip(seeds, hands):
             (region,) = self.proposal.find_regions(
                 self.snapshot,
@@ -227,12 +226,9 @@ class RealS100Tests(unittest.TestCase):
             )["data"]["regions"]
             self.assertIsNotNone(default["dashed_outline"])
 
+    @skips.requires_s100_leak_seed
     def test_the_leak_case_is_never_silently_merged(self):
-        (seed,) = _pairs("OSTV_S100_LEAK_SEED") or [None]
-        if seed is None:
-            self.skipTest(
-                "set OSTV_S100_LEAK_SEED (and optionally OSTV_S100_LEAK_ARGS)"
-            )
+        (seed,) = _pairs("OSTV_S100_LEAK_SEED")
         arguments = json.loads(os.environ.get("OSTV_S100_LEAK_ARGS", "{}"))
         box = arguments.pop("bbox_pts", self.whole)
         regions = self.proposal.find_regions(
