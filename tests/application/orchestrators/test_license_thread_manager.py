@@ -672,7 +672,8 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
         calls = []
 
         def boom():
-            raise RuntimeError("kaput")
+            msg = "kaput"
+            raise RuntimeError(msg)
 
         thread = manager.spawn_with_bridge(boom, bridge, lambda *a: calls.append(a))
         thread.join(timeout=5)

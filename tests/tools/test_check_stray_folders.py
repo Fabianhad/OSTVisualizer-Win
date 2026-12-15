@@ -180,7 +180,8 @@ class ScanTests(_Case):
             name = "locked.sys"
 
             def stat(self, follow_symlinks=True):
-                raise PermissionError("denied")
+                msg = "denied"
+                raise PermissionError(msg)
 
         with patch.object(stray.os, "scandir", return_value=[_Entry()]):
             entries = stray.scan_root(self.root)
@@ -210,7 +211,9 @@ class ScanTests(_Case):
     def test_count_counts_only_folders_with_the_prefix(self):
         for name in ("ostv_osp_a", "ostv_osp_b", "other", "xostv_osp_c"):
             os.makedirs(os.path.join(self.temp, name))
-        with open(os.path.join(self.temp, "ostv_osp_file"), "w") as handle:
+        with open(
+            os.path.join(self.temp, "ostv_osp_file"), "w", encoding="utf-8"
+        ) as handle:
             handle.write("x")
         os.makedirs(os.path.join(self.temp, "ostv_osp_a", "ostv_osp_nested"))
         self.assertEqual(stray.count_osp_folders(self.temp), 2)
@@ -224,7 +227,8 @@ class ScanTests(_Case):
             name = "ostv_osp_x"
 
             def is_dir(self):
-                raise PermissionError("denied")
+                msg = "denied"
+                raise PermissionError(msg)
 
         with patch.object(stray.os, "scandir", return_value=[_Entry()]):
             self.assertIsNone(stray.count_osp_folders(self.temp))
@@ -377,7 +381,8 @@ class FingerprintTests(_Case):
 
         def scandir(path):
             if os.path.normcase(str(path)).endswith(os.path.normcase(blocked)):
-                raise PermissionError("denied")
+                msg = "denied"
+                raise PermissionError(msg)
             return real_scandir(path)
 
         full = stray.fingerprint_tree(top)
@@ -393,7 +398,8 @@ class FingerprintTests(_Case):
 
         def lstat(path):
             if str(path).endswith("f.txt"):
-                raise PermissionError("denied")
+                msg = "denied"
+                raise PermissionError(msg)
             return real_lstat(path)
 
         with patch.object(stray.os, "lstat", lstat):
@@ -421,7 +427,8 @@ class FingerprintTests(_Case):
 
         def scandir(path):
             if os.path.normcase(str(path)).endswith(blocked):
-                raise PermissionError("denied")
+                msg = "denied"
+                raise PermissionError(msg)
             return real_scandir(path)
 
         return patch.object(stray.os, "scandir", scandir)

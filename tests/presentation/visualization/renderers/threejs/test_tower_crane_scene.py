@@ -243,7 +243,8 @@ class TowerCraneSceneDataTests(unittest.TestCase):
 
         def layout(spec):
             if spec.model == "liebherr":
-                raise KeyError("jib")
+                msg = "jib"
+                raise KeyError(msg)
             return real(spec)
 
         cranes = [

@@ -413,7 +413,8 @@ class SchemaInspectorStrictServerTests(unittest.TestCase):
         server = self._server()
 
         def fail(_call):
-            raise sql_server_error("08S01", "Communication link failure")
+            msg = "08S01"
+            raise sql_server_error(msg, "Communication link failure")
 
         server.rules.insert(0, (lambda sql: "FROM sys.foreign_keys fk" in sql, fail))
         with (

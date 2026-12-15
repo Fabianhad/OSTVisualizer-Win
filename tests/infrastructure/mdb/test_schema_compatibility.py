@@ -143,11 +143,13 @@ class SchemaCompatibilityCompatibilityTests(unittest.TestCase):
 
             @staticmethod
             def tables(**_kwargs):
-                raise pyodbc.Error("42000", "tables unavailable")
+                msg = "42000"
+                raise pyodbc.Error(msg, "tables unavailable")
 
             @staticmethod
             def columns(**_kwargs):
-                raise pyodbc.Error("42000", "columns unavailable")
+                msg = "42000"
+                raise pyodbc.Error(msg, "columns unavailable")
 
         class _RaisingConnection:
             @staticmethod

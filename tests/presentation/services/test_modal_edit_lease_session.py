@@ -325,7 +325,8 @@ class ModalEditLeaseSessionMutationTests(unittest.TestCase):
         session.request_initial(lambda result: None)
 
         def exploding_submit(handle, done):
-            raise RuntimeError("boom")
+            msg = "boom"
+            raise RuntimeError(msg)
 
         with self.assertRaisesRegex(RuntimeError, "boom"):
             session.submit_mutation(exploding_submit, lambda *args: None)
@@ -691,7 +692,8 @@ class ModalEditLeaseSessionClosedAcceptanceTests(unittest.TestCase):
                 def submit(held, done, *, outcome=outcome, session=session):
                     session.close()
                     if outcome == "raises":
-                        raise RuntimeError("boom")
+                        msg = "boom"
+                        raise RuntimeError(msg)
                     return False
 
                 if outcome == "raises":

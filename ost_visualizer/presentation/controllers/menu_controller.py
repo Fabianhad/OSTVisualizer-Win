@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -918,7 +918,7 @@ class MenuController:
         pw = defaults.get("page_width", 42.0)
         ph = defaults.get("page_height", 30.0)
         next_bid_no = defaults.get("next_bid_no", 1)
-        now = datetime.datetime.now()
+        now = dt.datetime.now()
         bid_date_str = now.strftime("%Y %m %d %H %M 0")
         data = CoverSheetData(
             bid_uid="",

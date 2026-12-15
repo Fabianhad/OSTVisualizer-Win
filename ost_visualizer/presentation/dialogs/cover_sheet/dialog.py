@@ -1,5 +1,5 @@
 import contextlib
-import datetime
+import datetime as dt
 import itertools
 import logging
 import os
@@ -2532,11 +2532,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
         qdate = self.date_edit.date()
         time_data = self.combo_time.currentData()
         h, m = time_data or (8, 0)
-        bid_date: datetime.datetime | None = None
+        bid_date: dt.datetime | None = None
         if qdate.isValid() and qdate.year() >= _MIN_VALID_BID_YEAR:
-            bid_date = datetime.datetime(
-                qdate.year(), qdate.month(), qdate.day(), h, m, 0
-            )
+            bid_date = dt.datetime(qdate.year(), qdate.month(), qdate.day(), h, m, 0)
         if self._create_mode:
             bid_no = None
         else:

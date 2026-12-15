@@ -33,24 +33,30 @@ line-ending = "auto"
 # TID (6870): TID252 bans the package-relative imports the layered packages use.
 # ARG (2187, 2097 in tests): Qt virtual overrides, interface implementations and test doubles keep the full signature.
 # CPY (1604): no copyright header convention.
-# EM (126): the TRY003 error factories took most of it; what remains is single-word messages such as "boom" in tests.
 # C90 (363 at the default complexity 10): overlaps PLR0912, whose branch limit is set in [lint.pylint].
 # N (829): Qt camelCase overrides and Access column names.
 # INP (672): ost_visualizer packages are namespace packages by design (check_architecture "Package layout").
 # PTH (449): os.path on string paths shared with Access, Qt and native APIs.
 # BLE (138): broad excepts at UI, thread and native boundaries that must not crash the app.
 # DTZ (61): naive local times are what Access stores and the user sees.
-# ICN, PYI, G, FLY, LOG, SLOT (76 together: 17, 11, 39, 6, 2, 1): not in the agreed family list; candidates for a later round.
+# PYI (11) and G (39): not in the agreed family list; G moves f-strings in log calls to lazy arguments, a later round.
+# PLW1514 (unspecified encoding) is a preview rule. Its 10 sites were fixed by hand (OBJ, MTL and FBX export now write
+# UTF-8), but enabling lint preview also widens S311 and S314 to the NonCryptographicRandom and xml_documents helpers
+# that exist to contain them (4 findings measured, plus one B006), which only a suppression or a hidden call passes.
 select = [
     "A",
     "B",
     "C4",
     "E",
+    "EM",
     "ERA",
     "F",
+    "FLY",
     "FURB",
     "I",
+    "ICN",
     "ISC",
+    "LOG",
     "PERF",
     "PGH",
     "PIE",
@@ -60,6 +66,7 @@ select = [
     "RUF",
     "S",
     "SIM",
+    "SLOT",
     "T20",
     "TC",
     "TRY",

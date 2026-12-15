@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import decimal
 from typing import Any
 
@@ -23,7 +23,7 @@ def serialize_value(
 ) -> str:
     if value is None:
         return "NULL"
-    if isinstance(value, datetime.datetime):
+    if isinstance(value, dt.datetime):
         return format_ost_datetime(value)
     if isinstance(value, bytes):
         decoded = value.decode(encoding)

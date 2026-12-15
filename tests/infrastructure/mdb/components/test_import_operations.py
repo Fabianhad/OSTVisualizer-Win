@@ -1,5 +1,5 @@
 import copy
-import datetime
+import datetime as dt
 import sqlite3
 import unittest
 from types import SimpleNamespace
@@ -719,7 +719,7 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
                 self.assertEqual(convert(value, "yesno"), expected)
         self.assertEqual(
             convert("2024 3 9 14 5 7", "datetime"),
-            datetime.datetime(2024, 3, 9, 14, 5, 7),
+            dt.datetime(2024, 3, 9, 14, 5, 7),
         )
         for bad_date in (
             "",
@@ -2110,7 +2110,7 @@ class ImportOperationsValueConversionEdgeTests(unittest.TestCase):
                 self.assertIsNone(self.convert(bad_date, "datetime"))
         self.assertEqual(
             self.convert("2024 3 9 14 5 7", "datetime"),
-            datetime.datetime(2024, 3, 9, 14, 5, 7),
+            dt.datetime(2024, 3, 9, 14, 5, 7),
         )
 
     def test_only_annotation_text_tables_use_the_latin1_name_encoding(self):
@@ -3120,7 +3120,7 @@ class ImportOperationsConversionInterruptTests(unittest.TestCase):
             with self.subTest(interrupt=type(interrupt).__name__):
                 fake_module = SimpleNamespace(datetime=self._raiser(interrupt))
                 with (
-                    patch.object(ost_text_values_module, "datetime", fake_module),
+                    patch.object(ost_text_values_module, "dt", fake_module),
                     self.assertRaises(type(interrupt)),
                 ):
                     self.convert("2024 3 9 14 5 7", "datetime")
@@ -3149,7 +3149,7 @@ class ImportOperationsConversionInterruptTests(unittest.TestCase):
                 self.assertIsNone(self.convert(value, "datetime"))
         self.assertEqual(
             self.convert("2024 3 9 14 5 7", "datetime"),
-            datetime.datetime(2024, 3, 9, 14, 5, 7),
+            dt.datetime(2024, 3, 9, 14, 5, 7),
         )
 
 

@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import decimal
 import unittest
 
@@ -26,7 +26,7 @@ class OstSerializerRelationshipTests(unittest.TestCase):
         self.assertEqual(serialize_value(decimal.Decimal("12.500")), "12.5")
         self.assertEqual(serialize_value(decimal.Decimal("12.000")), "12")
         self.assertEqual(
-            serialize_value(datetime.datetime(2024, 3, 5, 7, 9, 11)),
+            serialize_value(dt.datetime(2024, 3, 5, 7, 9, 11)),
             "2024 3 5 7 9 11",
         )
         self.assertEqual(serialize_value(b"a\x00b\x00"), "ab")

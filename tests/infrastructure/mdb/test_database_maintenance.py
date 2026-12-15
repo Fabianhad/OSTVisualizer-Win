@@ -1803,7 +1803,8 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         def replace(src, _dst, backup):
             real_rename(src, backup)
-            raise KeyboardInterrupt("first")
+            msg = "first"
+            raise KeyboardInterrupt(msg)
 
         prepared = self.stage(replace)
         work = self.work_dirs()[0]
@@ -2003,7 +2004,8 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                 _plain_replace(src, dst, backup)
             else:
                 os.rename(src, backup)
-            raise KeyboardInterrupt("first")
+            msg = "first"
+            raise KeyboardInterrupt(msg)
 
         return replace
 
@@ -2144,7 +2146,8 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
                 if state["count"] == state["target"] and not state["fired"]:
                     state["fired"] = True
                     state["where"] = f"{code.co_name}:{frame.f_lineno}"
-                    raise kind("second")
+                    msg = "second"
+                    raise kind(msg)
             return tracer
 
         def run_once(target):
@@ -2282,7 +2285,8 @@ class AccessMaintenanceInterruptTests(unittest.TestCase):
 
         def signature(path):
             if Path(path).name == "original.backup":
-                raise KeyboardInterrupt("first")
+                msg = "first"
+                raise KeyboardInterrupt(msg)
             return real_signature(path)
 
         def exists(path, *args, **kwargs):

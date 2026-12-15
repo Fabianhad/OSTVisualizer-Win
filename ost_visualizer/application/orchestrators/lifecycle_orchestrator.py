@@ -77,10 +77,11 @@ class LifecycleOrchestrator:
         if not interrupts:
             interrupts.append(exc)
             return
-        self.logger.exception(
+        self.logger.error(
             "%s while %s after %s; the original %s is re-raised",
             type(exc).__name__,
             stage,
             type(interrupts[0]).__name__,
             type(interrupts[0]).__name__,
+            exc_info=exc,
         )

@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import importlib
 import json
 import logging
@@ -3636,9 +3636,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
                 COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
             )
             updates = dialog.get_updates()
-            self.assertEqual(
-                updates["bid_date"], datetime.datetime(2026, 3, 15, 10, 30)
-            )
+            self.assertEqual(updates["bid_date"], dt.datetime(2026, 3, 15, 10, 30))
             self.assertEqual(updates["bid_no"], 1)
             self.assertEqual(updates["takeoff_increments"], 2.5)
             dialog.edit_takeoff_increments.setText("not a number")
@@ -3663,9 +3661,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             self.assertEqual(
                 dialog._parse_bid_date(stored), (QtCore.QDate(2026, 11, 20), (14, 30))
             )
-            self.assertEqual(
-                updates["bid_date"], datetime.datetime(2026, 11, 20, 14, 30)
-            )
+            self.assertEqual(updates["bid_date"], dt.datetime(2026, 11, 20, 14, 30))
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -3678,7 +3674,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             today = QtCore.QDate.currentDate()
             self.assertEqual(
                 dialog.get_updates()["bid_date"],
-                datetime.datetime(today.year(), today.month(), today.day(), 8, 0),
+                dt.datetime(today.year(), today.month(), today.day(), 8, 0),
             )
         finally:
             dialog.close()

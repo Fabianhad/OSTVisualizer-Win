@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import logging
 import os
 import sqlite3
@@ -999,7 +999,8 @@ class BidDataReaderCompatibilityTests(unittest.TestCase):
 
     def test_failed_selected_page_read_is_logged_and_yields_no_saved_page(self):
         def fail(_sql, *_params):
-            raise pyodbc.Error("HY000", "transient lock error")
+            msg = "HY000"
+            raise pyodbc.Error(msg, "transient lock error")
 
         reader, connection = self._selected_page_reader(fail)
         with self.assertLogs(reader.logger, level="WARNING") as logged:
@@ -1413,14 +1414,16 @@ class _FailingTableCursor(_SqliteCursorWrapper):
 
     def execute(self, query, *params):
         if any(f"[{table}]" in query for table in self._fail_tables):
-            raise pyodbc.Error("HY000", "injected read failure")
+            msg = "HY000"
+            raise pyodbc.Error(msg, "injected read failure")
         try:
             return super().execute(query, *params)
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
             # Access reports an absent optional table as a pyodbc error.
-            raise pyodbc.Error("42S02", str(exc)) from exc
+            msg = "42S02"
+            raise pyodbc.Error(msg, str(exc)) from exc
 
 
 class _FailingTableConnection(_SqliteConnectionWrapper):
@@ -4782,8 +4785,8 @@ class RealAccessReaderScenarios:
                 UID=101,
                 JobName="\u00d1and\u00fa \u2013 caf\u00e9",
                 MeasureBase=1,
-                CreateDateTime=datetime.datetime(2024, 3, 5, 14, 7, 9),
-                BidDate=datetime.datetime(2024, 1, 2),
+                CreateDateTime=dt.datetime(2024, 3, 5, 14, 7, 9),
+                BidDate=dt.datetime(2024, 1, 2),
                 Notes="caf\u00e9 \u00d1".encode("utf-8"),
                 IsAccepted=True,
                 TakeoffIncrements=0.5,
@@ -4796,7 +4799,7 @@ class RealAccessReaderScenarios:
                 UID=102,
                 JobName="Neighbour",
                 MeasureBase=0,
-                CreateDateTime=datetime.datetime(2020, 1, 2, 3, 4, 5),
+                CreateDateTime=dt.datetime(2020, 1, 2, 3, 4, 5),
             ),
             ins("Bids", UID=103, JobName="Empty bid"),
             ins("Bids", UID=104, JobName="Pageless takeoff"),

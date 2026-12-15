@@ -79,8 +79,8 @@ class McpProductionHardeningTests(unittest.TestCase):
         self.assertNotIn("Copy-Item", mcp_text)
 
     def test_obsolete_mcp_dependency_files_are_removed(self):
-        requirements_name = "-".join(("requirements", "mcp")) + ".txt"
-        setup_name = "-".join(("setup", "mcp")) + ".ps1"
+        requirements_name = "requirements-mcp.txt"
+        setup_name = "setup-mcp.ps1"
         # Positive control: the probed directories are the real repository
         # root and scripts folder (their sibling MCP build files exist).
         self.assertTrue((self.root / "McpServer.py").is_file())

@@ -57,7 +57,8 @@ class DeferredDialogSaveControllerTests(unittest.TestCase):
         def save():
             calls.append("save")
             if len(calls) == 1:
-                raise RuntimeError("boom")
+                msg = "boom"
+                raise RuntimeError(msg)
             return True
 
         controller = DeferredDialogSaveController(save)

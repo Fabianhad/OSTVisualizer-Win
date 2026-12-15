@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 from decimal import Decimal
 
 from ..errors import non_finite_decimal_value
@@ -6,20 +6,20 @@ from ..errors import non_finite_decimal_value
 _DATETIME_PART_COUNT = 6
 
 
-def format_ost_datetime(value: datetime.date) -> str:
-    if not isinstance(value, datetime.datetime):
-        value = datetime.datetime(value.year, value.month, value.day)
+def format_ost_datetime(value: dt.date) -> str:
+    if not isinstance(value, dt.datetime):
+        value = dt.datetime(value.year, value.month, value.day)
     return (
         f"{value.year} {value.month} {value.day} "
         f"{value.hour} {value.minute} {value.second}"
     )
 
 
-def parse_ost_datetime(text: str | None) -> datetime.datetime | None:
+def parse_ost_datetime(text: str | None) -> dt.datetime | None:
     try:
         parts = text.split()
         if len(parts) == _DATETIME_PART_COUNT:
-            return datetime.datetime(*(int(part) for part in parts))
+            return dt.datetime(*(int(part) for part in parts))
     except (AttributeError, ValueError, TypeError, OverflowError):
         pass
     return None

@@ -3616,7 +3616,8 @@ class RegionSearchBudgetTests(ProposalTestCase):
         self.pdf.segments = _mat_page()
 
         def timed_out(*_args, **_kwargs):
-            raise RegionSearchTimeout("late")
+            msg = "late"
+            raise RegionSearchTimeout(msg)
 
         with mock.patch.object(module, "find_planar_regions_report", timed_out):
             result = self.find(
@@ -3656,7 +3657,8 @@ class RegionSearchBudgetTests(ProposalTestCase):
         self.pdf.segments = _rect(100, 100, 200, 200)
 
         def expired(*_args, **_kwargs):
-            raise RegionSearchTimeout("late")
+            msg = "late"
+            raise RegionSearchTimeout(msg)
 
         with mock.patch.object(module, "_planar", expired):
             seeded = self.find(seed_pts=[150, 150])
@@ -3676,7 +3678,8 @@ class RegionSearchBudgetTests(ProposalTestCase):
         self.sealed_page()
 
         def expired(_deadline):
-            raise RegionSearchTimeout("late")
+            msg = "late"
+            raise RegionSearchTimeout(msg)
 
         with mock.patch.object(module, "check_deadline", expired):
             result = self.find(seed_pts=[250, 200], max_gap_in=40.0)
@@ -5362,7 +5365,8 @@ class WaveSevenFindRegionsTests(ProposalTestCase):
         def outline(*args, **kwargs):
             calls.append(1)
             if len(calls) == _LATE_TIMEOUT_CALL:
-                raise DashedAnalysisTimeout("late")
+                msg = "late"
+                raise DashedAnalysisTimeout(msg)
             return real(*args, **kwargs)
 
         with mock.patch.object(module, "_dashed_outline", outline):
@@ -5804,7 +5808,8 @@ class WaveSevenLeakAndWordingTests(ProposalTestCase):
         def outline(*args, **kwargs):
             calls.append(1)
             if len(calls) == _LATE_TIMEOUT_CALL:
-                raise DashedAnalysisTimeout("late")
+                msg = "late"
+                raise DashedAnalysisTimeout(msg)
             return real(*args, **kwargs)
 
         with mock.patch.object(module, "_dashed_outline", outline):
@@ -5958,7 +5963,8 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
 
         def late_with_closures(segments, snap, gap, *args, **kwargs):
             if kwargs.get("closures"):
-                raise RegionSearchTimeout("late")
+                msg = "late"
+                raise RegionSearchTimeout(msg)
             return real(segments, snap, gap, *args, **kwargs)
 
         with mock.patch.object(

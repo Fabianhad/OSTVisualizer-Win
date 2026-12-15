@@ -28746,7 +28746,8 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
         log = []
 
         def request(_bid_ref, _completion):
-            raise RuntimeError("boom")
+            msg = "boom"
+            raise RuntimeError(msg)
 
         coordinator = self._coordinator(log, previous=self.PREV, request=request)
         with self.assertLogs(_SP3A5F_MODULE, level="ERROR") as captured:

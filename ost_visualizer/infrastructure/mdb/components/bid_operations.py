@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import uuid
 from dataclasses import dataclass
 
@@ -477,7 +477,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 next_bid_no = normalize_next_bid_number(
                     settings_row[0] if settings_row is not None else None
                 )
-                now = datetime.datetime.now()
+                now = dt.datetime.now()
                 new_guid = "{" + str(uuid.uuid4()).upper() + "}"
                 new_bid_uid_int = self._next_uid_preserving_references(
                     cursor, schema, "Bids"
@@ -704,7 +704,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     cursor, schema, "Bids"
                 )
                 new_guid = "{" + str(uuid.uuid4()).upper() + "}"
-                now = datetime.datetime.now().replace(second=0, microsecond=0)
+                now = dt.datetime.now().replace(second=0, microsecond=0)
                 notes_raw = updates.get("notes", "") or ""
                 notes_val = encode_text_blob(notes_raw)
                 self._execute_insert_values(

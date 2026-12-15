@@ -1579,7 +1579,8 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "propagates"),
             recording.cursor(),
         ):
-            raise ValueError("propagates")
+            msg = "propagates"
+            raise ValueError(msg)
         replay = _QueryReplayConnection([("SELECT 1", (), (("V",),), ((1,),))])
         cursor = replay.cursor()
         self.assertEqual(cursor.description, ())
@@ -1589,7 +1590,8 @@ class RemoteChangeReaderReplayContractTests(unittest.TestCase):
         self.assertEqual(cursor.description, (("V",),))
         self.assertIs(cursor.__exit__(None, None, None), False)
         with self.assertRaisesRegex(ValueError, "propagates"), replay.cursor():
-            raise ValueError("propagates")
+            msg = "propagates"
+            raise ValueError(msg)
 
 
 class RemoteChangeReaderLastSurvivorTests(unittest.TestCase):

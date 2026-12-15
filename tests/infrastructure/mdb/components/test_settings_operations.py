@@ -4581,7 +4581,8 @@ class _PyodbcTranslatingCursor(_SqliteCursorWrapper):
         try:
             return super().execute(query, *params)
         except sqlite3.Error as exc:
-            raise pyodbc.Error("23000", str(exc)) from exc
+            msg = "23000"
+            raise pyodbc.Error(msg, str(exc)) from exc
 
 
 class _PyodbcTranslatingConnection(_SqliteConnectionWrapper):
@@ -6458,7 +6459,8 @@ class _RecordingOps(RealContractOps):
 class _FailingSelectCursor(_PyodbcTranslatingCursor):
     def execute(self, query, *params):
         if query.lstrip().upper().startswith("SELECT") and "[BidConditions]" in query:
-            raise pyodbc.Error("HY000", "usage lookup failed")
+            msg = "HY000"
+            raise pyodbc.Error(msg, "usage lookup failed")
         return super().execute(query, *params)
 
 

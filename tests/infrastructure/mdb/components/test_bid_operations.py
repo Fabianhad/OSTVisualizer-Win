@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import logging
 import sqlite3
 import subprocess
@@ -3316,7 +3316,7 @@ class CreateBidWriteContractTests(unittest.TestCase):
         self.assertEqual(row[22], first_page)
         self.assertEqual(row[23], encode_text_blob("memo"))
         self.assertRegex(row[24], r"^\{[0-9A-F-]{36}\}$")
-        stamp = datetime.datetime.fromisoformat(row[25])
+        stamp = dt.datetime.fromisoformat(row[25])
         self.assertEqual((stamp.second, stamp.microsecond), (0, 0))
         self.assertEqual(_rows(conn, "SELECT NextBidNo FROM Settings"), [(5,)])
         self.assertEqual(
@@ -4393,7 +4393,8 @@ class _PyodbcBlobCursor(_BlobTypedCursor):
         try:
             return super().execute(query, *params)
         except sqlite3.Error as exc:
-            raise pyodbc.Error("23000", str(exc)) from exc
+            msg = "23000"
+            raise pyodbc.Error(msg, str(exc)) from exc
 
 
 class _PyodbcBlobConnection(_SqliteConnectionWrapper):

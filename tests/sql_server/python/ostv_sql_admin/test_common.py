@@ -878,7 +878,8 @@ class SqlAdminConnectTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "boom"),
             common.connect(_secret(), autocommit=False, app="Custom App"),
         ):
-            raise ValueError("boom")
+            msg = "boom"
+            raise ValueError(msg)
         connection.close.assert_called_once_with()
         self.assertEqual(self.connect_mock.call_args.kwargs["autocommit"], False)
         self.assertIn("APP={Custom App};", self.connect_mock.call_args.args[0])

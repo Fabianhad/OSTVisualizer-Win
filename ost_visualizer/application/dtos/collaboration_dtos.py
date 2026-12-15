@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import hashlib
 import json
 import uuid
@@ -363,7 +363,7 @@ class EditLeaseResult:
 
 
 def _ost_text_value(value: Any) -> str:
-    if isinstance(value, datetime.date):
+    if isinstance(value, dt.date):
         return format_ost_datetime(value)
     if isinstance(value, Decimal):
         return format_ost_decimal(value)
@@ -375,7 +375,7 @@ def _canonical_mutation_value(value: Any) -> Any:
         return value
     if isinstance(value, bytes):
         return {"bytes": value.hex()}
-    if isinstance(value, (datetime.date, Decimal)):
+    if isinstance(value, (dt.date, Decimal)):
         return _ost_text_value(value)
     if isinstance(value, Enum):
         return value.value

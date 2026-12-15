@@ -76,6 +76,33 @@ class FBXMeshWriterTests(unittest.TestCase):
         self.assertEqual(mesh.faces, [(0, 1, 2)])
         self.assertEqual(second_mesh.faces, [(0, 1, 2)])
 
+    def test_a_material_name_outside_the_windows_code_page_is_written_as_utf8(self):
+        colors = Mock()
+        colors.hex_to_rgb.return_value = (1.0, 0.0, 0.0)
+        writer = FBXMeshWriter(colors)
+        mesh = MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], metadata={"type": "Area"}
+        )
+        name = "Slab_\u2265_6in"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mesh.fbx"
+            writer.write_fbx_file(
+                str(path),
+                [
+                    {
+                        "mesh_data": mesh,
+                        "material_key": "c",
+                        "material_name": name,
+                        "original_name": name,
+                    }
+                ],
+                {"c": (name, name, "#ff0000")},
+                "solid",
+            )
+            text = path.read_bytes().decode("utf-8")
+        self.assertIn(f'Material: 100000, "Material::{name}"', text)
+        self.assertIn(f'Model: 100002, "Model::Area_{name}_0"', text)
+
     def test_degenerate_normals_are_finite_zero_values(self):
         stream = io.StringIO()
         FBXMeshWriter(Mock())._write_normals(stream, [(0, 0, 0)] * 3, [(0, 1, 2)])

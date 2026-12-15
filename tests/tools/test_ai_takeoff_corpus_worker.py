@@ -126,10 +126,12 @@ class WorkerHelperTests(unittest.TestCase):
     def test_timed_calls_report_error_codes_without_their_messages(self):
 
         def refuse():
-            raise AiTakeoffRequestError("invalid_argument", "SECRET drawing text")
+            msg = "invalid_argument"
+            raise AiTakeoffRequestError(msg, "SECRET drawing text")
 
         def crash():
-            raise ZeroDivisionError("SECRET")
+            msg = "SECRET"
+            raise ZeroDivisionError(msg)
 
         for call, status in (
             (refuse, "invalid_argument"),
@@ -1246,7 +1248,8 @@ class WorkerSupportTests(unittest.TestCase):
             def get_bid_data(self, db, bid_uid):
                 events.append((db, bid_uid))
                 if self.fail:
-                    raise RuntimeError("unreadable")
+                    msg = "unreadable"
+                    raise RuntimeError(msg)
                 return (None, None, None, {"p": record})
 
             fail = False

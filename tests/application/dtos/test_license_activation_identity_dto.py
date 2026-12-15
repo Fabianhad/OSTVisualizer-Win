@@ -212,4 +212,5 @@ class LicenseActivationIdentityStrictnessTests(unittest.TestCase):
             "no identity available",
         )
         with self.assertRaises(RuntimeError):
-            raise LicenseActivationIdentityError("x")
+            msg = "x"
+            raise LicenseActivationIdentityError(msg)

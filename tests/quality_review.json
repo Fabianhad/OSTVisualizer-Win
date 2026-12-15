@@ -2799,6 +2799,13 @@
       "proof": "test_a_people_sentence_in_an_error_a_factory_returns_is_caught in tests/tools/test_check_ui_texts.py failed before the fix, passes now",
       "fix": "_lower_sink_arguments also reads the exception built in a return statement",
       "round": "2026-12-15 ignored-rule enforcement"
+    },
+    {
+      "file": "ost_visualizer/presentation/visualization/exporters/obj_exporter.py, ost_visualizer/presentation/visualization/exporters/adapters/fbx_writer.py",
+      "defect": "OBJ, MTL and FBX files were opened in text mode without an encoding, so on Windows a condition name with a character outside cp1252 (for example a greater-than-or-equal sign) made the export raise UnicodeEncodeError",
+      "proof": "test_a_condition_name_outside_the_windows_code_page_is_written_as_utf8 (test_obj_exporter) and test_a_material_name_outside_the_windows_code_page_is_written_as_utf8 (test_fbx_writer) failed with UnicodeEncodeError, pass now",
+      "fix": "the three files are opened with encoding='utf-8'",
+      "round": "2026-12-15 second ruff round (EM, FLY, ICN, LOG, SLOT; PLW1514 sites)"
     }
   ],
   "removed_tests": [
@@ -17719,6 +17726,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: FLY002: the two distinct page uid strings are still built by joining a module tuple, so they stay distinct objects."
       ]
     },
     "tests/domain/services/test_elevation.py": {
@@ -17963,6 +17973,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/dtos/test_collaboration_dtos.py": {
@@ -18114,6 +18127,10 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: UP042 StrEnum; a foreign StrEnum member is now rejected as a mutation type; PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt.",
+        "2026-12-15 second ruff round: SLOT000: the str subclass declares __slots__."
       ]
     },
     "tests/application/dtos/test_collaboration_resource_catalog.py": {
@@ -18290,7 +18307,8 @@
         "2026-12-14 lint rule enforcement: TRY family: logging fakes accept exc_info, raises restructured; no assertion weakened."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: LOG004/LOG014: the fake loggers accept exc_info as the exception itself as well as True; a call without a traceback is still refused."
       ]
     },
     "tests/application/orchestrators/test_visualization_orchestrator.py": {
@@ -18335,7 +18353,8 @@
         "2026-12-14 lint rule enforcement: TRY family: logging fakes accept exc_info, raises restructured; no assertion weakened; PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/orchestrators/test_license_orchestrator.py": {
@@ -18371,7 +18390,8 @@
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/services/test_annotation_view_event_handler.py": {
@@ -18965,7 +18985,8 @@
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/services/test_project_operations_service.py": {
@@ -20059,7 +20080,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY004: type-check raises go through error factories (same type and message, AST-substituted proof).",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/application/use_cases/annotation_view/test_open_annotation_view_use_case.py": {
@@ -20292,7 +20315,8 @@
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/use_cases/project/test_load_bid_use_case.py": {
@@ -21068,7 +21092,8 @@
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement."
+        "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/components/test_bid_data_reader.py": {
@@ -21129,7 +21154,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/infrastructure/mdb/components/test_bid_operations.py": {
@@ -21226,7 +21253,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/infrastructure/mdb/components/test_bulk_write_helpers.py": {
@@ -21426,7 +21455,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/infrastructure/mdb/components/test_layer_operations.py": {
@@ -21491,6 +21521,9 @@
       ],
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/components/test_page_operations.py": {
@@ -21764,7 +21797,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/components/test_settings_reader.py": {
@@ -21796,7 +21830,8 @@
         "2026-12-14 lint rule enforcement: PLW0108 lambdas replaced by the callable itself or a local def with the same parameters; PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement."
+        "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/components/test_takeoff_operations.py": {
@@ -22243,7 +22278,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/test_database_creator.py": {
@@ -22307,7 +22343,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -22351,7 +22389,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -22364,6 +22403,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/test_mdb_writer.py": {
@@ -22431,7 +22473,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/test_raw_bid_integrity.py": {
@@ -22470,7 +22513,8 @@
         "SchemaCompatibilityCompatibilityTests.test_order_by_existing_uses_existing_columns_or_fallback": "Strengthened: composite ORDER BY when both columns exist, subset, and fallback."
       },
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/mdb/test_schema_contract.py": {
@@ -22646,7 +22690,10 @@
         "OstSerializerRelationshipTests.test_scalar_values_use_reference_text_shapes": "Added: NULL, bool before int ordering, int, Decimal trimming, datetime serialization and NUL stripping from bytes (previously no coverage in this module).",
         "OstSerializerRelationshipTests.test_row_serialization_selects_text_encoding_per_table_and_column": "Added: serialize_row uses latin-1 only for Name columns of BidTexts/BidCallOuts and utf-8 otherwise; the same latin-1 bytes in an ordinary table raise.",
         "RawTextEncodingFailureTests.test_unknown_invalid_text_encoding_fails_instead_of_silently_losing_bytes": "Kept and extended to the row path (non-Name column in an annotation table still strict utf-8), so a regression to errors='replace' in either path fails."
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
+      ]
     },
     "tests/infrastructure/persistence/repositories/test_file_project_repository.py": {
       "status": "reviewed; targeted second pass 2026-10-16",
@@ -23055,7 +23102,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/test_app_paths.py": {
@@ -24884,7 +24932,8 @@
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/components/test_area_combo.py": {
@@ -25389,7 +25438,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/sql/test_credential_store.py": {
@@ -25551,7 +25601,8 @@
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/sql/test_errors.py": {
@@ -25723,7 +25774,8 @@
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/sql/test_remote_change_reader.py": {
@@ -25811,7 +25863,8 @@
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/sql/test_schema_definition.py": {
@@ -25922,7 +25975,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/sql/test_schema_lock.py": {
@@ -26520,7 +26574,9 @@
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -27011,7 +27067,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/presentation/coordinators/test_event_coordinator.py": {
@@ -27026,7 +27083,8 @@
         "DialogLifecycleTests.test_event_coordinator_register_many_accepts_dict_and_pairs_in_order": "Added: register_many had no coverage; dict and iterable forms subscribe in order and cleanup unsubscribes the same pairs."
       },
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/coordinators/test_license_ui_coordinator.py": {
@@ -31132,7 +31190,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -31284,7 +31343,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
       ]
     },
     "tests/presentation/dialogs/options/test_dialog.py": {
@@ -35211,7 +35271,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/managers/test_icon_manager.py": {
@@ -35730,7 +35791,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/modes/test_cursor.py": {
@@ -35878,7 +35940,10 @@
           "ModalEditLeaseSessionClosedAcceptanceTests.test_session_closed_while_submitting_releases_the_lease_it_gets_back": "Added (second pass): PRODUCTION FIX. If the session is closed from inside submit() and the mutation then reports not-started or raises, submit_mutation restored the consumed handle onto the closed session and it was never released. Failing before the fix (released == []); now released exactly once.",
           "ModalEditLeaseSessionStaleCompletionTests.test_duplicate_mutation_completion_does_not_reacquire_or_report_again": "Added (F4): mutation A completes and its lease is re-acquired, the dialog starts mutation B, then A's terminal completion is delivered again. Before the fix the duplicate triggered a second lease re-acquisition (owner.requests 2 != 1) and a second report to the dialog; now it is ignored and B still completes with exactly one re-acquisition and one report. Killed by removing the once-guard and by dropping the flag assignment."
         }
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ]
     },
     "tests/presentation/services/test_qt_scene_notifier.py": {
       "status": "reviewed; final fresh pass pending",
@@ -36383,7 +36448,10 @@
           "DeferredDialogSaveControllerTests.test_cancel_during_a_save_still_discards_the_pending_save": "Added (decision D5), positive control for the revision logic: schedule()+cancel() inside the save still discards the pending save (no timer, one save only). Passes before and after the fix; guards against the fix resurrecting a cancelled save.",
           "DeferredDialogSaveControllerTests.test_schedule_during_a_failed_save_keeps_pending_and_the_timer_running": "Added (decision D5), unchanged-behaviour control: a failed save keeps pending and the timer started by schedule() during the save (flush returns False, one save). Passes before and after the fix."
         }
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ]
     },
     "tests/presentation/utils/test_dialog.py": {
       "status": "reviewed; final fresh pass pending",
@@ -36792,10 +36860,14 @@
       "reviewed_tests": {
         "FBXMeshWriterTests.test_file_references_distinct_geometry_model_and_material_ids": "Strengthened: two meshes/two materials, exact ID assignment (100000/100001 materials, 100002..100005 geometry/model), exact Connections block (model->root, geometry->model, material->model per mesh), material colors written, hex_to_rgb called with each color, input faces unmutated.",
         "FBXMeshWriterTests.test_degenerate_normals_are_finite_zero_values": "Added assertNotIn nan and -0.000000 to the existing exact zero-normal check.",
-        "FBXMeshWriterTests.test_normals_follow_written_polygon_winding": "Added: non-degenerate normal check pinned to the written (0,2,1) winding -> (0,0,-1); previously only degenerate normals were covered."
+        "FBXMeshWriterTests.test_normals_follow_written_polygon_winding": "Added: non-degenerate normal check pinned to the written (0,2,1) winding -> (0,0,-1); previously only degenerate normals were covered.",
+        "FBXMeshWriterTests.test_a_material_name_outside_the_windows_code_page_is_written_as_utf8": "ADDED 2026-12-15 (author note): regression test for the UTF-8 export fix; failed with UnicodeEncodeError on the cp1252 locale before it."
       },
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: UTF-8 export: added test_a_material_name_outside_the_windows_code_page_is_written_as_utf8 (failed with UnicodeEncodeError before the fix)."
       ]
     },
     "tests/presentation/visualization/exporters/adapters/test_obj_writer.py": {
@@ -36863,10 +36935,14 @@
         "OBJExporterBooleanRuleTests.test_negative_cuts_the_positive_of_the_same_condition_type": "Added 2026-11-16: guard that a same-type negative still cuts (x -10..0); passed before and after the fix.",
         "OBJExporterBooleanRuleTests.test_fully_consumed_positive_is_dropped": "Added 2026-11-16 (failed before the fix: the consumed box came back whole, x -10..210): only the survivor (x 190..210) is written. Killed in memory by the OBJ writer rebuilding meshes and by _exported_mesh_for_takeoff reading the wrong key.",
         "OBJExporterBooleanRuleTests.test_negative_only_export_fails_without_writing": "Added 2026-11-16 (failed before the fix: export returned True and wrote an empty file): export returns False and the folder stays empty. Killed in memory by removing the no-survivor guard and by making it return True.",
-        "OBJExporterCommentTests.test_line_breaks_in_a_condition_name_are_written_as_spaces": "Added 2026-11-19 (EXP-16, failed before: the name's lines became OBJ statements): CR and LF in the condition name are written as spaces in the OBJ and MTL comment lines, and only the real v/f/Kd lines exist. Killed in memory by keeping CR, keeping LF, dropping them and writing either comment raw."
+        "OBJExporterCommentTests.test_line_breaks_in_a_condition_name_are_written_as_spaces": "Added 2026-11-19 (EXP-16, failed before: the name's lines became OBJ statements): CR and LF in the condition name are written as spaces in the OBJ and MTL comment lines, and only the real v/f/Kd lines exist. Killed in memory by keeping CR, keeping LF, dropping them and writing either comment raw.",
+        "OBJExporterCommentTests.test_a_condition_name_outside_the_windows_code_page_is_written_as_utf8": "ADDED 2026-12-15 (author note): regression test for the UTF-8 export fix; failed with UnicodeEncodeError on the cp1252 locale before it."
       },
       "changes_2026-11-27": [
         "2026-11-27 Windows defects from the iOS parity pass: assertions that pinned the old behaviour now pin the fixed one (outward winding values, the database layer usage rule, the history refusal through the error helper, aligned paste guides); fakes gained is_template and the committed SQL annotation of the detached-window replay test; no assertion removed (renamed tests are listed in removed_tests)."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: UTF-8 export: added test_a_condition_name_outside_the_windows_code_page_is_written_as_utf8 (failed with UnicodeEncodeError before the fix)."
       ]
     },
     "tests/presentation/visualization/exporters/test_osp_exporter.py": {
@@ -37544,7 +37620,10 @@
         "McpProductionHardeningTests.test_component_build_scripts_keep_outputs_independent": "Retained: positive and negative tokens in both component scripts. Mutants killed: Copy-Item appended to build-mcp.ps1; dist_mcp appended to build-visualizer.ps1.",
         "McpProductionHardeningTests.test_obsolete_mcp_dependency_files_are_removed": "Strengthened: positive control that McpServer.py and scripts/build-mcp.ps1 exist so the probed root/scripts directory is the real one. Mutants killed: requirements-mcp.txt and scripts/setup-mcp.ps1 reported existing.",
         "McpProductionHardeningTests.test_no_fastmcp_or_sdk_imports_remain_in_helper_path": "Strengthened: mcp_server file list guarded by the same positive control. Mutants killed: FastMCP in build-mcp.ps1; 'from mcp.server import x' in mcp_server/server.py; glob emptied."
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: FLY002: obsolete file names written as literals instead of joins."
+      ]
     },
     "tests/architecture/test_mcp_read_only.py": {
       "status": "reviewed; final fresh pass pending",
@@ -39131,6 +39210,9 @@
       "changes_2026-12-14": [
         "2026-12-14 uniform ruff configuration: test_optional_and_union_annotations_become_nullable_schemas also checks PEP 604 int | None and None | str (failed first: empty schema) and str | int; typed-fixture expectations include nullable for options, items and unknown.",
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/mcp_server/test_main.py": {
@@ -39393,7 +39475,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/sql_server/python/ostv_sql_admin/test_common.py": {
@@ -39532,7 +39615,8 @@
         "2026-12-14 lint rule enforcement: PLW0108 lambdas replaced by the callable itself or a local def with the same parameters."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged."
+        "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/sql_server/python/ostv_sql_admin/test_host_state.py": {
@@ -41748,7 +41832,8 @@
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/integration/mdb/test_import_acceptance.py": {
@@ -42366,6 +42451,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: E501 long lines split (implicit string concatenation, same values); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: PLW1514: explicit utf-8 encoding for the probe JSON files."
       ]
     },
     "tests/integration/workspace/test_header_persistence.py": {
@@ -43456,7 +43544,10 @@
         "RegisterSingletonTests.test_a_factory_that_returns_none_is_called_again_on_every_get": "Added: documents the current contract that a singleton factory returning None is called again on every get (None is the not-created marker) and is never listed by get_by_interface. No registered production singleton factory can return None, so this is a pinned contract, not a used path.",
         "RegisterSingletonTests.test_falsy_products_are_cached_like_any_other_product": "Added: singleton products that are falsy but not None (0, empty string, empty list, False) are created once and cached. Kills the mutant that tests truthiness instead of None.",
         "ClearTests.test_clear_releases_the_factories": "Added: clear() releases the registered factories (weak reference dies after clear and gc). Kills the mutant that leaves _factories populated, which is otherwise unobservable."
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ]
     },
     "tests/presentation/visualization/utils/test_image_bands.py": {
       "status": "reviewed; final fresh pass pending",
@@ -43707,6 +43798,9 @@
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/services/test_ai_takeoff_read_service.py": {
@@ -43938,7 +44032,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 S105/S106: credential-like literals renamed to generated or clearly named constants; values unchanged.",
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/integration/ai_takeoff/test_m1a_end_to_end.py": {
@@ -44353,7 +44448,8 @@
       "changes_2026-12-15": [
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/application/services/test_ai_takeoff_sidecar_service.py": {
@@ -44485,7 +44581,8 @@
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed."
+        "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/infrastructure/persistence/test_ai_takeoff_audit_log.py": {
@@ -44820,7 +44917,8 @@
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/presentation/services/test_ai_undo_refusal_notice.py": {
@@ -45231,7 +45329,8 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/integration/placement/test_page_switch_tools.py": {
@@ -45384,7 +45483,8 @@
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified)."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+        "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options.",
+        "2026-12-15 second ruff round: FLY002: content stream written as an f-string with the same text."
       ]
     },
     "tests/presentation/utils/test_theme.py": {
@@ -45539,7 +45639,8 @@
       "audit_status": "In Progress",
       "see": "audit_2026-11-05_checkpoint.modules",
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ],
       "reviewed_tests": {}
     },
@@ -45605,7 +45706,10 @@
         "ParseOstDatetimeTests.test_date_round_trips_as_its_midnight_datetime": "ADDED 2026-11-20 (author note; not independently reviewed): see fixture_review",
         "ParseOstDatetimeTests.test_malformed_or_impossible_text_is_none": "ADDED 2026-11-20 (author note; not independently reviewed): see fixture_review",
         "ParseOstDatetimeTests.test_text_parses_back_to_the_same_second_precision_datetime": "ADDED 2026-11-20 (author note; not independently reviewed): see fixture_review"
-      }
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: ICN001: datetime imported as dt; patch targets of the module attribute renamed to dt."
+      ]
     },
     "tests/presentation/components/test_section_cut_controls.py": {
       "reviewed_tests": {
@@ -45806,6 +45910,9 @@
       },
       "changes_2026-11-26": [
         "2026-11-26: added to the ledger (changed in the 2026-11-25 text centralization: imports of the moved text constants)."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/tools/test_check_text_wording.py": {
@@ -46639,6 +46746,9 @@
     "tests/presentation/visualization/renderers/threejs/test_tower_crane_scene.py": {
       "changes_2026-12-14": [
         "2026-12-14 skip cleanup: the ad hoc skip conditions now use the named decorators and reason constants of tests/helpers/skips.py, decided before the test body runs; no assertion changed."
+      ],
+      "changes_2026-12-15": [
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
       ]
     },
     "tests/tools/test_check_stray_folders.py": {
@@ -46647,7 +46757,9 @@
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
       ],
       "changes_2026-12-15": [
-        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+        "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
+        "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined.",
+        "2026-12-15 second ruff round: PLW1514: explicit utf-8 encoding when the fixture file is written."
       ],
       "reviewed_tests": {}
     },
@@ -48036,6 +48148,28 @@
       ],
       "modules_without_previous_entry": [
         "tests/presentation/visualization/assets/test_tower_crane_models.py"
+      ]
+    },
+    "round_2026-12-15_second_ruff_round": {
+      "date": "2026-12-15",
+      "scope": "EM, FLY, ICN, LOG and SLOT enabled (126 + 6 + 17 + 2 + 1 findings fixed); the 10 PLW1514 sites fixed by hand (rule not enabled: it needs lint preview, which widens S311/S314 to their helper modules); OBJ/MTL/FBX export writes UTF-8.",
+      "full_suite": {
+        "tests_run": 20524,
+        "skips": 51,
+        "result": "OK",
+        "duration_s": 1117,
+        "command": "python -B -X faulthandler -m unittest discover -s tests -t . (QT_QPA_PLATFORM=offscreen, TEMP/TMP in the session scratch folder)"
+      },
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall to scratch, git diff --check (cr-at-eol), stray folders, architecture tests all pass",
+      "proofs": "EM101: AST comparison with each new msg local inlined, 126 raises in 50 files, 0 differing; no rewritten function read an outer msg",
+      "real_data": "database, settings and app.log hashes identical before and after the full suite",
+      "modules_noted": 60,
+      "helpers_changed": [
+        "tests/application/services/write_permission_support.py",
+        "tests/helpers/mdb/operations.py",
+        "tests/helpers/sql/strict_sql_fakes.py",
+        "tests/presentation/components/plan_view/visible_frame_support.py",
+        "tests/presentation/visualization/exporters/boolean_rule_support.py"
       ]
     }
   },

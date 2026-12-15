@@ -715,7 +715,8 @@ class _FailingOpenFatal(_FailingOpen, _FatalReadErrors):
 
 class _FailingCursor(_SqliteCursorWrapper):
     def execute(self, query, *params):
-        raise pyodbc.Error("HY000", "driver failure")
+        msg = "HY000"
+        raise pyodbc.Error(msg, "driver failure")
 
 
 class _FailingConnection(_SqliteConnectionWrapper):

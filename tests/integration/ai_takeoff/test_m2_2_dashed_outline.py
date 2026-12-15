@@ -173,7 +173,7 @@ class TransformedMatOutlineTests(unittest.TestCase):
             (
                 "scaled_half",
                 "",
-                "\n".join(["q 0.5 0 0 0.5 0 396 cm", content, "Q", ""]),
+                f"q 0.5 0 0 0.5 0 396 cm\n{content}\nQ\n",
                 (612, 792),
                 0.25,
             ),

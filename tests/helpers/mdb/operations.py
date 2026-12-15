@@ -343,8 +343,9 @@ class _RecordingCursor:
             raise _forced_chunk_failure()
         if self.ops.fail_once_hy001 and not self.ops.failed_hy001:
             self.ops.failed_hy001 = True
+            msg = "HY001"
             raise pyodbc.OperationalError(
-                "HY001",
+                msg,
                 "[HY001] [Microsoft][ODBC Microsoft Access Driver] "
                 "System resource exceeded.",
             )

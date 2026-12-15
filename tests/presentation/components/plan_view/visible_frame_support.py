@@ -202,15 +202,10 @@ def _write_colored_corner_pdf(path: Path) -> None:
         "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
     ]
     stream = (
-        "\n".join(
-            [
-                "1 0 0 rg 0 80 20 20 re f",
-                "0 1 0 rg 180 80 20 20 re f",
-                "0 0 1 rg 0 0 20 20 re f",
-                "1 1 0 rg 180 0 20 20 re f",
-            ]
-        )
-        + "\n"
+        "1 0 0 rg 0 80 20 20 re f\n"
+        "0 1 0 rg 180 80 20 20 re f\n"
+        "0 0 1 rg 0 0 20 20 re f\n"
+        "1 1 0 rg 180 0 20 20 re f\n"
     )
     objects.append(
         "3 0 obj\n"

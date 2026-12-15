@@ -1,6 +1,6 @@
 import asyncio
 import contextlib
-import datetime
+import datetime as dt
 import hashlib
 import importlib
 import json
@@ -1620,7 +1620,8 @@ class WriterSqlCleanupTests(unittest.TestCase):
         class _RescaleCursor:
             @staticmethod
             def execute(_sql, *_params):
-                raise pyodbc.Error("42000", "page rescale failure")
+                msg = "42000"
+                raise pyodbc.Error(msg, "page rescale failure")
 
         registry = DatabaseDescriptorRegistry()
         descriptor = DatabaseDescriptor.for_sql_server(
@@ -1849,7 +1850,8 @@ class WriterSqlCleanupTests(unittest.TestCase):
 
         def fail_commit():
             manager.lease.commits += 1
-            raise pyodbc.Error("08S01", "connection lost during commit")
+            msg = "08S01"
+            raise pyodbc.Error(msg, "connection lost during commit")
 
         manager.lease.commit = fail_commit
         result = writer.execute(
@@ -3547,8 +3549,9 @@ class WriterStrictImportTests(unittest.TestCase):
         def reject_second_insert(call):
             index = next(rows)
             if index == _REJECTED_INSERT_INDEX:
+                msg = "23000"
                 raise sql_server_error(
-                    "23000", "The INSERT statement conflicted with the FOREIGN KEY", 547
+                    msg, "The INSERT statement conflicted with the FOREIGN KEY", 547
                 )
             return Reply.rows((100,))
 
@@ -4779,7 +4782,7 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         ]
         self.assertTrue(bound)
         self.assertFalse(
-            [p for p in bound if isinstance(p, (datetime.date, datetime.time))],
+            [p for p in bound if isinstance(p, (dt.date, dt.time))],
             "lease expiry and session liveness must use SYSUTCDATETIME() on the server",
         )
 
@@ -5655,7 +5658,8 @@ class WriterConstructionTests(unittest.TestCase):
                 def operation(recorder, *, fail=fail, resource=resource):
                     recorder.record(resource, ChangeOperation.UPDATE)
                     if fail:
-                        raise RuntimeError("boom")
+                        msg = "boom"
+                        raise RuntimeError(msg)
                     return True
 
                 request = _DatabaseMutationRequest(
@@ -6908,7 +6912,8 @@ class WriterSessionAndTrustTests(unittest.TestCase):
         writer, descriptor, server = _strict_writer()
 
         def lost(_call):
-            raise sql_server_error("08S01", "Communication link failure")
+            msg = "08S01"
+            raise sql_server_error(msg, "Communication link failure")
 
         server.rules.insert(0, (lambda sql: "ostv_permission_snapshot" in sql, lost))
         executed = []
@@ -7449,9 +7454,8 @@ class WriterStrictBatchProtocolTests(unittest.TestCase):
 
     def test_an_incomplete_deletion_raised_by_the_server_rolls_everything_back(self):
         def incomplete(_call):
-            raise sql_server_error(
-                "42000", "The takeoff deletion was incomplete.", 51000
-            )
+            msg = "42000"
+            raise sql_server_error(msg, "The takeoff deletion was incomplete.", 51000)
 
         server = self._server()
         server.rules.insert(

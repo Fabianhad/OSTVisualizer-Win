@@ -483,7 +483,8 @@ class NavigationLoadServiceBoundaryTests(_NavigationFixture):
         self.addCleanup(service.cleanup)
 
         def fail():
-            raise OSError("down")
+            msg = "down"
+            raise OSError(msg)
 
         with self.assertLogs(logger, level="WARNING"):
             service.submit(self.descriptor.database_id, "bid", fail, lambda _r: None)

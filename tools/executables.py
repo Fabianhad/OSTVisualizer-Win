@@ -25,7 +25,8 @@ def _system_directory() -> Path:
 def git_executable() -> str:
     path = shutil.which("git")
     if path is None:
-        raise _program_not_found("git")
+        msg = "git"
+        raise _program_not_found(msg)
     return path
 
 

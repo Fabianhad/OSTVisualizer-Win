@@ -1,3 +1,4 @@
+import functools
 import logging
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -26,6 +27,14 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyProjectInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+
+
+@functools.cache
+def _discarding_write_service_logger() -> logging.Logger:
+    logger = logging.getLogger(__name__ + ".write_service")
+    logger.addHandler(logging.NullHandler())
+    logger.propagate = False
+    return logger
 
 
 def build_project_write_service(**arguments) -> ProjectWriteService:
@@ -222,8 +231,7 @@ def _write_service(
     insert_takeoffs=None,
     mutation_executor=None,
 ):
-    logger = logging.Logger(__name__ + ".write_service")
-    logger.addHandler(logging.NullHandler())
+    logger = _discarding_write_service_logger()
     forbidden = _ForbiddenUseCase()
     delete_bids = _UseCase(True)
     duplicate_bid = _UseCase("new-bid")

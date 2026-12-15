@@ -333,7 +333,8 @@ class MdbWriterTransactionTests(unittest.TestCase):
             self.assertRaisesRegex(KeyError, "boom"),
             writer._connection("a.mdb"),
         ):
-            raise KeyError("boom")
+            msg = "boom"
+            raise KeyError(msg)
         self.assertEqual(events.count("rollback"), 1)
         self.assertNotIn("commit", events)
         self.assertNotIn(("reads", "a.mdb"), events)
@@ -371,7 +372,8 @@ class MdbWriterTransactionTests(unittest.TestCase):
             self.assertRaises(pyodbc.Error) as raised,
             writer._connection("a.mdb"),
         ):
-            raise ValueError("original")
+            msg = "original"
+            raise ValueError(msg)
         self.assertIs(raised.exception, rollback_error)
         self.assertIsInstance(raised.exception.__cause__, ValueError)
         self.assertEqual(
@@ -804,7 +806,8 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
         ):
             self.insert(connection, 2, "lost")
             self.insert(connection, 3, "lost too")
-            raise ValueError("mid-batch")
+            msg = "mid-batch"
+            raise ValueError(msg)
         self.assertEqual(self.rows(database), [(1, "kept")])
         self.assertNotIn(("reads", "x.mdb"), manager.events)
         self.assertNotIn("commit", manager.events)
@@ -1074,7 +1077,8 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             self.assertRaises(pyodbc.Error) as raised,
             writer._connection("x.mdb"),
         ):
-            raise ValueError("original")
+            msg = "original"
+            raise ValueError(msg)
         self.assertIs(raised.exception, failure)
         self.assertIsInstance(raised.exception.__cause__, ValueError)
         self.assertEqual(
@@ -1090,7 +1094,8 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
             self.assertRaisesRegex(RuntimeError, "rollback broke") as raised,
             writer._connection("x.mdb"),
         ):
-            raise ValueError("original")
+            msg = "original"
+            raise ValueError(msg)
         self.assertIsInstance(raised.exception.__context__, ValueError)
         self.assertEqual(writer._access_transaction_depth.get(), 0)
         self.assertIsNone(writer._access_transaction_error.get())
@@ -1509,7 +1514,8 @@ class MdbWriterConstructionTests(unittest.TestCase):
             self.assertRaises(RuntimeError) as raised,
             writer._connection("a.mdb"),
         ):
-            raise ValueError("original")
+            msg = "original"
+            raise ValueError(msg)
         self.assertIs(raised.exception, rollback_error)
         self.assertIsNone(raised.exception.__cause__)
         self.assertFalse(hasattr(raised.exception, "__notes__"))

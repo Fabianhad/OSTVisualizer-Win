@@ -43,6 +43,10 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Fixed
 
+- **3D export with special characters.** Exporting to OBJ or FBX no longer
+  fails when a condition name contains a character outside the Windows code
+  page, such as a greater-than-or-equal sign. The OBJ, MTL and FBX files are
+  now written as UTF-8, so accented letters in names are also stored as UTF-8.
 - **Passwords stay out of the log.** When creating a SQL Server database fails
   unexpectedly, the log no longer contains the passwords typed in the dialog.
   A task that fails behind a progress window is now written to the log once

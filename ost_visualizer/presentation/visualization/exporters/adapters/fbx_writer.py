@@ -40,7 +40,7 @@ class FBXMeshWriter:
                     "mesh_type": mesh_data.metadata.get("type", ""),
                 }
             )
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             self._write_header(
                 f, display_mode, len(geometry_models), len(materials_info)
             )

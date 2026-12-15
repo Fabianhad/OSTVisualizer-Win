@@ -1,6 +1,6 @@
 """Application write orchestration; deterministic ports, no live database or Qt UI."""
 
-import datetime
+import datetime as dt
 import inspect
 import json
 import logging
@@ -3491,7 +3491,7 @@ class QueuedProjectSnapshotTests(unittest.TestCase):
 
     def test_new_bid_date_is_queued_as_ost_text_and_written_as_datetime(self):
         service, provider = MdbSqlBehaviorParityTests._queued_project_service()
-        bid_date = datetime.datetime(2026, 11, 20, 8, 0, 0)
+        bid_date = dt.datetime(2026, 11, 20, 8, 0, 0)
         updates = {"job_name": "New", "bid_date": bid_date, "pages": []}
         service.queue_bid_create("database", "project-1", updates, lambda _r: None)
         request, _result = self._run_request(provider)
@@ -3501,11 +3501,11 @@ class QueuedProjectSnapshotTests(unittest.TestCase):
         )
         written = service._create_bid.calls[0][2]["bid_date"]
         self.assertEqual(written, bid_date)
-        self.assertIsInstance(written, datetime.datetime)
+        self.assertIsInstance(written, dt.datetime)
 
     def test_cover_sheet_bid_date_is_queued_as_ost_text_and_written_as_datetime(self):
         service, provider = MdbSqlBehaviorParityTests._queued_project_service()
-        bid_date = datetime.datetime(2026, 11, 20, 8, 30, 0)
+        bid_date = dt.datetime(2026, 11, 20, 8, 30, 0)
         updates = {"job_name": "Captured", "bid_date": bid_date, "pages": []}
         service.queue_cover_sheet_save("database", "7", updates, lambda _r: None)
         request, _result = self._run_request(provider)
@@ -3523,7 +3523,7 @@ class QueuedProjectSnapshotTests(unittest.TestCase):
             ],
         )
         self.assertIsInstance(
-            service._save_cover_sheet.calls[0][2]["bid_date"], datetime.datetime
+            service._save_cover_sheet.calls[0][2]["bid_date"], dt.datetime
         )
 
     def test_condition_creation_snapshots_spec_and_foreign_keys(self):
@@ -21432,7 +21432,8 @@ class ConditionFolderDeleteStoredUseTests(unittest.TestCase):
         harness.data.conditions = {"11": Condition(uid="11", folder_uid="F1")}
 
         def unreadable(_db, _bid):
-            raise OSError("locked")
+            msg = "locked"
+            raise OSError(msg)
 
         harness.service._condition_family_reader = unreadable
         with self.assertLogs("test.project_write_harness", "WARNING"):

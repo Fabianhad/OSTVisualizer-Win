@@ -343,8 +343,9 @@ class StrictRawCursor:
         if markers != len(params):
             raise _sql_contains_parameter_markers_but_parameters(markers, len(params))
         if len(params) > MAX_PARAMETERS:
+            msg = "07002"
             raise sql_server_error(
-                "07002",
+                msg,
                 "The incoming request has too many parameters. The server "
                 f"supports a maximum of {MAX_PARAMETERS} parameters. Reduce the "
                 "number of parameters and resend the request.",
@@ -515,8 +516,9 @@ class StrictRawConnection:
     def raise_if_busy(self, executing: StrictRawCursor) -> None:
         for other in self.cursors:
             if other is not executing and other.has_unfetched_rows:
+                msg = "HY000"
                 raise sql_server_error(
-                    "HY000", "Connection is busy with results for another command", 0
+                    msg, "Connection is busy with results for another command", 0
                 )
 
     def check_protocol(self, sql: str) -> None:
@@ -526,8 +528,9 @@ class StrictRawConnection:
             r"\b(ALTER|CREATE)\s+DATABASE\b", without_literals, re.IGNORECASE
         )
         if database_ddl and (not self.autocommit or self.explicit_transaction):
+            msg = "25000"
             raise sql_server_error(
-                "25000",
+                msg,
                 f"{database_ddl.group(1).upper()} DATABASE statement not allowed "
                 "within multi-statement transaction.",
                 226,
@@ -539,8 +542,9 @@ class StrictRawConnection:
         ):
             raise _sp_getapplock_with_lockowner_n_transaction()
         if self.snapshot_violation and not re.match(r"(SET|BEGIN)\b", stripped):
+            msg = "42000"
             raise sql_server_error(
-                "42000",
+                msg,
                 "Transaction failed because the statement was run under snapshot "
                 "isolation but the transaction did not start in snapshot isolation. "
                 "You cannot change the isolation level of the transaction to "
@@ -553,8 +557,9 @@ class StrictRawConnection:
             and not self.server.snapshot_enabled
             and not re.match(r"(SET|BEGIN)\b", stripped)
         ):
+            msg = "42000"
             raise sql_server_error(
-                "42000",
+                msg,
                 "Snapshot isolation transaction failed accessing database "
                 "because snapshot isolation is not allowed in this database.",
                 3952,
@@ -763,8 +768,9 @@ class StrictSqlServer:
             return
         minimum = int(self.change_tracking_minimum())
         if int(value) < minimum:
+            msg = "42000"
             raise sql_server_error(
-                "42000",
+                msg,
                 "Change tracking information for table is not available. The "
                 f"minimum valid version is {minimum}, last synchronized version "
                 f"is {int(value)}. Reinitialize the dataset.",
@@ -908,8 +914,9 @@ class StrictCursorProxy:
         if markers != len(params):
             raise _sql_contains_parameter_markers_but_parameters(markers, len(params))
         if len(params) > MAX_PARAMETERS:
+            msg = "07002"
             raise sql_server_error(
-                "07002", "The incoming request has too many parameters.", 8003
+                msg, "The incoming request has too many parameters.", 8003
             )
         problem = catalog_error(sql, self._lease.catalog)
         if problem is not None:
@@ -922,8 +929,9 @@ class StrictCursorProxy:
             )
             and not self._lease.autocommit
         ):
+            msg = "25000"
             raise sql_server_error(
-                "25000", "DATABASE statement not allowed within a transaction.", 226
+                msg, "DATABASE statement not allowed within a transaction.", 226
             )
         if (
             re.search(r"@LockOwner\s*=\s*N'Transaction'", sql, re.IGNORECASE)

@@ -121,9 +121,8 @@ class FakeReadService:
         self._record("get_quantities", bid_uid=bid_uid, group_by=group_by)
         self.received["get_quantities"] = {"bid_uid": bid_uid, "group_by": group_by}
         if group_by == "level":
-            raise AiTakeoffRequestError(
-                "invalid_argument", "group_by must be condition or page"
-            )
+            msg = "invalid_argument"
+            raise AiTakeoffRequestError(msg, "group_by must be condition or page")
         return ok_result({"rows": []})
 
     def list_levels(self, bid_uid=None):
@@ -139,7 +138,8 @@ class FakeReadService:
     def page_snapshot(self, page_uid):
         self._record("page_snapshot", page_uid=page_uid)
         if page_uid == "missing":
-            raise AiTakeoffRequestError("not_found", "Unknown page_uid")
+            msg = "not_found"
+            raise AiTakeoffRequestError(msg, "Unknown page_uid")
         if page_uid == "raster":
             return PageSnapshot(page_uid, "C:/scan.tif", 0, 0.0, 0.0, None, False)
         return PageSnapshot(page_uid, "C:/p.pdf", 0, 200.0, 100.0, 0.5, True)
@@ -1283,7 +1283,8 @@ class BridgeRequestEdgeTests(BridgeTestCase):
 
     def test_worker_request_errors_keep_their_code(self):
         def missing(snapshot, bbox_pts=None, cursor=None, limit=None, kinds=None):
-            raise AiTakeoffRequestError("not_found", "No such segment page")
+            msg = "not_found"
+            raise AiTakeoffRequestError(msg, "No such segment page")
 
         self.service.list_segments = missing
         response = self.call("list_segments", {"page_uid": "p1"})
@@ -2766,7 +2767,8 @@ class BridgeCleanupInterruptTests(BridgeTestCase):
     ):
         class Failing:
             def disconnect(self, *args):
-                raise ValueError("first")
+                msg = "first"
+                raise ValueError(msg)
 
         raised = KeyboardInterrupt()
         bridge = self.faulty_bridge(

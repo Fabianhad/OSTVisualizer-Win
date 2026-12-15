@@ -140,7 +140,8 @@ class ConnectionManagerSqlCleanupTests(unittest.TestCase):
             manager.connection(request) as lease,
         ):
             lease.cursor()
-            raise ValueError("boom")
+            msg = "boom"
+            raise ValueError(msg)
         self.assertEqual(raw_connection.close_count, 1)
         self.assertEqual(raw_connection.raw_cursor.close_count, 1)
 
@@ -149,7 +150,8 @@ class ConnectionManagerSqlCleanupTests(unittest.TestCase):
 
         def failing_close():
             raw_connection.raw_cursor.close_count += 1
-            raise pyodbc.Error("HY000", "cursor close failed")
+            msg = "HY000"
+            raise pyodbc.Error(msg, "cursor close failed")
 
         raw_connection.raw_cursor.close = failing_close
         lease = SqlConnectionLease(raw_connection, 30)

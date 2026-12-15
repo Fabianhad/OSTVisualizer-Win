@@ -1,5 +1,5 @@
 import dataclasses
-import datetime
+import datetime as dt
 import enum
 import hashlib
 import json
@@ -1140,7 +1140,7 @@ class OutcomeContractTests(unittest.TestCase):
     def test_database_request_stores_the_canonical_plain_string_mutation_type(self):
         # A str subclass carrying a canonical value is normalized to a plain str.
         class _Text(str):
-            pass
+            __slots__ = ()
 
         kwargs = {
             "database_id": "database",
@@ -2112,7 +2112,7 @@ class CanonicalSetSeparatorOrderingTests(unittest.TestCase):
 class NonJsonNativePayloadValueTests(unittest.TestCase):
     """Dates and decimals use the OST text form that every reader parses back."""
 
-    BID_DATE = datetime.datetime(2026, 11, 20, 8, 30, 0)
+    BID_DATE = dt.datetime(2026, 11, 20, 8, 30, 0)
 
     def test_cover_sheet_values_round_trip_through_the_readers_other_clients_use(self):
 
@@ -2156,7 +2156,7 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
     def test_every_payload_encoder_and_the_request_hash_share_one_text_form(self):
         values = {
             "at": self.BID_DATE,
-            "day": datetime.date(2026, 3, 4),
+            "day": dt.date(2026, 3, 4),
             "amount": Decimal("1.2500"),
             "whole": Decimal("12.0"),
         }
@@ -2207,6 +2207,6 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
                     TypeError,
                     "^Unsupported collaboration mutation payload value: time$",
                 ):
-                    attempt(datetime.time(8, 30))
+                    attempt(dt.time(8, 30))
                 with self.assertRaisesRegex(ValueError, "^Non-finite decimal"):
                     attempt(Decimal("NaN"))

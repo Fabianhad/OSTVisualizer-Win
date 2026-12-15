@@ -398,7 +398,8 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
                     self._snapshot_reads += 1
                     if self._snapshot_reads == 1:
                         return (0,)
-                    raise pyodbc.Error("08S01", "verification connection failed")
+                    msg = "08S01"
+                    raise pyodbc.Error(msg, "verification connection failed")
                 return super().fetchone()
 
         manager = _cleanup_support__CreationManager()
@@ -1352,8 +1353,9 @@ class DatabaseCreatorStrictServerTests(unittest.TestCase):
         server = _StrictCreationServer()
 
         def fail(_call):
+            msg = "42000"
             raise sql_server_error(
-                "42000", "CREATE TABLE permission denied in database", 262
+                msg, "CREATE TABLE permission denied in database", 262
             )
 
         server.rules.insert(0, (lambda sql: sql.startswith("CREATE TABLE [dbo]"), fail))

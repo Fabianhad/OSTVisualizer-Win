@@ -1556,7 +1556,8 @@ class DeadlineCadenceTests(unittest.TestCase):
         def expire_in_the_near_split_pass(_deadline):
             if sys._getframe(1).f_code.co_name == "_split_at_near_split_points":
                 calls.append(True)
-                raise RegionSearchTimeout("expired")
+                msg = "expired"
+                raise RegionSearchTimeout(msg)
 
         with (
             mock.patch.object(planar, "check_deadline", expire_in_the_near_split_pass),

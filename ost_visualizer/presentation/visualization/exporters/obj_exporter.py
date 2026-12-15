@@ -37,7 +37,7 @@ class OBJExporter(BaseExporter):
         )
 
     def _write_mtl_file(self, mtl_path: str, materials_info: dict, display_mode: str):
-        with open(mtl_path, "w") as mtl:
+        with open(mtl_path, "w", encoding="utf-8") as mtl:
             mtl.write("# Created by OST Visualizer\n")
             mtl.write(f"# Display Mode: {display_mode}\n")
             mtl.write(f"# Materials: {len(materials_info)}\n\n")
@@ -65,7 +65,7 @@ class OBJExporter(BaseExporter):
         bid_conditions: dict,
         mtl_filename: str,
     ):
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write("# Created by OST Visualizer\n")
             f.write(f"mtllib {mtl_filename}\n\n")
             self.obj_writer.reset_index()

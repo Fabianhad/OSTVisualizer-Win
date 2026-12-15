@@ -163,7 +163,8 @@ class DialogLifecycleTests(unittest.TestCase):
                 super().unsubscribe(event_type, callback)
                 if event_type is AppEvents.FILE_OPENED and self.fail_next:
                     self.fail_next = False
-                    raise RuntimeError("flaky")
+                    msg = "flaky"
+                    raise RuntimeError(msg)
 
         event_bus = FlakyEventBus()
         coordinator = EventCoordinator(event_bus)

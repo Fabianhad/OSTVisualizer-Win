@@ -160,7 +160,8 @@ class BidSwitchLastPageTests(unittest.TestCase):
             def fail_once(cursor, bid_uid, columns):
                 if columns == ("BidPageSelectedUID",) and not failures:
                     failures.append(bid_uid)
-                    raise pyodbc.Error("HY000", "transient lock error")
+                    msg = "HY000"
+                    raise pyodbc.Error(msg, "transient lock error")
                 return real(cursor, bid_uid, columns)
 
             with mock.patch.object(

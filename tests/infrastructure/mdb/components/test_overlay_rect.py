@@ -326,7 +326,8 @@ class OverlayConversionAndShowTypeTests(unittest.TestCase):
     def test_an_unexpected_error_from_float_conversion_propagates_unchanged(self):
         class _Unconvertible:
             def __float__(self):
-                raise RuntimeError("boom")
+                msg = "boom"
+                raise RuntimeError(msg)
 
         with self.assertRaisesRegex(RuntimeError, "^boom$"):
             serialize_overlay_rect_storage((0, 0, _Unconvertible(), 1))

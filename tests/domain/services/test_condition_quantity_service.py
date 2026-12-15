@@ -22,6 +22,8 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_SQUARE_INCHES,
 )
 
+_PAGE_UID_PIECES = ("pa", "ge")
+
 
 class ConditionQuantityServiceConditionBehaviorTests(unittest.TestCase):
     def test_round_quantity_rounds_linear_and_area_results_without_mutating_geometry(
@@ -1052,7 +1054,7 @@ class PageUidComparisonTests(unittest.TestCase):
         return compute_page_quantities({"c": self.condition()}, [parent, hole])["c"][0]
 
     def test_equal_but_distinct_page_uid_objects_are_the_same_page(self):
-        first, second = "".join(["pa", "ge"]), "".join(["pa", "ge"])
+        first, second = "".join(_PAGE_UID_PIECES), "".join(_PAGE_UID_PIECES)
         self.assertIsNot(first, second)
         self.assertEqual(self.net(first, second), 96.0)
 

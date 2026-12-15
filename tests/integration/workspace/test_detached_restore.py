@@ -93,7 +93,7 @@ def run_monitor_probe():
                     delete(window)
     finally:
         test.doCleanups()
-    Path("saved.json").write_text(json.dumps(snapshots))
+    Path("saved.json").write_text(json.dumps(snapshots), encoding="utf-8")
 
 
 def run_changed_screens_probe():
@@ -106,7 +106,7 @@ def run_changed_screens_probe():
     test.app = app
     classes = {"AnnotationViewWindow": AnnotationViewWindow, "ViewWindow": ViewWindow}
     try:
-        for snapshot in json.loads(Path("saved.json").read_text()):
+        for snapshot in json.loads(Path("saved.json").read_text(encoding="utf-8")):
             saved = DetachedWindowState.from_dict(snapshot["state"])
             window = test.window(classes[snapshot["window"]])
             test.prepare(window, saved)
@@ -410,7 +410,9 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                             },
                         ],
                     }
-                    Path(directory, "screens.json").write_text(json.dumps(config))
+                    Path(directory, "screens.json").write_text(
+                        json.dumps(config), encoding="utf-8"
+                    )
                     environment = dict(os.environ, PYTHONPATH=root)
                     result = subprocess.run(
                         [
@@ -445,7 +447,9 @@ class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
                             changed["screens"][1].update(
                                 x=-2560 if second_x > 0 else 1920, y=100
                             )
-                        Path(directory, "screens.json").write_text(json.dumps(changed))
+                        Path(directory, "screens.json").write_text(
+                            json.dumps(changed), encoding="utf-8"
+                        )
                         result = subprocess.run(
                             [
                                 sys.executable,

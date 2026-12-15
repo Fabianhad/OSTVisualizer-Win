@@ -21643,7 +21643,8 @@ class TakeoffPlanViewViewStateAndLoadCycleTests(_TakeoffPlanViewOverlayRefreshFi
         QApplication.processEvents()
 
         def explode():
-            raise RuntimeError("boom")
+            msg = "boom"
+            raise RuntimeError(msg)
 
         view._apply_loading_view_contract = explode
         with self.assertRaises(RuntimeError):

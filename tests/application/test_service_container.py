@@ -138,7 +138,8 @@ class RegisterSingletonTests(unittest.TestCase):
         def flaky():
             attempts.append(1)
             if len(attempts) == 1:
-                raise RuntimeError("boom")
+                msg = "boom"
+                raise RuntimeError(msg)
             return Unrelated()
 
         container.register_singleton("service", flaky)

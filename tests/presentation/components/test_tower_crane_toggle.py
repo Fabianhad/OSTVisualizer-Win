@@ -233,7 +233,8 @@ class OpenGLViewerTowerCraneTests(unittest.TestCase):
 
         def layout(spec):
             if spec.model == "liebherr":
-                raise KeyError("trolley_rope")
+                msg = "trolley_rope"
+                raise KeyError(msg)
             return real(spec)
 
         with (

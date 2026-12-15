@@ -202,7 +202,8 @@ class JsonAiTakeoffSidecarSaveTests(unittest.TestCase):
 
         def failing_replace(source, _target):
             temporaries.append(Path(source).name)
-            raise OSError("disk")
+            msg = "disk"
+            raise OSError(msg)
 
         with (
             patch("os.replace", side_effect=failing_replace),

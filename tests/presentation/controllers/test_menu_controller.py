@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import inspect
 import os
 import unittest
@@ -4300,7 +4300,7 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 during_exec(controller, dialog)
             return result
 
-        fixed_now = datetime.datetime(2026, 3, 4, 15, 6, 59)
+        fixed_now = dt.datetime(2026, 3, 4, 15, 6, 59)
         with (
             mock.patch(
                 "ost_visualizer.presentation.controllers.menu_controller."
@@ -4313,7 +4313,7 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 side_effect=execute,
             ),
             mock.patch(
-                "ost_visualizer.presentation.controllers.menu_controller.datetime",
+                "ost_visualizer.presentation.controllers.menu_controller.dt",
                 SimpleNamespace(datetime=SimpleNamespace(now=lambda: fixed_now)),
             ),
             mock.patch(

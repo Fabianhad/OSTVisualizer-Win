@@ -3949,7 +3949,8 @@ class DeferredPersistenceManagerTimerAndFlushContractTests(
         self.assertIsNone(logs.records[0].exc_info)
 
         def explode():
-            raise RuntimeError("boom")
+            msg = "boom"
+            raise RuntimeError(msg)
 
         manager.schedule(
             "critical_data", ("critical_data", "a.mdb", "e"), "raises", explode

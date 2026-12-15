@@ -114,18 +114,23 @@ class _FakeCursor:
     def execute(self, sql: str):
         if sql == "RAISE_QUERY_ERROR":
             self._connection.unhealthy = True
-            raise pyodbc.OperationalError("08S01", "connection failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "connection failed")
         if sql == "RAISE_CONNECTION_CLASS_ERROR":
-            raise pyodbc.OperationalError("08S01", "communication link failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "communication link failed")
         if sql == "RAISE_SCHEMA_ERROR":
-            raise pyodbc.ProgrammingError("42S02", "table does not exist")
+            msg = "42S02"
+            raise pyodbc.ProgrammingError(msg, "table does not exist")
         if sql == "RAISE_TRANSIENT_STATEMENT_ERROR":
-            raise pyodbc.OperationalError("HY000", "statement temporarily failed")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "statement temporarily failed")
         if sql == "RAISE_DEAD_CONNECTION_STATEMENT_ERROR":
             # A non-connection-class SQLSTATE although the handle is gone: only
             # the health probe can tell.
             self._connection.unhealthy = True
-            raise pyodbc.OperationalError("HY000", "statement failed")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "statement failed")
         if sql == "INSERT_PENDING":
             self._connection.pending_rows.append("pending")
         if sql == "SELECT_VISIBLE_ROWS":
@@ -143,7 +148,8 @@ class _FakeCursor:
             return
         if self._connection.fail_next_cursor_close:
             self._connection.fail_next_cursor_close = False
-            raise pyodbc.OperationalError("HY000", "cursor close failed")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "cursor close failed")
         self._force_close()
 
     def _force_close(self) -> None:
@@ -187,10 +193,12 @@ class _FakeConnection:
 
     def cursor(self):
         if self.closed or self.unhealthy:
-            raise pyodbc.OperationalError("08S01", "connection is closed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "connection is closed")
         if self.fail_cursor_open_once:
             self.fail_cursor_open_once = False
-            raise pyodbc.OperationalError("HY000", "cursor could not be opened")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "cursor could not be opened")
         if (
             self.max_active_cursors is not None
             and self.counts.active_cursors >= self.max_active_cursors
@@ -208,7 +216,8 @@ class _FakeConnection:
         if self.fail_rollback_once:
             self.fail_rollback_once = False
             self.unhealthy = True
-            raise pyodbc.OperationalError("08S01", "rollback failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "rollback failed")
         if self.rollback_error is not None:
             error, self.rollback_error = self.rollback_error, None
             raise error
@@ -241,8 +250,9 @@ class _FakeConnect:
             self.max_opens is not None
             and self.counts.connections_opened >= self.max_opens
         ):
+            msg = "08004"
             raise pyodbc.OperationalError(
-                "08004",
+                msg,
                 "[Microsoft][ODBC Microsoft Access Driver] "
                 "Too many client tasks. (-1036) (SQLDriverConnect)",
             )
@@ -459,7 +469,8 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             def fail_close_once():
                 close_attempts.append(True)
                 if len(close_attempts) == 1:
-                    raise pyodbc.OperationalError("HY000", "connection close failed")
+                    msg = "HY000"
+                    raise pyodbc.OperationalError(msg, "connection close failed")
                 original_close()
 
             first_connection.close = fail_close_once
@@ -488,7 +499,8 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             def fail_close_once():
                 close_attempts.append(True)
                 if len(close_attempts) == 1:
-                    raise pyodbc.OperationalError("HY000", "connection close failed")
+                    msg = "HY000"
+                    raise pyodbc.OperationalError(msg, "connection close failed")
                 original_close()
 
             first_connection.close = fail_close_once
@@ -988,7 +1000,8 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
 
             def failing_close(connection=connections[key], close=original_close):
                 if connection.fail_close:
-                    raise pyodbc.OperationalError("HY000", "close failed")
+                    msg = "HY000"
+                    raise pyodbc.OperationalError(msg, "close failed")
                 close()
 
             connections[key].close = failing_close
@@ -1773,7 +1786,8 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         def close():
             attempts.append(True)
             if len(attempts) == 1:
-                raise pyodbc.OperationalError("HY000", "connection close failed")
+                msg = "HY000"
+                raise pyodbc.OperationalError(msg, "connection close failed")
             original_close()
 
         connection.close = close
@@ -2095,7 +2109,8 @@ class MdbConnectionManagerNestedLeaseEvictionTests(unittest.TestCase):
         def close():
             attempts.append(True)
             if fail_first and len(attempts) == 1:
-                raise pyodbc.OperationalError("HY000", "connection close failed")
+                msg = "HY000"
+                raise pyodbc.OperationalError(msg, "connection close failed")
             original_close()
 
         connection.close = close
@@ -2522,7 +2537,8 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                         self.assertRaisesRegex(ValueError, "plain"),
                         open_lease(),
                     ):
-                        raise ValueError("plain")
+                        msg = "plain"
+                        raise ValueError(msg)
                     self.assertEqual(manager._unhealthy_connection_ids, set())
                     self.assertEqual(manager._deferred_eviction_ids, set())
                     with open_lease() as again:
@@ -2549,7 +2565,8 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
             ):
                 manager.close_database("nested-unowned.mdb")
                 self.assertTrue(shared.closed)
-                raise pyodbc.OperationalError("08S01", "communication link failed")
+                msg = "08S01"
+                raise pyodbc.OperationalError(msg, "communication link failed")
             self.assertEqual(manager._unhealthy_connection_ids, set())
             self.assertEqual(manager._deferred_eviction_ids, set())
             self.assertEqual(manager._read_conns, {})
@@ -2852,7 +2869,8 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
                     if replaced:
                         with manager.connection("unowned-outer.mdb") as nested:
                             replacement = nested._conn
-                    raise pyodbc.OperationalError("08S01", "communication link")
+                    msg = "08S01"
+                    raise pyodbc.OperationalError(msg, "communication link")
                 self.assertEqual(manager._unhealthy_connection_ids, set())
                 self.assertEqual(manager._deferred_eviction_ids, set())
                 self.assertEqual(manager._active_leases, {})
@@ -2921,7 +2939,8 @@ class MdbConnectionManagerConnectContractTests(unittest.TestCase):
         def close():
             state["attempts"] += 1
             if state["fail"]:
-                raise pyodbc.OperationalError("HY000", "close failed")
+                msg = "HY000"
+                raise pyodbc.OperationalError(msg, "close failed")
             original()
 
         connection.close = close
@@ -3509,8 +3528,9 @@ class _AuditedConnect(_FakeConnect):
             self.max_opens is not None
             and self.counts.connections_opened >= self.max_opens
         ):
+            msg = "08004"
             raise pyodbc.OperationalError(
-                "08004", "Too many client tasks. (-1036) (SQLDriverConnect)"
+                msg, "Too many client tasks. (-1036) (SQLDriverConnect)"
             )
         return _AuditedConnection(
             self.manager, self.counts, connection_string, autocommit
@@ -3966,7 +3986,8 @@ class MdbConnectionManagerPoolOwnershipTests(unittest.TestCase):
                 with manager.connection("nested-replaced.mdb") as third:
                     replacement = third._conn
                 self.assertIsNot(replacement, condemned)
-                raise pyodbc.OperationalError("08S01", "communication link failed")
+                msg = "08S01"
+                raise pyodbc.OperationalError(msg, "communication link failed")
             self.assertNotIn(id(condemned), manager._unhealthy_connection_ids)
             self.assertNotIn(id(condemned), manager._deferred_eviction_ids)
         self.assertFalse(replacement.closed)

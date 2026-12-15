@@ -90,13 +90,17 @@ class _FakeCursor:
     def execute(self, sql: str):
         if sql == "RAISE_QUERY_ERROR":
             self._connection.unhealthy = True
-            raise pyodbc.OperationalError("08S01", "connection failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "connection failed")
         if sql == "RAISE_CONNECTION_CLASS_ERROR":
-            raise pyodbc.OperationalError("08S01", "communication link failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "communication link failed")
         if sql == "RAISE_SCHEMA_ERROR":
-            raise pyodbc.ProgrammingError("42S02", "table does not exist")
+            msg = "42S02"
+            raise pyodbc.ProgrammingError(msg, "table does not exist")
         if sql == "RAISE_TRANSIENT_STATEMENT_ERROR":
-            raise pyodbc.OperationalError("HY000", "statement temporarily failed")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "statement temporarily failed")
         if sql == "INSERT_PENDING":
             self._connection.pending_rows.append("pending")
         if sql == "SELECT_VISIBLE_ROWS":
@@ -114,7 +118,8 @@ class _FakeCursor:
             return
         if self._connection.fail_next_cursor_close:
             self._connection.fail_next_cursor_close = False
-            raise pyodbc.OperationalError("HY000", "cursor close failed")
+            msg = "HY000"
+            raise pyodbc.OperationalError(msg, "cursor close failed")
         self._force_close()
 
     def _force_close(self) -> None:
@@ -152,7 +157,8 @@ class _FakeConnection:
 
     def cursor(self):
         if self.closed or self.unhealthy:
-            raise pyodbc.OperationalError("08S01", "connection is closed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "connection is closed")
         if (
             self.max_active_cursors is not None
             and self.counts.active_cursors >= self.max_active_cursors
@@ -170,7 +176,8 @@ class _FakeConnection:
         if self.fail_rollback_once:
             self.fail_rollback_once = False
             self.unhealthy = True
-            raise pyodbc.OperationalError("08S01", "rollback failed")
+            msg = "08S01"
+            raise pyodbc.OperationalError(msg, "rollback failed")
         self.pending_rows.clear()
 
     def close(self) -> None:
@@ -200,8 +207,9 @@ class _FakeConnect:
             self.max_opens is not None
             and self.counts.connections_opened >= self.max_opens
         ):
+            msg = "08004"
             raise pyodbc.OperationalError(
-                "08004",
+                msg,
                 "[Microsoft][ODBC Microsoft Access Driver] "
                 "Too many client tasks. (-1036) (SQLDriverConnect)",
             )

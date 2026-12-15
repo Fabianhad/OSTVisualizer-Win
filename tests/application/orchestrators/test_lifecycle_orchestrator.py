@@ -171,7 +171,7 @@ class LifecycleShutdownDetailTests(unittest.TestCase):
             self.messages.append(message % args)
 
         def error(self, message, *args, exc_info=False):
-            if exc_info is not True:
+            if exc_info is not True and not isinstance(exc_info, BaseException):
                 raise _logged_without_its_traceback()
             self.messages.append(message % args)
 
@@ -276,7 +276,7 @@ class LifecycleInterruptPropagationTests(unittest.TestCase):
             self.messages.append(message % args)
 
         def error(self, message, *args, exc_info=False):
-            if exc_info is not True:
+            if exc_info is not True and not isinstance(exc_info, BaseException):
                 raise _logged_without_its_traceback()
             self.messages.append(message % args)
 
@@ -347,7 +347,7 @@ class LifecycleInterruptPolicyTests(unittest.TestCase):
             self.messages.append(message % args)
 
         def error(self, message, *args, exc_info=False):
-            if exc_info is not True:
+            if exc_info is not True and not isinstance(exc_info, BaseException):
                 raise _logged_without_its_traceback()
             self.messages.append(message % args)
 

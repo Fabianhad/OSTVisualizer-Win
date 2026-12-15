@@ -142,7 +142,8 @@ def refuse() -> dict:
 
 
 def explode() -> dict:
-    raise RuntimeError("kaboom")
+    msg = "kaboom"
+    raise RuntimeError(msg)
 
 
 def type_error_inside() -> dict:

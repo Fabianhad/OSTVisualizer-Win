@@ -275,7 +275,8 @@ class SqlAdminHelperTests(unittest.TestCase):
 
         def fake_read(path):
             if path.name == "client.json":
-                raise RuntimeError("unreadable")
+                msg = "unreadable"
+                raise RuntimeError(msg)
             return _secret(password=passwords[path.stem])
 
         with (

@@ -1399,8 +1399,9 @@ class StoreStrictSessionTests(unittest.TestCase):
         fixture = _StrictStoreFixture()
 
         def duplicate(_call):
+            msg = "23000"
             raise sql_server_error(
-                "23000", "Violation of PRIMARY KEY constraint 'PK_ostv_Sessions'", 2627
+                msg, "Violation of PRIMARY KEY constraint 'PK_ostv_Sessions'", 2627
             )
 
         fixture.server.rules.insert(
@@ -1489,7 +1490,8 @@ class StoreStrictSessionTests(unittest.TestCase):
         fixture = _StrictStoreFixture()
 
         def fail(_call):
-            raise sql_server_error("08S01", "Communication link failure")
+            msg = "08S01"
+            raise sql_server_error(msg, "Communication link failure")
 
         fixture.server.on("DELETE FROM [ostv].[Locks] WHERE [OwnerSessionId]=?", fail)
         with self.assertRaises(SqlInfrastructureError):
@@ -2317,7 +2319,8 @@ class StoreStrictSweepSurvivorTests(unittest.TestCase):
         fixture = self._full_fixture()
 
         def fail(_call):
-            raise sql_server_error("08S01", "Communication link failure")
+            msg = "08S01"
+            raise sql_server_error(msg, "Communication link failure")
 
         fixture.server.rules.insert(
             0,

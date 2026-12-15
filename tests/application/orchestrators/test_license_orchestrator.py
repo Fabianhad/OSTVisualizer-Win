@@ -1311,10 +1311,12 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
     ):
         class Failing(FakeScheduler):
             def stop(self):
-                raise RuntimeError("stop")
+                msg = "stop"
+                raise RuntimeError(msg)
 
             def clear_task(self):
-                raise ValueError("clear")
+                msg = "clear"
+                raise ValueError(msg)
 
         orchestrator, *_ = self.build()
         orchestrator._scheduler = Failing()

@@ -149,3 +149,31 @@ class OBJExporterCommentTests(unittest.TestCase):
             [line for line in mtl_lines if line.startswith("Kd ")],
             ["Kd 1.000000 0.000000 0.000000"],
         )
+
+    def test_a_condition_name_outside_the_windows_code_page_is_written_as_utf8(self):
+        colors = Mock()
+        colors.hex_to_rgb.return_value = (1, 0, 0)
+        exporter = OBJExporter(Mock(), colors, Mock())
+        self.addCleanup(exporter.cleanup)
+        condition = Condition("c")
+        positive = Takeoff("p", "c")
+        name = "Slab \u2265 6in"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.obj"
+            exporter.processed_mesh_cache["p"] = MeshData(
+                [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+            )
+            exporter._write_output(
+                str(path),
+                {"c": [(positive, condition)]},
+                {"c": (name, name, "#ff0000")},
+                {"c": condition},
+                "solid",
+            )
+            obj_lines = path.read_bytes().decode("utf-8").splitlines()
+            mtl_lines = (
+                path.with_suffix(".mtl").read_bytes().decode("utf-8").splitlines()
+            )
+        self.assertIn(f"# {name}", obj_lines)
+        self.assertIn(f"usemtl {name}", obj_lines)
+        self.assertIn(f"newmtl {name}", mtl_lines)

@@ -1638,7 +1638,8 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
 
             class Service(_startup_import_FakeImportService):
                 def import_ost(self, *args, **kwargs):
-                    raise RuntimeError("corrupt")
+                    msg = "corrupt"
+                    raise RuntimeError(msg)
 
             use_case = import_args_use_case.ImportProjectFilesFromArgsUseCase(
                 Service(),

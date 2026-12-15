@@ -72,7 +72,8 @@ class _RecordingCursor(_dimension_support__FakeCursor):
     def execute(self, query, *params):
         self._executions.append((" ".join(query.split()), params))
         if self._failing_table is not None and self._failing_table in query:
-            raise pyodbc.Error("42S02", f"[42S02] no such table {self._failing_table}")
+            msg = "42S02"
+            raise pyodbc.Error(msg, f"[42S02] no such table {self._failing_table}")
         super().execute(query, *params)
 
 

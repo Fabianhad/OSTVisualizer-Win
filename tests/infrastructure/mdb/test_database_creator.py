@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import json
 import logging
 import os
@@ -753,7 +753,8 @@ class DatabaseCreatorSequenceTests(unittest.TestCase):
 
         def refuse_removal(path, **options):
             removal_attempts.append((path, options))
-            raise PermissionError("busy")
+            msg = "busy"
+            raise PermissionError(msg)
 
         # The script file is created in tempfile's directory and, because its
         # removal is refused here, would stay behind: keep it inside this test's
@@ -1685,7 +1686,8 @@ class DatabaseCreatorInterruptTests(unittest.TestCase):
 
                 def progress(_description, *, db_path=db_path, failure=failure):
                     db_path.write_bytes(b"created by someone else")
-                    raise failure("stop")
+                    msg = "stop"
+                    raise failure(msg)
 
                 creator = self.StubBlankCreator(
                     logging.getLogger("creator.interrupt.other")
@@ -2019,12 +2021,12 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db_path = Path(folder) / "seeded.mdb"
-            started = datetime.datetime.now()
+            started = dt.datetime.now()
             if not database_creator.DatabaseCreator().create_database(
                 db_path, "Seed Check"
             ):
                 raise _database_was_not_created()
-            finished = datetime.datetime.now()
+            finished = dt.datetime.now()
             connection = pyodbc.connect(
                 f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={db_path};",
                 autocommit=True,
@@ -2068,9 +2070,9 @@ class DatabaseCreatorRealAccessSeedTests(unittest.TestCase):
                 (settings,) = rows("SELECT * FROM [Settings]")
                 created = settings.pop("Created")
                 if not (
-                    started - datetime.timedelta(seconds=2)
+                    started - dt.timedelta(seconds=2)
                     <= created
-                    <= finished + datetime.timedelta(seconds=2)
+                    <= finished + dt.timedelta(seconds=2)
                 ):
                     raise _created_not(created, started, finished)
                 expected_settings = {

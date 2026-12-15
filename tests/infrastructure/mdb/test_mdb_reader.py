@@ -91,7 +91,8 @@ class MdbReaderSqlCleanupTests(unittest.TestCase):
             @staticmethod
             def execute(sql, *_params):
                 attempted_tables.append(sql.split("FROM", 1)[1].split()[0])
-                raise pyodbc.Error("42S02", "optional Access table is missing")
+                msg = "42S02"
+                raise pyodbc.Error(msg, "optional Access table is missing")
 
         class _Connection:
             @staticmethod

@@ -69,7 +69,8 @@ class ReaderSqlCleanupTests(unittest.TestCase):
             def execute(self, _sql, *_params):
                 self.executes += 1
                 if self.executes == self.fail_on:
-                    raise pyodbc.Error("08S01", "snapshot hydration failed")
+                    msg = "08S01"
+                    raise pyodbc.Error(msg, "snapshot hydration failed")
                 return self
 
             @staticmethod
@@ -372,7 +373,8 @@ class ReaderSqlCleanupTests(unittest.TestCase):
 
             @staticmethod
             def rollback():
-                raise pyodbc.Error("08S01", "rollback failed")
+                msg = "08S01"
+                raise pyodbc.Error(msg, "rollback failed")
 
         class _Connections:
             @contextlib.contextmanager

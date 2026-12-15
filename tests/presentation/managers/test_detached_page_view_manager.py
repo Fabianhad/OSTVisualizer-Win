@@ -1459,7 +1459,8 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager, _calls = self._manager_for_initial_state_tests()
 
         def fail_create_window(*_args, **_options):
-            raise RuntimeError("boom")
+            msg = "boom"
+            raise RuntimeError(msg)
 
         working_create_window = manager._create_window
         manager._create_window = fail_create_window
@@ -6202,10 +6203,12 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
     ):
         class FailingAccess:
             def unsubscribe_access_state_changed(self, _callback):
-                raise RuntimeError("first")
+                msg = "first"
+                raise RuntimeError(msg)
 
             def clear_plan_surface_interaction(self, _surface_id):
-                raise RuntimeError("second")
+                msg = "second"
+                raise RuntimeError(msg)
 
         manager = self._new_manager(
             logger=logging.getLogger("test.detached_release"),

@@ -126,14 +126,16 @@ def export_html(takeoffs, output_path):
 def obj_x_span(path):
     xs = [
         float(line.split()[1])
-        for line in Path(path).read_text().splitlines()
+        for line in Path(path).read_text(encoding="utf-8").splitlines()
         if line.startswith("v ")
     ]
     return (min(xs), max(xs))
 
 
 def dxf_x_span(path):
-    lines = [line.strip() for line in Path(path).read_text().splitlines()]
+    lines = [
+        line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines()
+    ]
     xs = []
     in_line = False
     for code, value in zip(lines[0::2], lines[1::2], strict=False):
