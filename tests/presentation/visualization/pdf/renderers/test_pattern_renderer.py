@@ -858,3 +858,28 @@ class PatternRendererSlantedEdgeTests(unittest.TestCase):
             if abs(s[0][1] - 50) < _COORDINATE_EPSILON
         ]
         self.assertSegments(sorted(oriented), row)
+
+    def test_oriented_hatch_fills_a_shape_smaller_than_one_unit(self):
+        unit_square = _rectangle(1, 1)
+        self.assertSegments(
+            _segments(
+                self.items(unit_square, pt.BACKWARD_DIAG, 0.25, orientation_angle=0.0)
+            ),
+            [
+                ((0.646447, 0.0), (1.0, 0.353553)),
+                ((0.292893, 0.0), (1.0, 0.707107)),
+                ((0.0, 0.06066), (0.93934, 1.0)),
+                ((0.0, 0.414214), (0.585786, 1.0)),
+                ((0.0, 0.767767), (0.232233, 1.0)),
+            ],
+        )
+        self.assertSegments(
+            _segments(
+                self.items(unit_square, pt.HORIZONTAL, 0.25, orientation_angle=0.0)
+            ),
+            [
+                ((0.0, 0.25), (1.0, 0.25)),
+                ((0.0, 0.5), (1.0, 0.5)),
+                ((0.0, 0.75), (1.0, 0.75)),
+            ],
+        )

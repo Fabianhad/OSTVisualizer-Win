@@ -192,7 +192,7 @@ class FileStateContainsPathAndSaveTests(unittest.TestCase):
         aggregate.update_entries(
             [
                 FileEntry("C:/projects/a.mdb", is_checked=False),
-                FileEntry("c:/PROJECTS/a.mdb", is_checked=True),
+                FileEntry("C:/projects/./a.mdb", is_checked=True),
                 FileEntry("C:/projects/b.mdb", is_checked=False),
             ]
         )

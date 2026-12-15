@@ -6,13 +6,11 @@ import json
 import unittest
 from dataclasses import replace
 from decimal import Decimal
+from functools import partial
 
 from PySide6.QtCore import QDate
 
-from ost_visualizer.application.dtos import (
-    collaboration_dtos,
-    collaboration_dtos as module,
-)
+from ost_visualizer.application.dtos import collaboration_dtos
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
@@ -1424,6 +1422,37 @@ class DtoShapeContractTests(unittest.TestCase):
             1,
         )
 
+    def test_optional_texts_default_to_empty_and_the_user_message_stays_out_of_repr(
+        self,
+    ):
+        execution = MutationExecutionResult(
+            outcome_status=MutationOutcomeStatus.COMMITTED
+        )
+        self.assertEqual((execution.message, execution.user_message), ("", ""))
+        hidden = MutationExecutionResult(
+            outcome_status=MutationOutcomeStatus.REJECTED, user_message="secret text"
+        )
+        self.assertNotIn("secret text", repr(hidden))
+        self.assertNotIn("user_message", repr(hidden))
+        queued = QueuedMutationResult(
+            database_id="database",
+            runtime_generation=1,
+            operation_id=OPERATION_ID,
+            outcome_status=MutationOutcomeStatus.REJECTED,
+        )
+        self.assertEqual(queued.message, "")
+        self.assertEqual(EditLeaseResult(granted=False).message, "")
+        self.assertEqual(_poll_change().payload, "")
+        record = PendingSqlOperationRecord(
+            database_id="database",
+            operation_id=OPERATION_ID,
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            request_hash="a" * 64,
+            owning_surface="main-plan",
+            resources=(ResourceRef("takeoff", "1", 1),),
+        )
+        self.assertEqual(record.page_uid, "")
+
 
 class IdentityAndHashEdgeTests(unittest.TestCase):
     def test_unknown_resource_types_and_length_boundary_messages(self):
@@ -1449,6 +1478,7 @@ class IdentityAndHashEdgeTests(unittest.TestCase):
             ResourceRef("condition", "42") < ResourceRef("condition", "42")
         )
         self.assertEqual(sorted((eight, one, zero)), [zero, one, eight])
+        self.assertLess(ResourceRef("condition", "42", -1), zero)
 
     def test_non_uuid_session_identities_are_strictly_false(self):
         for left, right in (
@@ -1480,35 +1510,37 @@ class IdentityAndHashEdgeTests(unittest.TestCase):
                 self.assertEqual(built.updates_json, '[["1",{"a":1,"b":"\\u00e9"}]]')
 
     def test_hash_validation_rejects_a_single_bad_character(self):
-        one_bad = "a" * 63 + "g"
         low = ResourceRef("takeoff", "1", 1)
-        with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
-            DatabaseMutationRequest(
-                database_id="database",
-                session_id="session",
-                operation_id=OPERATION_ID,
-                mutation_type="plan_geometry",
-                request_hash=one_bad,
-            )
-        with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
-            PendingSqlOperationRecord(
-                database_id="database",
-                operation_id=OPERATION_ID,
-                mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
-                request_hash=one_bad,
-                owning_surface="main-plan",
-                resources=(low,),
-            )
-        with self.assertRaisesRegex(ValueError, "invalid request hash"):
-            DurableOperationResult(
-                database_id="database",
-                operation_id=OPERATION_ID,
-                found=True,
-                mutation_type="project_write",
-                request_hash=one_bad,
-                result_format_version=1,
-                result_payload="{}",
-            )
+        for bad_character in ("g", "X", "A", " "):
+            one_bad = "a" * 63 + bad_character
+            with self.subTest(bad_character=bad_character):
+                with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
+                    DatabaseMutationRequest(
+                        database_id="database",
+                        session_id="session",
+                        operation_id=OPERATION_ID,
+                        mutation_type="plan_geometry",
+                        request_hash=one_bad,
+                    )
+                with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
+                    PendingSqlOperationRecord(
+                        database_id="database",
+                        operation_id=OPERATION_ID,
+                        mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+                        request_hash=one_bad,
+                        owning_surface="main-plan",
+                        resources=(low,),
+                    )
+                with self.assertRaisesRegex(ValueError, "invalid request hash"):
+                    DurableOperationResult(
+                        database_id="database",
+                        operation_id=OPERATION_ID,
+                        found=True,
+                        mutation_type="project_write",
+                        request_hash=one_bad,
+                        result_format_version=1,
+                        result_payload="{}",
+                    )
 
     def test_pending_record_normalizes_its_own_identity_and_resources(self):
         low = ResourceRef("takeoff", "1", 1)
@@ -1740,17 +1772,17 @@ class CollaborationVocabularyTests(unittest.TestCase):
         }
         for name, values in expected.items():
             with self.subTest(enum=name):
-                enum_class = getattr(module, name)
+                enum_class = getattr(collaboration_dtos, name)
                 self.assertEqual([member.value for member in enum_class], values)
                 for value in values:
                     self.assertIs(enum_class(value), enum_class(value))
                     self.assertEqual(enum_class(value).value, value)
         found = {
             n
-            for n in dir(module)
-            if isinstance(getattr(module, n), type)
-            and issubclass(getattr(module, n), enum.Enum)
-            and getattr(module, n).__module__ == module.__name__
+            for n in dir(collaboration_dtos)
+            if isinstance(getattr(collaboration_dtos, n), type)
+            and issubclass(getattr(collaboration_dtos, n), enum.Enum)
+            and getattr(collaboration_dtos, n).__module__ == collaboration_dtos.__name__
         }
         self.assertEqual(found, set(expected))
 
@@ -1794,26 +1826,30 @@ class CanonicalMutationHashTests(unittest.TestCase):
         )
 
     def test_normalization_of_each_supported_value_kind(self):
-        norm = collaboration_dtos._canonical_mutation_value
-        self.assertEqual(
-            norm({"b": b"\xab", "a": {2, 1}, "c": (1, 2)}),
-            {"a": [1, 2], "b": {"bytes": "ab"}, "c": [1, 2]},
-        )
-        self.assertEqual(
-            norm({"s": {"b", "a"}, "n": {3, 10, 2}}), {"n": [10, 2, 3], "s": ["a", "b"]}
-        )
-        self.assertEqual(norm({(1, 2), (0, 1)}), [[0, 1], [1, 2]])
-        self.assertEqual(norm({5: "x", "a": 1}), {"5": "x", "a": 1})
-        self.assertEqual(norm(MutationOutcomeStatus.COMMITTED), "committed")
-        reference = ResourceRef("page", "7")
-        self.assertEqual(norm(reference), norm(dataclasses.asdict(reference)))
-        self.assertIsInstance(norm(reference), dict)
-        self.assertIs(norm(True), True)
-        self.assertEqual(norm(0), 0)
+        for value, wire in (
+            (
+                {"b": b"\xab", "a": {2, 1}, "c": (1, 2)},
+                '{"a":[1,2],"b":{"bytes":"ab"},"c":[1,2]}',
+            ),
+            ({"s": {"b", "a"}, "n": {3, 10, 2}}, '{"n":[10,2,3],"s":["a","b"]}'),
+            ({(1, 2), (0, 1)}, "[[0,1],[1,2]]"),
+            ({5: "x", "a": 1}, '{"5":"x","a":1}'),
+            (MutationOutcomeStatus.COMMITTED, '"committed"'),
+            (
+                ResourceRef("page", "7"),
+                '{"bid_uid":null,"resource_id":"7","resource_type":"page"}',
+            ),
+            (True, "true"),
+            (0, "0"),
+        ):
+            with self.subTest(wire=wire):
+                self.assertEqual(
+                    canonical_mutation_request_hash(value), self.digest(wire)
+                )
         with self.assertRaisesRegex(
             TypeError, "^Unsupported collaboration mutation payload value: object$"
         ):
-            norm(object())
+            canonical_mutation_request_hash(object())
         with self.assertRaisesRegex(
             TypeError, "Unsupported collaboration mutation payload value: complex"
         ):
@@ -1934,39 +1970,46 @@ class PayloadValidationMessageTests(unittest.TestCase):
         )
 
     def test_page_setting_and_plan_property_payloads_state_their_rules(self):
-        for factory, kind_message, json_message, list_message in (
+        for factory, kind_field, kind, messages in (
             (
                 PageSettingsPayload,
-                "Unsupported page setting mutation",
-                "Page setting updates must be valid JSON",
-                "Page setting updates must be a non-empty list",
+                "setting_kind",
+                "scale",
+                (
+                    "Unsupported page setting mutation",
+                    "Page setting updates must be valid JSON",
+                    "Page setting updates must be a non-empty list",
+                ),
+            ),
+            (
+                PlanPropertyPayload,
+                "property_kind",
+                "takeoff_text",
+                (
+                    "Unsupported plan property mutation",
+                    "Plan property updates must be valid JSON",
+                    "Plan property updates must be a non-empty list",
+                ),
             ),
         ):
-            for text in ("[]", "{}", "1"):
-                self.assertEqual(
-                    self.failure(
-                        lambda text=text, *, factory=factory: factory(
-                            setting_kind="scale", updates_json=text
-                        )
-                    ),
-                    list_message,
-                )
-            self.assertEqual(
-                self.failure(
-                    lambda *, factory=factory: factory(
-                        setting_kind="scale", updates_json="["
+            kind_message, json_message, list_message = messages
+            for chosen_kind, text, message in (
+                (kind, "[]", list_message),
+                (kind, "{}", list_message),
+                (kind, "1", list_message),
+                (kind, "[", json_message),
+                ("not-a-kind", '[{"a":1}]', kind_message),
+            ):
+                with self.subTest(payload=factory.__name__, updates=text):
+                    self.assertEqual(
+                        self.failure(
+                            partial(
+                                factory,
+                                **{kind_field: chosen_kind, "updates_json": text},
+                            )
+                        ),
+                        message,
                     )
-                ),
-                json_message,
-            )
-            self.assertEqual(
-                self.failure(
-                    lambda *, factory=factory: factory(
-                        setting_kind="not-a-kind", updates_json='[{"a":1}]'
-                    )
-                ),
-                kind_message,
-            )
 
     def test_plan_item_paste_payload_states_each_alignment_and_identity_rule(self):
 
@@ -2091,10 +2134,6 @@ class CanonicalSetOrderingTests(unittest.TestCase):
     def test_set_members_are_ordered_by_their_ascii_escaped_json_text(self):
         # "\u00e9" sorts before "z" only because ordering uses the escaped (ASCII) form.
         self.assertEqual(
-            collaboration_dtos._canonical_mutation_value({"z", "\u00e9"}),
-            ["\u00e9", "z"],
-        )
-        self.assertEqual(
             canonical_mutation_request_hash({"z", "\u00e9"}),
             hashlib.sha256(rb'["\u00e9","z"]').hexdigest(),
         )
@@ -2104,8 +2143,8 @@ class CanonicalSetSeparatorOrderingTests(unittest.TestCase):
     def test_set_members_compare_using_compact_json_text(self):
         # "[1,2]" < "[1.5]" because "," sorts before "." in the compact form.
         self.assertEqual(
-            collaboration_dtos._canonical_mutation_value({(1, 2), (1.5,)}),
-            [[1, 2], [1.5]],
+            canonical_mutation_request_hash({(1, 2), (1.5,)}),
+            hashlib.sha256(b"[[1,2],[1.5]]").hexdigest(),
         )
 
 
@@ -2176,9 +2215,6 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
             "page setting": lambda: json.loads(
                 PageSettingsPayload.from_updates("name", [values]).updates_json
             )[0],
-            "request hash": lambda: collaboration_dtos._canonical_mutation_value(
-                values
-            ),
         }
         for name, encode in encoders.items():
             with self.subTest(encoder=name):

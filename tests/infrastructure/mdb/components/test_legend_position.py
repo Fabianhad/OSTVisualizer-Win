@@ -1,8 +1,15 @@
+import math
 import unittest
 import xml.etree.ElementTree as ET
 
+from ost_visualizer.application.dtos.page_write_errors import PageScaleRangeError
 from ost_visualizer.infrastructure.mdb.components.legend_position import (
+    STORED_POSITION_DECIMALS,
+    require_storable_scaled_values,
     rescale_legend_position,
+)
+from ost_visualizer.shared.texts import (
+    PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE,
 )
 from tests.helpers.hostile_xml import hostile_documents
 
@@ -31,6 +38,14 @@ class RescaleLegendPositionInputTests(unittest.TestCase):
         )
         text_input = rescale_legend_position('<Legends Name="café"/>', 1.0)
         self.assertEqual(text_input, b'<Legends Name="caf\xe9" />')
+
+    def test_characters_outside_latin1_are_written_as_character_references(self):
+        self.assertEqual(
+            rescale_legend_position(
+                '<Legends dX="1" Name="\u4e2d"><!-- \u4e2d --></Legends>', 2.0
+            ),
+            b'<Legends dX="2" Name="&#20013;"><!-- &#20013; --></Legends>',
+        )
 
     def test_non_legends_root_is_rejected_before_any_scaling(self):
         for source in (
@@ -196,3 +211,56 @@ class RescaleLegendPositionHostileXmlTests(unittest.TestCase):
                     self.assertRaises(ET.ParseError),
                 ):
                     rescale_legend_position(value, 2.0)
+
+
+class RequireStorableScaledValuesTests(unittest.TestCase):
+    def assert_refused(self, original, scaled, **options):
+        with self.assertRaises(PageScaleRangeError) as caught:
+            require_storable_scaled_values(original, scaled, **options)
+        self.assertEqual(
+            str(caught.exception),
+            PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE,
+        )
+
+    def test_positions_are_stored_with_three_decimals(self):
+        self.assertEqual(STORED_POSITION_DECIMALS, 3)
+
+    def test_values_that_stay_visible_at_three_decimals_are_accepted(self):
+        for original, scaled in (
+            ([1.0, 0.0], [0.0006, 0.0]),
+            ([1.0], [-0.0006]),
+            ([1.0], [0.0005]),
+            ([0.0], [0.0]),
+            ([0.0], [0.0004]),
+            ([5.0, -2.0], [10.0, -4.0]),
+            ([], []),
+        ):
+            with self.subTest(original=original, scaled=scaled):
+                self.assertIsNone(require_storable_scaled_values(original, scaled))
+
+    def test_a_non_zero_value_that_rounds_to_zero_is_refused(self):
+        for original, scaled in (
+            ([1.0], [0.0004]),
+            ([-1.0], [-0.0004]),
+            ([1.0], [0.0]),
+            ([2.0, 1.0], [4.0, 0.0004]),
+        ):
+            with self.subTest(original=original, scaled=scaled):
+                self.assert_refused(original, scaled)
+
+    def test_exact_values_may_round_to_zero_but_must_stay_finite(self):
+        self.assertIsNone(
+            require_storable_scaled_values([1.0, 2.0], [0.0004, 0.0], exact=True)
+        )
+        for scaled in ([math.inf], [-math.inf], [math.nan]):
+            with self.subTest(scaled=scaled):
+                self.assert_refused([1.0], scaled, exact=True)
+
+    def test_a_non_finite_value_is_refused_even_from_zero(self):
+        for original, scaled in (
+            ([0.0], [math.nan]),
+            ([0.0], [math.inf]),
+            ([1.0, 1.0], [2.0, -math.inf]),
+        ):
+            with self.subTest(original=original, scaled=scaled):
+                self.assert_refused(original, scaled)

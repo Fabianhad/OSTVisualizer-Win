@@ -4,6 +4,17 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
+## Wave 12 (2026-12-15): read this first
+
+The ledger section `audit_2026-11-05_checkpoint.wave12_2026-12-15` and `drift_2026-12-15` supersede the counts below.
+
+- **Drift.** Every one of the 115 modules that were Verified on 2026-11-08 changed afterwards (the ruff rounds and feature commits). V12c re-verified the 65 changed only by the four ruff commits (`8d628058`, `4fc0681f`, `6ee4760c`, `1adb24bb`): 61 by diff review, test runs and scoped sweeps; 4 had real gaps (legend_position storage checks, the AI tool option objects, two log tracebacks, a pattern-renderer epsilon), closed by A12c and verified by V12d. The other 50, also touched by feature commits, have the status `Verified, stale` and need a diff re-verification; the list is `drift_2026-12-15.with_feature_commits`.
+- **Audited.** 12 In Progress modules (the A7 domain/DTO/builder modules with pending V7 notes, plus `test_collaboration_dtos`) were re-audited by A12a/A12b and verified by V12a/V12b, with per-test notes in `modules.<path>.second_pass`.
+- **Counts now:** Verified 77, Verified (stale) 50, Awaiting Verification 5, In Progress 12, Blocked 18, Partial 2, merged 3.
+- **StrEnum.** `4fc0681f` moved 26 enums from `(str, Enum)` to `StrEnum`; A12c and V12d found no stored, transmitted or hashed output that changed (HWID, activation identity and machine identity use `.value`).
+- **Harness.** The sweeps used a new in-memory harness (more operators than in 2026-11, so the totals are not comparable); recreate it from the rules in "Running sweeps safely".
+- **Next.** The 50 stale modules (diff re-verification); the 12 remaining In Progress modules (the integration modules, the corpus tools, `plan_view/test_view.py`, the MDB operations); then the list under "Where the next round starts".
+
 ## The rule that governs the numbers
 
 A module counts as second-passed **only** if its status is `Verified`: a verifier agent separate from the auditor re-inspected the diff, re-ran the tests, reproduced the mutation results and re-argued every survivor, and the module has not changed since. `Awaiting Verification`, `In Progress`, `Blocked`, `Partial` and `Verification Failed` are not second-passed. Never let an auditor approve its own work. The percentages below count every method of a Verified module (as the earlier waves did), including first-pass tests the second pass did not touch; per-test notes were not recorded for waves 7 and 8, so the inventory's per-method `second_pass_status` (6,501 reviewed) did not move and the module status is the authority.

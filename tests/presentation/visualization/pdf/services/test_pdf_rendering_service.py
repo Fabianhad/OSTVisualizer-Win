@@ -567,12 +567,16 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
 
     def test_render_exception_becomes_failed_result_and_clears_request(self):
         service = self._service(SolidRenderer(error=RuntimeError("native boom")))
-        with self.assertLogs(_SERVICE_LOGGER, level="ERROR"):
+        with self.assertLogs(_SERVICE_LOGGER, level="ERROR") as captured:
             result = self._run(
                 lambda callback: service.render_page_async(
                     "page.pdf", 0, 1.0, 0, callback
                 )
             )
+        [record] = captured.records
+        self.assertEqual(record.getMessage(), "Render error: native boom")
+        self.assertIs(record.exc_info[0], RuntimeError)
+        self.assertEqual(str(record.exc_info[1]), "native boom")
         self.assertFalse(result.success)
         self.assertIsNone(result.image)
         self.assertEqual(result.error, "native boom")
@@ -707,6 +711,10 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
                 )
             )
         self.assertTrue(any("callback failed" in line for line in captured.output))
+        [record] = captured.records
+        self.assertEqual(record.getMessage(), "Callback error: callback failed")
+        self.assertIs(record.exc_info[0], ValueError)
+        self.assertEqual(str(record.exc_info[1]), "callback failed")
 
     def _bare_request(self, request_type, **overrides):
         values = {

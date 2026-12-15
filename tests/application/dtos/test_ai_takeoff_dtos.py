@@ -215,6 +215,55 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             meta.next_cursor = "c:1"
 
+    def test_tool_option_objects_are_keyword_only_immutable_and_default_to_none(self):
+        cases = (
+            (
+                dtos.RegionSearchOptions,
+                (
+                    "gap_close_in",
+                    "seed_pts",
+                    "max_gap_in",
+                    "min_width",
+                    "exclude_dashed",
+                    "colors",
+                    "min_area_sf",
+                    "symbol_max_pts",
+                    "cursor",
+                    "limit",
+                    "exclude_thin_curves",
+                    "boundary_kinds",
+                ),
+            ),
+            (
+                dtos.ElementOptions,
+                (
+                    "polygon_ost",
+                    "region_id",
+                    "holes_ost",
+                    "thickness_in",
+                    "top_elev_in",
+                    "level_id",
+                    "name",
+                    "summary",
+                    "condition_uid",
+                ),
+            ),
+        )
+        for cls, names in cases:
+            with self.subTest(cls=cls.__name__):
+                self.assertEqual(
+                    tuple(field.name for field in dataclasses.fields(cls)), names
+                )
+                options = cls()
+                for name in names:
+                    self.assertIsNone(getattr(options, name))
+                given = cls(**{names[0]: 5})
+                self.assertEqual(getattr(given, names[0]), 5)
+                with self.assertRaises(dataclasses.FrozenInstanceError):
+                    setattr(options, names[0], 1)
+                with self.assertRaises(TypeError):
+                    cls(1)
+
     def test_module_imports_only_stdlib(self):
         tree = ast.parse(Path(dtos.__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

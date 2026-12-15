@@ -224,6 +224,54 @@ class ServiceBuilderContractsTests(unittest.TestCase):
             ],
         )
 
+    def test_ost_status_without_a_connection_manager_only_publishes_the_change(self):
+        main_thread_callbacks = []
+        monitor_callbacks = []
+        publications = []
+
+        def emit_status(active):
+            for callback in main_thread_callbacks:
+                callback(active)
+
+        def publish(event_type, **payload):
+            publications.append((event_type, payload))
+
+        signaler = SimpleNamespace(
+            ost_changed=SimpleNamespace(connect=main_thread_callbacks.append),
+            emit_status=emit_status,
+        )
+        monitor = SimpleNamespace(set_ost_status_callback=monitor_callbacks.append)
+        provider = FakeInfrastructureProvider()
+        provider.get_transaction_monitor = lambda: monitor
+        event_bus = FakeEventBus()
+        event_bus.publish = publish
+        container = ServiceContainer()
+        for name in ("project_read_service", "project_write_service"):
+            container.register_instance(name, SimpleNamespace())
+        container.register_instance(
+            "reload_database_use_case",
+            SimpleNamespace(execute_after_write=lambda _database_id: None),
+        )
+        ServiceBuilder(
+            container=container,
+            logger=logging.getLogger("test"),
+            infrastructure_provider=provider,
+            scene_notifier=object(),
+            ost_signaler=signaler,
+        ).build(
+            config_model=SimpleNamespace(),
+            project_data_service=SimpleNamespace(),
+            project_operations_service=SimpleNamespace(),
+            event_bus=event_bus,
+            connection_manager=None,
+            license_api_client=object(),
+        )
+        self.assertEqual(monitor_callbacks, [emit_status])
+        monitor_callbacks[0](True)
+        self.assertEqual(
+            publications, [(AppEvents.OST_STATUS_CHANGED, {"active": True})]
+        )
+
 
 class ServiceBuilderRegistrationTests(unittest.TestCase):
     class _Recording(ServiceContainer):
@@ -239,6 +287,8 @@ class ServiceBuilderRegistrationTests(unittest.TestCase):
         def register_singleton(self, name, factory):
             self.singletons.append(name)
             super().register_singleton(name, factory)
+
+    license_client = object()
 
     def build(self, provider):
         container = self._Recording()
@@ -262,7 +312,7 @@ class ServiceBuilderRegistrationTests(unittest.TestCase):
             project_operations_service=SimpleNamespace(),
             event_bus=FakeEventBus(),
             connection_manager=None,
-            license_api_client=object(),
+            license_api_client=self.license_client,
         )
         return container
 
@@ -369,7 +419,7 @@ class ServiceBuilderRegistrationTests(unittest.TestCase):
         container = self.build(FakeInfrastructureProvider())
         service = container.get("update_check_service")
         self.assertEqual(service.logger.name, "service-builder-test.UpdateCheck")
-        self.assertIsNotNone(service.api_client)
+        self.assertIs(service.api_client, self.license_client)
         self.assertEqual(
             container.get("import_service").logger.name,
             "service-builder-test.ImportService",

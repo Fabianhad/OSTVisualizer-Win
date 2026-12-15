@@ -510,10 +510,9 @@ class LicenseAggregateValidationOrderTests(_LicenseClockFixture):
         )
         self.assertEqual({level for level, _ in logger.records}, {"warning"})
 
-    def test_the_machine_hwid_must_be_the_same_canonical_value(self):
-        # (name kept for ledger stability) Despite the name this pins that a CACHED
-        # hwid that is not canonical (lower-case digits or a wrong length) is a
-        # HWID_VERSION_MISMATCH even when the machine reports the very same text.
+    def test_a_non_canonical_cached_hwid_is_a_version_mismatch_even_if_the_machine_reports_it(
+        self,
+    ):
         for stored, machine in (
             ("v1:" + "a" * 64, "v1:" + "a" * 64),
             ("v1:" + "A" * 63, "v1:" + "A" * 63),
@@ -559,6 +558,7 @@ class LicenseAggregateOfflineGraceTests(_LicenseClockFixture):
         self.assertIs(
             _aggregate(_ScriptedRepository(None)).can_use_offline_grace(), False
         )
+        self.assertIs(self.grace(license_key=""), False)
         self.assertIs(self.grace(hwid_version="v0"), False)
         self.assertIs(self.grace(hwid="short"), False)
         self.assertIs(self.grace(expiry_date=NOW - timedelta(seconds=1)), False)
@@ -576,6 +576,10 @@ class LicenseAggregateOfflineGraceTests(_LicenseClockFixture):
     def test_naive_and_foreign_timezone_timestamps_are_compared_as_utc(self):
         naive = (NOW - timedelta(hours=10)).replace(tzinfo=None)
         self.assertIs(self.grace(last_validated=naive), True)
+        for age in (timedelta(0), timedelta(hours=72)):
+            with self.subTest(naive_age=age):
+                naive_edge = (NOW - age).replace(tzinfo=None)
+                self.assertIs(self.grace(last_validated=naive_edge), True)
         east = timezone(timedelta(hours=9))
         local = (NOW - timedelta(hours=70)).astimezone(east)
         self.assertIs(self.grace(last_validated=local), True)
@@ -594,18 +598,6 @@ class LicenseAggregateOfflineGraceTests(_LicenseClockFixture):
             )
             with self.subTest(hours=hours):
                 self.assertIs(aggregate.can_use_offline_grace(), expected)
-
-    def test_normalizing_datetimes(self):
-        normalize = LicenseAggregate._normalize_datetime
-        self.assertIsNone(normalize(None))
-        self.assertEqual(
-            normalize(datetime(2026, 1, 1)), datetime(2026, 1, 1, tzinfo=UTC)
-        )
-        east = timezone(timedelta(hours=2))
-        self.assertEqual(
-            normalize(datetime(2026, 1, 1, 12, tzinfo=east)),
-            datetime(2026, 1, 1, 10, tzinfo=UTC),
-        )
 
 
 class LicenseAggregateUpdateTests(_LicenseClockFixture):

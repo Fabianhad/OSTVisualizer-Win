@@ -171,6 +171,35 @@ class ConditionTowerCraneTests(unittest.TestCase):
                 self.assertIsNone(condition.tower_crane_spec(CATALOG))
                 self.assertEqual(condition.tower_crane_warnings(CATALOG), ())
 
+    def test_tag_notes_are_reported_only_for_count_conditions(self):
+        notes = "pad [crane mast=100ft]"
+        expected = resolve_tower_crane(notes, CATALOG).notes
+        self.assertEqual(len(expected), 1)
+        self.assertIn("mast=100ft", expected[0])
+        count = Condition("c", condition_type=Condition.TYPE_COUNT, notes=notes)
+        self.assertEqual(count.tower_crane_notes(CATALOG), expected)
+        for condition_type in (
+            Condition.TYPE_LINEAR,
+            Condition.TYPE_AREA,
+            Condition.TYPE_ATTACHMENT,
+        ):
+            with self.subTest(condition_type=condition_type):
+                condition = Condition("c", condition_type=condition_type, notes=notes)
+                self.assertEqual(condition.tower_crane_notes(CATALOG), ())
+
+    def test_other_types_without_a_crane_tag_have_no_warnings(self):
+        for condition_type in (
+            Condition.TYPE_LINEAR,
+            Condition.TYPE_AREA,
+            Condition.TYPE_ATTACHMENT,
+        ):
+            for notes in ("", None, "pad by others"):
+                with self.subTest(condition_type=condition_type, notes=notes):
+                    condition = Condition(
+                        "c", condition_type=condition_type, notes=notes
+                    )
+                    self.assertEqual(condition.tower_crane_warnings(CATALOG), ())
+
     def test_tag_warnings_are_reported_but_the_crane_still_shows(self):
         condition = Condition(
             "c", condition_type=Condition.TYPE_COUNT, notes="[crane mast=abc]"
