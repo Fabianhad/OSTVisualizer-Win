@@ -15,7 +15,10 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
-from ost_visualizer.presentation.modes.cursor import CURSOR_MODE_ROTATE
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ROTATE,
+    CURSOR_MODE_SELECT,
+)
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
 )
@@ -156,6 +159,44 @@ class TextAnnotationRotationHandleTests(unittest.TestCase):
         )
         self.assertAlmostEqual(handle.x(), centre.x(), delta=0.5)
         self.assertAlmostEqual(handle.y(), centre.y() - radius, delta=0.5)
+
+    def press_control_r(self):
+        requested = []
+        self.view.cursor_mode_change_requested.connect(requested.append)
+        QTest.keyClick(self.view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self.view._cursor_mode, CURSOR_MODE_ROTATE)
+        self.assertIsNotNone(self.view._rotate_handle_item)
+        return requested
+
+    def assert_rotate_mode_left(self, handle, requested):
+        self.assertIsNone(self.view._rotate_handle_item)
+        self.assertIsNone(self.view._rotate_handle_uid)
+        self.assertIsNot(handle.scene(), self.view._scene)
+        self.assertEqual(self.view._cursor_mode, CURSOR_MODE_SELECT)
+        self.assertEqual(requested[-1], CURSOR_MODE_SELECT)
+
+    def test_a_selection_cleared_by_the_3d_view_removes_the_rotate_handle(self):
+        requested = self.press_control_r()
+        handle = self.view._rotate_handle_item
+        self.view.clear_selection(emit=False)
+        self.assertEqual(self.view.get_selected_uids(), [])
+        self.assert_rotate_mode_left(handle, requested)
+
+    def test_a_selection_replaced_by_another_view_removes_the_rotate_handle(self):
+        requested = self.press_control_r()
+        handle = self.view._rotate_handle_item
+        self.view.set_selected_uids({"takeoff-only-in-3d"}, emit=False)
+        self.assertEqual(self.view.get_selected_uids(), [])
+        self.assert_rotate_mode_left(handle, requested)
+
+    def test_an_unchanged_synced_selection_keeps_the_rotate_handle(self):
+        requested = self.press_control_r()
+        handle = self.view._rotate_handle_item
+        self.view.set_selected_uids({TEXT_UID}, emit=False)
+        self.assertIs(self.view._rotate_handle_item, handle)
+        self.assertIs(handle.scene(), self.view._scene)
+        self.assertEqual(self.view._cursor_mode, CURSOR_MODE_ROTATE)
+        self.assertEqual(requested, [CURSOR_MODE_ROTATE])
 
     def test_unrotated_handle_sits_above_the_text_centre(self):
         self.enter_rotate_mode()

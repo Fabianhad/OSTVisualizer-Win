@@ -82,6 +82,9 @@ class SelectionManagerMixin:
     def _on_selection_changed(self) -> None:
         pass
 
+    def _leave_rotate_mode_for_selection_change(self) -> None:
+        pass
+
     def _pdf_text_run_at(self, _scene_pos: QtCore.QPointF):
         return None
 
@@ -384,6 +387,7 @@ class SelectionManagerMixin:
     def clear_selection(self, emit: bool = True) -> None:
         if not self._selected_uids:
             return
+        self._leave_rotate_mode_for_selection_change()
         self._selected_uids.clear()
         self._on_selection_changed()
         self.update_selection_visuals(emit=emit)
@@ -402,6 +406,7 @@ class SelectionManagerMixin:
         if self._selected_uids == uids:
             self._update_cursor()
             return
+        self._leave_rotate_mode_for_selection_change()
         self._selected_uids = set(uids)
         self._on_selection_changed()
         self.update_selection_visuals(emit=emit)

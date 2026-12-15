@@ -43,6 +43,11 @@ Release-facing changes to OST Visualizer, newest first.
 
 ### Fixed
 
+- **Rotation handle follows the selection.** After pressing Ctrl+R to
+  rotate a selected object, clicking the 3D view (or anything else that
+  changes the selection from outside the drawing, such as undo or delete)
+  now leaves rotate mode and removes the handle, instead of leaving it on the
+  drawing with nothing selected.
 - **3D export with special characters.** Exporting to OBJ or FBX no longer
   fails when a condition name contains a character outside the Windows code
   page, such as a greater-than-or-equal sign. The OBJ, MTL and FBX files are

@@ -298,6 +298,16 @@ class InputHandlerMixin:
     def _on_selection_changed(self) -> None:
         pass
 
+    def _leave_rotate_mode_for_selection_change(self) -> None:
+        if (
+            self._cursor_mode not in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
+            or self._rotation_drag_active
+        ):
+            return
+        self._remove_rotate_handle()
+        self._apply_cursor_mode(CURSOR_MODE_SELECT)
+        self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
+
     def _roping_item_selection_mode(self):
         if self._roping_selection_method == Config.ROPING_SELECTION_INCLUSIVE:
             return Qt.ItemSelectionMode.ContainsItemShape

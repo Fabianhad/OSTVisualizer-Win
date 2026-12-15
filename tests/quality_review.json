@@ -2806,6 +2806,13 @@
       "proof": "test_a_condition_name_outside_the_windows_code_page_is_written_as_utf8 (test_obj_exporter) and test_a_material_name_outside_the_windows_code_page_is_written_as_utf8 (test_fbx_writer) failed with UnicodeEncodeError, pass now",
       "fix": "the three files are opened with encoding='utf-8'",
       "round": "2026-12-15 second ruff round (EM, FLY, ICN, LOG, SLOT; PLW1514 sites)"
+    },
+    {
+      "file": "ost_visualizer/presentation/components/plan_view/components/selection_manager.py, ost_visualizer/presentation/components/plan_view/components/input_handler.py",
+      "defect": "after Ctrl+R, a selection cleared or replaced from outside the drawing (a click in the 3D view, undo, delete) left the rotate handle on the plan and the view in rotate mode",
+      "proof": "test_a_selection_cleared_by_the_3d_view_removes_the_rotate_handle and test_a_selection_replaced_by_another_view_removes_the_rotate_handle failed, pass now",
+      "fix": "clear_selection and set_selected_uids leave rotate and slope-rotate mode (handle removed, select mode requested) before a real selection change, except during a rotation drag",
+      "round": "2026-12-15 stale rotation handle"
     }
   ],
   "removed_tests": [
@@ -43198,8 +43205,14 @@
         "TextAnnotationRotationHandleTests.test_handle_is_above_the_text_centre_when_a_rotated_text_is_first_selected": "A text loaded already rotated by 60 degrees (as after a page reload) gets its handle at the rendered centre without any prior gesture.",
         "TextAnnotationRotationHandleTests.test_handle_stays_above_text_centre_in_a_detached_style_view": "Detached window configuration (annotation-only selection, the same TakeoffPlanView class): same assertions after a real 45 degree drag.",
         "TextAnnotationRotationHandleTests.test_multi_selection_pivot_matches_the_pivot_used_to_commit": "Two selected annotations (a rotated text and a rect): the scene pivot used by the handle and the preview must equal the OST pivot used to commit (_rotate_ost_center mapped through the coordinate system); before the fix the screen mode and the ost mode disagreed for a rotated text, so the preview and the committed rotation used different pivots. Kills the screen-only offset mutant.",
-        "TextAnnotationRotationHandleTests.test_handle_follows_the_page_scale_and_zoom": "View scaled 2x: the handle radius is 60 / zoom and the handle still sits one radius above the rendered text centre after a real drag."
-      }
+        "TextAnnotationRotationHandleTests.test_handle_follows_the_page_scale_and_zoom": "View scaled 2x: the handle radius is 60 / zoom and the handle still sits one radius above the rendered text centre after a real drag.",
+        "TextAnnotationRotationHandleTests.test_a_selection_cleared_by_the_3d_view_removes_the_rotate_handle": "ADDED 2026-12-15 (author note): failed before the fix: the handle stayed in the scene after clear_selection(emit=False).",
+        "TextAnnotationRotationHandleTests.test_a_selection_replaced_by_another_view_removes_the_rotate_handle": "ADDED 2026-12-15 (author note): failed before the fix: the handle stayed after set_selected_uids from another view.",
+        "TextAnnotationRotationHandleTests.test_an_unchanged_synced_selection_keeps_the_rotate_handle": "ADDED 2026-12-15 (author note): guards the fix: a sync that does not change the selection keeps rotate mode and the same handle."
+      },
+      "changes_2026-12-15": [
+        "2026-12-15 stale rotation handle: three tests drive Ctrl+R on a real TakeoffPlanView, then clear or replace the selection the way the 3D view sync does (emit=False), and check that the handle leaves the scene and the view returns to select mode; an unchanged synced selection keeps the handle."
+      ]
     },
     "tests/integration/placement/test_preview_stacking.py": {
       "status": "reviewed; final fresh pass pending",
@@ -48171,6 +48184,16 @@
         "tests/presentation/components/plan_view/visible_frame_support.py",
         "tests/presentation/visualization/exporters/boolean_rule_support.py"
       ]
+    },
+    "round_2026-12-15_stale_rotation_handle": {
+      "date": "2026-12-15",
+      "scope": "stale rotate handle after Ctrl+R and a selection change from another view",
+      "affected_run": {
+        "modules": "6 affected modules plus discover of tests/presentation/components/plan_view, tests/integration/selection, tests/integration/history, tests/integration/annotations and the coordinator, action handler, selection command, toolbar and surfaces modules",
+        "result": "OK"
+      },
+      "full_suite": "not run, by rule",
+      "guards": "check_architecture, check_ui_texts, check_text_wording, check_dependencies, ruff check, ruff format --check, compileall to scratch, git diff --check (cr-at-eol), stray folders, architecture tests"
     }
   },
   "skip_observations": [

@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 693,
-  "method_count": 20538,
+  "method_count": 20541,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -219875,11 +219875,73 @@
       "duplicate_method_names": []
     },
     "tests/integration/selection/test_annotation_rotation_handle.py": {
-      "sha256": "18d5110c578bd940d38abaf4843cb32775f25f3bcabbcbbc7f3d5b43c3966640",
+      "sha256": "3f6a419de61db181636dda1c600527ed0fc647fc943c46e183674ef2b2f55c40",
       "methods": [
         {
+          "name": "TextAnnotationRotationHandleTests.test_a_selection_cleared_by_the_3d_view_removes_the_rotate_handle",
+          "line": 178,
+          "assertions": [
+            "self.assertEqual",
+            "self.assert_rotate_mode_left"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assert_rotate_mode_left",
+            "self.press_control_r",
+            "self.view.clear_selection",
+            "self.view.get_selected_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-15 (author note): failed before the fix: the handle stayed in the scene after clear_selection(emit=False).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "TextAnnotationRotationHandleTests.test_a_selection_replaced_by_another_view_removes_the_rotate_handle",
+          "line": 185,
+          "assertions": [
+            "self.assertEqual",
+            "self.assert_rotate_mode_left"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assert_rotate_mode_left",
+            "self.press_control_r",
+            "self.view.get_selected_uids",
+            "self.view.set_selected_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-15 (author note): failed before the fix: the handle stayed after set_selected_uids from another view.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "TextAnnotationRotationHandleTests.test_an_unchanged_synced_selection_keeps_the_rotate_handle",
+          "line": 192,
+          "assertions": [
+            "self.assertIs",
+            "self.assertIs",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "handle.scene",
+            "self.assertEqual",
+            "self.assertIs",
+            "self.press_control_r",
+            "self.view.set_selected_uids"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-15 (author note): guards the fix: a sync that does not change the selection keeps rotate mode and the same handle.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "TextAnnotationRotationHandleTests.test_unrotated_handle_sits_above_the_text_centre",
-          "line": 160,
+          "line": 201,
           "assertions": [
             "self.assert_handle_above_text_centre"
           ],
@@ -219895,7 +219957,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_handle_stays_above_text_centre_after_rotation_finishes",
-          "line": 164,
+          "line": 205,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual",
@@ -219929,7 +219991,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_second_rotation_keeps_the_handle_above_the_text_centre",
-          "line": 186,
+          "line": 227,
           "assertions": [
             "self.assert_handle_above_text_centre",
             "self.assertAlmostEqual",
@@ -219954,7 +220016,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_rotation_leaves_the_text_centre_in_the_model",
-          "line": 197,
+          "line": 238,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertAlmostEqual"
@@ -219973,7 +220035,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_handle_is_above_the_text_centre_after_reselecting_a_rotated_text",
-          "line": 203,
+          "line": 244,
           "assertions": [
             "self.assertTrue",
             "self.assert_handle_above_text_centre"
@@ -219997,7 +220059,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_handle_is_above_the_text_centre_when_a_rotated_text_is_first_selected",
-          "line": 212,
+          "line": 253,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertTrue",
@@ -220022,7 +220084,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_handle_stays_above_text_centre_in_a_detached_style_view",
-          "line": 223,
+          "line": 264,
           "assertions": [
             "self.assert_handle_above_text_centre"
           ],
@@ -220042,7 +220104,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_multi_selection_pivot_matches_the_pivot_used_to_commit",
-          "line": 230,
+          "line": 271,
           "assertions": [
             "self.assertTrue",
             "self.assertAlmostEqual",
@@ -220069,7 +220131,7 @@
         },
         {
           "name": "TextAnnotationRotationHandleTests.test_handle_follows_the_page_scale_and_zoom",
-          "line": 256,
+          "line": 297,
           "assertions": [
             "self.assert_handle_above_text_centre"
           ],
@@ -518121,7 +518183,7 @@
     }
   },
   "discovery": {
-    "count": 20569,
+    "count": 20572,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.presentation.visualization.assets.test_tower_crane_asset._ShippedKitChecks.test_only_the_rope_is_marked_to_draw_no_edges",
